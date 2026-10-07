@@ -95,7 +95,7 @@ use crate::server::telemetry::{
 use crate::settings::{
     AIAutoDetectionEnabled, AICommandDenylist, AISettings, AISettingsChangedEvent,
     AgentModeQuerySuggestionsEnabled, AutoApproveBypassesCommandDenylist, AwsBedrockAutoLogin,
-    AwsBedrockCredentialsEnabled, CanUseWarpCreditsForFallback, EnableAiCommandSearchHashTrigger,
+    AwsBedrockCredentialsEnabled, CanUseWarpCreditsForFallback, AiCommandSearchDebounceMs, EnableAiCommandSearchHashTrigger,
     GeminiEnterpriseCredentialsEnabled, GitOperationsAutogenEnabled, IncludeAgentCommandsInHistory,
     InputSettings, IntelligentAutosuggestionsEnabled, LongRunningCommandSubmissionMode,
     NLDInTerminalEnabled, NaturalLanguageAutosuggestionsEnabled, OrchestrationMessageDisplayMode,
@@ -2286,6 +2286,8 @@ impl WarpAgentPageView {
     }
 
     fn build_page(ctx: &mut ViewContext<Self>) -> PageType<Self> {
+        // Created before the page borrows settings from `ctx` below.
+        let ai_command_search_debounce_widget = AiCommandSearchDebounceWidget::new(ctx);
         let ai_settings = AISettings::as_ref(ctx);
 
         let mut categories: Vec<Category<Self>> = Vec::new();
@@ -2332,6 +2334,7 @@ impl WarpAgentPageView {
                 Box::new(NaturalLanguageDetectionWidget::default()),
                 Box::new(ShowInputHintTextWidget::default()),
                 Box::new(AiCommandSearchHashTriggerWidget::default()),
+                Box::new(ai_command_search_debounce_widget),
                 Box::new(ShowAgentTipsWidget::default()),
                 Box::new(IncludeAgentCommandsInHistoryWidget::default()),
                 Box::new(AutoApproveBypassesCommandDenylistWidget::default()),
@@ -2567,6 +2570,7 @@ pub enum WarpAgentPageAction {
     HyperlinkClick(HyperlinkUrl),
     ToggleShowInputHintText,
     ToggleAiCommandSearchHashTrigger,
+    SetAiCommandSearchDebounceMs(u32),
     ToggleShowAgentTips,
     ToggleShowOzUpdatesInZeroState,
     SetThinkingDisplayMode(ThinkingDisplayMode),
@@ -2901,6 +2905,11 @@ impl TypedActionView for WarpAgentPageView {
                         },
                         ctx
                     );
+                });
+            }
+            WarpAgentPageAction::SetAiCommandSearchDebounceMs(ms) => {
+                InputSettings::handle(ctx).update(ctx, |input_settings, ctx| {
+                    report_if_error!(input_settings.ai_command_search_debounce_ms.set_value(*ms, ctx));
                 });
             }
             WarpAgentPageAction::ToggleAiCommandSearchHashTrigger => {
@@ -3745,6 +3754,76 @@ impl SettingsWidget for ShowInputHintTextWidget {
 #[derive(Default)]
 struct AiCommandSearchHashTriggerWidget {
     toggle: SwitchStateHandle,
+}
+
+/// Delay choices for AI Command Search, in milliseconds (50 is Warp's original behavior).
+const AI_COMMAND_SEARCH_DEBOUNCE_CHOICES: [u32; 5] = [50, 200, 400, 800, 1500];
+
+/// How long AI Command Search waits after typing stops before requesting suggestions.
+struct AiCommandSearchDebounceWidget {
+    dropdown: ViewHandle<Dropdown<WarpAgentPageAction>>,
+}
+
+impl AiCommandSearchDebounceWidget {
+    fn new(ctx: &mut ViewContext<WarpAgentPageView>) -> Self {
+        let items: Vec<DropdownItem<WarpAgentPageAction>> = AI_COMMAND_SEARCH_DEBOUNCE_CHOICES
+            .into_iter()
+            .map(|ms| {
+                DropdownItem::new(
+                    format!("{ms} ms"),
+                    WarpAgentPageAction::SetAiCommandSearchDebounceMs(ms),
+                )
+            })
+            .collect();
+        let current = *InputSettings::as_ref(ctx).ai_command_search_debounce_ms;
+        let dropdown = ctx.add_typed_action_view(|ctx| {
+            let mut dropdown = Dropdown::new(ctx);
+            dropdown.set_top_bar_max_width(AI_SETTINGS_DROPDOWN_WIDTH);
+            dropdown.set_menu_width(AI_SETTINGS_DROPDOWN_WIDTH, ctx);
+            dropdown.set_menu_max_height(AI_SETTINGS_DROPDOWN_MAX_HEIGHT, ctx);
+            dropdown.add_items(items, ctx);
+            dropdown.set_selected_by_action(
+                WarpAgentPageAction::SetAiCommandSearchDebounceMs(current),
+                ctx,
+            );
+            dropdown
+        });
+        Self { dropdown }
+    }
+}
+
+impl SettingsWidget for AiCommandSearchDebounceWidget {
+    type View = WarpAgentPageView;
+
+    fn search_terms(&self) -> &str {
+        "# ai command search delay debounce wait typing requests cost latency"
+    }
+
+    fn render(
+        &self,
+        view: &Self::View,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
+        let is_enabled = AISettings::as_ref(app).is_ai_command_search_enabled(app);
+        render_dropdown_item(
+            appearance,
+            "AI Command Search delay",
+            Some(
+                "How long to wait after you stop typing before asking for suggestions. \
+                 Shorter feels faster; longer sends fewer requests.",
+            ),
+            None,
+            LocalOnlyIconState::for_setting(
+                AiCommandSearchDebounceMs::storage_key(),
+                AiCommandSearchDebounceMs::sync_to_cloud(),
+                &mut view.local_only_icon_tooltip_states.borrow_mut(),
+                app,
+            ),
+            (!is_enabled).then(|| appearance.theme().disabled_ui_text_color()),
+            &self.dropdown,
+        )
+    }
 }
 
 impl SettingsWidget for AiCommandSearchHashTriggerWidget {

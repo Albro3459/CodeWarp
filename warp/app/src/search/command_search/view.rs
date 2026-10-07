@@ -50,7 +50,7 @@ use crate::send_telemetry_from_ctx;
 use crate::server::ids::ServerId;
 use crate::server::server_api::ai::AIClient;
 use crate::server::telemetry::TelemetryEvent;
-use crate::settings::AISettings;
+use crate::settings::{AISettings, InputSettings};
 use crate::terminal::input::MenuPositioning;
 use crate::terminal::model::session::SessionId;
 use crate::terminal::resizable_data::{DEFAULT_UNIVERSAL_SEARCH_WIDTH, ModalType, ResizableData};
@@ -229,6 +229,9 @@ impl CommandSearchView {
             // Add data sources in lowest->highest priority order.  If results from two
             // data sources produce the same ranking score, the data source added first
             // will show up higher in the list (i.e.: further away from the input).
+            let ai_debounce = Duration::from_millis(u64::from(
+                *InputSettings::as_ref(ctx).ai_command_search_debounce_ms,
+            ));
             if AISettings::as_ref(ctx).is_ai_command_search_enabled(ctx) {
                 mixer.add_sync_source(
                     WarpAIDataSource::new(self.ai_client.clone(), None),
@@ -238,7 +241,7 @@ impl CommandSearchView {
                     WarpAIDataSource::new(self.ai_client.clone(), ai_execution_context),
                     HashSet::from([QueryFilter::NaturalLanguage]),
                     AddAsyncSourceOptions {
-                        debounce_interval: Some(Duration::from_millis(50)),
+                        debounce_interval: Some(ai_debounce),
                         run_in_zero_state: false,
                         run_when_unfiltered: false,
                     },

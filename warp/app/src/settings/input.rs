@@ -172,6 +172,18 @@ define_settings_group!(InputSettings,
             toml_path: "terminal.input.enable_ai_command_search_hash_trigger",
             description: "Whether typing '#' at the start of terminal input opens AI Command Search.",
         },
+        ai_command_search_debounce_ms: AiCommandSearchDebounceMs {
+            type: u32,
+            // Embedded builds pay per request with the user's own API key, so wait for a pause in
+            // typing instead of querying on (nearly) every keystroke.
+            default: { if cfg!(feature = "remote_tty") { 400 } else { 50 } },
+            supported_platforms: SupportedPlatforms::ALL,
+            sync_to_cloud: SyncToCloud::Globally(RespectUserSyncSetting::Yes),
+            surface: settings::SettingSurfaces::GUI,
+            private: false,
+            toml_path: "terminal.input.ai_command_search_debounce_ms",
+            description: "How long AI Command Search waits after you stop typing before requesting suggestions, in milliseconds.",
+        },
         outline_codebase_symbols_for_at_context_menu: OutlineCodebaseSymbolsForAtContextMenu {
             type: bool,
             default: true,
