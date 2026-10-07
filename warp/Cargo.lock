@@ -15521,6 +15521,7 @@ dependencies = [
  "warpui_core",
  "warpui_extras",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "watcher",
  "web-sys",
  "websocket",
