@@ -147,6 +147,9 @@ impl SearchItem for WarpAISearchItem {
 pub struct WarpAIDataSource {
     ai_client: Arc<dyn AIClient>,
     ai_execution_context: Option<WarpAiExecutionContext>,
+    /// Embedded (`remote_tty`) builds register the async source twice: a fast first stage and an
+    /// expanded stage whose host adds options that don't repeat the fast ones.
+    host_stage: &'static str,
 }
 
 impl WarpAIDataSource {
@@ -157,7 +160,13 @@ impl WarpAIDataSource {
         Self {
             ai_client,
             ai_execution_context,
+            host_stage: "fast",
         }
+    }
+
+    pub fn with_host_stage(mut self, host_stage: &'static str) -> Self {
+        self.host_stage = host_stage;
+        self
     }
 }
 
@@ -191,11 +200,26 @@ impl AsyncDataSource for WarpAIDataSource {
         let query_text = query.text.clone();
         let ai_execution_context = self.ai_execution_context.clone();
         let ai_client = self.ai_client.clone();
+        let host_stage = self.host_stage;
 
         Box::pin(async move {
-            let res = ai_client
-                .generate_commands_from_natural_language(query_text, ai_execution_context)
-                .await;
+            #[cfg(all(target_family = "wasm", feature = "remote_tty"))]
+            let res = {
+                let _ = ai_client;
+                crate::platform::wasm::generate_commands_in_host(
+                    query_text,
+                    ai_execution_context,
+                    host_stage,
+                )
+                .await
+            };
+            #[cfg(not(all(target_family = "wasm", feature = "remote_tty")))]
+            let res = {
+                let _ = host_stage;
+                ai_client
+                    .generate_commands_from_natural_language(query_text, ai_execution_context)
+                    .await
+            };
 
             match res {
                 Ok(ai_commands) => {

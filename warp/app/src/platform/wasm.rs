@@ -43,6 +43,7 @@ mod ffi {
         pub fn generate_commands(
             prompt: &str,
             context_json: Option<String>,
+            stage: &str,
         ) -> Result<js_sys::Promise, JsValue>;
     }
 }
@@ -62,12 +63,15 @@ struct HostCommandParameter {
 }
 
 /// Generates commands for AI Command Search (`#`) via the embedding host app's
-/// `window.warpPanelGenerateCommands(prompt, contextJson)`, which resolves to a JSON array of
+/// `window.warpPanelGenerateCommands(prompt, contextJson, stage)`, which resolves to a JSON array of
 /// `{command, description, parameters: [{id, description}]}` or rejects with an error code
 /// (`bad_prompt`, `rate_limited`, `provider_error`, or anything else for a generic error).
+/// `stage` is `"fast"` for the first quick suggestions or `"expanded"` for additional ones that
+/// don't repeat the fast stage's.
 pub async fn generate_commands_in_host(
     prompt: String,
     ai_execution_context: Option<crate::ai_assistant::execution_context::WarpAiExecutionContext>,
+    stage: &str,
 ) -> Result<
     Vec<crate::ai_assistant::AIGeneratedCommand>,
     crate::ai_assistant::GenerateCommandsFromNaturalLanguageError,
@@ -75,7 +79,7 @@ pub async fn generate_commands_in_host(
     use crate::ai_assistant::{AIGeneratedCommand, GenerateCommandsFromNaturalLanguageError as Error};
 
     let context_json = ai_execution_context.and_then(|context| context.to_json_string());
-    let promise = ffi::generate_commands(&prompt, context_json).map_err(|_| Error::Other)?;
+    let promise = ffi::generate_commands(&prompt, context_json, stage).map_err(|_| Error::Other)?;
     let result = wasm_bindgen_futures::JsFuture::from(promise)
         .await
         .map_err(|err| match err.as_string().as_deref() {

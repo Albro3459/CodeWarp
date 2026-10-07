@@ -3810,8 +3810,8 @@ impl SettingsWidget for AiCommandSearchDebounceWidget {
             appearance,
             "AI Command Search delay",
             Some(
-                "How long to wait after you stop typing before asking for suggestions. \
-                 Shorter feels faster; longer sends fewer requests.",
+                "How long to wait after you stop typing before asking for the first \
+                 suggestions. More options follow once typing pauses for at least 400 ms.",
             ),
             None,
             LocalOnlyIconState::for_setting(
@@ -6912,10 +6912,10 @@ pub(crate) fn host_api_key_widget_id() -> &'static str {
     HostApiKeyWidget::static_widget_id()
 }
 
-const HOST_API_KEY_PLACEHOLDER: &str = "sk-ant-...";
+const HOST_API_KEY_PLACEHOLDER: &str = "sk-or-...";
 const HOST_API_KEY_SAVED_PLACEHOLDER: &str = "Saved in VS Code (paste a new key to replace it)";
 
-/// Anthropic API key for embedded (`remote_tty`) builds. The key is handed straight to the host
+/// OpenRouter API key for embedded (`remote_tty`) builds. The key is handed straight to the host
 /// app, which stores it (VS Code: SecretStorage); Warp never keeps it.
 struct HostApiKeyWidget {
     editor: ViewHandle<EditorView>,
@@ -6953,7 +6953,7 @@ impl HostApiKeyWidget {
                 return;
             }
             #[cfg(target_family = "wasm")]
-            let saved = crate::platform::wasm::store_api_key_in_host("anthropic", &key);
+            let saved = crate::platform::wasm::store_api_key_in_host("openrouter", &key);
             #[cfg(not(target_family = "wasm"))]
             let saved = false;
             if saved {
@@ -6971,7 +6971,7 @@ impl SettingsWidget for HostApiKeyWidget {
     type View = WarpAgentPageView;
 
     fn search_terms(&self) -> &str {
-        "ai provider anthropic claude api key byok bring your own key command search"
+        "ai provider openrouter deepseek anthropic claude api key byok bring your own key command search"
     }
 
     fn render(
@@ -6991,14 +6991,14 @@ impl SettingsWidget for HostApiKeyWidget {
             ..Default::default()
         };
         let label = Text::new_inline(
-            "Anthropic API key",
+            "OpenRouter API key",
             appearance.ui_font_family(),
             CONTENT_FONT_SIZE,
         )
         .with_color(styles::header_font_color(true, app).into())
         .finish();
         let description = Text::new(
-            "Used for AI Command Search (#). Stored in VS Code's secret storage, never in Warp.",
+            "Used for AI Command Search (#). Create one at openrouter.ai/keys. Stored in VS Code's secret storage, never in Warp.",
             appearance.ui_font_family(),
             CONTENT_FONT_SIZE,
         )

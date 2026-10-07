@@ -174,9 +174,9 @@ define_settings_group!(InputSettings,
         },
         ai_command_search_debounce_ms: AiCommandSearchDebounceMs {
             type: u32,
-            // Embedded builds pay per request with the user's own API key, so wait for a pause in
-            // typing instead of querying on (nearly) every keystroke.
-            default: { if cfg!(feature = "remote_tty") { 400 } else { 50 } },
+            // Embedded builds use this for the fast first stage only; the slower, pricier stage
+            // waits for a longer pause (see `EXPANDED_AI_SEARCH_MIN_DEBOUNCE`).
+            default: 50,
             supported_platforms: SupportedPlatforms::ALL,
             sync_to_cloud: SyncToCloud::Globally(RespectUserSyncSetting::Yes),
             surface: settings::SettingSurfaces::GUI,
