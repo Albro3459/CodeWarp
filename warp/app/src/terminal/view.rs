@@ -13053,7 +13053,7 @@ impl TerminalView {
                         exit_code,
                         Some(start_ts),
                         Some(completed_ts),
-                        Some(model_event_sender),
+                        model_event_sender,
                     ) = (
                         self.active_block_session_id(),
                         serialized_block.exit_code,
@@ -13070,29 +13070,35 @@ impl TerminalView {
                             );
                         });
 
-                        let sender_clone = model_event_sender.clone();
-                        let update_finished_command_event =
-                            persistence::ModelEvent::UpdateFinishedCommand {
-                                metadata: FinishedCommandMetadata {
-                                    exit_code,
-                                    start_ts,
-                                    completed_ts,
-                                    session_id: active_session_id,
+                        let metadata = FinishedCommandMetadata {
+                            exit_code,
+                            start_ts,
+                            completed_ts,
+                            session_id: active_session_id,
+                        };
+                        // Embedded builds have no local database; the host app persists history.
+                        #[cfg(all(target_family = "wasm", feature = "remote_tty"))]
+                        crate::platform::wasm::host_history::record_finished(&metadata);
+
+                        if let Some(model_event_sender) = model_event_sender {
+                            let sender_clone = model_event_sender.clone();
+                            let update_finished_command_event =
+                                persistence::ModelEvent::UpdateFinishedCommand { metadata };
+                            let _ = ctx.spawn(
+                                async move {
+                                    // Sending over a sync sender can block the current thread, so
+                                    // we do this async.
+                                    sender_clone.send(update_finished_command_event)
                                 },
-                            };
-                        let _ = ctx.spawn(
-                            async move {
-                                // Sending over a sync sender can block the current thread, so we do this async.
-                                sender_clone.send(update_finished_command_event)
-                            },
-                            move |_, res, _| {
-                                if let Err(err) = res {
-                                    log::warn!(
-                                        "Error sending UpdateFinishedCommand event: {err:#}"
-                                    );
-                                }
-                            },
-                        );
+                                move |_, res, _| {
+                                    if let Err(err) = res {
+                                        log::warn!(
+                                            "Error sending UpdateFinishedCommand event: {err:#}"
+                                        );
+                                    }
+                                },
+                            );
+                        }
                     }
 
                     #[cfg(not(target_family = "wasm"))]

@@ -2077,6 +2077,13 @@ pub(crate) fn initialize_app(
         ProjectManagementModel::new(persisted_projects, persistence_writer.sender(), ctx)
     });
 
+    // The web build has no local database; embedded builds load history the host app persisted.
+    #[cfg(all(target_family = "wasm", feature = "remote_tty"))]
+    let command_history = if command_history.is_empty() {
+        crate::platform::wasm::host_history::load()
+    } else {
+        command_history
+    };
     ctx.add_singleton_model(move |_| History::new(command_history));
 
     ctx.add_singleton_model(CustomSecretRegexUpdater::new);
