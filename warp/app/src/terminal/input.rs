@@ -17028,10 +17028,7 @@ impl View for Input {
             ctx.set.insert(flags::IS_ANY_AI_ENABLED);
         }
 
-        if *InputSettings::as_ref(app)
-            .enable_slash_commands_in_terminal
-            .value()
-        {
+        if InputSettings::as_ref(app).is_slash_commands_in_terminal_enabled() {
             ctx.set.insert(flags::SLASH_COMMANDS_IN_TERMINAL_FLAG);
         }
 

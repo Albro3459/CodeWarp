@@ -151,9 +151,7 @@ impl AtContextMenuDisabledReason {
 
         // Only check the setting if we're in shell mode
         if input_config.input_type == InputType::Shell
-            && !*InputSettings::as_ref(ctx)
-                .at_context_menu_in_terminal_mode
-                .value()
+            && !InputSettings::as_ref(ctx).is_at_context_menu_in_terminal_enabled()
         {
             return Some(AtContextMenuDisabledReason::DisabledInTerminalMode);
         }

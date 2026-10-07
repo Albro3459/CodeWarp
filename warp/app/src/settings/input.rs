@@ -288,6 +288,19 @@ impl InputSettings {
     }
 
     pub fn is_terminal_input_message_bar_enabled(&self) -> bool {
-        *self.show_terminal_input_message_bar
+        // Embedded builds have no Warp Agent, so the bar's agent hints don't apply.
+        !cfg!(feature = "remote_tty") && *self.show_terminal_input_message_bar
+    }
+
+    /// Whether slash commands are available in the terminal input. Embedded builds have none of
+    /// the Warp Agent commands they offer.
+    pub fn is_slash_commands_in_terminal_enabled(&self) -> bool {
+        !cfg!(feature = "remote_tty") && *self.enable_slash_commands_in_terminal
+    }
+
+    /// Whether the @ context menu is available in terminal mode. Embedded builds have no Warp
+    /// Agent to attach context for.
+    pub fn is_at_context_menu_in_terminal_enabled(&self) -> bool {
+        !cfg!(feature = "remote_tty") && *self.at_context_menu_in_terminal_mode
     }
 }
