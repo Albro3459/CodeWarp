@@ -185,8 +185,10 @@ impl warpui::View for View {
         }
         palette.add_child(Shrinkable::new(1., body).finish());
 
-        EventHandler::new(
-            Align::new(
+        // Embedded (`remote_tty`) builds often live in short panels (e.g. VS Code's bottom panel), where
+        // a fixed top offset pushes the palette out of view, so center it there instead.
+        let embedded = cfg!(feature = "remote_tty");
+        let palette_align = Align::new(
                 Dismiss::new(
                     Container::new(
                         ConstrainedBox::new(palette.finish())
@@ -197,7 +199,8 @@ impl warpui::View for View {
                     .with_background(theme.surface_2())
                     .with_corner_radius(CornerRadius::with_all(Radius::Pixels(8.)))
                     .with_border(Border::all(1.0).with_border_fill(theme.outline()))
-                    .with_margin_top(117.)
+                    .with_margin_top(if embedded { 12. } else { 117. })
+                    .with_margin_bottom(if embedded { 12. } else { 0. })
                     .with_padding_bottom(10.)
                     .with_drop_shadow(*styles::DROP_SHADOW)
                     .finish(),
@@ -205,10 +208,14 @@ impl warpui::View for View {
                 .on_dismiss(|ctx, _app| ctx.dispatch_typed_action(Action::Close))
                 .prevent_interaction_with_other_elements()
                 .finish(),
-            )
-            .top_center()
-            .finish(),
-        )
+            );
+        let palette_align = if embedded {
+            palette_align
+        } else {
+            palette_align.top_center()
+        };
+
+        EventHandler::new(palette_align.finish())
         .on_modifier_state_changed(|ctx, _, key_code, state| {
             if matches!(key_code, KeyCode::ControlLeft | KeyCode::ControlRight) {
                 ctx.dispatch_typed_action(Action::CtrlPressed(matches!(state, KeyState::Pressed)));
