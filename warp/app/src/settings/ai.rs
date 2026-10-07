@@ -2263,6 +2263,12 @@ impl AISettings {
         !user_workspaces.is_ai_allowed_in_remote_sessions(&scope)
     }
 
+    /// Whether AI Command Search (`#`) is available. Embedded (`remote_tty`) builds answer it
+    /// with the host app's own AI provider, so it doesn't need a Warp account.
+    pub fn is_ai_command_search_enabled(&self, app: &AppContext) -> bool {
+        cfg!(feature = "remote_tty") || self.is_any_ai_enabled(app)
+    }
+
     pub fn is_any_ai_enabled(&self, app: &AppContext) -> bool {
         // Disable AI for anonymous and logged-out users.
         let is_anonymous_or_logged_out = AuthStateProvider::as_ref(app)

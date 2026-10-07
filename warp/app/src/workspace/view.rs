@@ -24468,8 +24468,14 @@ impl TypedActionView for Workspace {
                 ctx.notify();
             }
             OpenSettingsFile => {
-                let path = crate::settings::user_preferences_toml_file_path();
-                self.add_tab_for_code_file(path, None, ctx);
+                #[cfg(target_family = "wasm")]
+                let opened_in_host = crate::platform::wasm::open_settings_file_in_host();
+                #[cfg(not(target_family = "wasm"))]
+                let opened_in_host = false;
+                if !opened_in_host {
+                    let path = crate::settings::user_preferences_toml_file_path();
+                    self.add_tab_for_code_file(path, None, ctx);
+                }
             }
             OpenLocalToCloudHandoffPane {
                 launch,

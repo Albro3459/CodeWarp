@@ -1938,6 +1938,12 @@ impl AIClient for ServerApi {
         // TODO: use relevant context from RequestContext and deprecate usage of ai_execution_context
         _ai_execution_context: Option<WarpAiExecutionContext>,
     ) -> Result<Vec<AIGeneratedCommand>, GenerateCommandsFromNaturalLanguageError> {
+        // Embedded builds answer with the host app's own AI provider (bring-your-own-key).
+        #[cfg(all(target_family = "wasm", feature = "remote_tty"))]
+        return crate::platform::wasm::generate_commands_in_host(prompt, _ai_execution_context)
+            .await;
+
+        #[allow(unreachable_code)]
         let default_err = GenerateCommandsFromNaturalLanguageError::Other;
 
         let variables = GenerateCommandsVariables {
