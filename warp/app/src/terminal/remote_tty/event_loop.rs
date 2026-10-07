@@ -19,6 +19,23 @@ use crate::terminal::{SizeInfo, TerminalModel};
 
 const CREATE_SESSION_ENDPOINT: &str = "ws://127.0.0.1:3030/create";
 
+/// Prefix of the page URL fragment that overrides [`CREATE_SESSION_ENDPOINT`], e.g.
+/// `#pty_url=ws://127.0.0.1:PORT/create?token=SECRET`. A fragment is never sent over the network,
+/// so embedders can hand the authenticated endpoint to the page without exposing the token.
+#[cfg(target_family = "wasm")]
+const PTY_URL_FRAGMENT_PREFIX: &str = "#pty_url=";
+
+fn create_session_endpoint() -> String {
+    #[cfg(target_family = "wasm")]
+    if let Some(url) = web_sys::window()
+        .and_then(|window| window.location().hash().ok())
+        .and_then(|hash| hash.strip_prefix(PTY_URL_FRAGMENT_PREFIX).map(str::to_owned))
+    {
+        return url;
+    }
+    CREATE_SESSION_ENDPOINT.to_owned()
+}
+
 /// Contains info needed to resize the SSH terminal session. Is serialized and
 /// sent over the websocket as text.
 ///
@@ -76,7 +93,9 @@ impl EventLoop {
         let num_rows = size_info.rows;
         let num_cols = size_info.columns;
 
-        format!("{CREATE_SESSION_ENDPOINT}?num_rows={num_rows}&num_cols={num_cols}")
+        let endpoint = create_session_endpoint();
+        let separator = if endpoint.contains('?') { '&' } else { '?' };
+        format!("{endpoint}{separator}num_rows={num_rows}&num_cols={num_cols}")
     }
 
     /// Starts tasks to listen to and write to the websocket.
