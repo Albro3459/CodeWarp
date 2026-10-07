@@ -2289,14 +2289,6 @@ impl WarpAgentPageView {
         let ai_settings = AISettings::as_ref(ctx);
 
         let mut categories: Vec<Category<Self>> = Vec::new();
-        // Embedded (`remote_tty`) builds answer AI requests with the host app's own provider;
-        // the key is entered here and stored by the host, never in Warp.
-        if cfg!(feature = "remote_tty") {
-            categories.push(Category::new(
-                "AI provider",
-                vec![Box::new(HostApiKeyWidget::new(ctx))],
-            ));
-        }
 
         if ai_settings
             .intelligent_autosuggestions_enabled_internal
@@ -2366,6 +2358,15 @@ impl WarpAgentPageView {
                 Box::new(AmpersandHandoffWidget::default()),
             ],
         ));
+
+        // Embedded (`remote_tty`) builds answer AI requests with the host app's own provider;
+        // the key is entered here and stored by the host, never in Warp. Listed first.
+        if cfg!(feature = "remote_tty") {
+            categories.insert(
+                0,
+                Category::new("AI provider", vec![Box::new(HostApiKeyWidget::new(ctx))]),
+            );
+        }
 
         let page_view_handle = ctx.handle();
         categories.push(Category::with_header(
