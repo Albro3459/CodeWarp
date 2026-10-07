@@ -47,6 +47,10 @@ pub enum CustomEvent {
     /// multiple `Focused` events into a single `ActiveWindowChanged` event on the next tick of the
     /// [`winit::event_loop::EventLoop`].
     ActiveWindowChanged,
+    /// Open the given URLs as if the OS had asked the app to (e.g. `warp://settings/...`). On wasm
+    /// this is how an embedding host page hands URLs to the app.
+    #[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
+    OpenUrls(Vec<String>),
     /// Update the UI App using the given closure.
     UpdateUIApp(#[derivative(Debug = "ignore")] Box<dyn FnOnce(&mut AppContext) + Send + Sync>),
     RequestUserAttention {
@@ -187,6 +191,7 @@ impl App {
                 super::linux::ensure_cursor_theme();
             } else if #[cfg(target_family = "wasm")] {
                 crate::platform::wasm::add_paste_listener(event_loop.create_proxy());
+                crate::platform::wasm::add_open_url_hook(event_loop.create_proxy());
                 if callbacks.on_internet_reachability_changed.is_some() {
                     crate::platform::wasm::add_network_connection_listener(event_loop.create_proxy());
                 }
