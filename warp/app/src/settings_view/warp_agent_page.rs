@@ -93,6 +93,8 @@ use crate::server::telemetry::{
     AgentModeAutoDetectionSettingOrigin, ToggleCodeSuggestionsSettingSource,
 };
 use crate::settings::{
+    HOST_AI_EFFORT_CHOICES, HostAiExpandedEffort, HostAiPrivateRouting,
+    HostAiRecentCommandsInContext, HostAiSettings,
     AIAutoDetectionEnabled, AICommandDenylist, AISettings, AISettingsChangedEvent,
     AgentModeQuerySuggestionsEnabled, AutoApproveBypassesCommandDenylist, AwsBedrockAutoLogin,
     AwsBedrockCredentialsEnabled, CanUseWarpCreditsForFallback, AiCommandSearchDebounceMs, EnableAiCommandSearchHashTrigger,
@@ -2288,6 +2290,10 @@ impl WarpAgentPageView {
     fn build_page(ctx: &mut ViewContext<Self>) -> PageType<Self> {
         // Created before the page borrows settings from `ctx` below.
         let ai_command_search_debounce_widget = AiCommandSearchDebounceWidget::new(ctx);
+        let host_fast_model_widget = HostAiModelWidget::new(HostAiModelKind::Fast, ctx);
+        let host_expanded_model_widget = HostAiModelWidget::new(HostAiModelKind::Expanded, ctx);
+        let host_expanded_effort_widget = HostAiEffortWidget::new(ctx);
+        let host_recent_commands_widget = HostAiRecentCommandsWidget::new(ctx);
         let ai_settings = AISettings::as_ref(ctx);
 
         let mut categories: Vec<Category<Self>> = Vec::new();
@@ -2367,7 +2373,17 @@ impl WarpAgentPageView {
         if cfg!(feature = "remote_tty") {
             categories.insert(
                 0,
-                Category::new("AI provider", vec![Box::new(HostApiKeyWidget::new(ctx))]),
+                Category::new(
+                    "AI provider",
+                    vec![
+                        Box::new(HostApiKeyWidget::new(ctx)),
+                        Box::new(host_fast_model_widget),
+                        Box::new(host_expanded_model_widget),
+                        Box::new(host_expanded_effort_widget),
+                        Box::new(HostAiPrivateRoutingWidget::default()),
+                        Box::new(host_recent_commands_widget),
+                    ],
+                ),
             );
         }
 
@@ -2571,6 +2587,9 @@ pub enum WarpAgentPageAction {
     ToggleShowInputHintText,
     ToggleAiCommandSearchHashTrigger,
     SetAiCommandSearchDebounceMs(u32),
+    SetHostAiExpandedEffort(String),
+    ToggleHostAiPrivateRouting,
+    SetHostAiRecentCommands(u32),
     ToggleShowAgentTips,
     ToggleShowOzUpdatesInZeroState,
     SetThinkingDisplayMode(ThinkingDisplayMode),
@@ -2911,6 +2930,53 @@ impl TypedActionView for WarpAgentPageView {
                 InputSettings::handle(ctx).update(ctx, |input_settings, ctx| {
                     report_if_error!(input_settings.ai_command_search_debounce_ms.set_value(*ms, ctx));
                 });
+            }
+            WarpAgentPageAction::SetHostAiExpandedEffort(effort) => {
+                HostAiSettings::handle(ctx).update(ctx, |settings, ctx| {
+                    report_if_error!(settings.expanded_effort.set_value(effort.clone(), ctx));
+                });
+            }
+            WarpAgentPageAction::SetHostAiRecentCommands(count) => {
+                // Recent commands can contain secrets; they're only sent with private routing.
+                if *HostAiSettings::as_ref(ctx).private_routing {
+                    HostAiSettings::handle(ctx).update(ctx, |settings, ctx| {
+                        report_if_error!(settings.recent_commands_in_context.set_value(*count, ctx));
+                    });
+                }
+                ctx.notify();
+            }
+            WarpAgentPageAction::ToggleHostAiPrivateRouting => {
+                let set_private_routing = |enabled: bool, ctx: &mut ViewContext<Self>| {
+                    HostAiSettings::handle(ctx).update(ctx, |settings, ctx| {
+                        report_if_error!(settings.private_routing.set_value(enabled, ctx));
+                    });
+                    ctx.notify();
+                };
+                if !*HostAiSettings::as_ref(ctx).private_routing {
+                    set_private_routing(true, ctx);
+                } else {
+                    // Turning it off lets hosts that retain requests serve them: the host app asks
+                    // the user to confirm first.
+                    #[cfg(target_family = "wasm")]
+                    ctx.spawn(
+                        crate::platform::wasm::confirm_in_host(
+                            "Allow hosts that retain your AI requests?",
+                            "With private routing off, OpenRouter may send your # requests (what you \
+                             type after #, plus your OS and shell) to hosts such as Azure or \
+                             Anthropic that keep request data for a while and may log it. Recent \
+                             commands are no longer sent. Check the host's data-retention and \
+                             training policy on OpenRouter's model page.",
+                            "Allow",
+                        ),
+                        move |_, confirmed, ctx| {
+                            if confirmed {
+                                set_private_routing(false, ctx);
+                            }
+                        },
+                    );
+                    #[cfg(not(target_family = "wasm"))]
+                    set_private_routing(false, ctx);
+                }
             }
             WarpAgentPageAction::ToggleAiCommandSearchHashTrigger => {
                 InputSettings::handle(ctx).update(ctx, |input_settings, ctx| {
@@ -7016,6 +7082,297 @@ impl SettingsWidget for HostApiKeyWidget {
             .with_child(description)
             .with_child(input)
             .finish()
+    }
+}
+
+fn host_settings_editor(
+    text: &str,
+    placeholder: &str,
+    ctx: &mut ViewContext<WarpAgentPageView>,
+) -> ViewHandle<EditorView> {
+    ctx.add_typed_action_view(|ctx| {
+        let appearance = Appearance::handle(ctx).as_ref(ctx);
+        let options = SingleLineEditorOptions {
+            propagate_and_no_op_vertical_navigation_keys: PropagateAndNoOpNavigationKeys::Always,
+            text: TextOptions {
+                font_size_override: Some(appearance.ui_font_size()),
+                font_family_override: Some(appearance.monospace_font_family()),
+                text_colors_override: Some(TextColors {
+                    default_color: appearance.theme().active_ui_text_color(),
+                    disabled_color: appearance.theme().disabled_ui_text_color(),
+                    hint_color: appearance.theme().disabled_ui_text_color(),
+                }),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut editor = EditorView::single_line(options, ctx);
+        editor.set_buffer_text(text, ctx);
+        editor.set_placeholder_text(placeholder, ctx);
+        editor
+    })
+}
+
+fn render_host_setting_column(
+    label: &str,
+    description: &str,
+    control: Box<dyn Element>,
+    appearance: &Appearance,
+    app: &AppContext,
+) -> Box<dyn Element> {
+    Flex::column()
+        .with_spacing(8.)
+        .with_child(
+            Text::new_inline(label.to_owned(), appearance.ui_font_family(), CONTENT_FONT_SIZE)
+                .with_color(styles::header_font_color(true, app).into())
+                .finish(),
+        )
+        .with_child(
+            Text::new(description.to_owned(), appearance.ui_font_family(), CONTENT_FONT_SIZE)
+                .with_color(styles::description_font_color(true, app).into())
+                .finish(),
+        )
+        .with_child(control)
+        .finish()
+}
+
+#[derive(Clone, Copy)]
+enum HostAiModelKind {
+    Fast,
+    Expanded,
+}
+
+/// OpenRouter model ids for the two AI Command Search stages (embedded builds).
+struct HostAiModelWidget {
+    kind: HostAiModelKind,
+    editor: ViewHandle<EditorView>,
+}
+
+impl HostAiModelWidget {
+    fn new(kind: HostAiModelKind, ctx: &mut ViewContext<WarpAgentPageView>) -> Self {
+        let settings = HostAiSettings::as_ref(ctx);
+        let (text, placeholder) = match kind {
+            HostAiModelKind::Fast => (settings.fast_model.clone(), "deepseek/deepseek-v4.1-flash"),
+            HostAiModelKind::Expanded => (settings.expanded_model.clone(), "none (fast suggestions only)"),
+        };
+        let editor = host_settings_editor(&text, placeholder, ctx);
+        ctx.subscribe_to_view(&editor, move |_, editor, event, ctx| {
+            if !matches!(event, EditorEvent::Blurred | EditorEvent::Enter) {
+                return;
+            }
+            let mut model = editor.as_ref(ctx).buffer_text(ctx).trim().to_owned();
+            if matches!(kind, HostAiModelKind::Fast) && model.is_empty() {
+                model = "deepseek/deepseek-v4.1-flash".to_owned();
+                editor.update(ctx, |editor, ctx| editor.set_buffer_text(&model, ctx));
+            }
+            HostAiSettings::handle(ctx).update(ctx, |settings, ctx| match kind {
+                HostAiModelKind::Fast => report_if_error!(settings.fast_model.set_value(model, ctx)),
+                HostAiModelKind::Expanded => {
+                    report_if_error!(settings.expanded_model.set_value(model, ctx))
+                }
+            });
+        });
+        Self { kind, editor }
+    }
+}
+
+impl SettingsWidget for HostAiModelWidget {
+    type View = WarpAgentPageView;
+
+    fn search_terms(&self) -> &str {
+        match self.kind {
+            HostAiModelKind::Fast => "ai provider openrouter fast model deepseek command search #",
+            HostAiModelKind::Expanded => {
+                "ai provider openrouter expanded model claude sonnet command search #"
+            }
+        }
+    }
+
+    fn render(&self, _view: &Self::View, appearance: &Appearance, app: &AppContext) -> Box<dyn Element> {
+        let (label, description) = match self.kind {
+            HostAiModelKind::Fast => (
+                "Fast model",
+                "OpenRouter model for the first 1-2 # suggestions. Pick a low-latency one.",
+            ),
+            HostAiModelKind::Expanded => (
+                "Expanded model",
+                "OpenRouter model that adds different # suggestions once you pause typing. \
+                 Empty: fast suggestions only.",
+            ),
+        };
+        let input = appearance
+            .ui_builder()
+            .text_input(self.editor.clone())
+            .with_style(UiComponentStyles {
+                padding: Some(Coords { top: 10., bottom: 10., left: 16., right: 16. }),
+                background: Some(appearance.theme().surface_2().into()),
+                ..Default::default()
+            })
+            .build()
+            .finish();
+        render_host_setting_column(label, description, input, appearance, app)
+    }
+}
+
+/// Reasoning effort for the expanded stage.
+struct HostAiEffortWidget {
+    dropdown: ViewHandle<Dropdown<WarpAgentPageAction>>,
+}
+
+impl HostAiEffortWidget {
+    fn new(ctx: &mut ViewContext<WarpAgentPageView>) -> Self {
+        let current = HostAiSettings::as_ref(ctx).expanded_effort.clone();
+        let dropdown = ctx.add_typed_action_view(|ctx| {
+            let mut dropdown = Dropdown::new(ctx);
+            dropdown.set_top_bar_max_width(AI_SETTINGS_DROPDOWN_WIDTH);
+            dropdown.set_menu_width(AI_SETTINGS_DROPDOWN_WIDTH, ctx);
+            dropdown.set_menu_max_height(AI_SETTINGS_DROPDOWN_MAX_HEIGHT, ctx);
+            dropdown.add_items(
+                HOST_AI_EFFORT_CHOICES
+                    .into_iter()
+                    .map(|effort| {
+                        DropdownItem::new(
+                            effort.to_owned(),
+                            WarpAgentPageAction::SetHostAiExpandedEffort(effort.to_owned()),
+                        )
+                    })
+                    .collect(),
+                ctx,
+            );
+            dropdown.set_selected_by_action(WarpAgentPageAction::SetHostAiExpandedEffort(current), ctx);
+            dropdown
+        });
+        Self { dropdown }
+    }
+}
+
+impl SettingsWidget for HostAiEffortWidget {
+    type View = WarpAgentPageView;
+
+    fn search_terms(&self) -> &str {
+        "ai provider openrouter expanded model reasoning effort thinking command search #"
+    }
+
+    fn render(&self, view: &Self::View, appearance: &Appearance, app: &AppContext) -> Box<dyn Element> {
+        render_dropdown_item(
+            appearance,
+            "Expanded model effort",
+            Some("Reasoning effort for the expanded model. Higher can mean slower suggestions."),
+            None,
+            LocalOnlyIconState::for_setting(
+                HostAiExpandedEffort::storage_key(),
+                HostAiExpandedEffort::sync_to_cloud(),
+                &mut view.local_only_icon_tooltip_states.borrow_mut(),
+                app,
+            ),
+            None,
+            &self.dropdown,
+        )
+    }
+}
+
+/// Zero-data-retention routing on OpenRouter; turning it off asks the host to confirm.
+#[derive(Default)]
+struct HostAiPrivateRoutingWidget {
+    toggle: SwitchStateHandle,
+}
+
+impl SettingsWidget for HostAiPrivateRoutingWidget {
+    type View = WarpAgentPageView;
+
+    fn search_terms(&self) -> &str {
+        "ai provider openrouter private routing privacy zero data retention zdr training"
+    }
+
+    fn render(&self, view: &Self::View, appearance: &Appearance, app: &AppContext) -> Box<dyn Element> {
+        let toggle = render_ai_setting_toggle::<HostAiPrivateRouting>(
+            "Private routing",
+            WarpAgentPageAction::ToggleHostAiPrivateRouting,
+            *HostAiSettings::as_ref(app).private_routing,
+            true,
+            self.toggle.clone(),
+            &view.local_only_icon_tooltip_states,
+            app,
+        );
+        Flex::column()
+            .with_spacing(4.)
+            .with_child(toggle)
+            .with_child(
+                Text::new(
+                    "Only use OpenRouter hosts that don't train on or retain your requests (for \
+                     Sonnet 5.5: Amazon Bedrock and Google Vertex).",
+                    appearance.ui_font_family(),
+                    CONTENT_FONT_SIZE,
+                )
+                .with_color(styles::description_font_color(true, app).into())
+                .finish(),
+            )
+            .finish()
+    }
+}
+
+const HOST_AI_RECENT_COMMANDS_CHOICES: [u32; 5] = [0, 1, 3, 5, 10];
+
+/// How many recent commands go along with `#` requests (only with private routing on).
+struct HostAiRecentCommandsWidget {
+    dropdown: ViewHandle<Dropdown<WarpAgentPageAction>>,
+}
+
+impl HostAiRecentCommandsWidget {
+    fn new(ctx: &mut ViewContext<WarpAgentPageView>) -> Self {
+        let current = *HostAiSettings::as_ref(ctx).recent_commands_in_context;
+        let dropdown = ctx.add_typed_action_view(|ctx| {
+            let mut dropdown = Dropdown::new(ctx);
+            dropdown.set_top_bar_max_width(AI_SETTINGS_DROPDOWN_WIDTH);
+            dropdown.set_menu_width(AI_SETTINGS_DROPDOWN_WIDTH, ctx);
+            dropdown.set_menu_max_height(AI_SETTINGS_DROPDOWN_MAX_HEIGHT, ctx);
+            dropdown.add_items(
+                HOST_AI_RECENT_COMMANDS_CHOICES
+                    .into_iter()
+                    .map(|count| {
+                        DropdownItem::new(
+                            if count == 0 { "None".to_owned() } else { count.to_string() },
+                            WarpAgentPageAction::SetHostAiRecentCommands(count),
+                        )
+                    })
+                    .collect(),
+                ctx,
+            );
+            dropdown.set_selected_by_action(WarpAgentPageAction::SetHostAiRecentCommands(current), ctx);
+            dropdown
+        });
+        Self { dropdown }
+    }
+}
+
+impl SettingsWidget for HostAiRecentCommandsWidget {
+    type View = WarpAgentPageView;
+
+    fn search_terms(&self) -> &str {
+        "ai provider recent commands history context command search # privacy"
+    }
+
+    fn render(&self, view: &Self::View, appearance: &Appearance, app: &AppContext) -> Box<dyn Element> {
+        let private_routing = *HostAiSettings::as_ref(app).private_routing;
+        render_dropdown_item(
+            appearance,
+            "Recent commands in # requests",
+            Some(if private_routing {
+                "Your last commands (with exit code and directory) help # build on what you just \
+                 did. Commands can contain secrets."
+            } else {
+                "Only available with private routing on, since commands can contain secrets."
+            }),
+            None,
+            LocalOnlyIconState::for_setting(
+                HostAiRecentCommandsInContext::storage_key(),
+                HostAiRecentCommandsInContext::sync_to_cloud(),
+                &mut view.local_only_icon_tooltip_states.borrow_mut(),
+                app,
+            ),
+            (!private_routing).then(|| appearance.theme().disabled_ui_text_color()),
+            &self.dropdown,
+        )
     }
 }
 

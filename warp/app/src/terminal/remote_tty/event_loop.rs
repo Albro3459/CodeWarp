@@ -215,7 +215,9 @@ impl EventLoop {
         sink: &mut impl Sink,
         is_honor_ps1_enabled: bool,
     ) -> anyhow::Result<()> {
-        let honor_ps1_env_var = format!(r#"WARP_HONOR_PS1="{}";"#, is_honor_ps1_enabled as u8);
+        // This starts the init line typed into the shell; the leading space keeps it out of the
+        // user's history file (HIST_IGNORE_SPACE / HISTCONTROL=ignorespace), like the bootstrap.
+        let honor_ps1_env_var = format!(r#" WARP_HONOR_PS1="{}";"#, is_honor_ps1_enabled as u8);
         sink.send(Message::new_binary(honor_ps1_env_var.as_bytes().to_vec()))
             .await?;
 

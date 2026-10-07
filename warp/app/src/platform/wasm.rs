@@ -39,6 +39,10 @@ mod ffi {
         #[wasm_bindgen(js_name = "warpPanelRecordCommand", catch)]
         pub fn record_command(kind: &str, json: &str) -> Result<(), JsValue>;
 
+        #[wasm_bindgen(js_name = "warpPanelConfirm", catch)]
+        pub fn confirm(message: &str, detail: &str, confirm_label: &str)
+            -> Result<js_sys::Promise, JsValue>;
+
         #[wasm_bindgen(js_name = "warpPanelGenerateCommands", catch)]
         pub fn generate_commands(
             prompt: &str,
@@ -101,6 +105,20 @@ pub async fn generate_commands_in_host(
             )
         })
         .collect())
+}
+
+/// Asks the embedding host app to confirm an action with a modal dialog
+/// (`window.warpPanelConfirm(message, detail, confirmLabel)`, resolving to a boolean). Resolves
+/// to false if the host doesn't provide it or the user cancels.
+pub async fn confirm_in_host(message: &str, detail: &str, confirm_label: &str) -> bool {
+    let Ok(promise) = ffi::confirm(message, detail, confirm_label) else {
+        return false;
+    };
+    wasm_bindgen_futures::JsFuture::from(promise)
+        .await
+        .ok()
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false)
 }
 
 /// Hands an AI provider API key to the embedding host app, which stores it (VS Code:
