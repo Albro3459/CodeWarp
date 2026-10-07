@@ -50,9 +50,12 @@ use warpui::{
 };
 
 use super::ai_shared::{
-    render_ai_feature_switch, render_ai_setting_description, render_ai_setting_label,
-    render_ai_setting_toggle, render_toolbar_layout_editor, styles,
+    PlannedFeatureWidget, render_ai_feature_switch, render_ai_setting_description,
+    render_ai_setting_label, render_ai_setting_toggle, render_toolbar_layout_editor, styles,
     update_editor_interaction_state,
+};
+use super::cli_agents_page::{
+    CLIAgentsPageAction, CliAgentsHost, CliAgentsState, cli_agent_widgets, handle_cli_action,
 };
 use super::custom_inference_modal::{
     CustomEndpointModal, CustomEndpointModalEvent, CustomEndpointModalViewState,
@@ -693,6 +696,9 @@ pub struct WarpAgentPageView {
     /// Identifies the ChatGPT connect attempt this page started, if one is in
     /// flight, so a stale timeout can't cancel a newer attempt.
     chatgpt_oauth_attempt: Option<Uuid>,
+
+    /// The third-party CLI agent rows, shown on this page in embedded (`remote_tty`) builds.
+    cli_agents: CliAgentsState<Self>,
 }
 
 impl WarpAgentPageView {
@@ -1213,8 +1219,10 @@ impl WarpAgentPageView {
             );
         }
 
+        let cli_agents = CliAgentsState::new(ctx);
         Self {
             page: Self::build_page(ctx),
+            cli_agents,
             self_handle,
             voice_input_toggle_key_dropdown,
             voice_input_language_dropdown,
@@ -2294,8 +2302,52 @@ impl WarpAgentPageView {
         let host_expanded_model_widget = HostAiModelWidget::new(HostAiModelKind::Expanded, ctx);
         let host_expanded_effort_widget = HostAiEffortWidget::new(ctx);
         let host_recent_commands_widget = HostAiRecentCommandsWidget::new(ctx);
-        let ai_settings = AISettings::as_ref(ctx);
 
+        // Embedded (`remote_tty`) builds have no Warp account or Warp AI: one plain "AI" page
+        // with the host's provider, `#`, planned suggestions and the CLI agent toolbar.
+        if cfg!(feature = "remote_tty") {
+            let categories: Vec<Category<Self>> = vec![
+                // The key is entered here and stored by the host, never in Warp.
+                Category::new(
+                    "AI provider",
+                    vec![
+                        Box::new(HostApiKeyWidget::new(ctx)),
+                        Box::new(host_fast_model_widget),
+                        Box::new(host_expanded_model_widget),
+                        Box::new(host_expanded_effort_widget),
+                        Box::new(HostAiPrivateRoutingWidget::default()),
+                        Box::new(host_recent_commands_widget),
+                    ],
+                ),
+                Category::new(
+                    "Command search (#)",
+                    vec![
+                        Box::new(AiCommandSearchHashTriggerWidget::default()),
+                        Box::new(ai_command_search_debounce_widget),
+                        Box::new(ShowInputHintTextWidget::default()),
+                    ],
+                ),
+                Category::new(
+                    "Suggestions",
+                    vec![
+                        Box::new(PlannedFeatureWidget::new(
+                            "Next Command",
+                            NEXT_COMMAND_DESCRIPTION,
+                            "ai a.i. next command suggestions autosuggestions planned",
+                        )),
+                        Box::new(PlannedFeatureWidget::new(
+                            "Prompt Suggestions",
+                            PROMPT_SUGGESTIONS_DESCRIPTION,
+                            "ai a.i. prompt suggestions planned",
+                        )),
+                    ],
+                ),
+                Category::new("Third-party CLI agents", cli_agent_widgets()),
+            ];
+            return PageType::new_categorized(categories, Some(PageTitle::new("AI")));
+        }
+
+        let ai_settings = AISettings::as_ref(ctx);
         let mut categories: Vec<Category<Self>> = Vec::new();
 
         if ai_settings
@@ -2367,25 +2419,6 @@ impl WarpAgentPageView {
                 Box::new(AmpersandHandoffWidget::default()),
             ],
         ));
-
-        // Embedded (`remote_tty`) builds answer AI requests with the host app's own provider;
-        // the key is entered here and stored by the host, never in Warp. Listed first.
-        if cfg!(feature = "remote_tty") {
-            categories.insert(
-                0,
-                Category::new(
-                    "AI provider",
-                    vec![
-                        Box::new(HostApiKeyWidget::new(ctx)),
-                        Box::new(host_fast_model_widget),
-                        Box::new(host_expanded_model_widget),
-                        Box::new(host_expanded_effort_widget),
-                        Box::new(HostAiPrivateRoutingWidget::default()),
-                        Box::new(host_recent_commands_widget),
-                    ],
-                ),
-            );
-        }
 
         let page_view_handle = ctx.handle();
         categories.push(Category::with_header(
@@ -2565,8 +2598,27 @@ impl Entity for WarpAgentPageView {
     type Event = WarpAgentPageEvent;
 }
 
+impl CliAgentsHost for WarpAgentPageView {
+    fn cli_agents(&self) -> &CliAgentsState<Self> {
+        &self.cli_agents
+    }
+
+    fn cli_agents_mut(&mut self) -> &mut CliAgentsState<Self> {
+        &mut self.cli_agents
+    }
+
+    fn wrap_cli_action(action: CLIAgentsPageAction) -> WarpAgentPageAction {
+        WarpAgentPageAction::CLIAgents(action)
+    }
+
+    fn focus_modal(ctx: &mut ViewContext<Self>) {
+        ctx.emit(WarpAgentPageEvent::FocusModal);
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum WarpAgentPageAction {
+    CLIAgents(CLIAgentsPageAction),
     OpenUrl(String),
     SetVoiceInputToggleKey(VoiceInputToggleKey),
     SetVoiceInputLanguage(String),
@@ -2635,6 +2687,7 @@ impl TypedActionView for WarpAgentPageView {
 
     fn handle_action(&mut self, action: &Self::Action, ctx: &mut ViewContext<Self>) {
         match action {
+            WarpAgentPageAction::CLIAgents(action) => handle_cli_action(action, ctx),
             WarpAgentPageAction::OpenUrl(url) => {
                 ctx.open_url(url.as_str());
             }
