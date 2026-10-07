@@ -3334,8 +3334,10 @@ fn render_global_ai_toggle(
         );
     }
 
-    // Show sign-up button for anonymous users, toggle for logged-in users
-    if is_anonymous {
+    // Show sign-up button for anonymous users, toggle for logged-in users. Embedded
+    // (`remote_tty`) builds have no Warp accounts: AI runs on the host's own provider instead.
+    if cfg!(feature = "remote_tty") {
+    } else if is_anonymous {
         row.add_child(
             Flex::row()
                 .with_cross_axis_alignment(CrossAxisAlignment::Center)
@@ -7076,13 +7078,24 @@ impl SettingsWidget for HostApiKeyWidget {
             .with_style(editor_style)
             .build()
             .finish();
-        Flex::column()
-            .with_spacing(8.)
-            .with_child(label)
-            .with_child(description)
-            .with_child(input)
-            .finish()
+        host_setting_row(
+            Flex::column()
+                .with_spacing(8.)
+                .with_child(label)
+                .with_child(description)
+                .with_child(input)
+                .finish(),
+        )
     }
+}
+
+/// Space below each row of the embedded-build AI provider settings.
+const HOST_SETTING_ROW_MARGIN: f32 = 20.;
+
+fn host_setting_row(element: Box<dyn Element>) -> Box<dyn Element> {
+    Container::new(element)
+        .with_margin_bottom(HOST_SETTING_ROW_MARGIN)
+        .finish()
 }
 
 fn host_settings_editor(
@@ -7120,7 +7133,7 @@ fn render_host_setting_column(
     appearance: &Appearance,
     app: &AppContext,
 ) -> Box<dyn Element> {
-    Flex::column()
+    let column = Flex::column()
         .with_spacing(8.)
         .with_child(
             Text::new_inline(label.to_owned(), appearance.ui_font_family(), CONTENT_FONT_SIZE)
@@ -7133,7 +7146,8 @@ fn render_host_setting_column(
                 .finish(),
         )
         .with_child(control)
-        .finish()
+        .finish();
+    host_setting_row(column)
 }
 
 #[derive(Clone, Copy)]
@@ -7254,7 +7268,7 @@ impl SettingsWidget for HostAiEffortWidget {
     }
 
     fn render(&self, view: &Self::View, appearance: &Appearance, app: &AppContext) -> Box<dyn Element> {
-        render_dropdown_item(
+        host_setting_row(render_dropdown_item(
             appearance,
             "Expanded model effort",
             Some("Reasoning effort for the expanded model. Higher can mean slower suggestions."),
@@ -7267,7 +7281,7 @@ impl SettingsWidget for HostAiEffortWidget {
             ),
             None,
             &self.dropdown,
-        )
+        ))
     }
 }
 
@@ -7294,7 +7308,7 @@ impl SettingsWidget for HostAiPrivateRoutingWidget {
             &view.local_only_icon_tooltip_states,
             app,
         );
-        Flex::column()
+        let column = Flex::column()
             .with_spacing(4.)
             .with_child(toggle)
             .with_child(
@@ -7307,7 +7321,8 @@ impl SettingsWidget for HostAiPrivateRoutingWidget {
                 .with_color(styles::description_font_color(true, app).into())
                 .finish(),
             )
-            .finish()
+            .finish();
+        host_setting_row(column)
     }
 }
 
@@ -7354,7 +7369,7 @@ impl SettingsWidget for HostAiRecentCommandsWidget {
 
     fn render(&self, view: &Self::View, appearance: &Appearance, app: &AppContext) -> Box<dyn Element> {
         let private_routing = *HostAiSettings::as_ref(app).private_routing;
-        render_dropdown_item(
+        host_setting_row(render_dropdown_item(
             appearance,
             "Recent commands in # requests",
             Some(if private_routing {
@@ -7372,7 +7387,7 @@ impl SettingsWidget for HostAiRecentCommandsWidget {
             ),
             (!private_routing).then(|| appearance.theme().disabled_ui_text_color()),
             &self.dropdown,
-        )
+        ))
     }
 }
 
