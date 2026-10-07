@@ -2774,8 +2774,13 @@ impl FeaturesPageView {
     }
 
     fn build_page(ctx: &mut ViewContext<Self>) -> PageType<Self> {
-        let mut general_widgets: Vec<Box<dyn SettingsWidget<View = Self>>> =
-            vec![Box::new(DefaultSessionModeWidget::default())];
+        // Embedded (`remote_tty`) builds have no Warp Agent, Warp-run updates or code features:
+        // the rows for those are left out.
+        let embedded = cfg!(feature = "remote_tty");
+        let mut general_widgets: Vec<Box<dyn SettingsWidget<View = Self>>> = Vec::new();
+        if !embedded {
+            general_widgets.push(Box::new(DefaultSessionModeWidget::default()));
+        }
 
         let native_preference_settings = NativePreferenceSettings::as_ref(ctx);
         if native_preference_settings
@@ -2818,9 +2823,10 @@ impl FeaturesPageView {
         }
 
         let changelog_settings = ChangelogSettings::as_ref(ctx);
-        if changelog_settings
-            .show_changelog_after_update
-            .is_supported_on_current_platform()
+        if !embedded
+            && changelog_settings
+                .show_changelog_after_update
+                .is_supported_on_current_platform()
         {
             general_widgets.push(Box::new(ShowChangelogWidget::default()));
         }
@@ -2978,14 +2984,16 @@ impl FeaturesPageView {
             editor_widgets.push(Box::new(AutosuggestionIgnoreButtonWidget::default()));
         }
 
-        if input_settings
-            .at_context_menu_in_terminal_mode
-            .is_supported_on_current_platform()
+        if !embedded
+            && input_settings
+                .at_context_menu_in_terminal_mode
+                .is_supported_on_current_platform()
         {
             editor_widgets.push(Box::new(AtContextMenuInTerminalModeWidget::default()));
         }
 
-        if FeatureFlag::AgentView.is_enabled()
+        if !embedded
+            && FeatureFlag::AgentView.is_enabled()
             && input_settings
                 .enable_slash_commands_in_terminal
                 .is_supported_on_current_platform()
@@ -2993,9 +3001,10 @@ impl FeaturesPageView {
             editor_widgets.push(Box::new(SlashCommandsInTerminalModeWidget::default()));
         }
 
-        if input_settings
-            .outline_codebase_symbols_for_at_context_menu
-            .is_supported_on_current_platform()
+        if !embedded
+            && input_settings
+                .outline_codebase_symbols_for_at_context_menu
+                .is_supported_on_current_platform()
             && FeatureFlag::AIContextMenuCode.is_enabled()
         {
             editor_widgets.push(Box::new(
@@ -3003,7 +3012,7 @@ impl FeaturesPageView {
             ));
         }
 
-        if FeatureFlag::AgentView.is_enabled() {
+        if !embedded && FeatureFlag::AgentView.is_enabled() {
             editor_widgets.push(Box::new(ShowTerminalInputMessageLineWidget::default()));
         }
 
@@ -3047,7 +3056,7 @@ impl FeaturesPageView {
             terminal_widgets.push(Box::new(AudibleBellWidget::default()));
         }
 
-        if FeatureFlag::AgentView.is_enabled() {
+        if !embedded && FeatureFlag::AgentView.is_enabled() {
             terminal_widgets.push(Box::new(ShowTerminalZeroStateBlockWidget::default()));
         }
 
@@ -5312,7 +5321,8 @@ impl SettingsWidget for DesktopNotificationsWidget {
             column.add_child(render_group(toggles, appearance));
         }
 
-        if FeatureFlag::HOANotifications.is_enabled() {
+        // Warp Agent toasts; embedded builds have no Warp Agent.
+        if FeatureFlag::HOANotifications.is_enabled() && !cfg!(feature = "remote_tty") {
             let ai_settings = AISettings::as_ref(app);
             let show_agent_notifications = *ai_settings.show_agent_notifications;
             column.add_child(render_body_item::<FeaturesPageAction>(

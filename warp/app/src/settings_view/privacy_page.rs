@@ -219,6 +219,14 @@ impl PrivacyPageView {
     }
 
     fn build_page() -> PageType<Self> {
+        // Embedded (`remote_tty`) builds have no Warp account, cloud or telemetry (forced off in
+        // `PrivacySettings`): only the local secret redaction is left.
+        if cfg!(feature = "remote_tty") {
+            return PageType::new_uncategorized(
+                vec![Box::new(SecretRedactionWidget::default())],
+                Some(PageTitle::new("Privacy")),
+            );
+        }
         let mut widgets: Vec<Box<dyn SettingsWidget<View = Self>>> = vec![
             Box::new(SecretRedactionWidget::default()),
             Box::new(AppAnalyticsWidget::default()),
