@@ -462,6 +462,10 @@ pub fn settings_widget_deeplink_target(slug: &str) -> Option<(SettingsSection, &
             features_page::global_hotkey_widget_id(),
         )),
         "custom_router" => Some((SettingsSection::WarpAgent, custom_model_routers_widget_id())),
+        "host_api_key" => Some((
+            SettingsSection::WarpAgent,
+            warp_agent_page::host_api_key_widget_id(),
+        )),
         #[cfg(not(target_family = "wasm"))]
         "cli_agents" => Some((
             SettingsSection::ThirdPartyCLIAgents,

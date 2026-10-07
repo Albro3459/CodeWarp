@@ -30,6 +30,9 @@ mod ffi {
         #[wasm_bindgen(js_name = "warpPanelOpenSettingsFile", catch)]
         pub fn open_settings_file_in_host() -> Result<(), JsValue>;
 
+        #[wasm_bindgen(js_name = "warpPanelStoreApiKey", catch)]
+        pub fn store_api_key(provider: &str, key: &str) -> Result<(), JsValue>;
+
         #[wasm_bindgen(js_name = "warpPanelGenerateCommands", catch)]
         pub fn generate_commands(
             prompt: &str,
@@ -88,6 +91,12 @@ pub async fn generate_commands_in_host(
             )
         })
         .collect())
+}
+
+/// Hands an AI provider API key to the embedding host app, which stores it (VS Code:
+/// SecretStorage). Returns false if the host doesn't provide `window.warpPanelStoreApiKey`.
+pub fn store_api_key_in_host(provider: &str, key: &str) -> bool {
+    ffi::store_api_key(provider, key).is_ok()
 }
 
 /// Asks the embedding host app (e.g. the VS Code panel) to open its settings file, since the web
