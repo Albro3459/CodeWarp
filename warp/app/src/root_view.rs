@@ -3769,6 +3769,13 @@ impl RootView {
         match event {
             WebHandoffEvent::Unsupported => {
                 log::warn!("Web auth handoff is unavailable");
+                // `remote_tty` builds are embedded in a host app without Warp accounts, so skip
+                // the sign-in screen as if the user had chosen "Skip login".
+                let skip_login = cfg!(feature = "remote_tty")
+                    && matches!(
+                        &self.auth_onboarding_state,
+                        AuthOnboardingState::WebImport(AuthOnboardingTarget::Workspace(_))
+                    );
                 if let AuthOnboardingState::WebImport(target) = &self.auth_onboarding_state {
                     self.auth_onboarding_state = match target {
                         AuthOnboardingTarget::Workspace(args) => {
@@ -3787,6 +3794,11 @@ impl RootView {
                     ctx.emit(RootViewEvent::AuthOnboardingStateChanged);
                 } else {
                     report_error!("Received web handoff event in unexpected state");
+                }
+                if skip_login {
+                    AuthManager::handle(ctx).update(ctx, |_, ctx| {
+                        ctx.emit(AuthManagerEvent::SkippedLogin);
+                    });
                 }
                 self.focus(ctx);
             }
