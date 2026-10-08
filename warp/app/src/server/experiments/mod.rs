@@ -68,7 +68,8 @@ impl ServerExperiment {
     fn on_added_to(&self, _ctx: &mut AppContext) {
         match self {
             Self::SessionSharingExperiment => {
-                FeatureFlag::CreatingSharedSessions.set_enabled(true);
+                // Embedded builds have no session sharing (it needs a Warp account).
+                FeatureFlag::CreatingSharedSessions.set_enabled(!cfg!(feature = "remote_tty"));
             }
             Self::SessionSharingControl => {
                 FeatureFlag::CreatingSharedSessions.set_enabled(false);

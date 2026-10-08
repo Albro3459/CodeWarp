@@ -1689,7 +1689,8 @@ impl UserWorkspaces {
 
     /// Updates whether or not session sharing is enabled based on the current team's tier policy.
     fn update_session_sharing_enablement(&self, ctx: &AppContext) {
-        if cfg!(any(test, feature = "integration_tests")) {
+        // Embedded builds have no session sharing (it needs a Warp account); see `features.rs`.
+        if cfg!(any(test, feature = "integration_tests", feature = "remote_tty")) {
             return;
         }
 
