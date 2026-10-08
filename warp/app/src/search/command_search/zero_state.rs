@@ -292,6 +292,9 @@ fn valid_query_filters(app: &AppContext) -> Vec<QueryFilter> {
     if WarpDriveSettings::is_warp_drive_enabled(app) {
         filters.push(QueryFilter::Workflows);
         filters.push(QueryFilter::EnvironmentVariables);
+    } else if cfg!(feature = "remote_tty") {
+        // Local workflow files, read by the host app.
+        filters.push(QueryFilter::Workflows);
     }
 
     filters

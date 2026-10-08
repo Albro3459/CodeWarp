@@ -267,6 +267,15 @@ impl CommandSearchView {
                 );
             }
 
+            // Embedded (`remote_tty`) builds have no Warp Drive, but still have the local
+            // workflow files the host app reads.
+            if cfg!(feature = "remote_tty") && !WarpDriveSettings::is_warp_drive_enabled(ctx) {
+                mixer.add_sync_source(
+                    WorkflowsDataSource::new(session_context.as_ref(), ctx),
+                    HashSet::from([QueryFilter::Workflows]),
+                );
+            }
+
             if WarpDriveSettings::is_warp_drive_enabled(ctx) {
                 mixer.add_sync_source(
                     WorkflowsDataSource::new(session_context.as_ref(), ctx),

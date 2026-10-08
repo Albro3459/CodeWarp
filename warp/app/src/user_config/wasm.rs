@@ -11,6 +11,9 @@ impl super::WarpConfig {
     pub fn new(_ctx: &mut ModelContext<Self>) -> Self {
         Self {
             theme_config: WarpThemeConfig::new(),
+            // Embedded, the host app reads the local workflow files for us.
+            #[cfg(feature = "remote_tty")]
+            local_user_workflows: crate::platform::wasm::host_workflows::load(),
             ..Default::default()
         }
     }
