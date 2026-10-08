@@ -10249,9 +10249,6 @@ impl Input {
         }
 
         let completion_context = completer_data.completion_session_context(ctx);
-        let completion_session = completion_context
-            .as_ref()
-            .map(|completion_context| completion_context.session.clone());
 
         let reverse_chronological_potential_autosuggestions =
             NextCommandModel::get_reverse_chronological_potential_autosuggestions(
@@ -10415,11 +10412,7 @@ impl Input {
                     }
                 },
                 Self::on_autosuggestion_result,
-                move |_, _| {
-                    if let Some(session) = completion_session {
-                        session.cancel_active_commands();
-                    }
-                },
+                |_, _| {},
             )
             .abort_handle();
 
@@ -12830,7 +12823,6 @@ impl Input {
         }
 
         if comp_sources == CompletionSources::WarpThenNative {
-            let completion_session = completion_context.session.clone();
             let abort_handle = ctx
                 .spawn_abortable(
                     async move {
@@ -12890,9 +12882,7 @@ impl Input {
                             );
                         }
                     },
-                    move |_, _| {
-                        completion_session.cancel_active_commands();
-                    },
+                    |_, _| {},
                 )
                 .abort_handle();
             self.completions_abort_handle = Some(abort_handle);
@@ -12915,7 +12905,6 @@ impl Input {
             futures::future::ready(None).boxed()
         };
 
-        let completion_session = completion_context.session.clone();
 
         let abort_handle = ctx
             .spawn_abortable(
@@ -12990,9 +12979,7 @@ impl Input {
                         ctx,
                     )
                 },
-                move |_, _| {
-                    completion_session.cancel_active_commands();
-                },
+                |_, _| {},
             )
             .abort_handle();
 
@@ -13027,7 +13014,6 @@ impl Input {
             buffer_text: buffer_text[0..cursor_position].to_owned(),
             results_tx,
         });
-        let completion_session = completion_context.session.clone();
 
         let abort_handle = ctx
             .spawn_abortable(
@@ -13068,9 +13054,7 @@ impl Input {
                         ctx,
                     );
                 },
-                move |_, _| {
-                    completion_session.cancel_active_commands();
-                },
+                |_, _| {},
             )
             .abort_handle();
         self.completions_abort_handle = Some(abort_handle);

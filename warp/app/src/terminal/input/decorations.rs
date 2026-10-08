@@ -205,8 +205,6 @@ impl Input {
                     handle.abort_handle().abort();
                 }
 
-                let completion_session = completion_context.session.clone();
-
                 self.decorations_future_handle = Some(ctx.spawn_abortable(
                     async move {
                         (
@@ -226,9 +224,7 @@ impl Input {
                             input.apply_decorations(ctx);
                         }
                     },
-                    move |_, _| {
-                        completion_session.cancel_active_commands();
-                    },
+                    |_, _| {},
                 ));
             }
             CompletionSessionContext::Empty(detection_ctx) => {
@@ -255,6 +251,17 @@ impl Input {
                 }
             }
         }
+    }
+
+    /// Re-parses and re-decorates the input even if its text hasn't changed, for when the
+    /// session's known commands changed (e.g. external commands finished loading) and the
+    /// cached parse may have marked valid commands as errors.
+    pub fn redecorate_input(&mut self, ctx: &mut ViewContext<Self>) {
+        self.last_parsed_tokens = None;
+        self.run_input_background_jobs(
+            InputBackgroundJobOptions::default().with_command_decoration(),
+            ctx,
+        );
     }
 
     /// Applies error underlining and/or syntax highlighting as appropriate,

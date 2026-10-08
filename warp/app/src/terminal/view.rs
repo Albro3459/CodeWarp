@@ -417,7 +417,6 @@ use crate::terminal::event::{
 use crate::terminal::find::{BlockGridMatch, BlockListMatch, TerminalFindModel};
 use crate::terminal::general_settings::GeneralSettings;
 use crate::terminal::grid_size_util::grid_cell_dimensions;
-use crate::terminal::input::decorations::InputBackgroundJobOptions;
 use crate::terminal::input::inline_menu::InlineMenuPositioner;
 #[cfg(not(target_family = "wasm"))]
 use crate::terminal::input::slash_commands::fork_button_action;
@@ -14267,12 +14266,7 @@ impl TerminalView {
         ctx.spawn(
             async move { session.load_external_commands().await },
             move |me, _, ctx| {
-                input.update(ctx, |input, ctx| {
-                    input.run_input_background_jobs(
-                        InputBackgroundJobOptions::default().with_command_decoration(),
-                        ctx,
-                    );
-                });
+                input.update(ctx, |input, ctx| input.redecorate_input(ctx));
                 me.refresh_warp_prompt(ctx);
             },
         );
