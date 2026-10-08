@@ -43,7 +43,10 @@ use crate::channel::ChannelState;
 use crate::modal::{Modal, ModalEvent, ModalViewState};
 use crate::send_telemetry_from_ctx;
 use crate::server::telemetry::TelemetryEvent;
-use crate::settings::{AISettings, CustomSecretRegex, PrivacySettings, RegexDisplayInfo};
+use crate::settings::{
+    AISettings, CustomSecretRegex, HostAiSettings, HostHistorySync, PrivacySettings,
+    RegexDisplayInfo,
+};
 use crate::settings_view::privacy::AddRegexModalViewState;
 use crate::settings_view::render_body_item_label;
 use crate::settings_view::settings_page::CONTENT_FONT_SIZE;
@@ -220,10 +223,14 @@ impl PrivacyPageView {
 
     fn build_page() -> PageType<Self> {
         // Embedded (`remote_tty`) builds have no Warp account, cloud or telemetry (forced off in
-        // `PrivacySettings`): only the local secret redaction is left.
+        // `PrivacySettings`): only the local secret redaction is left, plus the host app's opt-in
+        // command history sync.
         if cfg!(feature = "remote_tty") {
             return PageType::new_uncategorized(
-                vec![Box::new(SecretRedactionWidget::default())],
+                vec![
+                    Box::new(SecretRedactionWidget::default()),
+                    Box::new(HostHistorySyncWidget::default()),
+                ],
                 Some(PageTitle::new("Privacy")),
             );
         }
@@ -512,6 +519,7 @@ pub enum PrivacyPageAction {
     ShowAddRegexModal,
     AddRecommendedRegex(usize),
     SwitchSecretRedactionTab(SecretRedactionTab),
+    ToggleHostHistorySync,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -585,6 +593,13 @@ impl TypedActionView for PrivacyPageView {
             }
             PrivacyPageAction::ToggleTelemetry => self.toggle_telemetry(ctx),
             PrivacyPageAction::ToggleCrashReporting => self.toggle_crash_reporting(ctx),
+            PrivacyPageAction::ToggleHostHistorySync => {
+                HostAiSettings::handle(ctx).update(ctx, |settings, ctx| {
+                    let enabled = !*settings.history_sync;
+                    report_if_error!(settings.history_sync.set_value(enabled, ctx));
+                });
+                ctx.notify();
+            }
             PrivacyPageAction::ToggleCloudConversationStorage => {
                 self.toggle_cloud_conversation_storage(ctx)
             }
@@ -1625,6 +1640,79 @@ impl SettingsWidget for CrashReportsWidget {
                 ui_builder
                     .paragraph(
                         "Crash reports assist with debugging and stability improvements."
+                            .to_owned(),
+                    )
+                    .with_style(UiComponentStyles {
+                        font_color: Some(
+                            appearance
+                                .theme()
+                                .sub_text_color(appearance.theme().surface_2())
+                                .into_solid(),
+                        ),
+                        margin: Some(
+                            Coords::default()
+                                .top(styles::DESCRIPTION_NEGATIVE_MARGIN_OFFSET)
+                                .bottom(styles::DESCRIPTION_MARGIN_BOTTOM),
+                        ),
+                        ..Default::default()
+                    })
+                    .build()
+                    .finish(),
+            )
+            .finish()
+    }
+}
+
+/// Opt-in sync of the newest commands across machines, done by the host app (VS Code Settings
+/// Sync), in embedded builds.
+#[derive(Default)]
+struct HostHistorySyncWidget {
+    switch_state: SwitchStateHandle,
+}
+
+impl SettingsWidget for HostHistorySyncWidget {
+    type View = PrivacyPageView;
+
+    fn search_terms(&self) -> &str {
+        "command history sync machines settings sync"
+    }
+
+    fn render(
+        &self,
+        view: &Self::View,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
+        let ui_builder = appearance.ui_builder();
+        let local_only_icon_state = LocalOnlyIconState::for_setting(
+            HostHistorySync::storage_key(),
+            HostHistorySync::sync_to_cloud(),
+            &mut view.local_only_icon_tooltip_states.borrow_mut(),
+            app,
+        );
+        Flex::column()
+            .with_child(render_body_item::<PrivacyPageAction>(
+                "Sync command history".into(),
+                None,
+                local_only_icon_state,
+                ToggleState::Enabled,
+                appearance,
+                ui_builder
+                    .switch(self.switch_state.clone())
+                    .check(*HostAiSettings::as_ref(app).history_sync)
+                    .build()
+                    .on_click(move |ctx, _, _| {
+                        ctx.dispatch_typed_action(PrivacyPageAction::ToggleHostHistorySync)
+                    })
+                    .finish(),
+                None,
+            ))
+            .with_child(
+                ui_builder
+                    .paragraph(
+                        "Syncs your newest 500 commands to your other machines with VS Code \
+                         Settings Sync. Commands can contain secrets; ones starting with a space \
+                         aren't synced. Turning this off removes the synced copy."
                             .to_owned(),
                     )
                     .with_style(UiComponentStyles {

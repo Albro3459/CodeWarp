@@ -142,6 +142,16 @@ define_settings_group!(HostAiSettings, settings: [
         toml_path: "host.ai.prompt_suggestions_agent",
         description: "Command that starts the CLI coding agent for an accepted prompt suggestion; the prompt is added as its last argument (e.g. \"claude\", \"codex\", \"gemini -i\").",
     },
+    history_sync: HostHistorySync {
+        type: bool,
+        default: false,
+        supported_platforms: SupportedPlatforms::ALL,
+        sync_to_cloud: SyncToCloud::Globally(RespectUserSyncSetting::Yes),
+        surface: settings::SettingSurfaces::GUI,
+        private: false,
+        toml_path: "host.history_sync",
+        description: "Sync your newest commands (up to 500) across machines with VS Code Settings Sync. Commands starting with a space aren't synced.",
+    },
     keys_to_host: HostKeysToHost {
         type: HashMap<String, String>,
         default: HashMap::default(),
