@@ -15,7 +15,7 @@ use crate::terminal::event_listener::ChannelEventListener;
 use crate::terminal::model::session::Sessions;
 use crate::terminal::model_events::ModelEventDispatcher;
 use crate::terminal::remote_tty::event_loop::EventLoop;
-use crate::terminal::shell::{ShellName, ShellType};
+use crate::terminal::shell::ShellName;
 use crate::terminal::terminal_manager::BlockSpacing;
 use crate::terminal::writeable_pty::pty_controller::{EventLoopSendError, EventLoopSender};
 use crate::terminal::writeable_pty::terminal_manager_util::{
@@ -81,11 +81,10 @@ impl TerminalManager {
             None, /* restored_blocks */
             initial_size,
             channel_event_proxy.clone(),
-            // TODO(alokedesai): Add support for other shells within the network-backed pty.
             ShellLaunchState::ShellSpawned {
                 available_shell: None,
                 display_name: ShellName::blank(),
-                shell_type: ShellType::Zsh,
+                shell_type: super::event_loop::remote_shell_type(),
             },
             BlockSpacing::for_gui(ctx),
             ctx,
@@ -101,6 +100,7 @@ impl TerminalManager {
             model.clone(),
             channel_event_proxy.clone(),
             event_loop_rx,
+            event_loop_tx.clone(),
             size_info,
             ctx,
         );
@@ -172,6 +172,7 @@ impl TerminalManager {
         terminal_model: Arc<FairMutex<TerminalModel>>,
         channel_event_listener: ChannelEventListener,
         message_receiver: Receiver<Message>,
+        replies_tx: Sender<Message>,
         size_info: SizeInfo,
         ctx: &mut AppContext,
     ) -> ModelHandle<EventLoop> {
@@ -179,6 +180,7 @@ impl TerminalManager {
             EventLoop::start(
                 terminal_model,
                 message_receiver,
+                replies_tx,
                 channel_event_listener,
                 size_info,
                 ctx,
