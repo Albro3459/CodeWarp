@@ -1172,6 +1172,24 @@ impl ServerApi {
         team_scope: RequestTeamScope,
     ) -> Result<generate_ai_input_suggestions::GenerateAIInputSuggestionsResponseV2, AIApiError>
     {
+        // Embedded builds answer with the host app's own AI provider (bring-your-own-key).
+        #[cfg(all(target_family = "wasm", feature = "remote_tty"))]
+        {
+            let _ = team_scope;
+            let request_json = serde_json::to_string(request).map_err(anyhow::Error::from)?;
+            let command = crate::platform::wasm::next_command_in_host(request_json)
+                .await
+                .map_err(|err| anyhow::anyhow!("host next command failed: {err}"))?
+                .unwrap_or_default();
+            return Ok(
+                generate_ai_input_suggestions::GenerateAIInputSuggestionsResponseV2 {
+                    commands: vec![command.clone()],
+                    ai_queries: vec![],
+                    most_likely_action: command,
+                },
+            );
+        }
+        #[allow(unreachable_code)]
         let auth_token = self.get_or_refresh_access_token().await?;
 
         let mut request_builder = self.base_client.http_client().post(format!(

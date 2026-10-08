@@ -2376,6 +2376,17 @@ impl AISettings {
         self.is_active_ai_enabled(app) && *self.git_operations_autogen_enabled_internal
     }
 
+    /// Embedded builds have no Warp AI: the host answers Next Command with its own provider. It
+    /// sends command output, so it's opt-in and only runs with private routing.
+    #[cfg(feature = "remote_tty")]
+    pub fn is_intelligent_autosuggestions_enabled(&self, app: &warpui::AppContext) -> bool {
+        let host = crate::settings::HostAiSettings::as_ref(app);
+        *host.next_command
+            && *host.private_routing
+            && AppExecutionMode::as_ref(app).allows_active_ai()
+    }
+
+    #[cfg(not(feature = "remote_tty"))]
     pub fn is_intelligent_autosuggestions_enabled(&self, app: &warpui::AppContext) -> bool {
         self.is_active_ai_enabled(app) && *self.intelligent_autosuggestions_enabled_internal
     }

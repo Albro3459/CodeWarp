@@ -112,6 +112,16 @@ define_settings_group!(HostAiSettings, settings: [
         toml_path: "host.ai.recent_commands_in_context",
         description: "How many of your most recent commands to send with AI Command Search requests. Only used while private routing is on.",
     },
+    next_command: HostAiNextCommand {
+        type: bool,
+        default: false,
+        supported_platforms: SupportedPlatforms::ALL,
+        sync_to_cloud: SyncToCloud::Globally(RespectUserSyncSetting::Yes),
+        surface: settings::SettingSurfaces::GUI,
+        private: false,
+        toml_path: "host.ai.next_command",
+        description: "Suggest the next command with the fast model after a command finishes. Sends recent commands and their output, so it only runs while private routing is on.",
+    },
     keys_to_host: HostKeysToHost {
         type: HashMap<String, String>,
         default: HashMap::default(),

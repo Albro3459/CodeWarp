@@ -101,7 +101,7 @@ use crate::server::telemetry::{
 };
 use crate::settings::{
     HOST_AI_EFFORT_CHOICES, HostAiExpandedEffort, HostAiPriority, HostAiPrivateRouting,
-    HostAiRecentCommandsInContext, HostAiSettings,
+    HostAiNextCommand, HostAiRecentCommandsInContext, HostAiSettings,
     AIAutoDetectionEnabled, AICommandDenylist, AISettings, AISettingsChangedEvent,
     AgentModeQuerySuggestionsEnabled, AutoApproveBypassesCommandDenylist, AwsBedrockAutoLogin,
     AwsBedrockCredentialsEnabled, CanUseWarpCreditsForFallback, AiCommandSearchDebounceMs, EnableAiCommandSearchHashTrigger,
@@ -2339,11 +2339,7 @@ impl WarpAgentPageView {
                 Category::new(
                     "Suggestions",
                     vec![
-                        Box::new(PlannedFeatureWidget::new(
-                            "Next Command",
-                            NEXT_COMMAND_DESCRIPTION,
-                            "ai a.i. next command suggestions autosuggestions planned",
-                        )),
+                        Box::new(HostAiNextCommandWidget::default()),
                         Box::new(PlannedFeatureWidget::new(
                             "Prompt Suggestions",
                             PROMPT_SUGGESTIONS_DESCRIPTION,
@@ -2650,6 +2646,7 @@ pub enum WarpAgentPageAction {
     SetAiCommandSearchDebounceMs(u32),
     SetHostAiExpandedEffort(String),
     ToggleHostAiPrivateRouting,
+    ToggleHostAiNextCommand,
     SetHostAiRecentCommands(u32),
     ToggleShowAgentTips,
     ToggleShowOzUpdatesInZeroState,
@@ -3005,6 +3002,15 @@ impl TypedActionView for WarpAgentPageView {
                         report_if_error!(settings.recent_commands_in_context.set_value(*count, ctx));
                     });
                 }
+                ctx.notify();
+            }
+            WarpAgentPageAction::ToggleHostAiNextCommand => {
+                // Next Command sends command output; it's only offered with private routing.
+                let settings = HostAiSettings::as_ref(ctx);
+                let enabled = !*settings.next_command && *settings.private_routing;
+                HostAiSettings::handle(ctx).update(ctx, |settings, ctx| {
+                    report_if_error!(settings.next_command.set_value(enabled, ctx));
+                });
                 ctx.notify();
             }
             WarpAgentPageAction::ToggleHostAiPrivateRouting => {
@@ -7503,6 +7509,50 @@ impl SettingsWidget for HostAiPrivateRoutingWidget {
                 )
                 .with_color(styles::description_font_color(true, app).into())
                 .finish(),
+            )
+            .finish();
+        host_setting_row(column)
+    }
+}
+
+/// Next Command through the host's fast model; only available with private routing on.
+#[derive(Default)]
+struct HostAiNextCommandWidget {
+    toggle: SwitchStateHandle,
+}
+
+impl SettingsWidget for HostAiNextCommandWidget {
+    type View = WarpAgentPageView;
+
+    fn search_terms(&self) -> &str {
+        "ai a.i. next command suggestions autosuggestions privacy"
+    }
+
+    fn render(&self, view: &Self::View, appearance: &Appearance, app: &AppContext) -> Box<dyn Element> {
+        let settings = HostAiSettings::as_ref(app);
+        let private_routing = *settings.private_routing;
+        let toggle = render_ai_setting_toggle::<HostAiNextCommand>(
+            "Next Command",
+            WarpAgentPageAction::ToggleHostAiNextCommand,
+            *settings.next_command && private_routing,
+            private_routing,
+            self.toggle.clone(),
+            &view.local_only_icon_tooltip_states,
+            app,
+        );
+        let description = if private_routing {
+            "When a command finishes, the fast model suggests the next one as a grey \
+             autosuggestion (accept with \u{2192}). Sends recent commands and the last output."
+        } else {
+            "Only available with private routing on, since it sends command output."
+        };
+        let column = Flex::column()
+            .with_spacing(4.)
+            .with_child(toggle)
+            .with_child(
+                Text::new(description, appearance.ui_font_family(), CONTENT_FONT_SIZE)
+                    .with_color(styles::description_font_color(true, app).into())
+                    .finish(),
             )
             .finish();
         host_setting_row(column)
