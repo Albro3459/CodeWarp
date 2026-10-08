@@ -246,6 +246,9 @@ pub fn parse_web_intent_from_current_url() -> Option<Url> {
 
 #[cfg(target_family = "wasm")]
 pub fn set_context_flags_from_current_url() {
+    #[cfg(feature = "remote_tty")]
+    ContextFlag::set_embedded_only();
+
     let Some(current_url) = parse_current_url() else {
         log::warn!("Unable to parse the current url");
         return;

@@ -103,6 +103,17 @@ impl ContextFlag {
         disable_flag(Self::ShowMCPServers);
     }
 
+    /// Embedded in a host app (the VS Code panel, `remote_tty`): no update prompts, network log,
+    /// reward modal, forced side panel, Warp Essentials or MCP servers.
+    pub fn set_embedded_only() {
+        disable_flag(Self::ForceSidePanelOpen);
+        disable_flag(Self::ShowRewardModal);
+        disable_flag(Self::PromptForVersionUpdates);
+        disable_flag(Self::NetworkLogConsole);
+        disable_flag(Self::WarpEssentials);
+        disable_flag(Self::ShowMCPServers);
+    }
+
     // ContextFlag flag sets:
     pub fn set_shared_session_only() {
         disable_flag(Self::CreateSharedSession);

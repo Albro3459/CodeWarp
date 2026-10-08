@@ -531,5 +531,21 @@ fn enabled_features() -> HashSet<FeatureFlag> {
         FeatureFlag::StoredScreenshots,
     ]);
 
+    // Embedded builds have no updates, changelog, crash reporting or usage events, and no CLI
+    // agent rich input (its settings are hidden there).
+    #[cfg(feature = "remote_tty")]
+    flags.retain(|flag| {
+        !matches!(
+            flag,
+            FeatureFlag::Autoupdate
+                | FeatureFlag::Changelog
+                | FeatureFlag::CrashReporting
+                | FeatureFlag::CocoaSentry
+                | FeatureFlag::LogExpensiveFramesInSentry
+                | FeatureFlag::RecordAppActiveEvents
+                | FeatureFlag::CLIAgentRichInput
+        )
+    });
+
     flags
 }

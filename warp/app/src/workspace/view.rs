@@ -23714,9 +23714,10 @@ impl Workspace {
                 .insert(flags::AI_COMMAND_SEARCH_HASH_TRIGGER_FLAG);
         }
 
-        if *input_settings
-            .outline_codebase_symbols_for_at_context_menu
-            .value()
+        if !cfg!(feature = "remote_tty")
+            && *input_settings
+                .outline_codebase_symbols_for_at_context_menu
+                .value()
         {
             context
                 .set
