@@ -2310,6 +2310,8 @@ impl WarpAgentPageView {
         let host_expanded_effort_widget = HostAiEffortWidget::new(ctx);
         let host_recent_commands_widget = HostAiRecentCommandsWidget::new(ctx);
         let host_prompt_suggestions_agent_widget = HostAiPromptSuggestionsAgentWidget::new(ctx);
+        let host_local_model_widget = HostAiLocalWidget::new(HostAiLocalKind::Model, ctx);
+        let host_local_server_widget = HostAiLocalWidget::new(HostAiLocalKind::Server, ctx);
 
         // Embedded (`remote_tty`) builds have no Warp account or Warp AI: one plain "AI" page
         // with the host's provider, `#`, planned suggestions and the CLI agent toolbar.
@@ -2327,6 +2329,8 @@ impl WarpAgentPageView {
                         Box::new(host_expanded_effort_widget),
                         Box::new(HostAiPrivateRoutingWidget::default()),
                         Box::new(host_recent_commands_widget),
+                        Box::new(host_local_model_widget),
+                        Box::new(host_local_server_widget),
                     ],
                 ),
                 Category::new(
@@ -7610,6 +7614,99 @@ impl SettingsWidget for HostAiPromptSuggestionsWidget {
             )
             .finish();
         host_setting_row(column)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum HostAiLocalKind {
+    Model,
+    Server,
+}
+
+const HOST_AI_LOCAL_SERVER_DEFAULT: &str = "http://127.0.0.1:1234/v1";
+
+/// A local OpenAI-compatible model server (LM Studio etc.) instead of OpenRouter.
+struct HostAiLocalWidget {
+    kind: HostAiLocalKind,
+    editor: ViewHandle<EditorView>,
+}
+
+impl HostAiLocalWidget {
+    fn new(kind: HostAiLocalKind, ctx: &mut ViewContext<WarpAgentPageView>) -> Self {
+        let settings = HostAiSettings::as_ref(ctx);
+        let (text, placeholder) = match kind {
+            HostAiLocalKind::Model => (settings.local_model.clone(), "none (use OpenRouter)"),
+            HostAiLocalKind::Server => {
+                (settings.local_server.clone(), HOST_AI_LOCAL_SERVER_DEFAULT)
+            }
+        };
+        let editor = host_settings_editor(&text, placeholder, ctx);
+        ctx.subscribe_to_view(&editor, move |_, editor, event, ctx| {
+            if !matches!(event, EditorEvent::Blurred | EditorEvent::Enter) {
+                return;
+            }
+            let mut value = editor.as_ref(ctx).buffer_text(ctx).trim().to_owned();
+            if matches!(kind, HostAiLocalKind::Server)
+                && !(value.starts_with("http://") || value.starts_with("https://"))
+            {
+                value = HOST_AI_LOCAL_SERVER_DEFAULT.to_owned();
+                editor.update(ctx, |editor, ctx| editor.set_buffer_text(&value, ctx));
+            }
+            HostAiSettings::handle(ctx).update(ctx, |settings, ctx| match kind {
+                HostAiLocalKind::Model => {
+                    report_if_error!(settings.local_model.set_value(value, ctx))
+                }
+                HostAiLocalKind::Server => {
+                    report_if_error!(settings.local_server.set_value(value, ctx))
+                }
+            });
+            ctx.notify();
+        });
+        Self { kind, editor }
+    }
+}
+
+impl SettingsWidget for HostAiLocalWidget {
+    type View = WarpAgentPageView;
+
+    fn search_terms(&self) -> &str {
+        match self.kind {
+            HostAiLocalKind::Model => "ai provider local model lm studio ollama offline privacy",
+            HostAiLocalKind::Server => "ai provider local model server url lm studio ollama",
+        }
+    }
+
+    fn should_render(&self, app: &AppContext) -> bool {
+        match self.kind {
+            HostAiLocalKind::Model => true,
+            HostAiLocalKind::Server => !HostAiSettings::as_ref(app).local_model.is_empty(),
+        }
+    }
+
+    fn render(&self, _view: &Self::View, appearance: &Appearance, app: &AppContext) -> Box<dyn Element> {
+        let (label, description) = match self.kind {
+            HostAiLocalKind::Model => (
+                "Local model",
+                "Model id on a local server such as LM Studio (e.g. qwen/qwen3.8-27b). When set, \
+                 #, Next Command and Prompt Suggestions use it instead of OpenRouter, in one \
+                 stage, and nothing leaves this machine. Empty: OpenRouter.",
+            ),
+            HostAiLocalKind::Server => (
+                "Local server",
+                "The server's OpenAI-compatible API (LM Studio: http://127.0.0.1:1234/v1).",
+            ),
+        };
+        let input = appearance
+            .ui_builder()
+            .text_input(self.editor.clone())
+            .with_style(UiComponentStyles {
+                padding: Some(Coords { top: 10., bottom: 10., left: 16., right: 16. }),
+                background: Some(appearance.theme().surface_2().into()),
+                ..Default::default()
+            })
+            .build()
+            .finish();
+        render_host_setting_column(label, description, input, appearance, app)
     }
 }
 
