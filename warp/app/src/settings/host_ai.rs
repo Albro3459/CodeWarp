@@ -120,7 +120,7 @@ define_settings_group!(HostAiSettings, settings: [
         surface: settings::SettingSurfaces::GUI,
         private: false,
         toml_path: "host.ai.next_command",
-        description: "Suggest the next command with the fast model after a command finishes. Sends recent commands and their output, so it only runs while private routing is on.",
+        description: "Also suggest the next command after commands that succeed (after a failed command the fast model always suggests a fix). Sends recent commands and their output, so it only runs while private routing is on.",
     },
     prompt_suggestions: HostAiPromptSuggestions {
         type: bool,

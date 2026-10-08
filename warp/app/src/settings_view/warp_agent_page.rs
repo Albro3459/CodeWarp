@@ -7544,7 +7544,7 @@ impl SettingsWidget for HostAiNextCommandWidget {
         let settings = HostAiSettings::as_ref(app);
         let private_routing = *settings.private_routing;
         let toggle = render_ai_setting_toggle::<HostAiNextCommand>(
-            "Next Command",
+            "Next Command after every command",
             WarpAgentPageAction::ToggleHostAiNextCommand,
             *settings.next_command && private_routing,
             private_routing,
@@ -7553,8 +7553,9 @@ impl SettingsWidget for HostAiNextCommandWidget {
             app,
         );
         let description = if private_routing {
-            "When a command finishes, the fast model suggests the next one as a grey \
-             autosuggestion (accept with \u{2192}). Sends recent commands and the last output."
+            "After a failed command, the fast model always suggests a fix as a grey \
+             autosuggestion (accept with Tab or \u{2192}). Turn this on to also get the next \
+             command after commands that succeed. Sends recent commands and the last output."
         } else {
             "Only available with private routing on, since it sends command output."
         };
