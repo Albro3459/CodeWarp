@@ -1430,7 +1430,8 @@ impl AppearanceSettingsPageView {
             tools_panel_widgets.push(Box::new(ToolsPanelGlobalSearchWidget::default()));
         }
         tools_panel_widgets.push(Box::new(ToolsPanelWarpDriveWidget::default()));
-        if !tools_panel_widgets.is_empty() {
+        // Embedded (`remote_tty`) builds always show only the Agents panel there.
+        if !tools_panel_widgets.is_empty() && !cfg!(feature = "remote_tty") {
             categories.push(Category::new("Tools panel", tools_panel_widgets));
         }
 
