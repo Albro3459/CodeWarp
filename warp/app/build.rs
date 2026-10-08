@@ -238,6 +238,10 @@ fn add_features(target_family: &str, target_os: &str) {
         println!("cargo:rustc-cfg=feature=\"iterm_images\"");
     }
 
+    if target_family != "wasm" || env::var("CARGO_FEATURE_REMOTE_TTY").is_ok() {
+        println!("cargo:rustc-cfg=feature=\"file_links\"");
+    }
+
     if env::var("PROFILE").ok().is_some_and(|val| val == "debug") {
         println!("cargo:rustc-cfg=feature=\"agent_mode_debug\"");
     }

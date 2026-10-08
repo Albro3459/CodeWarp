@@ -74,6 +74,15 @@ mod ffi {
 
         #[wasm_bindgen(js_name = "warpPanelOpenAgentConversation", catch)]
         pub fn open_agent_conversation(agent: &str, id: &str) -> Result<js_sys::Promise, JsValue>;
+
+        #[wasm_bindgen(js_name = "warpPanelResolvePaths", catch)]
+        pub fn resolve_paths(cwd: &str, candidates_json: &str) -> Result<js_sys::Promise, JsValue>;
+
+        #[wasm_bindgen(js_name = "warpPanelOpenFile", catch)]
+        pub fn open_file(path: &str, line: Option<u32>, column: Option<u32>) -> Result<(), JsValue>;
+
+        #[wasm_bindgen(js_name = "warpPanelRevealFile", catch)]
+        pub fn reveal_file(path: &str) -> Result<(), JsValue>;
     }
 }
 
@@ -247,6 +256,55 @@ pub async fn confirm_in_host(message: &str, detail: &str, confirm_label: &str) -
 /// SecretStorage). Returns false if the host doesn't provide `window.warpPanelStoreApiKey`.
 pub fn store_api_key_in_host(provider: &str, key: &str) -> bool {
     ffi::store_api_key(provider, key).is_ok()
+}
+
+/// A file path in terminal output that exists, as resolved by the host.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostResolvedPath {
+    pub absolute_path: String,
+    #[serde(default)]
+    pub is_dir: bool,
+}
+
+/// Resolves possible file paths found in terminal output via the host's
+/// `window.warpPanelResolvePaths(cwd, candidatesJson)`: relative paths against `cwd`, `~` to the
+/// home directory. Resolves to one entry per candidate, in order: the path if it exists, else
+/// None. All None if the host doesn't provide it or fails.
+pub async fn resolve_paths_in_host(
+    cwd: String,
+    candidates: Vec<String>,
+) -> Vec<Option<HostResolvedPath>> {
+    let unresolved = || candidates.iter().map(|_| None).collect();
+    let Ok(candidates_json) = serde_json::to_string(&candidates) else {
+        return unresolved();
+    };
+    let Ok(promise) = ffi::resolve_paths(&cwd, &candidates_json) else {
+        return unresolved();
+    };
+    let Some(json) = wasm_bindgen_futures::JsFuture::from(promise)
+        .await
+        .ok()
+        .and_then(|value| value.as_string())
+    else {
+        return unresolved();
+    };
+    match serde_json::from_str::<Vec<Option<HostResolvedPath>>>(&json) {
+        Ok(resolved) if resolved.len() == candidates.len() => resolved,
+        _ => unresolved(),
+    }
+}
+
+/// Opens a file in the host's editor (VS Code), at `line`/`column` (1-based) if given.
+/// Returns false if the host doesn't provide `window.warpPanelOpenFile`.
+pub fn open_file_in_host(path: &str, line: Option<u32>, column: Option<u32>) -> bool {
+    ffi::open_file(path, line, column).is_ok()
+}
+
+/// Reveals a file or directory in the host's file explorer (VS Code's Explorer).
+/// Returns false if the host doesn't provide `window.warpPanelRevealFile`.
+pub fn reveal_file_in_host(path: &str) -> bool {
+    ffi::reveal_file(path).is_ok()
 }
 
 /// Asks the embedding host app (e.g. the VS Code panel) to open its settings file, since the web

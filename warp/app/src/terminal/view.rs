@@ -2693,6 +2693,9 @@ pub struct TerminalView {
 
     #[cfg_attr(not(feature = "local_fs"), allow(dead_code))]
     file_link_scanning_join_handle: Option<JoinHandle<()>>,
+    /// The host's check of the file paths under the cursor (web build).
+    #[cfg_attr(feature = "local_fs", allow(dead_code))]
+    file_link_scan_handle: Option<SpawnedFutureHandle>,
 
     last_focus_ts: Option<NaiveDateTime>,
     tips_completed: ModelHandle<TipsCompleted>,
@@ -4432,6 +4435,7 @@ impl TerminalView {
             inline_banners_state: Default::default(),
             bookmarked_blocks: Default::default(),
             file_link_scanning_join_handle: None,
+            file_link_scan_handle: None,
             last_focus_ts: None,
             tips_completed: resources.tips_completed.clone(),
             privacy_settings_snapshot: privacy_settings_handle.as_ref(ctx).get_snapshot(ctx),
@@ -17366,6 +17370,29 @@ impl TerminalView {
                         })
                         .unwrap_or_default()
                     }
+                    #[cfg(all(feature = "file_links", not(feature = "local_fs")))]
+                    GridHighlightedLink::File(file_link) => {
+                        let path = file_link.get_inner().absolute_path.clone();
+                        vec![
+                            MenuItemFields::new("Open in editor")
+                                .with_on_select_action(TerminalAction::OpenGridLink(
+                                    highlighted_link.clone(),
+                                ))
+                                .into_item(),
+                            MenuItemFields::new("Reveal in Explorer")
+                                .with_on_select_action(TerminalAction::ShowInFileExplorer(
+                                    path.clone(),
+                                ))
+                                .into_item(),
+                            MenuItemFields::new("Copy path")
+                                .with_on_select_action(TerminalAction::ContextMenu(
+                                    ContextMenuAction::CopyUrl {
+                                        url_content: path.to_string_lossy().into(),
+                                    },
+                                ))
+                                .into_item(),
+                        ]
+                    }
                     GridHighlightedLink::Hyperlink { uri, .. } => {
                         // OSC 8 hyperlink right-click. "Copy link" copies the
                         // URI verbatim; "Open link" dispatches through
@@ -19198,12 +19225,10 @@ impl TerminalView {
         };
 
         match link {
-            #[cfg(feature = "local_fs")]
+            #[cfg(feature = "file_links")]
             GridHighlightedLink::File(link) if link.contains(position) => {
-                let link = link.get_inner();
-                if let Some(path) = link.absolute_path() {
-                    self.open_file_path(path, link.line_and_column_num, ctx);
-                }
+                let link = link.get_inner().clone();
+                self.open_file_link(&link, ctx);
             }
             GridHighlightedLink::Url(url) if url.contains(position) => {
                 let uri = self
@@ -27859,7 +27884,12 @@ impl TypedActionView for TerminalView {
             ShowInFileExplorer(path) => {
                 send_telemetry_from_ctx!(TelemetryEvent::ShowInFileExplorer, ctx);
 
+                #[cfg(feature = "local_fs")]
                 ctx.open_file_path_in_explorer(path);
+                // The web build can't reach the OS file manager; the host reveals the path in
+                // its own explorer (VS Code's Explorer).
+                #[cfg(not(feature = "local_fs"))]
+                crate::platform::wasm::reveal_file_in_host(&path.to_string_lossy());
             }
             OpenFileInWarp(path) => {
                 self.open_file_in_warp(path.clone(), ctx);

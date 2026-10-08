@@ -4,6 +4,8 @@ pub mod color;
 pub mod extensions;
 #[cfg(feature = "local_fs")]
 pub mod file;
+#[cfg(feature = "file_links")]
+pub mod file_link;
 pub mod git;
 pub mod image;
 pub(crate) mod link_detection;
