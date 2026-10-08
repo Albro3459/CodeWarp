@@ -10,6 +10,37 @@ use settings::{RespectUserSyncSetting, SupportedPlatforms, SyncToCloud};
 /// Reasoning effort choices for the expanded AI Command Search stage (OpenRouter's values).
 pub const HOST_AI_EFFORT_CHOICES: [&str; 4] = ["minimal", "low", "medium", "high"];
 
+/// How OpenRouter picks among the hosts serving a model (its `provider.sort`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostAiPriority {
+    /// OpenRouter's default load balancing (no `provider.sort`).
+    Balanced,
+    Latency,
+    Price,
+    Throughput,
+}
+
+impl HostAiPriority {
+    pub const ALL: [Self; 4] = [Self::Balanced, Self::Latency, Self::Price, Self::Throughput];
+
+    /// The stored setting value (and OpenRouter's `provider.sort` value, except `Balanced`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Balanced => "balanced",
+            Self::Latency => "latency",
+            Self::Price => "price",
+            Self::Throughput => "throughput",
+        }
+    }
+
+    pub fn from_setting(value: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|priority| priority.as_str() == value)
+            .unwrap_or(Self::Balanced)
+    }
+}
+
 define_settings_group!(HostAiSettings, settings: [
     fast_model: HostAiFastModel {
         type: String,
@@ -40,6 +71,26 @@ define_settings_group!(HostAiSettings, settings: [
         private: false,
         toml_path: "host.ai.expanded_effort",
         description: "Reasoning effort for the expanded model: minimal, low, medium or high.",
+    },
+    fast_priority: HostAiFastPriority {
+        type: String,
+        default: "latency".to_owned(),
+        supported_platforms: SupportedPlatforms::ALL,
+        sync_to_cloud: SyncToCloud::Globally(RespectUserSyncSetting::Yes),
+        surface: settings::SettingSurfaces::GUI,
+        private: false,
+        toml_path: "host.ai.fast_priority",
+        description: "Which OpenRouter hosts serve the fast model first: balanced, latency, price or throughput.",
+    },
+    expanded_priority: HostAiExpandedPriority {
+        type: String,
+        default: "latency".to_owned(),
+        supported_platforms: SupportedPlatforms::ALL,
+        sync_to_cloud: SyncToCloud::Globally(RespectUserSyncSetting::Yes),
+        surface: settings::SettingSurfaces::GUI,
+        private: false,
+        toml_path: "host.ai.expanded_priority",
+        description: "Which OpenRouter hosts serve the expanded model first: balanced, latency, price or throughput.",
     },
     private_routing: HostAiPrivateRouting {
         type: bool,
