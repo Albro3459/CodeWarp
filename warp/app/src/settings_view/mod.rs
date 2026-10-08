@@ -154,12 +154,19 @@ const SIDEBAR_WIDTH_DEFAULT: f32 = 200.;
 /// with the designed 24px indent and 8px internal padding.
 const SIDEBAR_WIDTH_WITH_FOOTER: f32 = 248.;
 
+/// Sidebar width in embedded (`remote_tty`) builds.
+const SIDEBAR_WIDTH_EMBEDDED: f32 = 180.;
+
 /// Returns the sidebar width, widened only when the settings-file footer
 /// is enabled. This keeps the wider layout gated with the footer itself so
 /// Preview/Stable users don't see an unexplained 48px width bump before
 /// the feature ships.
 fn sidebar_width() -> f32 {
-    if FeatureFlag::SettingsFile.is_enabled() {
+    // Embedded builds have short page names and no Warp Agent button in the footer, and the VS
+    // Code panel needs the room for the page.
+    if cfg!(feature = "remote_tty") {
+        SIDEBAR_WIDTH_EMBEDDED
+    } else if FeatureFlag::SettingsFile.is_enabled() {
         SIDEBAR_WIDTH_WITH_FOOTER
     } else {
         SIDEBAR_WIDTH_DEFAULT
