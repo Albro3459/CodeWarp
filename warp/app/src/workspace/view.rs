@@ -10065,10 +10065,15 @@ impl Workspace {
             }
         }
 
+        // Embedded builds have no changelog (see `FeatureFlag::Changelog`).
+        if !cfg!(feature = "remote_tty") {
+            items.push(
+                MenuItemFields::new("What's new")
+                    .with_on_select_action(WorkspaceAction::ViewLatestChangelog)
+                    .into_item(),
+            );
+        }
         items.extend([
-            MenuItemFields::new("What's new")
-                .with_on_select_action(WorkspaceAction::ViewLatestChangelog)
-                .into_item(),
             MenuItemFields::new("Settings")
                 .with_on_select_action(WorkspaceAction::ShowSettings)
                 .into_item(),
@@ -10091,12 +10096,17 @@ impl Workspace {
                 .into_item(),
         );
 
-        items.extend([
+        items.push(
             MenuItemFields::new("Join our Slack community")
                 .with_on_select_action(WorkspaceAction::JoinSlack)
                 .into_item(),
-            MenuItem::Separator,
-        ]);
+        );
+
+        // Embedded builds have no Warp account, so no sign-up, plans, referrals or log out.
+        if cfg!(feature = "remote_tty") {
+            return items;
+        }
+        items.push(MenuItem::Separator);
 
         if self.auth_state.is_anonymous_or_logged_out() {
             items.push(
@@ -10181,6 +10191,11 @@ impl Workspace {
     }
 
     pub fn toggle_keybindings_page(&mut self, ctx: &mut ViewContext<Self>) {
+        // Embedded builds don't show the resource center side panel, so use the settings page.
+        if cfg!(feature = "remote_tty") {
+            self.show_settings_with_section(Some(SettingsSection::Keybindings), ctx);
+            return;
+        }
         let current_page = self
             .resource_center_view
             .read(ctx, |resource_center_view, _ctx| {

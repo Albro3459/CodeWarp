@@ -627,6 +627,81 @@ fn convert_search_term_to_keystroke(search_term: &str) -> Option<Keystroke> {
     Some(search_keystroke)
 }
 
+/// Bindings of features that embedded (`remote_tty`) builds don't have: Warp's agent and Warp AI,
+/// cloud agents, Warp Drive objects, sharing, teams, accounts and updates, and left panel views
+/// other than the Agents panel. Hidden from the Keyboard shortcuts page and the command palette.
+const HIDDEN_IN_EMBEDDED_BINDINGS: &[&str] = &[
+    "ai_assistant_panel:focus_terminal_input",
+    "ai_assistant_panel:reset_context",
+    "input:clear_and_reset_ai_context_menu_query",
+    "input:set_mode_agent",
+    "input:start_new_agent_conversation",
+    "pane:share_pane_contents",
+    "terminal:accept_prompt_suggestions",
+    "terminal:ask_ai_assistant",
+    "terminal:ask_ai_assistant_last_block",
+    "terminal:attach_file",
+    "terminal:cycle_next_orchestration_child_agent",
+    "terminal:cycle_previous_orchestration_child_agent",
+    "terminal:jump_to_latest_agent_message",
+    "terminal:load_agent_mode_conversation",
+    "terminal:open_cli_agent_rich_input",
+    "terminal:open_share_block_modal",
+    "terminal:share_current_session",
+    "terminal:stop_sharing_current_session",
+    "terminal:toggle_conversation_details_panel",
+    "terminal:toggle_queue_next_prompt",
+    "terminal:toggle_teams_modal",
+    "workspace:check_for_updates",
+    "workspace:create_personal_ai_prompt",
+    "workspace:create_personal_env_vars",
+    "workspace:create_personal_folder",
+    "workspace:create_personal_notebook",
+    "workspace:create_personal_workflow",
+    "workspace:create_team_ai_prompt",
+    "workspace:create_team_env_vars",
+    "workspace:create_team_folder",
+    "workspace:create_team_notebook",
+    "workspace:create_team_workflow",
+    "workspace:edit_prompt",
+    "workspace:export_all_warp_drive_objects",
+    "workspace:import_to_personal_drive",
+    "workspace:import_to_team_drive",
+    "workspace:init_project_rules",
+    "workspace:jump_to_latest_toast",
+    "workspace:left_panel_global_search",
+    "workspace:left_panel_project_explorer",
+    "workspace:left_panel_warp_drive",
+    "workspace:log_out",
+    "workspace:new_agent_tab",
+    "workspace:new_ambient_agent_tab",
+    "workspace:open_ai_fact_collection",
+    "workspace:open_global_search",
+    "workspace:open_mcp_servers",
+    "workspace:search_drive",
+    "workspace:show_mcp_servers_settings_page",
+    "workspace:show_settings_billing_and_usage_page",
+    "workspace:show_settings_referrals_page",
+    "workspace:show_settings_shared_blocks_page",
+    "workspace:show_settings_teams_page",
+    "workspace:toggle_agent_management_view",
+    "workspace:toggle_ai_assistant",
+    "workspace:toggle_conversation_list_view",
+    "workspace:toggle_project_explorer",
+    "workspace:toggle_warp_drive",
+    "workspace:trigger_auto_handoff_to_cloud",
+    "workspace:update_and_relaunch",
+    "workspace:view_changelog",
+];
+
+/// Whether a binding belongs to a feature this build doesn't have (see
+/// [`HIDDEN_IN_EMBEDDED_BINDINGS`]; slash commands, named after their command like "/agent", are
+/// off in embedded builds too). Always false outside embedded builds.
+pub fn is_binding_hidden(name: &str) -> bool {
+    cfg!(feature = "remote_tty")
+        && (name.starts_with('/') || HIDDEN_IN_EMBEDDED_BINDINGS.contains(&name))
+}
+
 pub fn filter_bindings_including_keystroke<'a>(
     bindings_iter: impl Iterator<Item = &'a CommandBinding>,
     search_term: &str,

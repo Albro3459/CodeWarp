@@ -32,8 +32,8 @@ use crate::keyboard::{UserDefinedKeybinding, write_custom_keybinding};
 use crate::search_bar::SearchBar;
 use crate::settings::CloudPreferencesSettings;
 use crate::util::bindings::{
-    CommandBinding, filter_bindings_including_keystroke, reset_keybinding_to_default,
-    set_custom_keybinding,
+    CommandBinding, filter_bindings_including_keystroke, is_binding_hidden,
+    reset_keybinding_to_default, set_custom_keybinding,
 };
 use crate::{TelemetryEvent, send_telemetry_from_ctx, themes};
 
@@ -757,6 +757,7 @@ impl SettingsPageMeta for KeybindingsView {
             lenses
                 .into_iter()
                 .map(|lens| CommandBinding::from_editable_lens(lens, ctx))
+                .filter(|binding| !is_binding_hidden(&binding.name))
                 .sorted_by(|a, b| {
                     // Sort by description then name so that we can deduplicate bindings by name.
                     a.description
@@ -985,7 +986,9 @@ impl KeybindingsWidget {
             appearance,
         ));
 
+        // Embedded builds have no keybindings side pane (the shortcut opens this page).
         if let Some(keystroke) = bindings
+            .filter(|_| !cfg!(feature = "remote_tty"))
             .and_then(|bindings| {
                 bindings
                     .iter()
