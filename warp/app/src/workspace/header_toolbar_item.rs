@@ -37,6 +37,7 @@ impl HeaderToolbarItemKind {
     pub fn display_label(&self) -> &'static str {
         match self {
             Self::TabsPanel => "Tabs Panel",
+            Self::ToolsPanel if cfg!(feature = "remote_tty") => "Agents",
             Self::ToolsPanel => "Tools Panel",
             Self::AgentManagement => "Agent Management",
             Self::CodeReview => "Code Review",
@@ -47,6 +48,7 @@ impl HeaderToolbarItemKind {
     pub fn icon(&self) -> Icon {
         match self {
             Self::TabsPanel => Icon::Menu,
+            Self::ToolsPanel if cfg!(feature = "remote_tty") => Icon::Stars,
             Self::ToolsPanel => Icon::Tool2,
             Self::AgentManagement => Icon::Grid,
             Self::CodeReview => Icon::Diff,

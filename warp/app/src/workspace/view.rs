@@ -1,4 +1,5 @@
 pub(crate) mod agent_cli_launch_modal;
+pub(crate) mod agent_conversations;
 pub(crate) mod auto_handoff_sleep_modal;
 mod build_plan_migration_modal;
 pub(crate) mod chatgpt_plan_modal;
@@ -4391,6 +4392,7 @@ impl Workspace {
                 },
                 LeftPanelDisplayedTab::WarpDrive => ToolPanelView::WarpDrive,
                 LeftPanelDisplayedTab::ConversationListView => ToolPanelView::ConversationListView,
+                LeftPanelDisplayedTab::AgentConversations => ToolPanelView::AgentConversations,
             };
             lp.restore_active_view_from_snapshot(active_view, ctx);
             lp.set_active_pane_group(pane_group.clone(), &self.working_directories_model, ctx);
@@ -6791,6 +6793,11 @@ impl Workspace {
                     },
                     ctx,
                 );
+            }
+            LeftPanelEvent::RunCommandInNewTab(command) => {
+                self.add_terminal_tab(false, ctx);
+                self.insert_in_input(command.trim(), true, true, false, ctx);
+                ctx.notify();
             }
             LeftPanelEvent::SignInRequested => {
                 self.open_require_login_modal(AuthViewVariant::RequireLoginCloseable, ctx);
@@ -20752,6 +20759,7 @@ impl Workspace {
                         ToolPanelView::GlobalSearch { .. } => "Global search",
                         ToolPanelView::WarpDrive => "Warp Drive",
                         ToolPanelView::ConversationListView => "Agent conversations",
+                        ToolPanelView::AgentConversations => "Agents",
                     }
                 } else {
                     "Tools panel"
@@ -20806,9 +20814,15 @@ impl Workspace {
                 ToolPanelView::GlobalSearch { .. } => "Global search",
                 ToolPanelView::WarpDrive => "Warp Drive",
                 ToolPanelView::ConversationListView => "Agent conversations",
+                ToolPanelView::AgentConversations => "Agents",
             }
         } else {
             "Tools panel"
+        };
+        let icon = if cfg!(feature = "remote_tty") {
+            icons::Icon::Stars
+        } else {
+            icons::Icon::Tool2
         };
 
         SavePosition::new(
@@ -20816,7 +20830,7 @@ impl Workspace {
                 Align::new(
                     self.render_tab_bar_icon_button(
                         appearance,
-                        icons::Icon::Tool2,
+                        icon,
                         &self.mouse_states.tools_panel_icon,
                         WorkspaceAction::ToggleLeftPanel,
                         tooltip_text.to_string(),
@@ -23998,6 +24012,10 @@ impl Workspace {
 
     /// Computes the list of available left panel views based on current AI settings and feature flags.
     fn compute_left_panel_views(ctx: &AppContext) -> Vec<ToolPanelView> {
+        // Embedded in a host app, the panel lists the machine's coding-agent conversations.
+        if cfg!(feature = "remote_tty") {
+            return vec![ToolPanelView::AgentConversations];
+        }
         let mut views = vec![];
         if cfg!(feature = "local_fs") && *CodeSettings::as_ref(ctx).show_project_explorer.value() {
             views.push(ToolPanelView::ProjectExplorer);

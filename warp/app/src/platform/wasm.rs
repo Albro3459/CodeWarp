@@ -40,8 +40,11 @@ mod ffi {
         pub fn record_command(kind: &str, json: &str) -> Result<(), JsValue>;
 
         #[wasm_bindgen(js_name = "warpPanelConfirm", catch)]
-        pub fn confirm(message: &str, detail: &str, confirm_label: &str)
-            -> Result<js_sys::Promise, JsValue>;
+        pub fn confirm(
+            message: &str,
+            detail: &str,
+            confirm_label: &str,
+        ) -> Result<js_sys::Promise, JsValue>;
 
         #[wasm_bindgen(js_name = "warpPanelGenerateCommands", catch)]
         pub fn generate_commands(
@@ -49,7 +52,84 @@ mod ffi {
             context_json: Option<String>,
             stage: &str,
         ) -> Result<js_sys::Promise, JsValue>;
+
+        #[wasm_bindgen(js_name = "warpPanelAgentConversations", catch)]
+        pub fn agent_conversations() -> Result<js_sys::Promise, JsValue>;
+
+        #[wasm_bindgen(js_name = "warpPanelAgentConversationSummary", catch)]
+        pub fn agent_conversation_summary(
+            agent: &str,
+            id: &str,
+            on_text: &js_sys::Function,
+        ) -> Result<js_sys::Promise, JsValue>;
+
+        #[wasm_bindgen(js_name = "warpPanelOpenAgentConversation", catch)]
+        pub fn open_agent_conversation(agent: &str, id: &str) -> Result<js_sys::Promise, JsValue>;
     }
+}
+
+/// Lists recent coding-agent conversations (Claude Code, Codex, Gemini CLI) from anywhere on the
+/// machine via the host's `window.warpPanelAgentConversations()`, which resolves to a JSON array
+/// of `{agent, id, title, cwd, updatedAt}` (`updatedAt` in milliseconds since the epoch).
+/// Resolves to None if the host doesn't provide it or fails.
+pub async fn agent_conversations_from_host() -> Option<String> {
+    let promise = ffi::agent_conversations().ok()?;
+    wasm_bindgen_futures::JsFuture::from(promise)
+        .await
+        .ok()?
+        .as_string()
+}
+
+/// An update to a conversation summary streamed by the host.
+pub enum AgentConversationSummaryUpdate {
+    /// The summary so far (the whole text, not a delta).
+    Text(String),
+    Error(String),
+}
+
+/// Streams an AI summary of a coding-agent conversation from the host's
+/// `window.warpPanelAgentConversationSummary(agent, id, onText)`, which calls `onText` with the
+/// summary so far and resolves when it's complete (or rejects with an error message).
+pub fn agent_conversation_summary_from_host(
+    agent: &str,
+    id: &str,
+) -> futures::channel::mpsc::UnboundedReceiver<AgentConversationSummaryUpdate> {
+    use wasm_bindgen::closure::Closure;
+
+    let (tx, rx) = futures::channel::mpsc::unbounded();
+    let text_tx = tx.clone();
+    let on_text = Closure::<dyn FnMut(String)>::new(move |text: String| {
+        let _ = text_tx.unbounded_send(AgentConversationSummaryUpdate::Text(text));
+    });
+    match ffi::agent_conversation_summary(agent, id, on_text.as_ref().unchecked_ref()) {
+        Ok(promise) => wasm_bindgen_futures::spawn_local(async move {
+            if let Err(err) = wasm_bindgen_futures::JsFuture::from(promise).await {
+                let message = err
+                    .as_string()
+                    .unwrap_or_else(|| "summary failed".to_owned());
+                let _ = tx.unbounded_send(AgentConversationSummaryUpdate::Error(message));
+            }
+            // Dropping the callback and both senders ends the stream.
+            drop(on_text);
+        }),
+        Err(_) => {
+            let _ = tx.unbounded_send(AgentConversationSummaryUpdate::Error(
+                "not supported by the host".to_owned(),
+            ));
+        }
+    }
+    rx
+}
+
+/// Asks the host to open a coding-agent conversation. Claude Code conversations open in the host
+/// (VS Code: the Claude Code extension's editor tab) and this resolves to None; for agents that
+/// resume in a terminal it resolves to the command to run in a new Warp tab.
+pub async fn open_agent_conversation_in_host(agent: &str, id: &str) -> Option<String> {
+    let promise = ffi::open_agent_conversation(agent, id).ok()?;
+    wasm_bindgen_futures::JsFuture::from(promise)
+        .await
+        .ok()?
+        .as_string()
 }
 
 #[derive(serde::Deserialize)]
@@ -80,7 +160,9 @@ pub async fn generate_commands_in_host(
     Vec<crate::ai_assistant::AIGeneratedCommand>,
     crate::ai_assistant::GenerateCommandsFromNaturalLanguageError,
 > {
-    use crate::ai_assistant::{AIGeneratedCommand, GenerateCommandsFromNaturalLanguageError as Error};
+    use crate::ai_assistant::{
+        AIGeneratedCommand, GenerateCommandsFromNaturalLanguageError as Error,
+    };
 
     let context_json = ai_execution_context.and_then(|context| context.to_json_string());
     let promise = ffi::generate_commands(&prompt, context_json, stage).map_err(|_| Error::Other)?;
@@ -101,7 +183,10 @@ pub async fn generate_commands_in_host(
             AIGeneratedCommand::new(
                 c.command,
                 c.description,
-                c.parameters.into_iter().map(|p| (p.id, p.description)).collect(),
+                c.parameters
+                    .into_iter()
+                    .map(|p| (p.id, p.description))
+                    .collect(),
             )
         })
         .collect())
@@ -212,12 +297,13 @@ pub mod host_history {
                 completed_ts: parse_ts(row.completed_ts),
                 pwd: row.pwd,
                 shell_host: match (row.shell, row.username, row.hostname) {
-                    (Some(shell), Some(user), Some(hostname)) => ShellType::from_name(&shell)
-                        .map(|shell_type| ShellHost {
+                    (Some(shell), Some(user), Some(hostname)) => {
+                        ShellType::from_name(&shell).map(|shell_type| ShellHost {
                             shell_type,
                             user,
                             hostname,
-                        }),
+                        })
+                    }
                     _ => None,
                 },
                 session_id: row
