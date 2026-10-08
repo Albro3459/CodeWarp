@@ -368,6 +368,7 @@ web-sys = { version = "0.3.69", features = [
   "MediaQueryList",
   "Window",
   "Notification",
+  "NotificationOptions",
   "NotificationPermission",
 ] }
 # Disable default features to disable support for WebGPU, which does not yet

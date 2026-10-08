@@ -133,7 +133,7 @@ define_settings_group!(TerminalSettings, settings: [
     use_audible_bell: UseAudibleBell {
         type: bool,
         default: false,
-        supported_platforms: SupportedPlatforms::DESKTOP, /* Audible bell is not supported on web */
+        supported_platforms: SupportedPlatforms::ALL,
         sync_to_cloud: SyncToCloud::Globally(RespectUserSyncSetting::Yes),
         surface: settings::SettingSurfaces::GUI,
         private: false,

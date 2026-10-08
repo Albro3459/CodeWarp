@@ -83,6 +83,9 @@ mod ffi {
 
         #[wasm_bindgen(js_name = "warpPanelRevealFile", catch)]
         pub fn reveal_file(path: &str) -> Result<(), JsValue>;
+
+        #[wasm_bindgen(js_name = "warpPanelBell", catch)]
+        pub fn bell() -> Result<(), JsValue>;
     }
 }
 
@@ -305,6 +308,12 @@ pub fn open_file_in_host(path: &str, line: Option<u32>, column: Option<u32>) -> 
 /// Returns false if the host doesn't provide `window.warpPanelRevealFile`.
 pub fn reveal_file_in_host(path: &str) -> bool {
     ffi::reveal_file(path).is_ok()
+}
+
+/// Plays the terminal bell through the host's `window.warpPanelBell()`.
+/// Returns false if the host doesn't provide it.
+pub fn ring_bell_in_host() -> bool {
+    ffi::bell().is_ok()
 }
 
 /// Asks the embedding host app (e.g. the VS Code panel) to open its settings file, since the web
