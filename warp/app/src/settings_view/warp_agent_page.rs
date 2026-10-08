@@ -54,7 +54,7 @@ use warpui::{
 };
 
 use super::ai_shared::{
-    PlannedFeatureWidget, render_ai_feature_switch, render_ai_setting_description,
+    render_ai_feature_switch, render_ai_setting_description,
     render_ai_setting_label, render_ai_setting_toggle, render_toolbar_layout_editor, styles,
     update_editor_interaction_state,
 };
@@ -101,7 +101,7 @@ use crate::server::telemetry::{
 };
 use crate::settings::{
     HOST_AI_EFFORT_CHOICES, HostAiExpandedEffort, HostAiPriority, HostAiPrivateRouting,
-    HostAiNextCommand, HostAiRecentCommandsInContext, HostAiSettings,
+    HostAiNextCommand, HostAiPromptSuggestions, HostAiRecentCommandsInContext, HostAiSettings,
     AIAutoDetectionEnabled, AICommandDenylist, AISettings, AISettingsChangedEvent,
     AgentModeQuerySuggestionsEnabled, AutoApproveBypassesCommandDenylist, AwsBedrockAutoLogin,
     AwsBedrockCredentialsEnabled, CanUseWarpCreditsForFallback, AiCommandSearchDebounceMs, EnableAiCommandSearchHashTrigger,
@@ -2309,6 +2309,7 @@ impl WarpAgentPageView {
             HostAiPriorityWidget::new(HostAiModelKind::Expanded, ctx);
         let host_expanded_effort_widget = HostAiEffortWidget::new(ctx);
         let host_recent_commands_widget = HostAiRecentCommandsWidget::new(ctx);
+        let host_prompt_suggestions_agent_widget = HostAiPromptSuggestionsAgentWidget::new(ctx);
 
         // Embedded (`remote_tty`) builds have no Warp account or Warp AI: one plain "AI" page
         // with the host's provider, `#`, planned suggestions and the CLI agent toolbar.
@@ -2340,11 +2341,8 @@ impl WarpAgentPageView {
                     "Suggestions",
                     vec![
                         Box::new(HostAiNextCommandWidget::default()),
-                        Box::new(PlannedFeatureWidget::new(
-                            "Prompt Suggestions",
-                            PROMPT_SUGGESTIONS_DESCRIPTION,
-                            "ai a.i. prompt suggestions planned",
-                        )),
+                        Box::new(HostAiPromptSuggestionsWidget::default()),
+                        Box::new(host_prompt_suggestions_agent_widget),
                     ],
                 ),
                 Category::new("Third-party CLI agents", cli_agent_widgets()),
@@ -2647,6 +2645,7 @@ pub enum WarpAgentPageAction {
     SetHostAiExpandedEffort(String),
     ToggleHostAiPrivateRouting,
     ToggleHostAiNextCommand,
+    ToggleHostAiPromptSuggestions,
     SetHostAiRecentCommands(u32),
     ToggleShowAgentTips,
     ToggleShowOzUpdatesInZeroState,
@@ -3010,6 +3009,15 @@ impl TypedActionView for WarpAgentPageView {
                 let enabled = !*settings.next_command && *settings.private_routing;
                 HostAiSettings::handle(ctx).update(ctx, |settings, ctx| {
                     report_if_error!(settings.next_command.set_value(enabled, ctx));
+                });
+                ctx.notify();
+            }
+            WarpAgentPageAction::ToggleHostAiPromptSuggestions => {
+                // Prompt suggestions send command output; only offered with private routing.
+                let settings = HostAiSettings::as_ref(ctx);
+                let enabled = !*settings.prompt_suggestions && *settings.private_routing;
+                HostAiSettings::handle(ctx).update(ctx, |settings, ctx| {
+                    report_if_error!(settings.prompt_suggestions.set_value(enabled, ctx));
                 });
                 ctx.notify();
             }
@@ -7556,6 +7564,112 @@ impl SettingsWidget for HostAiNextCommandWidget {
             )
             .finish();
         host_setting_row(column)
+    }
+}
+
+/// Prompt suggestions for a CLI coding agent through the host's fast model; only available with
+/// private routing on.
+#[derive(Default)]
+struct HostAiPromptSuggestionsWidget {
+    toggle: SwitchStateHandle,
+}
+
+impl SettingsWidget for HostAiPromptSuggestionsWidget {
+    type View = WarpAgentPageView;
+
+    fn search_terms(&self) -> &str {
+        "ai a.i. prompt suggestions cli coding agent claude code privacy"
+    }
+
+    fn render(&self, view: &Self::View, appearance: &Appearance, app: &AppContext) -> Box<dyn Element> {
+        let settings = HostAiSettings::as_ref(app);
+        let private_routing = *settings.private_routing;
+        let toggle = render_ai_setting_toggle::<HostAiPromptSuggestions>(
+            "Prompt Suggestions",
+            WarpAgentPageAction::ToggleHostAiPromptSuggestions,
+            *settings.prompt_suggestions && private_routing,
+            private_routing,
+            self.toggle.clone(),
+            &view.local_only_icon_tooltip_states,
+            app,
+        );
+        let description = if private_routing {
+            "When a command finishes, the fast model may suggest a task for your CLI coding agent, \
+             shown above the input. Accepting it starts the agent with that prompt. Sends the \
+             command and its output."
+        } else {
+            "Only available with private routing on, since it sends command output."
+        };
+        let column = Flex::column()
+            .with_spacing(4.)
+            .with_child(toggle)
+            .with_child(
+                Text::new(description, appearance.ui_font_family(), CONTENT_FONT_SIZE)
+                    .with_color(styles::description_font_color(true, app).into())
+                    .finish(),
+            )
+            .finish();
+        host_setting_row(column)
+    }
+}
+
+/// The command that starts the CLI coding agent for accepted prompt suggestions.
+struct HostAiPromptSuggestionsAgentWidget {
+    editor: ViewHandle<EditorView>,
+}
+
+impl HostAiPromptSuggestionsAgentWidget {
+    fn new(ctx: &mut ViewContext<WarpAgentPageView>) -> Self {
+        let text = HostAiSettings::as_ref(ctx).prompt_suggestions_agent.clone();
+        let editor = host_settings_editor(&text, "claude", ctx);
+        ctx.subscribe_to_view(&editor, move |_, editor, event, ctx| {
+            if !matches!(event, EditorEvent::Blurred | EditorEvent::Enter) {
+                return;
+            }
+            let mut agent = editor.as_ref(ctx).buffer_text(ctx).trim().to_owned();
+            if agent.is_empty() {
+                agent = "claude".to_owned();
+                editor.update(ctx, |editor, ctx| editor.set_buffer_text(&agent, ctx));
+            }
+            HostAiSettings::handle(ctx).update(ctx, |settings, ctx| {
+                report_if_error!(settings.prompt_suggestions_agent.set_value(agent, ctx))
+            });
+        });
+        Self { editor }
+    }
+}
+
+impl SettingsWidget for HostAiPromptSuggestionsAgentWidget {
+    type View = WarpAgentPageView;
+
+    fn search_terms(&self) -> &str {
+        "ai a.i. prompt suggestions cli coding agent command claude code codex gemini"
+    }
+
+    fn should_render(&self, app: &AppContext) -> bool {
+        let settings = HostAiSettings::as_ref(app);
+        *settings.prompt_suggestions && *settings.private_routing
+    }
+
+    fn render(&self, _view: &Self::View, appearance: &Appearance, app: &AppContext) -> Box<dyn Element> {
+        let input = appearance
+            .ui_builder()
+            .text_input(self.editor.clone())
+            .with_style(UiComponentStyles {
+                padding: Some(Coords { top: 10., bottom: 10., left: 16., right: 16. }),
+                background: Some(appearance.theme().surface_2().into()),
+                ..Default::default()
+            })
+            .build()
+            .finish();
+        render_host_setting_column(
+            "CLI agent command",
+            "Starts the agent for an accepted suggestion, with the prompt as its last argument, \
+             e.g. claude, codex or gemini -i.",
+            input,
+            appearance,
+            app,
+        )
     }
 }
 

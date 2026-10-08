@@ -159,7 +159,12 @@ impl PassiveSuggestionsModel {
 
     fn handle_model_event(&mut self, event: &ModelEvent, ctx: &mut ModelContext<Self>) {
         match event {
-            ModelEvent::AfterBlockStarted { .. } => {
+            // Warp's own in-band commands (completions, git status, ...) run right after a user
+            // command; they must not cancel the suggestion for it.
+            ModelEvent::AfterBlockStarted {
+                is_for_in_band_command: false,
+                ..
+            } => {
                 self.abort_pending_requests(ctx);
             }
             ModelEvent::AfterBlockCompleted(after_block_completed_event) => {
@@ -269,8 +274,11 @@ impl PassiveSuggestionsModel {
             .to_owned();
         let start_ts_ms = Utc::now().timestamp_millis();
 
+        // Embedded builds hand accepted prompts to a CLI agent, where Warp's generic static
+        // prompts ("Help me deploy my project...") aren't useful.
         if let Some(suggestion) =
             fetch_static_prompt_suggestion(&block_completed, &self.terminal_model)
+                .filter(|_| !cfg!(feature = "remote_tty"))
         {
             ctx.emit(PassiveSuggestionsEvent::PromptSuggestionsGenerated {
                 prompt_suggestion: suggestion.clone(),

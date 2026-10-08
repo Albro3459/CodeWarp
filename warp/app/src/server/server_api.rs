@@ -1249,6 +1249,29 @@ impl ServerApi {
         request: &GenerateAMQuerySuggestionsRequest,
         team_scope: RequestTeamScope,
     ) -> Result<generate_am_query_suggestions::GenerateAMQuerySuggestionsResponse, AIApiError> {
+        // Embedded builds ask the host app's AI provider for a CLI coding agent prompt.
+        #[cfg(all(target_family = "wasm", feature = "remote_tty"))]
+        {
+            let _ = team_scope;
+            let request_json = serde_json::to_string(request).map_err(anyhow::Error::from)?;
+            let suggestion = crate::platform::wasm::prompt_suggestion_in_host(request_json)
+                .await
+                .map_err(|err| anyhow::anyhow!("host prompt suggestion failed: {err}"))?;
+            return Ok(
+                generate_am_query_suggestions::GenerateAMQuerySuggestionsResponse {
+                    id: uuid::Uuid::new_v4().to_string(),
+                    suggestion: suggestion.map(|query| {
+                        generate_am_query_suggestions::Suggestion::Simple(
+                            generate_am_query_suggestions::SimpleQuery {
+                                query,
+                                should_plan_task: false,
+                            },
+                        )
+                    }),
+                },
+            );
+        }
+        #[allow(unreachable_code)]
         let auth_token = self.get_or_refresh_access_token().await?;
 
         cfg_if::cfg_if! {

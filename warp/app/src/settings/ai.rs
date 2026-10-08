@@ -2352,6 +2352,17 @@ impl AISettings {
             && AppExecutionMode::as_ref(app).allows_active_ai()
     }
 
+    /// Embedded builds: the host's fast model suggests a task for a CLI coding agent. It sends
+    /// command output, so it's opt-in and only runs with private routing.
+    #[cfg(feature = "remote_tty")]
+    pub fn is_prompt_suggestions_enabled(&self, app: &warpui::AppContext) -> bool {
+        let host = crate::settings::HostAiSettings::as_ref(app);
+        *host.prompt_suggestions
+            && *host.private_routing
+            && AppExecutionMode::as_ref(app).allows_active_ai()
+    }
+
+    #[cfg(not(feature = "remote_tty"))]
     pub fn is_prompt_suggestions_enabled(&self, app: &warpui::AppContext) -> bool {
         self.is_active_ai_enabled(app) && *self.prompt_suggestions_enabled_internal
     }

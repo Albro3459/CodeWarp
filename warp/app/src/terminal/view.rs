@@ -10721,7 +10721,35 @@ impl TerminalView {
             }
         };
 
+        // Embedded builds have no Warp agent: the prompt goes to the configured CLI coding agent,
+        // started in this terminal with the prompt as its last argument.
+        #[cfg(feature = "remote_tty")]
+        {
+            let _ = interaction_source;
+            let Some(banner_state) = &self.inline_banners_state.prompt_suggestions_banner else {
+                return false;
+            };
+            if banner_state.should_hide {
+                return false;
+            }
+            let prompt = banner_state.prompt_suggestion.prompt.clone();
+            let agent = crate::settings::HostAiSettings::as_ref(ctx)
+                .prompt_suggestions_agent
+                .trim()
+                .to_owned();
+            let agent = if agent.is_empty() {
+                "claude".to_owned()
+            } else {
+                agent
+            };
+            let command = format!("{agent} {}", shell_words::quote(&prompt));
+            self.clear_prompt_suggestions(ctx);
+            self.execute_command_or_set_pending(&command, ctx);
+            return true;
+        }
+
         // Return early if we've run out of AI usage.
+        #[allow(unreachable_code)]
         let has_any_ai = {
             let user_workspaces = UserWorkspaces::as_ref(ctx);
             let scope = user_workspaces.team_context_for_view(ctx);
