@@ -10,7 +10,7 @@ use crate::ai::agent::AIAgentPtyWriteMode;
 #[cfg(unix)]
 use crate::terminal::event::AfterBlockCompletedEvent;
 use crate::terminal::model::completions::ShellCompletion;
-#[cfg(unix)]
+#[cfg(any(unix, feature = "remote_tty"))]
 use crate::terminal::model::terminal_model::BlockIndex;
 use crate::terminal::view::ExecuteCommandEvent;
 use crate::terminal::{ShellLaunchData, SizeUpdate};
@@ -86,7 +86,8 @@ where
     fn on_pty_spawn_failed(&mut self, error: anyhow::Error, ctx: &mut ViewContext<Self>);
 
     /// Called when termios indicates a likely password prompt is blocking the active block.
-    #[cfg(unix)]
+    /// On the web, the PTY host checks the termios and reports it.
+    #[cfg(any(unix, feature = "remote_tty"))]
     fn on_possible_password_prompt(
         &mut self,
         _block_index: Option<BlockIndex>,

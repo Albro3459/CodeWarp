@@ -27181,7 +27181,7 @@ impl TerminalSurface for TerminalView {
         )
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, feature = "remote_tty"))]
     fn on_possible_password_prompt(
         &mut self,
         block_index: Option<BlockIndex>,

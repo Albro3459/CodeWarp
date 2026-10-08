@@ -27,7 +27,6 @@ cfg_if::cfg_if! {
 cfg_if::cfg_if! {
     if #[cfg(feature = "local_fs")] {
         use crate::{
-            terminal::ShellLaunchData,
             util::file::{absolute_path_if_valid, ShellPathType},
             util::openable_file_type::FileTarget,
         };

@@ -14,7 +14,8 @@ use crate::persistence::ModelEvent;
 use crate::terminal::event_listener::ChannelEventListener;
 use crate::terminal::model::session::Sessions;
 use crate::terminal::model_events::ModelEventDispatcher;
-use crate::terminal::remote_tty::event_loop::EventLoop;
+use crate::terminal::remote_tty::event_loop::{EventLoop, EventLoopEvent};
+use crate::terminal::writeable_pty::terminal_surface::TerminalSurface as _;
 use crate::terminal::shell::ShellName;
 use crate::terminal::terminal_manager::BlockSpacing;
 use crate::terminal::writeable_pty::pty_controller::{EventLoopSendError, EventLoopSender};
@@ -145,6 +146,23 @@ impl TerminalManager {
             model_event_sender,
             ctx,
         );
+
+        // The PTY host reports password prompts, which the poller notices on desktop.
+        let view_for_password_prompts = view.downgrade();
+        let model_for_password_prompts = model.clone();
+        ctx.subscribe_to_model(&event_loop, move |_, event, ctx| {
+            let EventLoopEvent::PossiblePasswordPrompt = event;
+            let Some(view) = view_for_password_prompts.upgrade(ctx) else {
+                return;
+            };
+            let block_index = model_for_password_prompts
+                .lock()
+                .block_list()
+                .active_block_index();
+            view.update(ctx, |view, ctx| {
+                view.on_possible_password_prompt(Some(block_index), ctx);
+            });
+        });
 
         // Clone the view before moving it into the manager so the caller can
         // receive it alongside the boxed manager.

@@ -112,6 +112,13 @@ enum HostControl {
     Session(String),
     /// The shell exited; there is nothing to reattach to.
     Exited(i32),
+    /// The running command turned off echo but kept line editing, like a password prompt.
+    PasswordPrompt,
+}
+
+pub(super) enum EventLoopEvent {
+    /// The PTY host saw what looks like a password prompt in the running command.
+    PossiblePasswordPrompt,
 }
 
 pub(super) struct EventLoop {
@@ -205,7 +212,7 @@ impl EventLoop {
         // TODO(alokedesai): Add a spawn_stream equivalent that runs on the background executor.
         ctx.spawn_stream_local(
             stream,
-            |event_loop, message, _| {
+            |event_loop, message, ctx| {
                 let message = match message {
                     Ok(message) => message,
                     Err(err) => {
@@ -217,7 +224,7 @@ impl EventLoop {
                 if let Some(bytes) = message.binary() {
                     event_loop.process_pty_bytes(bytes);
                 } else if let Some(text) = message.text() {
-                    event_loop.on_host_control(text);
+                    event_loop.on_host_control(text, ctx);
                 }
             },
             |event_loop, ctx| event_loop.on_connection_closed(ctx),
@@ -335,13 +342,14 @@ impl EventLoop {
         }
     }
 
-    fn on_host_control(&mut self, text: &str) {
+    fn on_host_control(&mut self, text: &str, ctx: &mut ModelContext<Self>) {
         match serde_json::from_str::<HostControl>(text) {
             Ok(HostControl::Session(id)) => self.session_id = Some(id),
             Ok(HostControl::Exited(code)) => {
                 log::info!("Remote shell exited with code {code}");
                 self.shell_exited = true;
             }
+            Ok(HostControl::PasswordPrompt) => ctx.emit(EventLoopEvent::PossiblePasswordPrompt),
             Err(_) => report_error!("Received unknown text message from the PTY host"),
         }
     }
@@ -508,7 +516,7 @@ impl EventLoop {
 }
 
 impl Entity for EventLoop {
-    type Event = ();
+    type Event = EventLoopEvent;
 }
 
 #[cfg(test)]
