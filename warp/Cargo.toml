@@ -548,6 +548,23 @@ codegen-units = 1
 inherits = "release-wasm"
 debug-assertions = true
 
+# Fast edit-build loop for wasm: no LTO, many codegen units, incremental. Same opt level and no
+# debug assertions, like release-wasm, but ~20-30 s per edit instead of ~9 min.
+[profile.wasm-fast]
+inherits = "release-wasm"
+lto = "off"
+codegen-units = 256
+incremental = true
+debug = false
+
+# Close to release-wasm for pre-ship checks: thin LTO is ~1.5 min per edit instead of ~9 min,
+# for a ~7% larger gzipped wasm.
+[profile.wasm-thin]
+inherits = "release-wasm"
+lto = "thin"
+codegen-units = 16
+debug = false
+
 # A dev profile optimized for remote server deployment. Strips symbols to
 # reduce binary size and improve rsync delta transfer efficiency.
 [profile.dev-remote]
