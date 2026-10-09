@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -183,6 +184,7 @@ impl EventLoop {
     /// Starts the [`EventLoop`] by starting a websocket connection with the server and
     /// bootstrapping the PTY.
     pub(super) fn start(
+        startup_directory: Option<PathBuf>,
         model: Arc<FairMutex<TerminalModel>>,
         websocket_receiver: Receiver<EventLoopMessage>,
         replies_tx: Sender<EventLoopMessage>,
@@ -192,7 +194,7 @@ impl EventLoop {
     ) -> Self {
         let event_loop = Self::new(model, websocket_receiver, replies_tx, channel_event_listener);
 
-        let url = Self::get_new_session_url(size_info);
+        let url = Self::get_new_session_url(size_info, startup_directory.as_deref());
         let response = WebSocket::connect(url, None /* protocols */);
 
         ctx.spawn(response, Self::on_ws_connection);
@@ -226,13 +228,19 @@ impl EventLoop {
         }
     }
 
-    fn get_new_session_url(size_info: SizeInfo) -> String {
+    fn get_new_session_url(size_info: SizeInfo, startup_directory: Option<&Path>) -> String {
         let num_rows = size_info.rows;
         let num_cols = size_info.columns;
 
         let endpoint = create_session_endpoint();
         let separator = if endpoint.contains('?') { '&' } else { '?' };
-        format!("{endpoint}{separator}num_rows={num_rows}&num_cols={num_cols}")
+        let mut url = format!("{endpoint}{separator}num_rows={num_rows}&num_cols={num_cols}");
+        // The PTY host starts the shell there (e.g. a restored tab's directory) if it exists.
+        if let Some(dir) = startup_directory.and_then(Path::to_str) {
+            url.push_str("&cwd=");
+            url.extend(url::form_urlencoded::byte_serialize(dir.as_bytes()));
+        }
+        url
     }
 
     /// Starts tasks to listen to and write to the websocket. On a reconnect, hands the new sink to

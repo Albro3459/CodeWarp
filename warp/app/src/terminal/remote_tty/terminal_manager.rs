@@ -1,4 +1,5 @@
 use std::any::Any;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::SyncSender;
 
@@ -10,6 +11,7 @@ use warpui::{AppContext, ModelHandle, ViewHandle, WindowId};
 use crate::ai::blocklist::InputConfig;
 use crate::context_chips::prompt_type::PromptType;
 use crate::pane_group::TerminalViewResources;
+use crate::ai::blocklist::SerializedBlockListItem;
 use crate::persistence::ModelEvent;
 use crate::terminal::event_listener::ChannelEventListener;
 use crate::terminal::model::session::Sessions;
@@ -50,6 +52,8 @@ pub struct TerminalManagerInit {
 impl TerminalManager {
     /// Creates a terminal manager model that feeds bytes to/from a remote PTY.
     pub fn create_model(
+        startup_directory: Option<PathBuf>,
+        restored_blocks: Option<&Vec<SerializedBlockListItem>>,
         resources: TerminalViewResources,
         initial_size: Vector2F,
         model_event_sender: Option<SyncSender<ModelEvent>>,
@@ -87,8 +91,8 @@ impl TerminalManager {
 
         // Create the terminal model.
         let model = terminal_manager::create_terminal_model(
-            None, /* startup_directory */
-            None, /* restored_blocks */
+            startup_directory.clone(),
+            restored_blocks,
             initial_size,
             channel_event_proxy.clone(),
             ShellLaunchState::ShellSpawned {
@@ -107,6 +111,7 @@ impl TerminalManager {
         let (event_loop_tx, event_loop_rx) = async_channel::unbounded();
 
         let event_loop = Self::create_and_start_event_loop(
+            startup_directory,
             model.clone(),
             channel_event_proxy.clone(),
             event_loop_rx,
@@ -196,6 +201,7 @@ impl TerminalManager {
     }
 
     fn create_and_start_event_loop(
+        startup_directory: Option<PathBuf>,
         terminal_model: Arc<FairMutex<TerminalModel>>,
         channel_event_listener: ChannelEventListener,
         message_receiver: Receiver<Message>,
@@ -205,6 +211,7 @@ impl TerminalManager {
     ) -> ModelHandle<EventLoop> {
         ctx.add_model(|ctx| {
             EventLoop::start(
+                startup_directory,
                 terminal_model,
                 message_receiver,
                 replies_tx,
