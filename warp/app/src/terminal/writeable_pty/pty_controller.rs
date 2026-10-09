@@ -329,6 +329,14 @@ impl<T: EventLoopSender> PtyController<T> {
     ) {
         let shell_type = pending_session_info.shell.shell_type();
 
+        if self
+            .terminal_model
+            .lock()
+            .take_adopted_session_id(pending_session_info.session_id)
+        {
+            return;
+        }
+
         #[cfg(feature = "local_fs")]
         if let Some(path) = permanent_bootstrap_file(shell_type, pending_session_info) {
             // If there is a permanent bootstrap file, source it directly. We

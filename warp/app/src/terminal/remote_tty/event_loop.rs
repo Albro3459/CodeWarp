@@ -18,6 +18,7 @@ use websocket::{Message, Sink, Stream, WebSocket, WebsocketMessage as _};
 use crate::terminal::bootstrap::init_shell_script_for_shell;
 use crate::terminal::event_listener::ChannelEventListener;
 use crate::terminal::model::ansi::Processor;
+use crate::terminal::model::session::SessionId;
 use crate::settings::SshSettings;
 use crate::terminal::session_settings::SessionSettings;
 use crate::terminal::warpify::settings::WarpifySettings;
@@ -87,6 +88,11 @@ const SHELL_START_QUIET: Duration = Duration::from_millis(100);
 /// How long Warp waits for the shell's first output and for it to be quiet.
 const SHELL_START_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// How long Warp's own writes stay dropped after the replay of a shell that's running a command:
+/// what Warp types in reaction to the replayed prompt (in-band commands) arrives within this time
+/// and must not reach the running program.
+const ADOPT_SETTLE: Duration = Duration::from_secs(1);
+
 /// How long a resize waits for further resizes before only the latest is sent to the shell.
 const RESIZE_COALESCE: Duration = Duration::from_millis(50);
 
@@ -118,6 +124,27 @@ enum HostControl {
     Exited(i32),
     /// The running command turned off echo but kept line editing, like a password prompt.
     PasswordPrompt,
+    /// Instead of a new shell, the host hands this pane the shell it had before the page
+    /// reloaded. That shell's output follows: its start up to the end of its bootstrap, then
+    /// everything since its latest prompt; then [`HostControl::Adopted`].
+    Adopt {
+        /// As [`HostControl::Session`].
+        session: String,
+        /// The Warp session ids the shell's hooks carry (decimal `u64`s).
+        session_ids: Vec<String>,
+        /// Whether the shell is running a command, rather than waiting at its prompt.
+        #[serde(default)]
+        running: bool,
+    },
+    /// The adopted shell's replayed output is complete.
+    Adopted,
+}
+
+/// Whether the host started a new shell for this pane or handed it one that's already running.
+#[derive(Clone, Copy, PartialEq)]
+enum StartMode {
+    New,
+    Adopted,
 }
 
 /// The environment that turns on the bootstrap's SSH wrapper, from the Warpify settings.
@@ -178,6 +205,14 @@ pub(super) struct EventLoop {
     /// after it closes, so the writer holds messages while this is false.
     connected: Arc<AtomicBool>,
     writer_started: bool,
+    /// Tells the writer, once, whether to bootstrap a new shell.
+    start_mode_tx: Sender<StartMode>,
+    start_mode_rx: Receiver<StartMode>,
+    /// While an adopted shell's output is replayed: the terminal's replies to queries in it are
+    /// dropped, since whoever asked has long had its answer.
+    replaying: bool,
+    /// Drops Warp's writes to an adopted shell's running command (see [`ADOPT_SETTLE`]).
+    drop_input: Arc<AtomicBool>,
 }
 
 impl EventLoop {
@@ -185,6 +220,7 @@ impl EventLoop {
     /// bootstrapping the PTY.
     pub(super) fn start(
         startup_directory: Option<PathBuf>,
+        pane: Option<String>,
         model: Arc<FairMutex<TerminalModel>>,
         websocket_receiver: Receiver<EventLoopMessage>,
         replies_tx: Sender<EventLoopMessage>,
@@ -194,7 +230,7 @@ impl EventLoop {
     ) -> Self {
         let event_loop = Self::new(model, websocket_receiver, replies_tx, channel_event_listener);
 
-        let url = Self::get_new_session_url(size_info, startup_directory.as_deref());
+        let url = Self::get_new_session_url(size_info, startup_directory.as_deref(), pane.as_deref());
         let response = WebSocket::connect(url, None /* protocols */);
 
         ctx.spawn(response, Self::on_ws_connection);
@@ -210,6 +246,7 @@ impl EventLoop {
     ) -> Self {
         let (sink_tx, sink_rx) = async_channel::unbounded();
         let (shell_output_tx, shell_output_rx) = async_channel::bounded(1);
+        let (start_mode_tx, start_mode_rx) = async_channel::bounded(1);
         Self {
             terminal_model,
             parser: Processor::default(),
@@ -225,10 +262,18 @@ impl EventLoop {
             sink_rx,
             connected: Arc::new(AtomicBool::new(false)),
             writer_started: false,
+            start_mode_tx,
+            start_mode_rx,
+            replaying: false,
+            drop_input: Arc::new(AtomicBool::new(false)),
         }
     }
 
-    fn get_new_session_url(size_info: SizeInfo, startup_directory: Option<&Path>) -> String {
+    fn get_new_session_url(
+        size_info: SizeInfo,
+        startup_directory: Option<&Path>,
+        pane: Option<&str>,
+    ) -> String {
         let num_rows = size_info.rows;
         let num_cols = size_info.columns;
 
@@ -239,6 +284,11 @@ impl EventLoop {
         if let Some(dir) = startup_directory.and_then(Path::to_str) {
             url.push_str("&cwd=");
             url.extend(url::form_urlencoded::byte_serialize(dir.as_bytes()));
+        }
+        // The pane's shell from before a page reload is handed back if it's still running.
+        if let Some(pane) = pane {
+            url.push_str("&pane=");
+            url.extend(url::form_urlencoded::byte_serialize(pane.as_bytes()));
         }
         url
     }
@@ -291,22 +341,34 @@ impl EventLoop {
         let new_sinks = self.sink_rx.clone();
         let connected = self.connected.clone();
         let shell_output = self.shell_output_rx.clone();
+        let start_mode = self.start_mode_rx.clone();
+        let drop_input = self.drop_input.clone();
         ctx.background_executor()
             .spawn(async move {
                 let mut sink = sink;
                 let shell_type = remote_shell_type();
-                Self::wait_until_shell_reads_input(&shell_output).await;
-                if let Err(e) =
-                    Self::write_env_vars(&mut sink, shell_type, is_honor_ps1_enabled, ssh_wrapper)
-                        .await
-                {
-                    report_error!(e.context("Failed to write env vars to pty"));
-                }
-                if let Err(e) =
-                    Self::write_init_shell_script(&mut sink, shell_type, &terminal_model_for_init)
-                        .await
-                {
-                    report_error!(e.context("Failed to write init shell bytes to pty"));
+                // The host's first message says which; an adopted shell is bootstrapped already.
+                if start_mode.recv().await == Ok(StartMode::New) {
+                    Self::wait_until_shell_reads_input(&shell_output).await;
+                    if let Err(e) = Self::write_env_vars(
+                        &mut sink,
+                        shell_type,
+                        is_honor_ps1_enabled,
+                        ssh_wrapper,
+                    )
+                    .await
+                    {
+                        report_error!(e.context("Failed to write env vars to pty"));
+                    }
+                    if let Err(e) = Self::write_init_shell_script(
+                        &mut sink,
+                        shell_type,
+                        &terminal_model_for_init,
+                    )
+                    .await
+                    {
+                        report_error!(e.context("Failed to write init shell bytes to pty"));
+                    }
                 }
 
                 while let Ok(first) = receiver.recv().await {
@@ -336,6 +398,11 @@ impl EventLoop {
                         let Some(outgoing) = Self::to_outgoing(message) else {
                             continue;
                         };
+                        if matches!(outgoing, Outgoing::Binary(_))
+                            && drop_input.load(Ordering::SeqCst)
+                        {
+                            continue;
+                        }
 
                         // Hold the message while disconnected, switch to the newest
                         // connection, then send; if the send fails, wait for a reconnect.
@@ -389,7 +456,40 @@ impl EventLoop {
 
     fn on_host_control(&mut self, text: &str, ctx: &mut ModelContext<Self>) {
         match serde_json::from_str::<HostControl>(text) {
-            Ok(HostControl::Session(id)) => self.session_id = Some(id),
+            Ok(HostControl::Session(id)) => {
+                if self.session_id.is_none() {
+                    let _ = self.start_mode_tx.try_send(StartMode::New);
+                }
+                self.session_id = Some(id);
+            }
+            Ok(HostControl::Adopt {
+                session,
+                session_ids,
+                running,
+            }) => {
+                log::info!("Taking over the pane's running shell");
+                self.drop_input.store(running, Ordering::SeqCst);
+                self.replaying = true;
+                {
+                    // The shell's hooks carry the session ids it was bootstrapped with.
+                    let mut model = self.terminal_model.lock();
+                    for id in session_ids.iter().filter_map(|id| id.parse::<u64>().ok()) {
+                        model.register_adopted_session_id(SessionId::from(id));
+                    }
+                }
+                if self.session_id.is_none() {
+                    let _ = self.start_mode_tx.try_send(StartMode::Adopted);
+                }
+                self.session_id = Some(session);
+            }
+            Ok(HostControl::Adopted) => {
+                self.replaying = false;
+                if self.drop_input.load(Ordering::SeqCst) {
+                    ctx.spawn(Timer::after(ADOPT_SETTLE), |me, _, _| {
+                        me.drop_input.store(false, Ordering::SeqCst);
+                    });
+                }
+            }
             Ok(HostControl::Exited(code)) => {
                 log::info!("Remote shell exited with code {code}");
                 self.shell_exited = true;
@@ -561,7 +661,7 @@ impl EventLoop {
                 .parse_bytes(&mut *terminal_model, bytes, &mut replies);
         }
         let _ = self.shell_output_tx.try_send(());
-        if !replies.is_empty() {
+        if !replies.is_empty() && !self.replaying {
             let _ = self
                 .replies_tx
                 .try_send(EventLoopMessage::Input(Cow::Owned(replies)));

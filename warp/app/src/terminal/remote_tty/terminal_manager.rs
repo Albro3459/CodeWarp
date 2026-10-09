@@ -53,6 +53,7 @@ impl TerminalManager {
     /// Creates a terminal manager model that feeds bytes to/from a remote PTY.
     pub fn create_model(
         startup_directory: Option<PathBuf>,
+        pane_uuid: Option<&[u8]>,
         restored_blocks: Option<&Vec<SerializedBlockListItem>>,
         resources: TerminalViewResources,
         initial_size: Vector2F,
@@ -112,6 +113,7 @@ impl TerminalManager {
 
         let event_loop = Self::create_and_start_event_loop(
             startup_directory,
+            pane_uuid.map(hex::encode),
             model.clone(),
             channel_event_proxy.clone(),
             event_loop_rx,
@@ -202,6 +204,7 @@ impl TerminalManager {
 
     fn create_and_start_event_loop(
         startup_directory: Option<PathBuf>,
+        pane: Option<String>,
         terminal_model: Arc<FairMutex<TerminalModel>>,
         channel_event_listener: ChannelEventListener,
         message_receiver: Receiver<Message>,
@@ -212,6 +215,7 @@ impl TerminalManager {
         ctx.add_model(|ctx| {
             EventLoop::start(
                 startup_directory,
+                pane,
                 terminal_model,
                 message_receiver,
                 replies_tx,

@@ -6117,6 +6117,7 @@ impl PaneGroup {
             if #[cfg(feature = "remote_tty")] {
                 let terminal_init = RemoteTtyTerminalManager::create_model(
                     startup_directory,
+                    Some(terminal_session_uuid),
                     restored_blocks,
                     resources,
                     initial_size,

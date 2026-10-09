@@ -90,6 +90,7 @@ fn create_docker_sandbox_view(
         if #[cfg(feature = "remote_tty")] {
             let terminal_init = RemoteTtyTerminalManager::create_model(
                 None, /* startup_directory */
+                None, /* pane_uuid */
                 None, /* restored_blocks */
                 resources,
                 initial_size,
