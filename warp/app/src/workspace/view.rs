@@ -16296,6 +16296,23 @@ impl Workspace {
                 }
             }
             pane_group::Event::Exited { add_to_undo_stack } => {
+                // The embedded app has no window to close, so a last tab whose shell exited
+                // would stay as a dead tab: start a new tab in its place first.
+                if cfg!(feature = "remote_tty")
+                    && self.tabs.len() == 1
+                    && self.tabs[0].pane_group.id() == pane_group.id()
+                {
+                    let window_id = ctx.window_id();
+                    self.add_new_session_tab_internal_with_default_session_mode_behavior(
+                        NewSessionSource::Tab,
+                        Some(window_id),
+                        None,
+                        None,
+                        false, /* hide_homepage */
+                        DefaultSessionModeBehavior::Ignore,
+                        ctx,
+                    );
+                }
                 let tab = self.tabs.iter().position(|t| {
                     t.pane_group.id() == pane_group.id()
                         && t.pane_group.window_id(ctx) == pane_group.window_id(ctx)

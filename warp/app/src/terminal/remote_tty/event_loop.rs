@@ -19,6 +19,7 @@ use crate::terminal::bootstrap::init_shell_script_for_shell;
 use crate::terminal::event_listener::ChannelEventListener;
 use crate::terminal::model::ansi::Processor;
 use crate::terminal::model::session::SessionId;
+use crate::terminal::model::terminal_model::ExitReason;
 use crate::settings::SshSettings;
 use crate::terminal::session_settings::SessionSettings;
 use crate::terminal::warpify::settings::WarpifySettings;
@@ -493,6 +494,8 @@ impl EventLoop {
             Ok(HostControl::Exited(code)) => {
                 log::info!("Remote shell exited with code {code}");
                 self.shell_exited = true;
+                // As on desktop: the pane closes (or shows the exit banner) once its shell ends.
+                self.terminal_model.lock().exit(ExitReason::ShellProcessExited);
             }
             Ok(HostControl::PasswordPrompt) => ctx.emit(EventLoopEvent::PossiblePasswordPrompt),
             Err(_) => report_error!("Received unknown text message from the PTY host"),
