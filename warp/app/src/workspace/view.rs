@@ -12335,6 +12335,20 @@ impl Workspace {
         self.vertical_tabs_panel
             .clear_detail_sidecar_if_for_pane_group(pane_group.id());
 
+        // The embedded app has no window to close (closing it leaves a dead page), so the last
+        // tab is replaced by a new one, as when its shell exits.
+        if cfg!(feature = "remote_tty") && self.tabs.len() == 1 {
+            self.add_new_session_tab_internal_with_default_session_mode_behavior(
+                NewSessionSource::Tab,
+                Some(ctx.window_id()),
+                None,
+                None,
+                false, /* hide_homepage */
+                DefaultSessionModeBehavior::Ignore,
+                ctx,
+            );
+        }
+
         // If this is the last tab, close the window instead of actually removing
         // the tab.
         if self.tabs.len() == 1 {
@@ -12540,7 +12554,9 @@ impl Workspace {
         add_to_undo_stack: bool,
         ctx: &mut ViewContext<Self>,
     ) {
-        let is_last_tab = self.tabs.len() == 1;
+        // Embedded builds replace the last tab instead of closing the window (see remove_tab),
+        // so it is closed like any other tab, with its own confirmation.
+        let is_last_tab = self.tabs.len() == 1 && !cfg!(feature = "remote_tty");
         if !ContextFlag::CloseWindow.is_enabled() && is_last_tab {
             return;
         }
@@ -25600,7 +25616,8 @@ impl TypedActionView for Workspace {
                 ctx.terminate_app(TerminationMode::Cancellable, None);
             }
             CloseWindow => {
-                if ContextFlag::CloseWindow.is_enabled() {
+                // Embedded builds have one window, owned by the host; closing it leaves a dead page.
+                if ContextFlag::CloseWindow.is_enabled() && !cfg!(feature = "remote_tty") {
                     ctx.close_window();
                 }
             }
