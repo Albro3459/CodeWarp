@@ -189,26 +189,26 @@ impl warpui::View for View {
         // a fixed top offset pushes the palette out of view, so center it there instead.
         let embedded = cfg!(feature = "remote_tty");
         let palette_align = Align::new(
-                Dismiss::new(
-                    Container::new(
-                        ConstrainedBox::new(palette.finish())
-                            .with_width(styles::PALETTE_WIDTH)
-                            .with_max_height(styles::PALETTE_HEIGHT)
-                            .finish(),
-                    )
-                    .with_background(theme.surface_2())
-                    .with_corner_radius(CornerRadius::with_all(Radius::Pixels(8.)))
-                    .with_border(Border::all(1.0).with_border_fill(theme.outline()))
-                    .with_margin_top(if embedded { 12. } else { 117. })
-                    .with_margin_bottom(if embedded { 12. } else { 0. })
-                    .with_padding_bottom(10.)
-                    .with_drop_shadow(*styles::DROP_SHADOW)
-                    .finish(),
+            Dismiss::new(
+                Container::new(
+                    ConstrainedBox::new(palette.finish())
+                        .with_width(styles::PALETTE_WIDTH)
+                        .with_max_height(styles::PALETTE_HEIGHT)
+                        .finish(),
                 )
-                .on_dismiss(|ctx, _app| ctx.dispatch_typed_action(Action::Close))
-                .prevent_interaction_with_other_elements()
+                .with_background(theme.surface_2())
+                .with_corner_radius(CornerRadius::with_all(Radius::Pixels(8.)))
+                .with_border(Border::all(1.0).with_border_fill(theme.outline()))
+                .with_margin_top(if embedded { 12. } else { 117. })
+                .with_margin_bottom(if embedded { 12. } else { 0. })
+                .with_padding_bottom(10.)
+                .with_drop_shadow(*styles::DROP_SHADOW)
                 .finish(),
-            );
+            )
+            .on_dismiss(|ctx, _app| ctx.dispatch_typed_action(Action::Close))
+            .prevent_interaction_with_other_elements()
+            .finish(),
+        );
         let palette_align = if embedded {
             palette_align
         } else {
@@ -216,13 +216,16 @@ impl warpui::View for View {
         };
 
         EventHandler::new(palette_align.finish())
-        .on_modifier_state_changed(|ctx, _, key_code, state| {
-            if matches!(key_code, KeyCode::ControlLeft | KeyCode::ControlRight) {
-                ctx.dispatch_typed_action(Action::CtrlPressed(matches!(state, KeyState::Pressed)));
-            }
-            DispatchEventResult::StopPropagation
-        })
-        .finish()
+            .on_modifier_state_changed(|ctx, _, key_code, state| {
+                if matches!(key_code, KeyCode::ControlLeft | KeyCode::ControlRight) {
+                    ctx.dispatch_typed_action(Action::CtrlPressed(matches!(
+                        state,
+                        KeyState::Pressed
+                    )));
+                }
+                DispatchEventResult::StopPropagation
+            })
+            .finish()
     }
 
     fn on_focus(&mut self, focus_ctx: &FocusContext, ctx: &mut ViewContext<Self>) {

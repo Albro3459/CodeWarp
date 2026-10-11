@@ -16,7 +16,10 @@ fn shell_type_from_endpoint_reads_the_shell_parameter() {
 
 #[test]
 fn shell_type_from_endpoint_defaults_to_zsh() {
-    assert_eq!(shell_type_from_endpoint(CREATE_SESSION_ENDPOINT), ShellType::Zsh);
+    assert_eq!(
+        shell_type_from_endpoint(CREATE_SESSION_ENDPOINT),
+        ShellType::Zsh
+    );
     assert_eq!(
         shell_type_from_endpoint("ws://127.0.0.1:1/create?token=abc&shell=nu"),
         ShellType::Zsh

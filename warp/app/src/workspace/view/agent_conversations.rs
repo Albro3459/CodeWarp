@@ -2,6 +2,9 @@
 //! (Claude Code, Codex, Gemini CLI) from anywhere on the machine, as listed by the embedding host
 //! (the VS Code panel). Hovering a row streams a short AI summary of it from the host; clicking
 //! opens it in the host (Claude Code) or resumes it in a new tab (agents that run in a terminal).
+//! A conversation running in one of Warp's own tabs gets the same unread dot as that tab in the
+//! vertical tabs (it finished or needs input while you weren't looking), and clicking it goes to
+//! that tab.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -21,11 +24,13 @@ use warpui::elements::{
     ScrollableElement, ScrollbarWidth, Shrinkable, Stack, Text, UniformList, UniformListState,
 };
 use warpui::platform::Cursor;
-use warpui::{AppContext, Entity, SingletonEntity, TypedActionView, View, ViewContext};
+use warpui::{AppContext, Entity, EntityId, SingletonEntity, TypedActionView, View, ViewContext};
 
+use crate::ai::agent_management::AgentNotificationsModel;
 use crate::ai::blocklist::CLAUDE_ORANGE;
 use crate::appearance::Appearance;
-use crate::terminal::cli_agent::GEMINI_BLUE;
+use crate::terminal::cli_agent::{CLIAgent, GEMINI_BLUE};
+use crate::terminal::cli_agent_sessions::{CLIAgentSessionsModel, CLIAgentSessionsModelEvent};
 use crate::ui_components::icons::Icon;
 use crate::util::time_format::format_approx_duration_from_now_utc;
 use crate::workspace::header_toolbar_item::HeaderToolbarItemKind;
@@ -37,6 +42,7 @@ const SUMMARY_HOVER_DELAY: Duration = Duration::from_millis(450);
 const ICON_SIZE: f32 = 16.;
 const ICON_SPACING: f32 = 8.;
 const SUMMARY_MAX_WIDTH: f32 = 360.;
+const UNREAD_DOT_SIZE: f32 = 8.;
 
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -74,6 +80,8 @@ pub enum AgentConversationsAction {
 }
 
 pub enum AgentConversationsEvent {
+    /// Show the Warp pane this conversation runs in.
+    FocusTerminalView(EntityId),
     /// Run this command in a new terminal tab (resumes an agent that runs in a terminal).
     #[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
     RunInNewTab(String),
@@ -92,7 +100,23 @@ pub struct AgentConversationsView {
 }
 
 impl AgentConversationsView {
-    pub fn new(_ctx: &mut ViewContext<Self>) -> Self {
+    pub fn new(ctx: &mut ViewContext<Self>) -> Self {
+        // Redraw the unread dots as Warp's agent notifications come and go, and reload the list
+        // when an agent in a Warp tab starts or changes status (its transcript changed).
+        ctx.subscribe_to_model(&AgentNotificationsModel::handle(ctx), |_, _, _, ctx| {
+            ctx.notify();
+        });
+        ctx.subscribe_to_model(&CLIAgentSessionsModel::handle(ctx), |me, _, event, ctx| {
+            if matches!(
+                event,
+                CLIAgentSessionsModelEvent::Started { .. }
+                    | CLIAgentSessionsModelEvent::StatusChanged { .. }
+            ) && me.loaded
+            {
+                me.refresh(ctx);
+            }
+            ctx.notify();
+        });
         Self {
             conversations: Vec::new(),
             loaded: false,
@@ -222,6 +246,14 @@ impl AgentConversationsView {
         let Some(conversation) = self.conversations.get(index) else {
             return;
         };
+        if let Some(pane) =
+            warp_panes(ctx).get(&(conversation.agent.as_str(), conversation.id.as_str()))
+        {
+            ctx.emit(AgentConversationsEvent::FocusTerminalView(
+                pane.terminal_view_id,
+            ));
+            return;
+        }
         #[cfg(target_family = "wasm")]
         {
             let agent = conversation.agent.clone();
@@ -258,6 +290,42 @@ impl TypedActionView for AgentConversationsView {
             AgentConversationsAction::Open(index) => self.open(*index, ctx),
         }
     }
+}
+
+/// A conversation that runs in one of Warp's panes.
+struct WarpPane {
+    terminal_view_id: EntityId,
+    unread: bool,
+}
+
+/// The host's name for a CLI agent, as in `HostAgentConversation::agent`.
+fn host_agent_name(agent: CLIAgent) -> Option<&'static str> {
+    match agent {
+        CLIAgent::Claude => Some("claude"),
+        CLIAgent::Codex => Some("codex"),
+        CLIAgent::Gemini => Some("gemini"),
+        _ => None,
+    }
+}
+
+/// Conversations running in Warp's panes, by (host agent name, conversation id). Only agents
+/// whose plugin reports its session id (e.g. Warp's Claude Code plugin) can be matched.
+fn warp_panes(app: &AppContext) -> HashMap<(&'static str, &str), WarpPane> {
+    let notifications = AgentNotificationsModel::as_ref(app).notifications();
+    CLIAgentSessionsModel::as_ref(app)
+        .sessions()
+        .filter_map(|(terminal_view_id, session)| {
+            let agent = host_agent_name(session.agent)?;
+            let id = session.session_context.session_id.as_deref()?;
+            Some((
+                (agent, id),
+                WarpPane {
+                    terminal_view_id,
+                    unread: notifications.has_unread_for_terminal_view(terminal_view_id),
+                },
+            ))
+        })
+        .collect()
 }
 
 /// The agent's logo and the color to draw it in.
@@ -335,6 +403,7 @@ fn render_row(
     is_hovered: bool,
     summary: Option<&Summary>,
     popover_opens_right: bool,
+    unread: bool,
     mouse_state: MouseStateHandle,
     app: &AppContext,
 ) -> Box<dyn Element> {
@@ -351,12 +420,20 @@ fn render_row(
     let title = Text::new_inline(conversation.title.clone(), font_family, font_size + 1.)
         .with_color(theme.main_text_color(theme.background()).into())
         .finish();
-    let title_row = Flex::row()
+    let mut title_row = Flex::row()
         .with_cross_axis_alignment(CrossAxisAlignment::Center)
         .with_spacing(ICON_SPACING)
         .with_child(icon)
-        .with_child(Shrinkable::new(1.0, title).finish())
-        .finish();
+        .with_child(Shrinkable::new(1.0, title).finish());
+    if unread {
+        title_row.add_child(
+            ConstrainedBox::new(Icon::CircleFilled.to_warpui_icon(theme.accent()).finish())
+                .with_width(UNREAD_DOT_SIZE)
+                .with_height(UNREAD_DOT_SIZE)
+                .finish(),
+        );
+    }
+    let title_row = title_row.finish();
 
     let home_dir = dirs::home_dir().and_then(|path| path.to_str().map(String::from));
     let cwd = conversation
@@ -483,6 +560,7 @@ impl View for AgentConversationsView {
             .header_toolbar_chip_selection
             .left_items()
             .contains(&HeaderToolbarItemKind::ToolsPanel);
+        let warp_panes = warp_panes(app);
         let rows: Vec<Box<dyn Element>> = self
             .conversations
             .iter()
@@ -495,6 +573,9 @@ impl View for AgentConversationsView {
                     is_hovered,
                     self.summaries.get(&conversation.summary_key()),
                     popover_opens_right,
+                    warp_panes
+                        .get(&(conversation.agent.as_str(), conversation.id.as_str()))
+                        .is_some_and(|pane| pane.unread),
                     self.row_states[index].clone(),
                     app,
                 )

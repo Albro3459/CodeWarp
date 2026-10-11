@@ -88,7 +88,8 @@ mod ffi {
         pub fn resolve_paths(cwd: &str, candidates_json: &str) -> Result<js_sys::Promise, JsValue>;
 
         #[wasm_bindgen(js_name = "warpPanelOpenFile", catch)]
-        pub fn open_file(path: &str, line: Option<u32>, column: Option<u32>) -> Result<(), JsValue>;
+        pub fn open_file(path: &str, line: Option<u32>, column: Option<u32>)
+        -> Result<(), JsValue>;
 
         #[wasm_bindgen(js_name = "warpPanelRevealFile", catch)]
         pub fn reveal_file(path: &str) -> Result<(), JsValue>;
@@ -514,8 +515,8 @@ pub mod host_session {
 
     use crate::ai::blocklist::SerializedBlockListItem;
     use crate::app_state::{
-        AppState, BranchSnapshot, LeafContents, LeafSnapshot, PaneFlex, PaneNodeSnapshot,
-        PaneUuid, SplitDirection, TabSnapshot, TerminalPaneSnapshot, WindowSnapshot,
+        AppState, BranchSnapshot, LeafContents, LeafSnapshot, PaneFlex, PaneNodeSnapshot, PaneUuid,
+        SplitDirection, TabSnapshot, TerminalPaneSnapshot, WindowSnapshot,
     };
     use crate::tab::SelectedTabColor;
     use crate::terminal::model::block::SerializedBlock;

@@ -150,6 +150,8 @@ pub enum LeftPanelEvent {
     SignInRequested,
     /// Run this command in a new terminal tab.
     RunCommandInNewTab(String),
+    /// Show the terminal pane with this view (from the Agents panel).
+    FocusTerminalView(warpui::EntityId),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -380,6 +382,9 @@ impl LeftPanelView {
             |_me, _, event, ctx| match event {
                 AgentConversationsEvent::RunInNewTab(command) => {
                     ctx.emit(LeftPanelEvent::RunCommandInNewTab(command.clone()));
+                }
+                AgentConversationsEvent::FocusTerminalView(terminal_view_id) => {
+                    ctx.emit(LeftPanelEvent::FocusTerminalView(*terminal_view_id));
                 }
             },
         );

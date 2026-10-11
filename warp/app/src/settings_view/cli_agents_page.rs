@@ -137,7 +137,9 @@ impl<H: CliAgentsHost> CliAgentsState<H> {
             .collect()
     }
 
-    fn create_cli_agent_dropdowns(ctx: &mut ViewContext<H>) -> Vec<ViewHandle<Dropdown<H::Action>>> {
+    fn create_cli_agent_dropdowns(
+        ctx: &mut ViewContext<H>,
+    ) -> Vec<ViewHandle<Dropdown<H::Action>>> {
         let entries: Vec<(String, CLIAgent)> = AISettings::as_ref(ctx)
             .cli_agent_footer_enabled_commands
             .value()
@@ -210,7 +212,6 @@ impl<H: CliAgentsHost> CliAgentsState<H> {
             .collect()
     }
 }
-
 
 pub struct CLIAgentsPageView {
     page: PageType<Self>,
@@ -311,70 +312,70 @@ pub(super) fn handle_cli_action<H: CliAgentsHost>(
     action: &CLIAgentsPageAction,
     ctx: &mut ViewContext<H>,
 ) {
-        match action {
-            CLIAgentsPageAction::ToggleCLIAgentToolbar => {
-                match AISettings::handle(ctx).update(ctx, |settings, ctx| {
-                    settings
-                        .should_render_cli_agent_footer
-                        .toggle_and_save_value(ctx)
-                }) {
-                    Ok(new_value) => {
-                        send_telemetry_from_ctx!(
-                            TelemetryEvent::ToggleCLIAgentToolbarSetting {
-                                is_enabled: new_value,
-                            },
-                            ctx
-                        );
-                    }
-                    Err(e) => {
-                        log::warn!("Failed to set value for CLI Agent Footer setting: {e:?}");
-                    }
+    match action {
+        CLIAgentsPageAction::ToggleCLIAgentToolbar => {
+            match AISettings::handle(ctx).update(ctx, |settings, ctx| {
+                settings
+                    .should_render_cli_agent_footer
+                    .toggle_and_save_value(ctx)
+            }) {
+                Ok(new_value) => {
+                    send_telemetry_from_ctx!(
+                        TelemetryEvent::ToggleCLIAgentToolbarSetting {
+                            is_enabled: new_value,
+                        },
+                        ctx
+                    );
                 }
-                ctx.notify();
+                Err(e) => {
+                    log::warn!("Failed to set value for CLI Agent Footer setting: {e:?}");
+                }
             }
-            CLIAgentsPageAction::ToggleAutoToggleRichInput => {
-                AISettings::handle(ctx).update(ctx, |settings, ctx| {
-                    report_if_error!(settings.auto_toggle_rich_input.toggle_and_save_value(ctx));
-                });
-                ctx.notify();
-            }
-            CLIAgentsPageAction::ToggleAutoOpenRichInputOnCLIAgentStart => {
-                AISettings::handle(ctx).update(ctx, |settings, ctx| {
-                    report_if_error!(
-                        settings
-                            .auto_open_rich_input_on_cli_agent_start
-                            .toggle_and_save_value(ctx)
-                    );
-                });
-                ctx.notify();
-            }
-            CLIAgentsPageAction::ToggleAutoDismissRichInputAfterSubmit => {
-                AISettings::handle(ctx).update(ctx, |settings, ctx| {
-                    report_if_error!(
-                        settings
-                            .auto_dismiss_rich_input_after_submit
-                            .toggle_and_save_value(ctx)
-                    );
-                });
-                ctx.notify();
-            }
-            CLIAgentsPageAction::ToggleSubmitRichInputOnCtrlEnter => {
-                AISettings::handle(ctx).update(ctx, |settings, ctx| {
-                    report_if_error!(settings.submit_on_ctrl_enter.toggle_and_save_value(ctx));
-                });
-                ctx.notify();
-            }
-            CLIAgentsPageAction::RemoveCLIAgentToolbarEnabledCommand(command) => {
-                AISettings::handle(ctx).update(ctx, |settings, ctx| {
-                    settings.remove_cli_agent_footer_enabled_command(command, ctx);
-                });
-            }
-            CLIAgentsPageAction::SetCLIAgentForCommand { pattern, agent } => {
-                AISettings::handle(ctx).update(ctx, |settings, ctx| {
-                    settings.set_cli_agent_for_command(pattern, *agent, ctx);
-                });
-            }
+            ctx.notify();
         }
+        CLIAgentsPageAction::ToggleAutoToggleRichInput => {
+            AISettings::handle(ctx).update(ctx, |settings, ctx| {
+                report_if_error!(settings.auto_toggle_rich_input.toggle_and_save_value(ctx));
+            });
+            ctx.notify();
+        }
+        CLIAgentsPageAction::ToggleAutoOpenRichInputOnCLIAgentStart => {
+            AISettings::handle(ctx).update(ctx, |settings, ctx| {
+                report_if_error!(
+                    settings
+                        .auto_open_rich_input_on_cli_agent_start
+                        .toggle_and_save_value(ctx)
+                );
+            });
+            ctx.notify();
+        }
+        CLIAgentsPageAction::ToggleAutoDismissRichInputAfterSubmit => {
+            AISettings::handle(ctx).update(ctx, |settings, ctx| {
+                report_if_error!(
+                    settings
+                        .auto_dismiss_rich_input_after_submit
+                        .toggle_and_save_value(ctx)
+                );
+            });
+            ctx.notify();
+        }
+        CLIAgentsPageAction::ToggleSubmitRichInputOnCtrlEnter => {
+            AISettings::handle(ctx).update(ctx, |settings, ctx| {
+                report_if_error!(settings.submit_on_ctrl_enter.toggle_and_save_value(ctx));
+            });
+            ctx.notify();
+        }
+        CLIAgentsPageAction::RemoveCLIAgentToolbarEnabledCommand(command) => {
+            AISettings::handle(ctx).update(ctx, |settings, ctx| {
+                settings.remove_cli_agent_footer_enabled_command(command, ctx);
+            });
+        }
+        CLIAgentsPageAction::SetCLIAgentForCommand { pattern, agent } => {
+            AISettings::handle(ctx).update(ctx, |settings, ctx| {
+                settings.set_cli_agent_for_command(pattern, *agent, ctx);
+            });
+        }
+    }
 }
 
 impl SettingsPageMeta for CLIAgentsPageView {
@@ -896,6 +897,9 @@ impl<H: CliAgentsHost> SettingsWidget for CLIAgentToolbarLayoutWidget<H> {
             return Empty::new().finish();
         }
 
-        render_toolbar_layout_editor(&view.cli_agents().cli_agent_toolbar_inline_editor, appearance)
+        render_toolbar_layout_editor(
+            &view.cli_agents().cli_agent_toolbar_inline_editor,
+            appearance,
+        )
     }
 }

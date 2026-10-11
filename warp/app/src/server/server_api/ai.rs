@@ -1940,8 +1940,12 @@ impl AIClient for ServerApi {
     ) -> Result<Vec<AIGeneratedCommand>, GenerateCommandsFromNaturalLanguageError> {
         // Embedded builds answer with the host app's own AI provider (bring-your-own-key).
         #[cfg(all(target_family = "wasm", feature = "remote_tty"))]
-        return crate::platform::wasm::generate_commands_in_host(prompt, _ai_execution_context, "fast")
-            .await;
+        return crate::platform::wasm::generate_commands_in_host(
+            prompt,
+            _ai_execution_context,
+            "fast",
+        )
+        .await;
 
         #[allow(unreachable_code)]
         let default_err = GenerateCommandsFromNaturalLanguageError::Other;

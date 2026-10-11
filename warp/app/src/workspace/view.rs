@@ -6794,6 +6794,14 @@ impl Workspace {
                     ctx,
                 );
             }
+            LeftPanelEvent::FocusTerminalView(terminal_view_id) => {
+                self.handle_action(
+                    &WorkspaceAction::FocusTerminalViewInWorkspace {
+                        terminal_view_id: *terminal_view_id,
+                    },
+                    ctx,
+                );
+            }
             LeftPanelEvent::RunCommandInNewTab(command) => {
                 self.add_terminal_tab(false, ctx);
                 self.insert_in_input(command.trim(), true, true, false, ctx);

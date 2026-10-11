@@ -253,8 +253,7 @@ impl PrivacySettings {
         // booleans.
         let warp_drive_privacy = WarpDrivePrivacySettings::as_ref(ctx);
         // Embedded (`remote_tty`) builds never send telemetry or crash reports.
-        let is_telemetry_enabled =
-            !EMBEDDED && *warp_drive_privacy.is_telemetry_enabled.value();
+        let is_telemetry_enabled = !EMBEDDED && *warp_drive_privacy.is_telemetry_enabled.value();
         let is_crash_reporting_enabled =
             !EMBEDDED && *warp_drive_privacy.is_crash_reporting_enabled.value();
         let is_cloud_conversation_storage_enabled = *warp_drive_privacy

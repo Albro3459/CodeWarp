@@ -144,10 +144,7 @@ impl GridHighlightedLink {
     pub fn tooltip_text(&self) -> &'static str {
         match &self {
             #[cfg(feature = "file_links")]
-            GridHighlightedLink::File(file_link) if file_link.get_inner().is_dir =>
-            {
-                "Open folder"
-            }
+            GridHighlightedLink::File(file_link) if file_link.get_inner().is_dir => "Open folder",
             #[cfg(feature = "file_links")]
             GridHighlightedLink::File(_) => "Open file",
             GridHighlightedLink::Url(_) => "Open link",
@@ -642,8 +639,7 @@ impl super::TerminalView {
         max_columns: usize,
     ) -> Vec<PathCandidate> {
         let mut candidates = vec![];
-        for (possible_path_index, within_model_possible_path) in possible_paths.iter().enumerate()
-        {
+        for (possible_path_index, within_model_possible_path) in possible_paths.iter().enumerate() {
             let possible_path = within_model_possible_path.get_inner();
             let line_and_column_num = possible_path.path.line_and_column_num;
             let mut push = |path: &str, range: std::ops::RangeInclusive<Point>| {
@@ -775,18 +771,19 @@ impl super::TerminalView {
         self.file_link_scan_handle = Some(ctx.spawn(
             crate::platform::wasm::resolve_paths_in_host(working_directory, paths),
             move |me, resolved, ctx| {
-                let link = candidates
-                    .into_iter()
-                    .zip(resolved)
-                    .find_map(|(candidate, resolved)| {
-                        let resolved = resolved?;
-                        Some(Self::create_valid_link(
-                            PathBuf::from(resolved.absolute_path),
-                            resolved.is_dir,
-                            candidate,
-                            &possible_paths,
-                        ))
-                    });
+                let link =
+                    candidates
+                        .into_iter()
+                        .zip(resolved)
+                        .find_map(|(candidate, resolved)| {
+                            let resolved = resolved?;
+                            Some(Self::create_valid_link(
+                                PathBuf::from(resolved.absolute_path),
+                                resolved.is_dir,
+                                candidate,
+                                &possible_paths,
+                            ))
+                        });
                 me.handle_file_link_completed(link.map(GridHighlightedLink::File), ctx);
             },
         ));

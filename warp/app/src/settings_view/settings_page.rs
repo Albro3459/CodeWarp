@@ -72,7 +72,11 @@ const ALTERNATING_LIST_ITEM_PADDING: f32 = 8.0;
 const GREY_TEXT_OPACITY: u8 = 60;
 /// Embedded builds live in a short, narrow VS Code panel: let the page shrink to the panel instead
 /// of scrolling sideways.
-const MIN_PAGE_WIDTH: f32 = if cfg!(feature = "remote_tty") { 300. } else { 520. };
+const MIN_PAGE_WIDTH: f32 = if cfg!(feature = "remote_tty") {
+    300.
+} else {
+    520.
+};
 const MAX_PAGE_WIDTH: f32 = 800.;
 const INFO_TOOLTIP_MAX_WIDTH: f32 = 320.;
 

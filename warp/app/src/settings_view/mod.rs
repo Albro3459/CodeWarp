@@ -1505,13 +1505,12 @@ impl SettingsView {
             }
             other => other.unwrap_or_default(),
         };
-        let initial_page = if cfg!(feature = "remote_tty")
-            && !nav_items_contain(&nav_items, initial_page)
-        {
-            SettingsSection::WarpAgent
-        } else {
-            initial_page
-        };
+        let initial_page =
+            if cfg!(feature = "remote_tty") && !nav_items_contain(&nav_items, initial_page) {
+                SettingsSection::WarpAgent
+            } else {
+                initial_page
+            };
 
         // Auto-expand the umbrella if the initial page is one of its subpages.
         for item in &mut nav_items {

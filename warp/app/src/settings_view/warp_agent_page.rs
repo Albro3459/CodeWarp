@@ -35,9 +35,10 @@ use warp_errors::report_if_error;
 use warpui::r#async::Timer;
 use warpui::elements::{
     Border, ChildAnchor, ChildView, ConstrainedBox, Container, CornerRadius, CrossAxisAlignment,
-    Empty, Expanded, Fill, Flex, FormattedTextElement, HighlightedHyperlink, Hoverable, HyperlinkLens,
-    HyperlinkUrl, MainAxisAlignment, MainAxisSize, MouseStateHandle, OffsetPositioning,
-    ParentAnchor, ParentElement, ParentOffsetBounds, Radius, Shrinkable, Stack, Text,
+    Empty, Expanded, Fill, Flex, FormattedTextElement, HighlightedHyperlink, Hoverable,
+    HyperlinkLens, HyperlinkUrl, MainAxisAlignment, MainAxisSize, MouseStateHandle,
+    OffsetPositioning, ParentAnchor, ParentElement, ParentOffsetBounds, Radius, Shrinkable, Stack,
+    Text,
 };
 use warpui::fonts::{Properties, Weight};
 use warpui::keymap::{ContextPredicate, Keystroke};
@@ -54,8 +55,8 @@ use warpui::{
 };
 
 use super::ai_shared::{
-    render_ai_feature_switch, render_ai_setting_description,
-    render_ai_setting_label, render_ai_setting_toggle, render_toolbar_layout_editor, styles,
+    render_ai_feature_switch, render_ai_setting_description, render_ai_setting_label,
+    render_ai_setting_toggle, render_toolbar_layout_editor, styles,
     update_editor_interaction_state,
 };
 use super::cli_agents_page::{
@@ -100,15 +101,16 @@ use crate::server::telemetry::{
     AgentModeAutoDetectionSettingOrigin, ToggleCodeSuggestionsSettingSource,
 };
 use crate::settings::{
-    HOST_AI_EFFORT_CHOICES, HostAiExpandedEffort, HostAiPriority, HostAiPrivateRouting,
-    HostAiNextCommand, HostAiPromptSuggestions, HostAiRecentCommandsInContext, HostAiSettings,
     AIAutoDetectionEnabled, AICommandDenylist, AISettings, AISettingsChangedEvent,
-    AgentModeQuerySuggestionsEnabled, AutoApproveBypassesCommandDenylist, AwsBedrockAutoLogin,
-    AwsBedrockCredentialsEnabled, CanUseWarpCreditsForFallback, AiCommandSearchDebounceMs, EnableAiCommandSearchHashTrigger,
-    GeminiEnterpriseCredentialsEnabled, GitOperationsAutogenEnabled, IncludeAgentCommandsInHistory,
-    InputSettings, IntelligentAutosuggestionsEnabled, LongRunningCommandSubmissionMode,
-    NLDInTerminalEnabled, NaturalLanguageAutosuggestionsEnabled, OrchestrationMessageDisplayMode,
-    PromptSubmissionMode, SharedBlockTitleGenerationEnabled,
+    AgentModeQuerySuggestionsEnabled, AiCommandSearchDebounceMs,
+    AutoApproveBypassesCommandDenylist, AwsBedrockAutoLogin, AwsBedrockCredentialsEnabled,
+    CanUseWarpCreditsForFallback, EnableAiCommandSearchHashTrigger,
+    GeminiEnterpriseCredentialsEnabled, GitOperationsAutogenEnabled, HOST_AI_EFFORT_CHOICES,
+    HostAiExpandedEffort, HostAiNextCommand, HostAiPriority, HostAiPrivateRouting,
+    HostAiPromptSuggestions, HostAiRecentCommandsInContext, HostAiSettings,
+    IncludeAgentCommandsInHistory, InputSettings, IntelligentAutosuggestionsEnabled,
+    LongRunningCommandSubmissionMode, NLDInTerminalEnabled, NaturalLanguageAutosuggestionsEnabled,
+    OrchestrationMessageDisplayMode, PromptSubmissionMode, SharedBlockTitleGenerationEnabled,
     ShouldRenderUseAgentToolbarForUserCommands, ShouldShowOzUpdatesInZeroState, ShowAgentTips,
     ShowConversationHistory, ShowHintText, ThinkingDisplayMode, VOICE_INPUT_LANGUAGES,
     VoiceInputEnabled, VoiceInputLanguage, VoiceInputToggleKey,
@@ -2990,7 +2992,11 @@ impl TypedActionView for WarpAgentPageView {
             }
             WarpAgentPageAction::SetAiCommandSearchDebounceMs(ms) => {
                 InputSettings::handle(ctx).update(ctx, |input_settings, ctx| {
-                    report_if_error!(input_settings.ai_command_search_debounce_ms.set_value(*ms, ctx));
+                    report_if_error!(
+                        input_settings
+                            .ai_command_search_debounce_ms
+                            .set_value(*ms, ctx)
+                    );
                 });
             }
             WarpAgentPageAction::SetHostAiExpandedEffort(effort) => {
@@ -3002,7 +3008,9 @@ impl TypedActionView for WarpAgentPageView {
                 // Recent commands can contain secrets; they're only sent with private routing.
                 if *HostAiSettings::as_ref(ctx).private_routing {
                     HostAiSettings::handle(ctx).update(ctx, |settings, ctx| {
-                        report_if_error!(settings.recent_commands_in_context.set_value(*count, ctx));
+                        report_if_error!(
+                            settings.recent_commands_in_context.set_value(*count, ctx)
+                        );
                     });
                 }
                 ctx.notify();
@@ -7075,7 +7083,8 @@ impl HostApiKeyWidget {
             let appearance = Appearance::handle(ctx).as_ref(ctx);
             let options = SingleLineEditorOptions {
                 is_password: true,
-                propagate_and_no_op_vertical_navigation_keys: PropagateAndNoOpNavigationKeys::Always,
+                propagate_and_no_op_vertical_navigation_keys:
+                    PropagateAndNoOpNavigationKeys::Always,
                 text: TextOptions {
                     font_size_override: Some(appearance.ui_font_size()),
                     font_family_override: Some(appearance.monospace_font_family()),
@@ -7216,14 +7225,22 @@ fn render_host_setting_column(
     let column = Flex::column()
         .with_spacing(8.)
         .with_child(
-            Text::new_inline(label.to_owned(), appearance.ui_font_family(), CONTENT_FONT_SIZE)
-                .with_color(styles::header_font_color(true, app).into())
-                .finish(),
+            Text::new_inline(
+                label.to_owned(),
+                appearance.ui_font_family(),
+                CONTENT_FONT_SIZE,
+            )
+            .with_color(styles::header_font_color(true, app).into())
+            .finish(),
         )
         .with_child(
-            Text::new(description.to_owned(), appearance.ui_font_family(), CONTENT_FONT_SIZE)
-                .with_color(styles::description_font_color(true, app).into())
-                .finish(),
+            Text::new(
+                description.to_owned(),
+                appearance.ui_font_family(),
+                CONTENT_FONT_SIZE,
+            )
+            .with_color(styles::description_font_color(true, app).into())
+            .finish(),
         )
         .with_child(control)
         .finish();
@@ -7247,7 +7264,10 @@ impl HostAiModelWidget {
         let settings = HostAiSettings::as_ref(ctx);
         let (text, placeholder) = match kind {
             HostAiModelKind::Fast => (settings.fast_model.clone(), "deepseek/deepseek-v4.1-flash"),
-            HostAiModelKind::Expanded => (settings.expanded_model.clone(), "none (fast suggestions only)"),
+            HostAiModelKind::Expanded => (
+                settings.expanded_model.clone(),
+                "none (fast suggestions only)",
+            ),
         };
         let editor = host_settings_editor(&text, placeholder, ctx);
         ctx.subscribe_to_view(&editor, move |_, editor, event, ctx| {
@@ -7260,7 +7280,9 @@ impl HostAiModelWidget {
                 editor.update(ctx, |editor, ctx| editor.set_buffer_text(&model, ctx));
             }
             HostAiSettings::handle(ctx).update(ctx, |settings, ctx| match kind {
-                HostAiModelKind::Fast => report_if_error!(settings.fast_model.set_value(model, ctx)),
+                HostAiModelKind::Fast => {
+                    report_if_error!(settings.fast_model.set_value(model, ctx))
+                }
                 HostAiModelKind::Expanded => {
                     report_if_error!(settings.expanded_model.set_value(model, ctx))
                 }
@@ -7282,7 +7304,12 @@ impl SettingsWidget for HostAiModelWidget {
         }
     }
 
-    fn render(&self, _view: &Self::View, appearance: &Appearance, app: &AppContext) -> Box<dyn Element> {
+    fn render(
+        &self,
+        _view: &Self::View,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
         let (label, description) = match self.kind {
             HostAiModelKind::Fast => (
                 "Fast model",
@@ -7298,7 +7325,12 @@ impl SettingsWidget for HostAiModelWidget {
             .ui_builder()
             .text_input(self.editor.clone())
             .with_style(UiComponentStyles {
-                padding: Some(Coords { top: 10., bottom: 10., left: 16., right: 16. }),
+                padding: Some(Coords {
+                    top: 10.,
+                    bottom: 10.,
+                    left: 16.,
+                    right: 16.,
+                }),
                 background: Some(appearance.theme().surface_2().into()),
                 ..Default::default()
             })
@@ -7352,10 +7384,16 @@ fn render_host_ai_priority_option(
 ) -> Option<RenderableOptionConfig> {
     let theme = Appearance::as_ref(app).theme();
     let (label, tooltip) = match priority {
-        HostAiPriority::Balanced => ("Balanced", "OpenRouter's default mix of price, speed and uptime."),
+        HostAiPriority::Balanced => (
+            "Balanced",
+            "OpenRouter's default mix of price, speed and uptime.",
+        ),
         HostAiPriority::Latency => ("Latency", "Hosts that start answering soonest first."),
         HostAiPriority::Price => ("Cost", "Cheapest hosts first."),
-        HostAiPriority::Throughput => ("Throughput", "Hosts that generate the most tokens per second first."),
+        HostAiPriority::Throughput => (
+            "Throughput",
+            "Hosts that generate the most tokens per second first.",
+        ),
     };
     Some(RenderableOptionConfig {
         icon_path: "",
@@ -7376,7 +7414,11 @@ fn render_host_ai_priority_option(
             background_color: theme.surface_3().into(),
             border_color: theme.outline().into(),
         }),
-        background: if is_selected { Fill::Solid(theme.surface_3().into()) } else { Fill::None },
+        background: if is_selected {
+            Fill::Solid(theme.surface_3().into())
+        } else {
+            Fill::None
+        },
     })
 }
 
@@ -7410,7 +7452,12 @@ impl SettingsWidget for HostAiPriorityWidget {
         }
     }
 
-    fn render(&self, _view: &Self::View, appearance: &Appearance, app: &AppContext) -> Box<dyn Element> {
+    fn render(
+        &self,
+        _view: &Self::View,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
         let label = match self.kind {
             HostAiModelKind::Fast => "Fast model priority",
             HostAiModelKind::Expanded => "Expanded model priority",
@@ -7454,7 +7501,8 @@ impl HostAiEffortWidget {
                     .collect(),
                 ctx,
             );
-            dropdown.set_selected_by_action(WarpAgentPageAction::SetHostAiExpandedEffort(current), ctx);
+            dropdown
+                .set_selected_by_action(WarpAgentPageAction::SetHostAiExpandedEffort(current), ctx);
             dropdown
         });
         Self { dropdown }
@@ -7468,7 +7516,12 @@ impl SettingsWidget for HostAiEffortWidget {
         "ai provider openrouter expanded model reasoning effort thinking command search #"
     }
 
-    fn render(&self, view: &Self::View, appearance: &Appearance, app: &AppContext) -> Box<dyn Element> {
+    fn render(
+        &self,
+        view: &Self::View,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
         host_setting_row(render_dropdown_item(
             appearance,
             "Expanded model effort",
@@ -7499,7 +7552,12 @@ impl SettingsWidget for HostAiPrivateRoutingWidget {
         "ai provider openrouter private routing privacy zero data retention zdr training"
     }
 
-    fn render(&self, view: &Self::View, appearance: &Appearance, app: &AppContext) -> Box<dyn Element> {
+    fn render(
+        &self,
+        view: &Self::View,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
         let toggle = render_ai_setting_toggle::<HostAiPrivateRouting>(
             "Private routing",
             WarpAgentPageAction::ToggleHostAiPrivateRouting,
@@ -7540,7 +7598,12 @@ impl SettingsWidget for HostAiNextCommandWidget {
         "ai a.i. next command suggestions autosuggestions privacy"
     }
 
-    fn render(&self, view: &Self::View, appearance: &Appearance, app: &AppContext) -> Box<dyn Element> {
+    fn render(
+        &self,
+        view: &Self::View,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
         let settings = HostAiSettings::as_ref(app);
         let private_routing = *settings.private_routing;
         let toggle = render_ai_setting_toggle::<HostAiNextCommand>(
@@ -7586,7 +7649,12 @@ impl SettingsWidget for HostAiPromptSuggestionsWidget {
         "ai a.i. prompt suggestions cli coding agent claude code privacy"
     }
 
-    fn render(&self, view: &Self::View, appearance: &Appearance, app: &AppContext) -> Box<dyn Element> {
+    fn render(
+        &self,
+        view: &Self::View,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
         let settings = HostAiSettings::as_ref(app);
         let private_routing = *settings.private_routing;
         let toggle = render_ai_setting_toggle::<HostAiPromptSuggestions>(
@@ -7684,7 +7752,12 @@ impl SettingsWidget for HostAiLocalWidget {
         }
     }
 
-    fn render(&self, _view: &Self::View, appearance: &Appearance, app: &AppContext) -> Box<dyn Element> {
+    fn render(
+        &self,
+        _view: &Self::View,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
         let (label, description) = match self.kind {
             HostAiLocalKind::Model => (
                 "Local model",
@@ -7701,7 +7774,12 @@ impl SettingsWidget for HostAiLocalWidget {
             .ui_builder()
             .text_input(self.editor.clone())
             .with_style(UiComponentStyles {
-                padding: Some(Coords { top: 10., bottom: 10., left: 16., right: 16. }),
+                padding: Some(Coords {
+                    top: 10.,
+                    bottom: 10.,
+                    left: 16.,
+                    right: 16.,
+                }),
                 background: Some(appearance.theme().surface_2().into()),
                 ..Default::default()
             })
@@ -7749,12 +7827,22 @@ impl SettingsWidget for HostAiPromptSuggestionsAgentWidget {
         *settings.prompt_suggestions && *settings.private_routing
     }
 
-    fn render(&self, _view: &Self::View, appearance: &Appearance, app: &AppContext) -> Box<dyn Element> {
+    fn render(
+        &self,
+        _view: &Self::View,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
         let input = appearance
             .ui_builder()
             .text_input(self.editor.clone())
             .with_style(UiComponentStyles {
-                padding: Some(Coords { top: 10., bottom: 10., left: 16., right: 16. }),
+                padding: Some(Coords {
+                    top: 10.,
+                    bottom: 10.,
+                    left: 16.,
+                    right: 16.,
+                }),
                 background: Some(appearance.theme().surface_2().into()),
                 ..Default::default()
             })
@@ -7791,14 +7879,19 @@ impl HostAiRecentCommandsWidget {
                     .into_iter()
                     .map(|count| {
                         DropdownItem::new(
-                            if count == 0 { "None".to_owned() } else { count.to_string() },
+                            if count == 0 {
+                                "None".to_owned()
+                            } else {
+                                count.to_string()
+                            },
                             WarpAgentPageAction::SetHostAiRecentCommands(count),
                         )
                     })
                     .collect(),
                 ctx,
             );
-            dropdown.set_selected_by_action(WarpAgentPageAction::SetHostAiRecentCommands(current), ctx);
+            dropdown
+                .set_selected_by_action(WarpAgentPageAction::SetHostAiRecentCommands(current), ctx);
             dropdown
         });
         Self { dropdown }
@@ -7812,7 +7905,12 @@ impl SettingsWidget for HostAiRecentCommandsWidget {
         "ai provider recent commands history context command search # privacy"
     }
 
-    fn render(&self, view: &Self::View, appearance: &Appearance, app: &AppContext) -> Box<dyn Element> {
+    fn render(
+        &self,
+        view: &Self::View,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
         let private_routing = *HostAiSettings::as_ref(app).private_routing;
         host_setting_row(render_dropdown_item(
             appearance,

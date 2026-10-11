@@ -9,21 +9,21 @@ use pathfinder_geometry::vector::Vector2F;
 use warpui::{AppContext, ModelHandle, ViewHandle, WindowId};
 
 use crate::ai::blocklist::InputConfig;
+use crate::ai::blocklist::SerializedBlockListItem;
 use crate::context_chips::prompt_type::PromptType;
 use crate::pane_group::TerminalViewResources;
-use crate::ai::blocklist::SerializedBlockListItem;
 use crate::persistence::ModelEvent;
 use crate::terminal::event_listener::ChannelEventListener;
 use crate::terminal::model::session::Sessions;
 use crate::terminal::model_events::{ModelEventDispatcher, SshRemoteServerSupport};
 use crate::terminal::remote_tty::event_loop::{EventLoop, EventLoopEvent};
-use crate::terminal::writeable_pty::terminal_surface::TerminalSurface as _;
 use crate::terminal::shell::ShellName;
 use crate::terminal::terminal_manager::BlockSpacing;
 use crate::terminal::writeable_pty::pty_controller::{EventLoopSendError, EventLoopSender};
 use crate::terminal::writeable_pty::terminal_manager_util::{
     init_pty_controller_model, wire_up_pty_controller_with_surface,
 };
+use crate::terminal::writeable_pty::terminal_surface::TerminalSurface as _;
 use crate::terminal::writeable_pty::{self, Message};
 use crate::terminal::{
     ShellLaunchState, SizeInfo, TerminalManager as TerminalManagerTrait, TerminalModel,
@@ -78,17 +78,16 @@ impl TerminalManager {
         let sessions: ModelHandle<Sessions> =
             ctx.add_model(|ctx| Sessions::new(executor_command_tx, ctx));
 
-        let model_events =
-            ctx.add_model(|ctx| {
-                // The SSH extension (remote server) needs local ssh/scp processes, which the web
-                // build can't spawn; SSH sessions are Warpified by the shell wrapper alone.
-                ModelEventDispatcher::new_with_ssh_remote_server_support(
-                    events_rx,
-                    sessions.clone(),
-                    SshRemoteServerSupport::Disabled,
-                    ctx,
-                )
-            });
+        let model_events = ctx.add_model(|ctx| {
+            // The SSH extension (remote server) needs local ssh/scp processes, which the web
+            // build can't spawn; SSH sessions are Warpified by the shell wrapper alone.
+            ModelEventDispatcher::new_with_ssh_remote_server_support(
+                events_rx,
+                sessions.clone(),
+                SshRemoteServerSupport::Disabled,
+                ctx,
+            )
+        });
 
         // Create the terminal model.
         let model = terminal_manager::create_terminal_model(

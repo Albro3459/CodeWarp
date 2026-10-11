@@ -10,20 +10,25 @@ use futures_util::SinkExt;
 use parking_lot::FairMutex;
 use serde::{Deserialize, Serialize};
 use settings::Setting as _;
+use warp_core::channel::ChannelState;
+use warp_core::cli_agent_protocol::{
+    CLI_AGENT_PROTOCOL_VERSION, WARP_CLI_AGENT_PROTOCOL_VERSION_ENV, WARP_CLIENT_VERSION_ENV,
+};
+use warp_core::features::FeatureFlag;
 use warp_errors::report_error;
 use warpui::r#async::Timer;
 use warpui::{Entity, ModelContext, SingletonEntity};
 use websocket::{Message, Sink, Stream, WebSocket, WebsocketMessage as _};
 
+use crate::settings::SshSettings;
 use crate::terminal::bootstrap::init_shell_script_for_shell;
 use crate::terminal::event_listener::ChannelEventListener;
 use crate::terminal::model::ansi::Processor;
 use crate::terminal::model::session::SessionId;
 use crate::terminal::model::terminal_model::ExitReason;
-use crate::settings::SshSettings;
 use crate::terminal::session_settings::SessionSettings;
-use crate::terminal::warpify::settings::WarpifySettings;
 use crate::terminal::shell::ShellType;
+use crate::terminal::warpify::settings::WarpifySettings;
 use crate::terminal::writeable_pty::Message as EventLoopMessage;
 use crate::terminal::{SizeInfo, TerminalModel};
 
@@ -174,10 +179,33 @@ impl SshWrapperEnv {
         [
             ("WARP_IS_LOCAL_SHELL_SESSION", "1"),
             ("WARP_USE_SSH_WRAPPER", flag(self.enabled)),
-            ("WARP_SSH_REUSE_CONTROL_MASTER", flag(self.reuse_control_master)),
+            (
+                "WARP_SSH_REUSE_CONTROL_MASTER",
+                flag(self.reuse_control_master),
+            ),
             ("SSH_SOCKET_DIR", "$HOME/.ssh"),
         ]
     }
+}
+
+/// What desktop's PTY environment tells CLI agent plugins (e.g. Warp's Claude Code plugin), so
+/// they report their status to Warp in structured notifications, which drive the agent
+/// notifications and the unread dot on tabs (local_tty/unix.rs).
+fn cli_agent_env_vars() -> Vec<(&'static str, String)> {
+    let mut vars = vec![
+        ("TERM_PROGRAM", "WarpTerminal".to_owned()),
+        (
+            WARP_CLIENT_VERSION_ENV,
+            ChannelState::app_version().unwrap_or("local").to_owned(),
+        ),
+    ];
+    if FeatureFlag::HOANotifications.is_enabled() {
+        vars.push((
+            WARP_CLI_AGENT_PROTOCOL_VERSION_ENV,
+            CLI_AGENT_PROTOCOL_VERSION.to_string(),
+        ));
+    }
+    vars
 }
 
 pub(super) enum EventLoopEvent {
@@ -229,9 +257,15 @@ impl EventLoop {
         size_info: SizeInfo,
         ctx: &mut ModelContext<Self>,
     ) -> Self {
-        let event_loop = Self::new(model, websocket_receiver, replies_tx, channel_event_listener);
+        let event_loop = Self::new(
+            model,
+            websocket_receiver,
+            replies_tx,
+            channel_event_listener,
+        );
 
-        let url = Self::get_new_session_url(size_info, startup_directory.as_deref(), pane.as_deref());
+        let url =
+            Self::get_new_session_url(size_info, startup_directory.as_deref(), pane.as_deref());
         let response = WebSocket::connect(url, None /* protocols */);
 
         ctx.spawn(response, Self::on_ws_connection);
@@ -495,7 +529,9 @@ impl EventLoop {
                 log::info!("Remote shell exited with code {code}");
                 self.shell_exited = true;
                 // As on desktop: the pane closes (or shows the exit banner) once its shell ends.
-                self.terminal_model.lock().exit(ExitReason::ShellProcessExited);
+                self.terminal_model
+                    .lock()
+                    .exit(ExitReason::ShellProcessExited);
             }
             Ok(HostControl::PasswordPrompt) => ctx.emit(EventLoopEvent::PossiblePasswordPrompt),
             Err(_) => report_error!("Received unknown text message from the PTY host"),
@@ -542,7 +578,7 @@ impl EventLoop {
     /// (MAX_CANON on macOS) and drops the rest; the init line is longer. fish, which takes a
     /// moment to start, lost it.
     async fn wait_until_shell_reads_input(shell_output: &Receiver<()>) {
-        use futures_util::future::{select, Either};
+        use futures_util::future::{Either, select};
         let first = shell_output.recv();
         futures_util::pin_mut!(first);
         if let Either::Right(_) = select(first, Timer::after(SHELL_START_TIMEOUT)).await {
@@ -580,7 +616,9 @@ impl EventLoop {
             // every chunk typed (quadratic; over 15 s), so fish reads it from the terminal
             // without the editor instead: raw mode for exact bytes, then the old mode back.
             ShellType::Fish => {
-                let len = crate::terminal::bootstrap::script_for_shell(ShellType::Fish, &crate::ASSETS).len();
+                let len =
+                    crate::terminal::bootstrap::script_for_shell(ShellType::Fish, &crate::ASSETS)
+                        .len();
                 format!(
                     " eval '{script}'; set -l __warp_tty (command stty -g); command stty raw -echo; \
                      command head -c {len} | source; command stty $__warp_tty; set -e __warp_tty"
@@ -617,7 +655,12 @@ impl EventLoop {
         // The host's shell runs on the user's machine, so it's a local session like a desktop
         // Warp shell: these make the bootstrap wrap `ssh` and Warpify the remote shell, as the
         // desktop PTY's environment does (local_tty/unix.rs).
-        for (name, value) in ssh_wrapper.vars() {
+        let vars = ssh_wrapper
+            .vars()
+            .map(|(name, value)| (name, value.to_owned()))
+            .into_iter()
+            .chain(cli_agent_env_vars());
+        for (name, value) in vars {
             env_vars.push_str(&match shell_type {
                 ShellType::Fish => format!(" set -gx {name} {value};"),
                 _ => format!(r#" export {name}="{value}";"#),

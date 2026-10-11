@@ -548,7 +548,11 @@ impl View for Voltron {
                 .finish(),
         )
         // Embedded (`remote_tty`) builds often live in short panels; see the command palette.
-        .with_margin_top(if cfg!(feature = "remote_tty") { 12. } else { 117. })
+        .with_margin_top(if cfg!(feature = "remote_tty") {
+            12.
+        } else {
+            117.
+        })
         .with_background(theme.surface_2())
         .with_corner_radius(CornerRadius::with_all(Radius::Pixels(8.)))
         .with_border(Border::all(1.0).with_border_fill(theme.outline()));
