@@ -84,6 +84,9 @@ mod ffi {
         #[wasm_bindgen(js_name = "warpPanelOpenAgentConversation", catch)]
         pub fn open_agent_conversation(agent: &str, id: &str) -> Result<js_sys::Promise, JsValue>;
 
+        #[wasm_bindgen(js_name = "warpPanelAgentConversationSeen", catch)]
+        pub fn agent_conversation_seen(agent: &str, id: &str) -> Result<(), JsValue>;
+
         #[wasm_bindgen(js_name = "warpPanelResolvePaths", catch)]
         pub fn resolve_paths(cwd: &str, candidates_json: &str) -> Result<js_sys::Promise, JsValue>;
 
@@ -101,7 +104,8 @@ mod ffi {
 
 /// Lists recent coding-agent conversations (Claude Code, Codex, Gemini CLI) from anywhere on the
 /// machine via the host's `window.warpPanelAgentConversations()`, which resolves to a JSON array
-/// of `{agent, id, title, cwd, updatedAt}` (`updatedAt` in milliseconds since the epoch).
+/// of `{agent, id, title, cwd, updatedAt, unread}` (`updatedAt` in milliseconds since the epoch;
+/// `unread`: its latest turn finished after it was last seen).
 /// Resolves to None if the host doesn't provide it or fails.
 pub async fn agent_conversations_from_host() -> Option<String> {
     let promise = ffi::agent_conversations().ok()?;
@@ -155,6 +159,12 @@ pub fn agent_conversation_summary_from_host(
 /// Asks the host to open a coding-agent conversation. Claude Code conversations open in the host
 /// (VS Code: the Claude Code extension's editor tab) and this resolves to None; for agents that
 /// resume in a terminal it resolves to the command to run in a new Warp tab.
+/// Tells the host a conversation was seen in the Warp pane it runs in, so the host's own unread
+/// state for it (from the agent's session file) is cleared too.
+pub fn agent_conversation_seen_in_host(agent: &str, id: &str) {
+    let _ = ffi::agent_conversation_seen(agent, id);
+}
+
 pub async fn open_agent_conversation_in_host(agent: &str, id: &str) -> Option<String> {
     let promise = ffi::open_agent_conversation(agent, id).ok()?;
     wasm_bindgen_futures::JsFuture::from(promise)
