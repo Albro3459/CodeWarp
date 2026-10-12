@@ -31,6 +31,7 @@ cfg_if::cfg_if! {
             util::openable_file_type::FileTarget,
         };
         use warp_errors::report_error;
+        use crate::terminal::ShellLaunchData;
     }
 }
 
@@ -704,6 +705,49 @@ impl super::TerminalView {
         candidates
     }
 
+    /// The link for the first candidate that exists on disk.
+    #[cfg(feature = "local_fs")]
+    fn first_existing_candidate(
+        working_directory: &str,
+        candidates: Vec<PathCandidate>,
+        possible_paths: &[WithinModel<grid_handler::PossiblePath>],
+        shell_launch_data: Option<&ShellLaunchData>,
+    ) -> Option<WithinModel<FileLink>> {
+        candidates.into_iter().find_map(|candidate| {
+            let absolute_path = absolute_path_if_valid(
+                &candidate.path,
+                ShellPathType::ShellNative(working_directory.to_owned()),
+                shell_launch_data,
+            )?;
+            let is_dir = absolute_path.is_dir();
+            Some(Self::create_valid_link(
+                absolute_path,
+                is_dir,
+                candidate,
+                possible_paths,
+            ))
+        })
+    }
+
+    /// Candidates and validation in one synchronous step, for tests.
+    #[cfg(all(test, feature = "local_fs"))]
+    pub(super) fn compute_valid_paths(
+        working_directory: &str,
+        possible_paths: impl Iterator<Item = WithinModel<grid_handler::PossiblePath>>,
+        max_columns: usize,
+        shell_launch_data: Option<ShellLaunchData>,
+    ) -> Option<GridHighlightedLink> {
+        let possible_paths: Vec<_> = possible_paths.collect();
+        let candidates = Self::path_candidates(&possible_paths, max_columns);
+        Self::first_existing_candidate(
+            working_directory,
+            candidates,
+            &possible_paths,
+            shell_launch_data.as_ref(),
+        )
+        .map(GridHighlightedLink::File)
+    }
+
     /// Highlights the first candidate that exists, checking on a thread.
     #[cfg(feature = "local_fs")]
     fn validate_path_candidates(
@@ -724,20 +768,12 @@ impl super::TerminalView {
         self.file_link_scanning_join_handle = std::thread::Builder::new()
             .name("Compute file paths".into())
             .spawn(move || {
-                let link = candidates.into_iter().find_map(|candidate| {
-                    let absolute_path = absolute_path_if_valid(
-                        &candidate.path,
-                        ShellPathType::ShellNative(working_directory.clone()),
-                        shell_launch_data.as_ref(),
-                    )?;
-                    let is_dir = absolute_path.is_dir();
-                    Some(Self::create_valid_link(
-                        absolute_path,
-                        is_dir,
-                        candidate,
-                        &possible_paths,
-                    ))
-                });
+                let link = Self::first_existing_candidate(
+                    &working_directory,
+                    candidates,
+                    &possible_paths,
+                    shell_launch_data.as_ref(),
+                );
                 let _ = tx.send(link.map(GridHighlightedLink::File));
             })
             .map_err(|e| {
