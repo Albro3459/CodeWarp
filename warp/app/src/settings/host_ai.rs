@@ -172,6 +172,16 @@ define_settings_group!(HostAiSettings, settings: [
         toml_path: "host.history_sync",
         description: "Sync your newest commands (up to 500) across machines with VS Code Settings Sync. Commands starting with a space aren't synced.",
     },
+    memory_warning_gb: HostMemoryWarningGb {
+        type: f32,
+        default: 3.5,
+        supported_platforms: SupportedPlatforms::ALL,
+        sync_to_cloud: SyncToCloud::Globally(RespectUserSyncSetting::Yes),
+        surface: settings::SettingSurfaces::GUI,
+        private: false,
+        toml_path: "host.memory_warning_gb",
+        description: "Warn when a VS Code process (the extension host, a window or a webview) uses more than this many GB of memory; VS Code crashes a process when its JavaScript heap reaches about 4 GB. 0 turns the warning off.",
+    },
     keys_to_host: HostKeysToHost {
         type: HashMap<String, String>,
         default: HashMap::default(),
