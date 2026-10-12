@@ -82,7 +82,11 @@ mod ffi {
         ) -> Result<js_sys::Promise, JsValue>;
 
         #[wasm_bindgen(js_name = "warpPanelOpenAgentConversation", catch)]
-        pub fn open_agent_conversation(agent: &str, id: &str) -> Result<js_sys::Promise, JsValue>;
+        pub fn open_agent_conversation(
+            agent: &str,
+            id: &str,
+            mode: &str,
+        ) -> Result<js_sys::Promise, JsValue>;
 
         #[wasm_bindgen(js_name = "warpPanelAgentConversationSeen", catch)]
         pub fn agent_conversation_seen(agent: &str, id: &str) -> Result<(), JsValue>;
@@ -165,8 +169,10 @@ pub fn agent_conversation_seen_in_host(agent: &str, id: &str) {
     let _ = ffi::agent_conversation_seen(agent, id);
 }
 
-pub async fn open_agent_conversation_in_host(agent: &str, id: &str) -> Option<String> {
-    let promise = ffi::open_agent_conversation(agent, id).ok()?;
+/// `mode`: "default" (the host's choice), "editor" (the host's editor tab, e.g. the Claude Code
+/// extension) or "terminal" (resume the agent's CLI: the host returns the command).
+pub async fn open_agent_conversation_in_host(agent: &str, id: &str, mode: &str) -> Option<String> {
+    let promise = ffi::open_agent_conversation(agent, id, mode).ok()?;
     wasm_bindgen_futures::JsFuture::from(promise)
         .await
         .ok()?

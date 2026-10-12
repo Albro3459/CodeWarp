@@ -150,6 +150,7 @@ pub enum LeftPanelEvent {
     SignInRequested,
     /// Run this command in a new terminal tab.
     RunCommandInNewTab(String),
+    MoveAgentConversationToHost(warpui::EntityId),
     /// Show the terminal pane with this view (from the Agents panel).
     FocusTerminalView(warpui::EntityId),
 }
@@ -385,6 +386,9 @@ impl LeftPanelView {
                 }
                 AgentConversationsEvent::FocusTerminalView(terminal_view_id) => {
                     ctx.emit(LeftPanelEvent::FocusTerminalView(*terminal_view_id));
+                }
+                AgentConversationsEvent::MoveToHost(terminal_view_id) => {
+                    ctx.emit(LeftPanelEvent::MoveAgentConversationToHost(*terminal_view_id));
                 }
             },
         );

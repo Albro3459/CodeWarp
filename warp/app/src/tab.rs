@@ -458,6 +458,7 @@ impl TabData {
             self.tab_group_menu_items(index, tab_groups, is_only_member_of_group),
             self.session_sharing_menu_items(index, ctx),
             self.copy_metadata_menu_items(pane_name_target, ctx),
+            self.agent_menu_items(pane_name_target, ctx),
             self.modify_tab_menu_items(index, can_move_left, can_move_right, pane_name_target, ctx),
             self.close_tab_menu_items(index, tabs_len, ctx),
             Self::save_config_menu_items(index),
@@ -578,6 +579,38 @@ impl TabData {
                 .unwrap_or_else(|| configuration.title());
             Self::copyable_metadata_value(Some(title.to_string()))
         })
+    }
+
+    /// Embedded builds: "Move to Claude Code extension" for a pane running a Claude Code
+    /// conversation Warp's plugin knows the id of.
+    fn agent_menu_items(
+        &self,
+        pane_name_target: Option<PaneNameMenuTarget>,
+        ctx: &AppContext,
+    ) -> Vec<MenuItem<WorkspaceAction>> {
+        if !cfg!(feature = "remote_tty") {
+            return vec![];
+        }
+        let pane_group = self.pane_group.as_ref(ctx);
+        let terminal_view = pane_name_target
+            .filter(|target| self.pane_group.id() == target.locator.pane_group_id)
+            .and_then(|target| pane_group.terminal_view_from_pane_id(target.locator.pane_id, ctx))
+            .or_else(|| pane_group.focused_session_view(ctx));
+        let Some(terminal_view_id) = terminal_view.map(|view| view.id()) else {
+            return vec![];
+        };
+        if crate::workspace::view::agent_conversations::claude_session_id(terminal_view_id, ctx)
+            .is_none()
+        {
+            return vec![];
+        }
+        vec![
+            MenuItemFields::new("Move to Claude Code extension")
+                .with_on_select_action(WorkspaceAction::MoveAgentConversationToHost {
+                    terminal_view_id,
+                })
+                .into_item(),
+        ]
     }
 
     fn copy_metadata_menu_items(
