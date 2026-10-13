@@ -88,6 +88,9 @@ mod ffi {
             mode: &str,
         ) -> Result<js_sys::Promise, JsValue>;
 
+        #[wasm_bindgen(js_name = "warpPanelTrashAgentConversation", catch)]
+        pub fn trash_agent_conversation(agent: &str, id: &str) -> Result<js_sys::Promise, JsValue>;
+
         #[wasm_bindgen(js_name = "warpPanelAgentConversationSeen", catch)]
         pub fn agent_conversation_seen(agent: &str, id: &str) -> Result<(), JsValue>;
 
@@ -177,6 +180,16 @@ pub async fn open_agent_conversation_in_host(agent: &str, id: &str, mode: &str) 
         .await
         .ok()?
         .as_string()
+}
+
+/// Asks the host to move a conversation's session file to the Trash.
+pub async fn trash_agent_conversation_in_host(agent: &str, id: &str) -> Result<(), String> {
+    let promise = ffi::trash_agent_conversation(agent, id)
+        .map_err(|_| "not supported by the host".to_owned())?;
+    wasm_bindgen_futures::JsFuture::from(promise)
+        .await
+        .map(|_| ())
+        .map_err(|err| err.as_string().unwrap_or_else(|| "failed".to_owned()))
 }
 
 #[derive(serde::Deserialize)]
