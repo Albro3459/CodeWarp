@@ -91,7 +91,11 @@ impl Workspace {
             }
         }
 
-        let is_same_system = same_system(prev_session_shell.as_ref(), chosen_shell, ctx);
+        // Embedded in a VS Code window, a new tab starts in that window's folder (the host's
+        // default directory) rather than the active tab's, which may be a tab restored from
+        // another window.
+        let is_same_system = !cfg!(feature = "remote_tty")
+            && same_system(prev_session_shell.as_ref(), chosen_shell, ctx);
 
         compute_startup_directory_from_prev_session(
             new_session_source,
