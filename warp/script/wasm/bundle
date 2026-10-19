@@ -16,7 +16,8 @@ if [[ "$OSTYPE" == "darwin"* ]]; then
 fi
 
 WORKSPACE_ROOT_DIR="$(pwd)"
-CARGO_TARGET_DIR="$WORKSPACE_ROOT_DIR/target/wasm32-unknown-unknown"
+# WARP_TARGET_DIR moves the build output out of the source tree (e.g. out of a synced folder).
+CARGO_TARGET_DIR="${WARP_TARGET_DIR:-$WORKSPACE_ROOT_DIR/target}/wasm32-unknown-unknown"
 
 # By default we build dev bundles.
 RELEASE_CHANNEL="dev"
