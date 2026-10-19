@@ -12428,14 +12428,18 @@ impl Workspace {
         if !re_adopted && detach_panes_for_close {
             let working_directories_model = self.working_directories_model.clone();
             pane_group.update(ctx, |pane_group, ctx| {
+                // Embedded builds keep a closed tab's running program alive while the close can
+                // be undone (Cmd+Shift+T brings it back running, like a reloaded page does); the
+                // shell ends when the close is final (the remote TerminalManager's detach).
                 pane_group.for_all_terminal_panes(
                     |terminal_view, ctx| {
-                        if terminal_view
-                            .model
-                            .lock()
-                            .block_list()
-                            .active_block()
-                            .is_active_and_long_running()
+                        if !cfg!(feature = "remote_tty")
+                            && terminal_view
+                                .model
+                                .lock()
+                                .block_list()
+                                .active_block()
+                                .is_active_and_long_running()
                         {
                             terminal_view.shutdown_pty(ctx);
                         }

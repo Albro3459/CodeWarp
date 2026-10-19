@@ -12,6 +12,7 @@ use crate::ai::blocklist::InputConfig;
 use crate::ai::blocklist::SerializedBlockListItem;
 use crate::context_chips::prompt_type::PromptType;
 use crate::pane_group::TerminalViewResources;
+use crate::pane_group::pane::DetachType;
 use crate::persistence::ModelEvent;
 use crate::terminal::event_listener::ChannelEventListener;
 use crate::terminal::model::session::Sessions;
@@ -40,6 +41,9 @@ pub struct TerminalManager {
     _pty_controller: ModelHandle<PtyController>,
 
     _event_loop: ModelHandle<EventLoop>,
+
+    /// Tells the event loop to end the remote shell once its pane is closed for good.
+    event_loop_tx: Sender<Message>,
 
     _view: ViewHandle<TerminalView>,
 }
@@ -189,6 +193,7 @@ impl TerminalManager {
             _view: view,
             _pty_controller: pty_controller,
             _event_loop: event_loop,
+            event_loop_tx,
         };
 
         let manager_model = ctx.add_model(|_ctx| {
@@ -229,6 +234,15 @@ impl TerminalManager {
 impl super::super::TerminalManager for TerminalManager {
     fn model(&self) -> Arc<FairMutex<TerminalModel>> {
         self.model.clone()
+    }
+
+    fn on_view_detached(&self, detach_type: DetachType, _app: &mut AppContext) {
+        // A closed tab's shell keeps running while the close can be undone (the pane is only
+        // hidden); once it's closed for good, the PTY host ends the shell. Without this it would
+        // outlive the pane until the host's timeout for disconnected shells.
+        if matches!(detach_type, DetachType::Closed) {
+            let _ = self.event_loop_tx.try_send(Message::Shutdown);
+        }
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

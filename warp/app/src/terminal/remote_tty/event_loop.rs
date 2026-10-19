@@ -430,6 +430,7 @@ impl EventLoop {
                     }
 
                     for message in batch {
+                        let is_shutdown = matches!(message, EventLoopMessage::Shutdown);
                         let Some(outgoing) = Self::to_outgoing(message) else {
                             continue;
                         };
@@ -455,6 +456,9 @@ impl EventLoop {
                                 Ok(newer) => sink = newer,
                                 Err(_) => return,
                             }
+                        }
+                        if is_shutdown {
+                            return;
                         }
                     }
                 }
@@ -484,8 +488,9 @@ impl EventLoop {
                 // make this distinction.
                 Some(Outgoing::Text(serialized))
             }
-            // TODO(alokedesai): Implement shutdown on the network backed PTY.
-            EventLoopMessage::Shutdown | EventLoopMessage::ChildExited => None,
+            // The PTY host ends the shell (the pane was closed for good).
+            EventLoopMessage::Shutdown => Some(Outgoing::Text(r#"{"close":true}"#.to_owned())),
+            EventLoopMessage::ChildExited => None,
         }
     }
 
