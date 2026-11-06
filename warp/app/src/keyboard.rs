@@ -62,6 +62,46 @@ pub fn load_custom_keybindings(app: &mut AppContext) {
     }
 }
 
+/// Replaces the custom keybindings with the stored ones while the app runs, e.g. after the web host
+/// changed them. Bindings that are no longer stored go back to their defaults.
+#[cfg(all(not(test), target_family = "wasm"))]
+pub fn reload_custom_keybindings(app: &mut AppContext) {
+    use warpui::SingletonEntity as _;
+
+    use crate::settings_view::keybindings::{KeybindingChangedEvent, KeybindingChangedNotifier};
+    use crate::util::bindings::trigger_to_keystroke;
+
+    let previous: Vec<&'static str> = app
+        .editable_bindings()
+        .filter(|binding| binding.original_trigger.is_some())
+        .map(|binding| binding.name)
+        .collect();
+    for &name in &previous {
+        app.remove_custom_trigger(name);
+    }
+    let stored = read_custom_keybindings().unwrap_or_default().0;
+    load_custom_keybindings(app);
+
+    // Views that show a binding's keys only update on this event
+    let names = previous
+        .into_iter()
+        .map(str::to_owned)
+        .chain(stored.into_keys())
+        .unique();
+    for binding_name in names {
+        let new_trigger = app
+            .editable_bindings()
+            .find(|binding| binding.name == binding_name)
+            .and_then(|binding| trigger_to_keystroke(binding.trigger));
+        KeybindingChangedNotifier::handle(app).update(app, |_, ctx| {
+            ctx.emit(KeybindingChangedEvent::BindingChanged {
+                binding_name,
+                new_trigger,
+            })
+        });
+    }
+}
+
 /// Write a new custom keybinding to disk
 /// using the name of the editable binding and the new keystrokes
 /// if keystrokes is UserDefinedKeybinding::Removed

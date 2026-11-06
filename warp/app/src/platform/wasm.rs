@@ -879,3 +879,57 @@ pub mod host_session {
         }
     }
 }
+
+/// Re-reads settings and keybindings from localStorage when the host calls
+/// `window.warpPanelReloadSettings()` after changing them (e.g. the user edited the panel's
+/// settings.toml), so they apply without reloading the page.
+#[cfg(feature = "remote_tty")]
+pub mod host_settings {
+    use settings::SettingsManager;
+    use warpui::{AppContext, SingletonEntity as _};
+    use wasm_bindgen::closure::Closure;
+
+    pub struct Reload;
+
+    impl Reload {
+        pub fn new(ctx: &mut warpui::ModelContext<Self>) -> Self {
+            let (tx, rx) = futures::channel::mpsc::unbounded::<()>();
+            let reload = Closure::<dyn Fn()>::new(move || {
+                let _ = tx.unbounded_send(());
+            });
+            let _ = js_sys::Reflect::set(
+                &gloo::utils::window(),
+                &"warpPanelReloadSettings".into(),
+                reload.as_ref(),
+            );
+            // The hook lives for the lifetime of the page.
+            reload.forget();
+            ctx.spawn_stream_local(rx, |_, (), ctx| reload_all(ctx), |_, _| {});
+            Self
+        }
+    }
+
+    /// Like desktop's settings.toml hot reload (`reload_all_public_settings`), which reads TOML
+    /// keys; the web build stores settings under their storage keys.
+    fn reload_all(ctx: &mut AppContext) {
+        SettingsManager::handle(ctx).update(ctx, |manager, ctx| {
+            let defaults: Vec<(String, String)> = manager.default_values().collect();
+            for (key, default) in defaults {
+                let (value, explicitly_set) = match manager.read_local_setting_value(&key, ctx) {
+                    Ok(Some(value)) => (value, true),
+                    _ => (default, false),
+                };
+                if let Err(err) = manager.load_setting(&key, value, explicitly_set, ctx) {
+                    log::warn!("Failed to reload setting {key}: {err}");
+                }
+            }
+        });
+        crate::keyboard::reload_custom_keybindings(ctx);
+    }
+
+    impl warpui::Entity for Reload {
+        type Event = ();
+    }
+
+    impl warpui::SingletonEntity for Reload {}
+}
