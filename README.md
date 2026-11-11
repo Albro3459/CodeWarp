@@ -5,11 +5,13 @@ Warp as a surface in T3 Code. This repo holds the three codebases the work chang
 | Folder | What | Imported from | Licence |
 | --- | --- | --- | --- |
 | `t3code/` | T3 Code | `pingdotgg/t3code`, tag `v0.1.9` (`24e7747`) | MIT |
-| `warp/` | Warp with the panelwarp patches applied | Local Warp clone, branch `vscode-panel` (`7bd5fcc6b`), which is upstream `c75f182` plus 67 commits | AGPL-3.0, some crates MIT |
+| `warp/` | Warp, the terminal app that builds to wasm | `warpdotdev/warp` at `c75f182`, with the 67 panelwarp patches applied on top as commits | AGPL-3.0, some crates MIT |
 | `panelwarp/` | PTY host, page host and VS Code extension | `Albro3459/panelwarp`, branch `dev` (`1c57c6a`) | AGPL-3.0 |
 | `docs/` | Research from Nov 9 to 10, 2026. Nothing is built yet | | |
 
 Each folder keeps its own licence file. This project is not affiliated with Warp or T3.
+
+`warp/` is the only copy of the Warp changes. Upstream panelwarp ships them as patch files in `warp-patches/`, and this repo deletes that folder.
 
 File paths inside `docs/` still point at the old separate checkouts.
 
@@ -39,23 +41,21 @@ git config --local user.name "<name>"
 git config --local user.email "<email>"
 ```
 
-Updating an import also needs the commit that was imported last, and a clone does not have it:
+Updating `t3code/` or `warp/` also needs the upstream commit that was imported last, and a clone does not have it. Fetch it once, with `dir` set to `t3code` and the remote `upstream-t3`, or `warp` and `upstream-warp`:
 
-- `panelwarp/` needs nothing extra, its history is in this repo
-- `t3code/` can fetch it from GitHub:
+```sh
+dir=t3code remote=upstream-t3
+last=$(git log -1 --format=%B --grep="git-subtree-dir: ${dir}\$" | sed -n 's/^git-subtree-split: //p')
+git fetch --depth 1 "${remote}" "${last}:refs/upstream/${dir}/last"
+```
 
-  ```sh
-  last=$(git log -1 --format=%B --grep='git-subtree-dir: t3code$' | sed -n 's/^git-subtree-split: //p')
-  git fetch --depth 1 upstream-t3 "${last}:refs/upstream/t3code/last"
-  ```
+`panelwarp/` needs nothing extra, its history is in this repo.
 
-- `warp/` was imported from a branch that only exists in the local Warp clone on the first machine. Update the Warp import there, or copy that clone over
-
-## Updating an import
+## Pulling upstream changes
 
 `t3code/` and `warp/` are squashed, so their upstream history stays out of this repo. `panelwarp/` keeps its full history. Use the same mode for a folder every time.
 
-The fetched upstream commits live under `refs/upstream/`. `git subtree` needs the last imported commit to still exist locally, so keep those refs.
+Each pull is a three-way merge. It conflicts only where this repo changed the same lines as upstream.
 
 T3 Code, to a new release tag:
 
@@ -64,11 +64,11 @@ git fetch --depth 1 upstream-t3 refs/tags/v0.1.10:refs/upstream/t3code/v0.1.10
 git subtree merge --prefix=t3code --squash refs/upstream/t3code/v0.1.10
 ```
 
-Warp, after rebuilding `vscode-panel` in the local clone from a newer upstream commit or newer panelwarp patches:
+Warp, to a newer upstream commit:
 
 ```sh
-git fetch --depth 1 "file://$HOME/GitHub/warp" +refs/heads/vscode-panel:refs/upstream/warp/vscode-panel
-git subtree merge --prefix=warp --squash refs/upstream/warp/vscode-panel
+git fetch --depth 1 upstream-warp <commit>:refs/upstream/warp/base
+git subtree merge --prefix=warp --squash refs/upstream/warp/base
 ```
 
 panelwarp, after new commits on `dev`:
@@ -76,6 +76,21 @@ panelwarp, after new commits on `dev`:
 ```sh
 git subtree pull --prefix=panelwarp upstream-panelwarp dev
 ```
+
+The fetched upstream commits live under `refs/upstream/`. `git subtree` needs the last imported commit to still exist locally, so keep those refs.
+
+## Warp changes that arrive through panelwarp
+
+A panelwarp pull conflicts on `panelwarp/warp-patches/` when upstream changed its patches, because the folder is deleted here. Upstream rewrites every patch header on each build, so compare the patch contents to find what really changed.
+
+Apply a new patch to `warp/`, then delete the folder again:
+
+```sh
+git am --directory=warp panelwarp/warp-patches/<new patch>
+git rm -r -q panelwarp/warp-patches
+```
+
+When `panelwarp/warp-patches/UPSTREAM_COMMIT` moves, upstream rebuilt its patches on a newer Warp commit. Pull that Warp commit first with the command above.
 
 ## Sending a fix back to panelwarp
 
@@ -87,5 +102,5 @@ git subtree push --prefix=panelwarp upstream-panelwarp <branch>
 
 ## Notes
 
-- Warp tracks four files with Git LFS (`crates/input_classifier/models/onnx/`). They are imported as the pointer files the local clone had. The wasm builds so far worked with the pointers
-- `panelwarp/warp-patches/` is the same Warp delta as patch files. It is only needed when a pull request to upstream panelwarp includes Warp changes
+- Warp tracks four files with Git LFS (`crates/input_classifier/models/onnx/`). They are imported as the small pointer files git stores. The wasm builds so far worked with the pointers
+- `panelwarp/scripts/build-warp.sh` and `package.sh` regenerate the patch files from a separate Warp clone. They do not fit this layout. Build from `warp/` once the T3 build script exists
