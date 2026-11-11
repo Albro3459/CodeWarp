@@ -133,7 +133,7 @@ define_settings_group!(TerminalSettings, settings: [
     use_audible_bell: UseAudibleBell {
         type: bool,
         default: false,
-        supported_platforms: SupportedPlatforms::ALL,
+        supported_platforms: SupportedPlatforms::DESKTOP, /* Audible bell is not supported on web */
         sync_to_cloud: SyncToCloud::Globally(RespectUserSyncSetting::Yes),
         surface: settings::SettingSurfaces::GUI,
         private: false,
@@ -220,9 +220,7 @@ impl TerminalSettings {
     /// Whether the terminal zero state block should be shown.
     /// Checks both the user setting and the global AI enablement.
     pub fn should_show_zero_state_block(&self, ctx: &AppContext) -> bool {
-        !cfg!(feature = "remote_tty")
-            && *self.show_terminal_zero_state_block
-            && AISettings::as_ref(ctx).is_any_ai_enabled(ctx)
+        *self.show_terminal_zero_state_block && AISettings::as_ref(ctx).is_any_ai_enabled(ctx)
     }
 
     /// Whether asynchronous terminal find should be used. On channels where

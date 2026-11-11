@@ -26,8 +26,6 @@ pub enum EnterAgentViewError {
     AlreadyInAgentView,
     #[error("Cannot enter agent mode while a command is running.")]
     LongRunningCommand,
-    #[error("The Warp Agent isn't available in this build.")]
-    Unavailable,
 }
 
 /// Error returned when exiting the agent view fails.
@@ -735,11 +733,6 @@ impl AgentViewController {
         origin: AgentViewEntryOrigin,
         ctx: &mut ModelContext<Self>,
     ) -> Result<AIConversationId, EnterAgentViewError> {
-        // Embedded builds have no Warp Agent (their AI is the host's # command search).
-        if cfg!(feature = "remote_tty") {
-            return Err(EnterAgentViewError::Unavailable);
-        }
-
         // Block entry to fullscreen mode if there's an active long-running command. Transcript
         // viewers and 3p cloud viewers are exempt: in those contexts the long-running block is
         // either a restored snapshot or the harness CLI we want to wrap in agent-view chrome.
@@ -775,9 +768,6 @@ impl AgentViewController {
         origin: AgentViewEntryOrigin,
         ctx: &mut ModelContext<Self>,
     ) -> Result<AIConversationId, EnterAgentViewError> {
-        if cfg!(feature = "remote_tty") {
-            return Err(EnterAgentViewError::Unavailable);
-        }
         if self.agent_view_state.is_active() {
             return Err(EnterAgentViewError::AlreadyInAgentView);
         }

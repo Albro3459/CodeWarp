@@ -44,13 +44,9 @@ impl WarpDriveSettings {
     /// This is intentionally separate from the stored `enable_warp_drive`
     /// preference. Logged-out and anonymous users can retain their onboarding
     /// preference so Warp Drive appears automatically after signup, while the
-    /// feature remains unavailable until then. Never available in embedded builds.
+    /// feature remains unavailable until then.
     pub fn is_warp_drive_available(app: &warpui::AppContext) -> bool {
         use warpui::SingletonEntity as _;
-        // Embedded (`remote_tty`) builds have no Warp account, so no Warp Drive.
-        if cfg!(feature = "remote_tty") {
-            return false;
-        }
         !FeatureFlag::SkipFirebaseAnonymousUser.is_enabled()
             || !crate::auth::AuthStateProvider::as_ref(app)
                 .get()

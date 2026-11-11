@@ -1722,10 +1722,6 @@ pub(crate) fn initialize_app(
             )
         });
 
-    // The web build has no SQLite of its own; the embedding host keeps the tabs.
-    #[cfg(all(target_family = "wasm", feature = "remote_tty"))]
-    let app_state = app_state.or_else(crate::platform::wasm::host_session::load);
-
     // The daemon's `PersistedDataScope::CodebaseIndicesOnly` read already
     // skips everything except codebase index metadata.
     if matches!(launch_mode, LaunchMode::RemoteServerDaemon { .. }) {
@@ -2081,18 +2077,7 @@ pub(crate) fn initialize_app(
         ProjectManagementModel::new(persisted_projects, persistence_writer.sender(), ctx)
     });
 
-    // The web build has no local database; embedded builds load history the host app persisted.
-    #[cfg(all(target_family = "wasm", feature = "remote_tty"))]
-    let command_history = if command_history.is_empty() {
-        crate::platform::wasm::host_history::load()
-    } else {
-        command_history
-    };
     ctx.add_singleton_model(move |_| History::new(command_history));
-    #[cfg(all(target_family = "wasm", feature = "remote_tty"))]
-    ctx.add_singleton_model(crate::platform::wasm::host_session::Autosave::new);
-    #[cfg(all(target_family = "wasm", feature = "remote_tty"))]
-    ctx.add_singleton_model(crate::platform::wasm::host_settings::Reload::new);
 
     ctx.add_singleton_model(CustomSecretRegexUpdater::new);
 

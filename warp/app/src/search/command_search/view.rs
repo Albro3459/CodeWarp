@@ -50,7 +50,7 @@ use crate::send_telemetry_from_ctx;
 use crate::server::ids::ServerId;
 use crate::server::server_api::ai::AIClient;
 use crate::server::telemetry::TelemetryEvent;
-use crate::settings::{AISettings, InputSettings};
+use crate::settings::AISettings;
 use crate::terminal::input::MenuPositioning;
 use crate::terminal::model::session::SessionId;
 use crate::terminal::resizable_data::{DEFAULT_UNIVERSAL_SEARCH_WIDTH, ModalType, ResizableData};
@@ -58,10 +58,6 @@ use crate::terminal::{History, HistoryEvent};
 use crate::workspaces::user_workspaces::UserWorkspaces;
 
 const DEFAULT_PLACEHOLDER_TEXT: &str = "Search your history, workflows, and more";
-/// Embedded builds' expanded AI stage (a slower, pricier model) waits at least this long after
-/// typing stops, so partial queries mostly only reach the fast stage.
-#[cfg(feature = "remote_tty")]
-const EXPANDED_AI_SEARCH_MIN_DEBOUNCE: Duration = Duration::from_millis(400);
 const PANEL_POSITION_ID: &str = "CommandSearchViewPanel";
 const DETAILS_PANEL_MARGIN: f32 = 4.;
 const MIN_WIDTH_RATIO: f32 = 0.25;
@@ -233,46 +229,20 @@ impl CommandSearchView {
             // Add data sources in lowest->highest priority order.  If results from two
             // data sources produce the same ranking score, the data source added first
             // will show up higher in the list (i.e.: further away from the input).
-            let ai_debounce = Duration::from_millis(u64::from(
-                *InputSettings::as_ref(ctx).ai_command_search_debounce_ms,
-            ));
-            if AISettings::as_ref(ctx).is_ai_command_search_enabled(ctx) {
+            if AISettings::as_ref(ctx).is_any_ai_enabled(ctx) {
                 mixer.add_sync_source(
                     WarpAIDataSource::new(self.ai_client.clone(), None),
                     HashSet::from([QueryFilter::NaturalLanguage]),
-                );
-                // Embedded builds: a slower model adds more options once typing pauses longer.
-                // Added first so its late results sit above the fast stage's.
-                #[cfg(feature = "remote_tty")]
-                mixer.add_async_source(
-                    WarpAIDataSource::new(self.ai_client.clone(), ai_execution_context.clone())
-                        .with_host_stage("expanded"),
-                    HashSet::from([QueryFilter::NaturalLanguage]),
-                    AddAsyncSourceOptions {
-                        debounce_interval: Some(ai_debounce.max(EXPANDED_AI_SEARCH_MIN_DEBOUNCE)),
-                        run_in_zero_state: false,
-                        run_when_unfiltered: false,
-                    },
-                    ctx,
                 );
                 mixer.add_async_source(
                     WarpAIDataSource::new(self.ai_client.clone(), ai_execution_context),
                     HashSet::from([QueryFilter::NaturalLanguage]),
                     AddAsyncSourceOptions {
-                        debounce_interval: Some(ai_debounce),
+                        debounce_interval: Some(Duration::from_millis(50)),
                         run_in_zero_state: false,
                         run_when_unfiltered: false,
                     },
                     ctx,
-                );
-            }
-
-            // Embedded (`remote_tty`) builds have no Warp Drive, but still have the local
-            // workflow files the host app reads.
-            if cfg!(feature = "remote_tty") && !WarpDriveSettings::is_warp_drive_enabled(ctx) {
-                mixer.add_sync_source(
-                    WorkflowsDataSource::new(session_context.as_ref(), ctx),
-                    HashSet::from([QueryFilter::Workflows]),
                 );
             }
 

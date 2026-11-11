@@ -154,19 +154,12 @@ const SIDEBAR_WIDTH_DEFAULT: f32 = 200.;
 /// with the designed 24px indent and 8px internal padding.
 const SIDEBAR_WIDTH_WITH_FOOTER: f32 = 248.;
 
-/// Sidebar width in embedded (`remote_tty`) builds.
-const SIDEBAR_WIDTH_EMBEDDED: f32 = 180.;
-
 /// Returns the sidebar width, widened only when the settings-file footer
 /// is enabled. This keeps the wider layout gated with the footer itself so
 /// Preview/Stable users don't see an unexplained 48px width bump before
 /// the feature ships.
 fn sidebar_width() -> f32 {
-    // Embedded builds have short page names and no Warp Agent button in the footer, and the VS
-    // Code panel needs the room for the page.
-    if cfg!(feature = "remote_tty") {
-        SIDEBAR_WIDTH_EMBEDDED
-    } else if FeatureFlag::SettingsFile.is_enabled() {
+    if FeatureFlag::SettingsFile.is_enabled() {
         SIDEBAR_WIDTH_WITH_FOOTER
     } else {
         SIDEBAR_WIDTH_DEFAULT
@@ -357,8 +350,6 @@ impl Display for SettingsSection {
             SettingsSection::SharedBlocks => write!(f, "Shared blocks"),
             SettingsSection::Scripting => write!(f, "Scripting"),
             SettingsSection::WarpDrive => write!(f, "Warp Drive"),
-            // Embedded builds have no Warp Agent, only the host's AI provider.
-            SettingsSection::WarpAgent if cfg!(feature = "remote_tty") => write!(f, "AI"),
             SettingsSection::WarpAgent => write!(f, "Warp Agent"),
             SettingsSection::AgentProfiles => write!(f, "Profiles"),
             SettingsSection::AgentMCPServers => write!(f, "MCP servers"),
@@ -471,10 +462,6 @@ pub fn settings_widget_deeplink_target(slug: &str) -> Option<(SettingsSection, &
             features_page::global_hotkey_widget_id(),
         )),
         "custom_router" => Some((SettingsSection::WarpAgent, custom_model_routers_widget_id())),
-        "host_api_key" => Some((
-            SettingsSection::WarpAgent,
-            warp_agent_page::host_api_key_widget_id(),
-        )),
         #[cfg(not(target_family = "wasm"))]
         "cli_agents" => Some((
             SettingsSection::ThirdPartyCLIAgents,
@@ -1061,13 +1048,6 @@ enum NavStop {
     },
 }
 
-fn nav_items_contain(nav_items: &[SettingsNavItem], section: SettingsSection) -> bool {
-    nav_items.iter().any(|item| match item {
-        SettingsNavItem::Page(page) => *page == section,
-        SettingsNavItem::Umbrella(umbrella) => umbrella.contains(section),
-    })
-}
-
 /// Builds the ordered list of arrow-key nav stops from `nav_items`.
 ///
 /// `is_visible` decides which sections are currently shown in the sidebar;
@@ -1476,41 +1456,12 @@ impl SettingsView {
             );
         }
 
-        // Embedded (`remote_tty`) builds have no Warp account, cloud or Warp Agent: the sidebar
-        // keeps one plain AI page (with the CLI agent rows) and the local terminal pages.
-        if cfg!(feature = "remote_tty") {
-            nav_items = vec![SettingsNavItem::Page(SettingsSection::WarpAgent)];
-            nav_items.extend(
-                [
-                    SettingsSection::Appearance,
-                    SettingsSection::Features,
-                    SettingsSection::Keybindings,
-                    SettingsSection::Warpify,
-                    SettingsSection::Scripting,
-                    SettingsSection::Privacy,
-                    SettingsSection::About,
-                ]
-                .into_iter()
-                .filter(|section| {
-                    *section != SettingsSection::Scripting
-                        || FeatureFlag::WarpControlCli.is_enabled()
-                })
-                .map(SettingsNavItem::Page),
-            );
-        }
-
         let initial_page = match page {
             Some(SettingsSection::Scripting) if !FeatureFlag::WarpControlCli.is_enabled() => {
                 SettingsSection::Account
             }
             other => other.unwrap_or_default(),
         };
-        let initial_page =
-            if cfg!(feature = "remote_tty") && !nav_items_contain(&nav_items, initial_page) {
-                SettingsSection::WarpAgent
-            } else {
-                initial_page
-            };
 
         // Auto-expand the umbrella if the initial page is one of its subpages.
         for item in &mut nav_items {
@@ -2091,13 +2042,6 @@ impl SettingsView {
         allow_steal_focus: bool,
         ctx: &mut ViewContext<Self>,
     ) {
-        // Embedded builds send links to hidden pages (e.g. the CLI agents page, whose rows live
-        // on the AI page there) to the AI page.
-        let section = if cfg!(feature = "remote_tty") && !self.is_in_nav(section) {
-            SettingsSection::WarpAgent
-        } else {
-            section
-        };
         // Every nav target owns its backing page. Check it exists.
         if self.settings_page(section).is_none() {
             return;
@@ -2166,16 +2110,7 @@ impl SettingsView {
         });
     }
 
-    fn is_in_nav(&self, section: SettingsSection) -> bool {
-        nav_items_contain(&self.nav_items, section)
-    }
-
     fn should_render_page(&self, settings_page: &SettingsPage, app: &AppContext) -> bool {
-        // Embedded builds keep the other pages constructed (keybindings still dispatch to them)
-        // but never show them, so search can't land on a page missing from the sidebar.
-        if cfg!(feature = "remote_tty") && !self.is_in_nav(settings_page.section) {
-            return false;
-        }
         match &settings_page.view_handle {
             SettingsPageViewHandle::Main(v) => v.as_ref(app).should_render(app),
             SettingsPageViewHandle::Teams(v) => v.as_ref(app).should_render(app),

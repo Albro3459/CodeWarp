@@ -6,13 +6,12 @@ use warpui::fonts::ExternalFontFamily;
 use crate::ChannelState;
 
 fn url_for_font(family_name: &str, font_file: &str) -> String {
-    let path = format!("/assets/client/static/fallback-fonts/{family_name}/{font_file}");
-    // Embedded (`remote_tty`) pages are served by their host app, which can't fetch from
-    // Warp's server (CORS), so the host serves the fallback fonts itself.
-    #[cfg(all(target_family = "wasm", feature = "remote_tty"))]
-    return warp_util::assets::make_absolute_url(&path);
-    #[allow(unreachable_code)]
-    format!("{}{path}", ChannelState::server_root_url())
+    format!(
+        "{}/assets/client/static/fallback-fonts/{}/{}",
+        ChannelState::server_root_url(),
+        family_name,
+        font_file
+    )
 }
 
 lazy_static! {

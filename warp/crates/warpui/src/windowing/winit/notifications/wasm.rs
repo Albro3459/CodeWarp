@@ -24,13 +24,7 @@ pub async fn send_notification(
     match web_sys::Notification::permission() {
         web_sys::NotificationPermission::Granted => {
             // If permissions are granted, send it! Constructing the Notification object is enough to launch it.
-            let options = web_sys::NotificationOptions::new();
-            options.set_body(notification_content.body());
-            options.set_silent(Some(!notification_content.play_sound()));
-            let _ = web_sys::Notification::new_with_options(
-                notification_content.title(),
-                &options,
-            );
+            let _ = web_sys::Notification::new(notification_content.title());
         }
         web_sys::NotificationPermission::Default => {
             let _ = proxy.send_event(CustomEvent::UpdateUIApp(Box::new(|ctx| {

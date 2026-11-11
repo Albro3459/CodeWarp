@@ -1,5 +1,4 @@
 use std::any::Any;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::SyncSender;
 
@@ -9,22 +8,19 @@ use pathfinder_geometry::vector::Vector2F;
 use warpui::{AppContext, ModelHandle, ViewHandle, WindowId};
 
 use crate::ai::blocklist::InputConfig;
-use crate::ai::blocklist::SerializedBlockListItem;
 use crate::context_chips::prompt_type::PromptType;
 use crate::pane_group::TerminalViewResources;
-use crate::pane_group::pane::DetachType;
 use crate::persistence::ModelEvent;
 use crate::terminal::event_listener::ChannelEventListener;
 use crate::terminal::model::session::Sessions;
-use crate::terminal::model_events::{ModelEventDispatcher, SshRemoteServerSupport};
-use crate::terminal::remote_tty::event_loop::{EventLoop, EventLoopEvent};
-use crate::terminal::shell::ShellName;
+use crate::terminal::model_events::ModelEventDispatcher;
+use crate::terminal::remote_tty::event_loop::EventLoop;
+use crate::terminal::shell::{ShellName, ShellType};
 use crate::terminal::terminal_manager::BlockSpacing;
 use crate::terminal::writeable_pty::pty_controller::{EventLoopSendError, EventLoopSender};
 use crate::terminal::writeable_pty::terminal_manager_util::{
     init_pty_controller_model, wire_up_pty_controller_with_surface,
 };
-use crate::terminal::writeable_pty::terminal_surface::TerminalSurface as _;
 use crate::terminal::writeable_pty::{self, Message};
 use crate::terminal::{
     ShellLaunchState, SizeInfo, TerminalManager as TerminalManagerTrait, TerminalModel,
@@ -42,9 +38,6 @@ pub struct TerminalManager {
 
     _event_loop: ModelHandle<EventLoop>,
 
-    /// Tells the event loop to end the remote shell once its pane is closed for good.
-    event_loop_tx: Sender<Message>,
-
     _view: ViewHandle<TerminalView>,
 }
 #[cfg_attr(not(feature = "remote_tty"), allow(dead_code))]
@@ -56,9 +49,6 @@ pub struct TerminalManagerInit {
 impl TerminalManager {
     /// Creates a terminal manager model that feeds bytes to/from a remote PTY.
     pub fn create_model(
-        startup_directory: Option<PathBuf>,
-        pane_uuid: Option<&[u8]>,
-        restored_blocks: Option<&Vec<SerializedBlockListItem>>,
         resources: TerminalViewResources,
         initial_size: Vector2F,
         model_event_sender: Option<SyncSender<ModelEvent>>,
@@ -82,27 +72,20 @@ impl TerminalManager {
         let sessions: ModelHandle<Sessions> =
             ctx.add_model(|ctx| Sessions::new(executor_command_tx, ctx));
 
-        let model_events = ctx.add_model(|ctx| {
-            // The SSH extension (remote server) needs local ssh/scp processes, which the web
-            // build can't spawn; SSH sessions are Warpified by the shell wrapper alone.
-            ModelEventDispatcher::new_with_ssh_remote_server_support(
-                events_rx,
-                sessions.clone(),
-                SshRemoteServerSupport::Disabled,
-                ctx,
-            )
-        });
+        let model_events =
+            ctx.add_model(|ctx| ModelEventDispatcher::new(events_rx, sessions.clone(), ctx));
 
         // Create the terminal model.
         let model = terminal_manager::create_terminal_model(
-            startup_directory.clone(),
-            restored_blocks,
+            None, /* startup_directory */
+            None, /* restored_blocks */
             initial_size,
             channel_event_proxy.clone(),
+            // TODO(alokedesai): Add support for other shells within the network-backed pty.
             ShellLaunchState::ShellSpawned {
                 available_shell: None,
                 display_name: ShellName::blank(),
-                shell_type: super::event_loop::remote_shell_type(),
+                shell_type: ShellType::Zsh,
             },
             BlockSpacing::for_gui(ctx),
             ctx,
@@ -115,12 +98,9 @@ impl TerminalManager {
         let (event_loop_tx, event_loop_rx) = async_channel::unbounded();
 
         let event_loop = Self::create_and_start_event_loop(
-            startup_directory,
-            pane_uuid.map(hex::encode),
             model.clone(),
             channel_event_proxy.clone(),
             event_loop_rx,
-            event_loop_tx.clone(),
             size_info,
             ctx,
         );
@@ -166,23 +146,6 @@ impl TerminalManager {
             ctx,
         );
 
-        // The PTY host reports password prompts, which the poller notices on desktop.
-        let view_for_password_prompts = view.downgrade();
-        let model_for_password_prompts = model.clone();
-        ctx.subscribe_to_model(&event_loop, move |_, event, ctx| {
-            let EventLoopEvent::PossiblePasswordPrompt = event;
-            let Some(view) = view_for_password_prompts.upgrade(ctx) else {
-                return;
-            };
-            let block_index = model_for_password_prompts
-                .lock()
-                .block_list()
-                .active_block_index();
-            view.update(ctx, |view, ctx| {
-                view.on_possible_password_prompt(Some(block_index), ctx);
-            });
-        });
-
         // Clone the view before moving it into the manager so the caller can
         // receive it alongside the boxed manager.
         let terminal_view = view.clone();
@@ -193,7 +156,6 @@ impl TerminalManager {
             _view: view,
             _pty_controller: pty_controller,
             _event_loop: event_loop,
-            event_loop_tx,
         };
 
         let manager_model = ctx.add_model(|_ctx| {
@@ -207,22 +169,16 @@ impl TerminalManager {
     }
 
     fn create_and_start_event_loop(
-        startup_directory: Option<PathBuf>,
-        pane: Option<String>,
         terminal_model: Arc<FairMutex<TerminalModel>>,
         channel_event_listener: ChannelEventListener,
         message_receiver: Receiver<Message>,
-        replies_tx: Sender<Message>,
         size_info: SizeInfo,
         ctx: &mut AppContext,
     ) -> ModelHandle<EventLoop> {
         ctx.add_model(|ctx| {
             EventLoop::start(
-                startup_directory,
-                pane,
                 terminal_model,
                 message_receiver,
-                replies_tx,
                 channel_event_listener,
                 size_info,
                 ctx,
@@ -234,15 +190,6 @@ impl TerminalManager {
 impl super::super::TerminalManager for TerminalManager {
     fn model(&self) -> Arc<FairMutex<TerminalModel>> {
         self.model.clone()
-    }
-
-    fn on_view_detached(&self, detach_type: DetachType, _app: &mut AppContext) {
-        // A closed tab's shell keeps running while the close can be undone (the pane is only
-        // hidden); once it's closed for good, the PTY host ends the shell. Without this it would
-        // outlive the pane until the host's timeout for disconnected shells.
-        if matches!(detach_type, DetachType::Closed) {
-            let _ = self.event_loop_tx.try_send(Message::Shutdown);
-        }
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

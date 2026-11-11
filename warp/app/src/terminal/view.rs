@@ -417,6 +417,7 @@ use crate::terminal::event::{
 use crate::terminal::find::{BlockGridMatch, BlockListMatch, TerminalFindModel};
 use crate::terminal::general_settings::GeneralSettings;
 use crate::terminal::grid_size_util::grid_cell_dimensions;
+use crate::terminal::input::decorations::InputBackgroundJobOptions;
 use crate::terminal::input::inline_menu::InlineMenuPositioner;
 #[cfg(not(target_family = "wasm"))]
 use crate::terminal::input::slash_commands::fork_button_action;
@@ -2693,9 +2694,6 @@ pub struct TerminalView {
 
     #[cfg_attr(not(feature = "local_fs"), allow(dead_code))]
     file_link_scanning_join_handle: Option<JoinHandle<()>>,
-    /// The host's check of the file paths under the cursor (web build).
-    #[cfg_attr(feature = "local_fs", allow(dead_code))]
-    file_link_scan_handle: Option<SpawnedFutureHandle>,
 
     last_focus_ts: Option<NaiveDateTime>,
     tips_completed: ModelHandle<TipsCompleted>,
@@ -4435,7 +4433,6 @@ impl TerminalView {
             inline_banners_state: Default::default(),
             bookmarked_blocks: Default::default(),
             file_link_scanning_join_handle: None,
-            file_link_scan_handle: None,
             last_focus_ts: None,
             tips_completed: resources.tips_completed.clone(),
             privacy_settings_snapshot: privacy_settings_handle.as_ref(ctx).get_snapshot(ctx),
@@ -10724,35 +10721,7 @@ impl TerminalView {
             }
         };
 
-        // Embedded builds have no Warp agent: the prompt goes to the configured CLI coding agent,
-        // started in this terminal with the prompt as its last argument.
-        #[cfg(feature = "remote_tty")]
-        {
-            let _ = interaction_source;
-            let Some(banner_state) = &self.inline_banners_state.prompt_suggestions_banner else {
-                return false;
-            };
-            if banner_state.should_hide {
-                return false;
-            }
-            let prompt = banner_state.prompt_suggestion.prompt.clone();
-            let agent = crate::settings::HostAiSettings::as_ref(ctx)
-                .prompt_suggestions_agent
-                .trim()
-                .to_owned();
-            let agent = if agent.is_empty() {
-                "claude".to_owned()
-            } else {
-                agent
-            };
-            let command = format!("{agent} {}", shell_words::quote(&prompt));
-            self.clear_prompt_suggestions(ctx);
-            self.execute_command_or_set_pending(&command, ctx);
-            return true;
-        }
-
         // Return early if we've run out of AI usage.
-        #[allow(unreachable_code)]
         let has_any_ai = {
             let user_workspaces = UserWorkspaces::as_ref(ctx);
             let scope = user_workspaces.team_context_for_view(ctx);
@@ -13084,7 +13053,7 @@ impl TerminalView {
                         exit_code,
                         Some(start_ts),
                         Some(completed_ts),
-                        model_event_sender,
+                        Some(model_event_sender),
                     ) = (
                         self.active_block_session_id(),
                         serialized_block.exit_code,
@@ -13101,35 +13070,29 @@ impl TerminalView {
                             );
                         });
 
-                        let metadata = FinishedCommandMetadata {
-                            exit_code,
-                            start_ts,
-                            completed_ts,
-                            session_id: active_session_id,
-                        };
-                        // Embedded builds have no local database; the host app persists history.
-                        #[cfg(all(target_family = "wasm", feature = "remote_tty"))]
-                        crate::platform::wasm::host_history::record_finished(&metadata);
-
-                        if let Some(model_event_sender) = model_event_sender {
-                            let sender_clone = model_event_sender.clone();
-                            let update_finished_command_event =
-                                persistence::ModelEvent::UpdateFinishedCommand { metadata };
-                            let _ = ctx.spawn(
-                                async move {
-                                    // Sending over a sync sender can block the current thread, so
-                                    // we do this async.
-                                    sender_clone.send(update_finished_command_event)
+                        let sender_clone = model_event_sender.clone();
+                        let update_finished_command_event =
+                            persistence::ModelEvent::UpdateFinishedCommand {
+                                metadata: FinishedCommandMetadata {
+                                    exit_code,
+                                    start_ts,
+                                    completed_ts,
+                                    session_id: active_session_id,
                                 },
-                                move |_, res, _| {
-                                    if let Err(err) = res {
-                                        log::warn!(
-                                            "Error sending UpdateFinishedCommand event: {err:#}"
-                                        );
-                                    }
-                                },
-                            );
-                        }
+                            };
+                        let _ = ctx.spawn(
+                            async move {
+                                // Sending over a sync sender can block the current thread, so we do this async.
+                                sender_clone.send(update_finished_command_event)
+                            },
+                            move |_, res, _| {
+                                if let Err(err) = res {
+                                    log::warn!(
+                                        "Error sending UpdateFinishedCommand event: {err:#}"
+                                    );
+                                }
+                            },
+                        );
                     }
 
                     #[cfg(not(target_family = "wasm"))]
@@ -14270,7 +14233,12 @@ impl TerminalView {
         ctx.spawn(
             async move { session.load_external_commands().await },
             move |me, _, ctx| {
-                input.update(ctx, |input, ctx| input.redecorate_input(ctx));
+                input.update(ctx, |input, ctx| {
+                    input.run_input_background_jobs(
+                        InputBackgroundJobOptions::default().with_command_decoration(),
+                        ctx,
+                    );
+                });
                 me.refresh_warp_prompt(ctx);
             },
         );
@@ -17370,29 +17338,6 @@ impl TerminalView {
                         })
                         .unwrap_or_default()
                     }
-                    #[cfg(all(feature = "file_links", not(feature = "local_fs")))]
-                    GridHighlightedLink::File(file_link) => {
-                        let path = file_link.get_inner().absolute_path.clone();
-                        vec![
-                            MenuItemFields::new("Open in editor")
-                                .with_on_select_action(TerminalAction::OpenGridLink(
-                                    highlighted_link.clone(),
-                                ))
-                                .into_item(),
-                            MenuItemFields::new("Reveal in Explorer")
-                                .with_on_select_action(TerminalAction::ShowInFileExplorer(
-                                    path.clone(),
-                                ))
-                                .into_item(),
-                            MenuItemFields::new("Copy path")
-                                .with_on_select_action(TerminalAction::ContextMenu(
-                                    ContextMenuAction::CopyUrl {
-                                        url_content: path.to_string_lossy().into(),
-                                    },
-                                ))
-                                .into_item(),
-                        ]
-                    }
                     GridHighlightedLink::Hyperlink { uri, .. } => {
                         // OSC 8 hyperlink right-click. "Copy link" copies the
                         // URI verbatim; "Open link" dispatches through
@@ -19225,10 +19170,12 @@ impl TerminalView {
         };
 
         match link {
-            #[cfg(feature = "file_links")]
+            #[cfg(feature = "local_fs")]
             GridHighlightedLink::File(link) if link.contains(position) => {
-                let link = link.get_inner().clone();
-                self.open_file_link(&link, ctx);
+                let link = link.get_inner();
+                if let Some(path) = link.absolute_path() {
+                    self.open_file_path(path, link.line_and_column_num, ctx);
+                }
             }
             GridHighlightedLink::Url(url) if url.contains(position) => {
                 let uri = self
@@ -24389,20 +24336,6 @@ impl TerminalView {
     }
 
     pub fn pwd_if_local(&self, ctx: &AppContext) -> Option<String> {
-        // On the web, every session is "remote", but the PTY host's own shell runs on the user's
-        // machine; only an SSH session or a subshell started from it is elsewhere.
-        #[cfg(feature = "remote_tty")]
-        {
-            let session = self
-                .active_block_session_id()
-                .and_then(|id| self.sessions.as_ref(ctx).get(id))?;
-            // `is_subshell_or_ssh` is always true here: every web session is `WarpifiedRemote`.
-            if session.is_ssh_wrapper_session() || session.subshell_info().is_some() {
-                return None;
-            }
-            return self.pwd();
-        }
-        #[cfg_attr(feature = "remote_tty", allow(unreachable_code))]
         self.active_session_path_if_local(ctx)
             .map(|path| path.to_string_lossy().into_owned())
     }
@@ -27195,7 +27128,7 @@ impl TerminalSurface for TerminalView {
         )
     }
 
-    #[cfg(any(unix, feature = "remote_tty"))]
+    #[cfg(unix)]
     fn on_possible_password_prompt(
         &mut self,
         block_index: Option<BlockIndex>,
@@ -27898,12 +27831,7 @@ impl TypedActionView for TerminalView {
             ShowInFileExplorer(path) => {
                 send_telemetry_from_ctx!(TelemetryEvent::ShowInFileExplorer, ctx);
 
-                #[cfg(feature = "local_fs")]
                 ctx.open_file_path_in_explorer(path);
-                // The web build can't reach the OS file manager; the host reveals the path in
-                // its own explorer (VS Code's Explorer).
-                #[cfg(not(feature = "local_fs"))]
-                crate::platform::wasm::reveal_file_in_host(&path.to_string_lossy());
             }
             OpenFileInWarp(path) => {
                 self.open_file_in_warp(path.clone(), ctx);

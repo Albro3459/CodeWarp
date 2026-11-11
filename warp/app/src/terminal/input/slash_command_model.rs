@@ -1,5 +1,6 @@
 use ai::skills::SkillReference;
 use input_classifier::InputType;
+use settings::Setting as _;
 use warp_core::features::FeatureFlag;
 use warp_search_core::inline_menu::InputDrivenInlineMenuLifecycle;
 use warpui::{AppContext, Entity, ModelContext, ModelHandle, SingletonEntity};
@@ -285,7 +286,9 @@ impl SlashCommandModel {
             }
         } else if !self.data_source.as_ref(ctx).is_agent_view_active(ctx)
             && !self.data_source.as_ref(ctx).is_cli_agent_input_open(ctx)
-            && !InputSettings::as_ref(ctx).is_slash_commands_in_terminal_enabled()
+            && !*InputSettings::as_ref(ctx)
+                .enable_slash_commands_in_terminal
+                .value()
             && !self.is_disabled()
         {
             self.disable_until_empty_buffer(new.is_empty(), ctx);

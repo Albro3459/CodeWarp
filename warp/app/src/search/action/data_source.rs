@@ -10,7 +10,7 @@ use crate::search::binding_source::BindingSource;
 use crate::search::command_palette::mixer::CommandPaletteItemAction;
 use crate::search::data_source::{DataSourceSearchError, Query, QueryResult};
 use crate::search::mixer::{DataSourceRunErrorWrapper, SyncDataSource};
-use crate::util::bindings::{CommandBinding, is_binding_hidden};
+use crate::util::bindings::CommandBinding;
 
 /// Data source for [`CommandBinding`]s. Produces a list of in-app actions a user can currently
 /// perform.
@@ -83,7 +83,6 @@ impl CommandBindingDataSource {
             .into_iter()
             .filter_map(|lens| CommandBinding::from_lens(lens, ctx))
             .filter(|binding| binding_filter_fn.as_ref().is_none_or(|f| f(binding)))
-            .filter(|binding| !is_binding_hidden(&binding.name))
             .map(Arc::new)
             .map(|binding| (binding.id, binding))
             .collect();

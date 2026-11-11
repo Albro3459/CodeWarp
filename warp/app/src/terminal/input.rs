@@ -7501,9 +7501,8 @@ impl Input {
         });
 
         // Now handle the default (empty prefix) placeholder
-        if toggled_on && AISettings::as_ref(ctx).is_ai_command_search_enabled(ctx) {
-            if FeatureFlag::AgentMode.is_enabled() && AISettings::as_ref(ctx).is_any_ai_enabled(ctx)
-            {
+        if toggled_on && AISettings::as_ref(ctx).is_any_ai_enabled(ctx) {
+            if FeatureFlag::AgentMode.is_enabled() {
                 // agent_mode_hint_text now handles caching internally
                 let hint_text = self.agent_mode_hint_text(ctx);
                 self.editor.update(ctx, |editor, ctx| {
@@ -7800,81 +7799,6 @@ impl Input {
             let appearance = Appearance::as_ref(ctx);
             editor.set_text_colors(TextColors::all_hint_color(appearance), ctx);
         });
-    }
-
-    /// Like [`Self::try_execute_command`] for the command the user submitted from the input
-    /// buffer, except that while an in-band command (e.g. a completions generator) briefly holds
-    /// the shell, the command is queued instead of dropped. It then runs from the buffer, which
-    /// stays read-only until then, once that block completes (see `execute_pending_command`).
-    fn try_execute_or_queue_buffer_command(
-        &mut self,
-        command: &str,
-        ctx: &mut ViewContext<Self>,
-    ) -> bool {
-        if self.is_shell_held_by_in_band_command() {
-            let can_execute = self.can_execute_command(ctx);
-            let blocked_by_user_command = matches!(
-                &can_execute,
-                CanExecuteCommand::No(reason) if reason.is_existing_active_command()
-            );
-            if !blocked_by_user_command {
-                self.has_pending_command = true;
-                self.editor.update(ctx, |editor, ctx| {
-                    editor.set_interaction_state(InteractionState::Selectable, ctx);
-                });
-                self.retry_queued_buffer_command(0, ctx);
-                return false;
-            }
-        }
-        self.try_execute_command(command, ctx)
-    }
-
-    /// Whether an in-band command holds the shell: from when it's written until the next block
-    /// has its session (precmd). Starting a command then would be coalesced into the in-band
-    /// block, or refused because the new block has no session yet.
-    fn is_shell_held_by_in_band_command(&self) -> bool {
-        let model = self.model.lock();
-        let block_list = model.block_list();
-        let active_block = block_list.active_block();
-        !model.shared_session_status().is_sharer_or_viewer()
-            && (block_list.is_writing_or_executing_in_band_command()
-                || active_block.is_in_band_command_block()
-                || (block_list.is_bootstrapped() && active_block.session_id().is_none()))
-    }
-
-    /// Retries a command queued by [`Self::try_execute_or_queue_buffer_command`] until the shell
-    /// is free. Gives up after a few seconds and makes the buffer editable again, so the input
-    /// never stays locked.
-    fn retry_queued_buffer_command(&mut self, attempt: u32, ctx: &mut ViewContext<Self>) {
-        const RETRY_INTERVAL: Duration = Duration::from_millis(100);
-        const MAX_ATTEMPTS: u32 = 50;
-        let _ = ctx.spawn(
-            async move { warpui::r#async::Timer::after(RETRY_INTERVAL).await },
-            move |input, _, ctx| {
-                if !input.has_pending_command {
-                    return;
-                }
-                // On the last attempt, try anyway rather than drop the command.
-                if !input.is_shell_held_by_in_band_command() || attempt + 1 >= MAX_ATTEMPTS {
-                    input.execute_pending_command(ctx);
-                }
-                if !input.has_pending_command {
-                    return;
-                }
-                if attempt + 1 < MAX_ATTEMPTS {
-                    input.retry_queued_buffer_command(attempt + 1, ctx);
-                } else {
-                    log::warn!(
-                        "Gave up running a queued command: {:?}",
-                        input.can_execute_command(ctx)
-                    );
-                    input.has_pending_command = false;
-                    input.editor.update(ctx, |editor, ctx| {
-                        editor.set_interaction_state(InteractionState::Editable, ctx);
-                    });
-                }
-            },
-        );
     }
 
     pub fn try_execute_command(&mut self, command: &str, ctx: &mut ViewContext<Self>) -> bool {
@@ -9150,7 +9074,7 @@ impl Input {
                 self.close_input_suggestions(/*should_focus_input=*/ true, ctx);
 
                 let command = self.get_command(ctx);
-                self.try_execute_or_queue_buffer_command(&command, ctx);
+                self.try_execute_command(&command, ctx);
 
                 ctx.emit_a11y_content(AccessibilityContent::new_without_help(
                     format!("Executed: {command}"),
@@ -10266,6 +10190,9 @@ impl Input {
         }
 
         let completion_context = completer_data.completion_session_context(ctx);
+        let completion_session = completion_context
+            .as_ref()
+            .map(|completion_context| completion_context.session.clone());
 
         let reverse_chronological_potential_autosuggestions =
             NextCommandModel::get_reverse_chronological_potential_autosuggestions(
@@ -10429,7 +10356,11 @@ impl Input {
                     }
                 },
                 Self::on_autosuggestion_result,
-                |_, _| {},
+                move |_, _| {
+                    if let Some(session) = completion_session {
+                        session.cancel_active_commands();
+                    }
+                },
             )
             .abort_handle();
 
@@ -10995,7 +10926,7 @@ impl Input {
                     }
                 }
 
-                if AISettings::as_ref(ctx).is_ai_command_search_enabled(ctx)
+                if AISettings::as_ref(ctx).is_any_ai_enabled(ctx)
                     && *InputSettings::as_ref(ctx).enable_ai_command_search_hash_trigger
                     && self.editor_starts_with_command_search_trigger(ctx)
                     && *edit_origin == EditOrigin::UserTyped
@@ -12840,6 +12771,7 @@ impl Input {
         }
 
         if comp_sources == CompletionSources::WarpThenNative {
+            let completion_session = completion_context.session.clone();
             let abort_handle = ctx
                 .spawn_abortable(
                     async move {
@@ -12899,7 +12831,9 @@ impl Input {
                             );
                         }
                     },
-                    |_, _| {},
+                    move |_, _| {
+                        completion_session.cancel_active_commands();
+                    },
                 )
                 .abort_handle();
             self.completions_abort_handle = Some(abort_handle);
@@ -12921,6 +12855,8 @@ impl Input {
             // results from the shell.
             futures::future::ready(None).boxed()
         };
+
+        let completion_session = completion_context.session.clone();
 
         let abort_handle = ctx
             .spawn_abortable(
@@ -12995,7 +12931,9 @@ impl Input {
                         ctx,
                     )
                 },
-                |_, _| {},
+                move |_, _| {
+                    completion_session.cancel_active_commands();
+                },
             )
             .abort_handle();
 
@@ -13030,6 +12968,7 @@ impl Input {
             buffer_text: buffer_text[0..cursor_position].to_owned(),
             results_tx,
         });
+        let completion_session = completion_context.session.clone();
 
         let abort_handle = ctx
             .spawn_abortable(
@@ -13070,7 +13009,9 @@ impl Input {
                         ctx,
                     );
                 },
-                |_, _| {},
+                move |_, _| {
+                    completion_session.cancel_active_commands();
+                },
             )
             .abort_handle();
         self.completions_abort_handle = Some(abort_handle);
@@ -14335,7 +14276,7 @@ impl Input {
             }
 
             let command = self.get_command(ctx);
-            if !self.try_execute_or_queue_buffer_command(&command, ctx) {
+            if !self.try_execute_command(&command, ctx) {
                 return;
             }
             self.emit_input_buffer_submitted_telemetry(ctx);
@@ -17087,7 +17028,10 @@ impl View for Input {
             ctx.set.insert(flags::IS_ANY_AI_ENABLED);
         }
 
-        if InputSettings::as_ref(app).is_slash_commands_in_terminal_enabled() {
+        if *InputSettings::as_ref(app)
+            .enable_slash_commands_in_terminal
+            .value()
+        {
             ctx.set.insert(flags::SLASH_COMMANDS_IN_TERMINAL_FLAG);
         }
 

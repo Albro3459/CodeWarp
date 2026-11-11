@@ -2263,21 +2263,13 @@ impl AISettings {
         !user_workspaces.is_ai_allowed_in_remote_sessions(&scope)
     }
 
-    /// Whether AI Command Search (`#`) is available. Embedded (`remote_tty`) builds answer it
-    /// with the host app's own AI provider, so it doesn't need a Warp account.
-    pub fn is_ai_command_search_enabled(&self, app: &AppContext) -> bool {
-        cfg!(feature = "remote_tty") || self.is_any_ai_enabled(app)
-    }
-
     pub fn is_any_ai_enabled(&self, app: &AppContext) -> bool {
         // Disable AI for anonymous and logged-out users.
         let is_anonymous_or_logged_out = AuthStateProvider::as_ref(app)
             .get()
             .is_anonymous_or_logged_out();
 
-        // Embedded (`remote_tty`) builds have no Warp AI; `#` uses the host's provider instead.
-        !cfg!(feature = "remote_tty")
-            && *self.is_any_ai_enabled
+        *self.is_any_ai_enabled
             && !is_anonymous_or_logged_out
             && !self.is_ai_disabled_due_to_remote_session_org_policy(app)
     }
@@ -2352,17 +2344,6 @@ impl AISettings {
             && AppExecutionMode::as_ref(app).allows_active_ai()
     }
 
-    /// Embedded builds: the host's fast model suggests a task for a CLI coding agent. It sends
-    /// command output, so it's opt-in and only runs with private routing.
-    #[cfg(feature = "remote_tty")]
-    pub fn is_prompt_suggestions_enabled(&self, app: &warpui::AppContext) -> bool {
-        let host = crate::settings::HostAiSettings::as_ref(app);
-        *host.prompt_suggestions
-            && *host.private_routing
-            && AppExecutionMode::as_ref(app).allows_active_ai()
-    }
-
-    #[cfg(not(feature = "remote_tty"))]
     pub fn is_prompt_suggestions_enabled(&self, app: &warpui::AppContext) -> bool {
         self.is_active_ai_enabled(app) && *self.prompt_suggestions_enabled_internal
     }
@@ -2387,16 +2368,6 @@ impl AISettings {
         self.is_active_ai_enabled(app) && *self.git_operations_autogen_enabled_internal
     }
 
-    /// Embedded builds have no Warp AI: the host answers Next Command with its own provider. It
-    /// sends command output, so it only runs with private routing. Warp always asks; the host
-    /// answers after failed commands, and after every command when `host.ai.next_command` is on.
-    #[cfg(feature = "remote_tty")]
-    pub fn is_intelligent_autosuggestions_enabled(&self, app: &warpui::AppContext) -> bool {
-        let host = crate::settings::HostAiSettings::as_ref(app);
-        *host.private_routing && AppExecutionMode::as_ref(app).allows_active_ai()
-    }
-
-    #[cfg(not(feature = "remote_tty"))]
     pub fn is_intelligent_autosuggestions_enabled(&self, app: &warpui::AppContext) -> bool {
         self.is_active_ai_enabled(app) && *self.intelligent_autosuggestions_enabled_internal
     }

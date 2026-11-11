@@ -1646,12 +1646,10 @@ impl PaneGroup {
                         }
                     });
 
-                // The web build can't check the file system; the PTY host falls back to its
-                // default directory if this one is gone.
                 let startup_directory = terminal_snapshot
                     .cwd
                     .map(PathBuf::from)
-                    .filter(|path| cfg!(feature = "remote_tty") || path.is_dir());
+                    .filter(|path| path.is_dir());
 
                 // Filter conversation IDs to only include those that have task messages
                 // and are not entirely passive (ignored suggestions).
@@ -6116,9 +6114,6 @@ impl PaneGroup {
         cfg_if::cfg_if! {
             if #[cfg(feature = "remote_tty")] {
                 let terminal_init = RemoteTtyTerminalManager::create_model(
-                    startup_directory,
-                    Some(terminal_session_uuid),
-                    restored_blocks,
                     resources,
                     initial_size,
                     model_event_sender,

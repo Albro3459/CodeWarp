@@ -3,7 +3,6 @@ use std::cmp::min;
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::Result;
 use async_channel::{self, Receiver, Sender};
@@ -399,15 +398,7 @@ impl CommandExecutor for InBandCommandExecutor {
         _environment_variables: Option<HashMap<String, String>>,
         _execute_command_options: ExecuteCommandOptions,
     ) -> Result<CommandOutput> {
-        // The clock alone isn't unique: on the web it only has millisecond resolution, so
-        // commands queued together would share an id, and cancelling one (by id) would drop the
-        // others too. The counter suffix keeps ids unique and still all digits.
-        static NEXT_COMMAND_SUFFIX: AtomicU64 = AtomicU64::new(0);
-        let command_id = format!(
-            "{}{:03}",
-            chrono::Local::now().timestamp_micros(),
-            NEXT_COMMAND_SUFFIX.fetch_add(1, Ordering::Relaxed) % 1000
-        );
+        let command_id = chrono::Local::now().timestamp_micros().to_string();
 
         // If the future is aborted (via a call to `AbortHandle#abort`) we need to make sure to
         // remove the command from the in-band generator pending command queue to ensure that

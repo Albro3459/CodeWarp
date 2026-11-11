@@ -88,7 +88,7 @@ define_settings_group!(InputSettings,
         error_underlining: ErrorUnderliningEnabled {
             type: bool,
             default: true,
-            supported_platforms: SupportedPlatforms::ALL,
+            supported_platforms: SupportedPlatforms::DESKTOP,
             sync_to_cloud: SyncToCloud::Globally(RespectUserSyncSetting::Yes),
             surface: settings::SettingSurfaces::GUI,
             private: false,
@@ -98,7 +98,7 @@ define_settings_group!(InputSettings,
         syntax_highlighting: SyntaxHighlighting {
             type: bool,
             default: true,
-            supported_platforms: SupportedPlatforms::ALL,
+            supported_platforms: SupportedPlatforms::DESKTOP,
             sync_to_cloud: SyncToCloud::Globally(RespectUserSyncSetting::Yes),
             surface: settings::SettingSurfaces::GUI,
             private: false,
@@ -171,18 +171,6 @@ define_settings_group!(InputSettings,
             private: false,
             toml_path: "terminal.input.enable_ai_command_search_hash_trigger",
             description: "Whether typing '#' at the start of terminal input opens AI Command Search.",
-        },
-        ai_command_search_debounce_ms: AiCommandSearchDebounceMs {
-            type: u32,
-            // Embedded builds use this for the fast first stage only; the slower, pricier stage
-            // waits for a longer pause (see `EXPANDED_AI_SEARCH_MIN_DEBOUNCE`).
-            default: 50,
-            supported_platforms: SupportedPlatforms::ALL,
-            sync_to_cloud: SyncToCloud::Globally(RespectUserSyncSetting::Yes),
-            surface: settings::SettingSurfaces::GUI,
-            private: false,
-            toml_path: "terminal.input.ai_command_search_debounce_ms",
-            description: "How long AI Command Search waits after you stop typing before requesting suggestions, in milliseconds.",
         },
         outline_codebase_symbols_for_at_context_menu: OutlineCodebaseSymbolsForAtContextMenu {
             type: bool,
@@ -288,19 +276,6 @@ impl InputSettings {
     }
 
     pub fn is_terminal_input_message_bar_enabled(&self) -> bool {
-        // Embedded builds have no Warp Agent, so the bar's agent hints don't apply.
-        !cfg!(feature = "remote_tty") && *self.show_terminal_input_message_bar
-    }
-
-    /// Whether slash commands are available in the terminal input. Embedded builds have none of
-    /// the Warp Agent commands they offer.
-    pub fn is_slash_commands_in_terminal_enabled(&self) -> bool {
-        !cfg!(feature = "remote_tty") && *self.enable_slash_commands_in_terminal
-    }
-
-    /// Whether the @ context menu is available in terminal mode. Embedded builds have no Warp
-    /// Agent to attach context for.
-    pub fn is_at_context_menu_in_terminal_enabled(&self) -> bool {
-        !cfg!(feature = "remote_tty") && *self.at_context_menu_in_terminal_mode
+        *self.show_terminal_input_message_bar
     }
 }
