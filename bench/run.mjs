@@ -412,6 +412,33 @@ const scenarios = {
     });
   },
 
+  /** Whether one pane's history stays within its memory budget: a long run of full blocks from
+   * a fresh page, plain then coloured */
+  async budget({ chrome, bundle }) {
+    return withServer(bundle, {}, async (server) => {
+      const warp = await openWarp(chrome, server.pageUrl);
+      await setUpPane(warp, 0);
+      await sleep(3000);
+      const rows = [await sample(warp, server.pid, 'start')];
+      const series = async (mode, count) => {
+        for (let i = 1; i <= count; i++) {
+          await flood(warp, server, 0, { lines: 50000, mode });
+          if (i % 5 === 0) {
+            rows.push(await sample(warp, server.pid, `${mode} 50k x${i}`));
+            const row = rows[rows.length - 1];
+            console.log(row.label, round(row.wasmMB), round(row.rendererMB));
+          }
+        }
+      };
+      await series('plain', 70);
+      await series('ansi', 30);
+      table(rows.map(({ label, wasmMB, rendererMB }) => ({ label, wasmMB, rendererMB })));
+      await warp.page.screenshot({ path: path.join(OUT_DIR, 'budget.png') });
+      await warp.page.close();
+      return { rows };
+    });
+  },
+
   /** Memory kept per short command block */
   async blocks({ chrome, bundle }) {
     return withServer(bundle, {}, async (server) => {
@@ -644,6 +671,15 @@ const scenarios = {
       expect('a flood reaches the page in large frames', flooded.messageKB > 8, `${round(flooded.messageKB)} KB per frame`);
       expect('the page keeps up with the program', flooded.behindSec < 1.5, `${round(flooded.behindSec)} s behind after ${round(flooded.MB)} MB`);
       expect('the PTY host does not queue the flood', flooded.serverPeakMB < 130, `${round(flooded.serverPeakMB)} MB at its peak`);
+
+      // One pane's history must stay within its memory budget, 128 MB by default. Without it
+      // 25 full blocks hold about 210 MB
+      const beforeHistory = await sample(warp, server.pid, '');
+      for (let i = 0; i < 25; i++) await runCommand(warp, 0, `python3 $F --lines 50000 --done $D/check-${process.pid}.json`);
+      await sleep(1500);
+      const afterHistory = await sample(warp, server.pid, '');
+      const historyGrowth = afterHistory.wasmMB - beforeHistory.wasmMB;
+      expect('25 full blocks stay within the history budget', historyGrowth < 165, `${round(historyGrowth)} MB grown, limit 165`);
 
       // The prompt still works after all of the above
       const prompt = await runCommand(warp, 0, 'echo still-works');

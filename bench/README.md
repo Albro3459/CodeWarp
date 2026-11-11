@@ -54,6 +54,7 @@ Raw results are written as JSON outside the repo, to `$BENCH_OUT_DIR` or the sys
 | `newtab` | Where the time goes when a tab is opened with up to 30 tabs open |
 | `fanout` | What every other shell is sent when a tab is opened, switched to or closed |
 | `churn` | Memory before and after 400 switches between 10 idle tabs |
+| `budget` | Memory over 70 full plain blocks and 30 coloured ones in one pane, to see the history budget hold |
 | `check` | Pass or fail checks for the fixes that came out of the measurements. Exits non-zero if one regresses |
 
 ## How things are measured
