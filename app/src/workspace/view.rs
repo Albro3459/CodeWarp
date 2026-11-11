@@ -1,5 +1,4 @@
 pub(crate) mod agent_cli_launch_modal;
-pub(crate) mod agent_conversations;
 pub(crate) mod auto_handoff_sleep_modal;
 mod build_plan_migration_modal;
 pub(crate) mod chatgpt_plan_modal;
@@ -41,10 +40,6 @@ use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
-
-use warpui::r#async::Timer;
-
-use self::agent_conversations::claude_session_id;
 #[cfg(target_os = "macos")]
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -4396,7 +4391,6 @@ impl Workspace {
                 },
                 LeftPanelDisplayedTab::WarpDrive => ToolPanelView::WarpDrive,
                 LeftPanelDisplayedTab::ConversationListView => ToolPanelView::ConversationListView,
-                LeftPanelDisplayedTab::AgentConversations => ToolPanelView::AgentConversations,
             };
             lp.restore_active_view_from_snapshot(active_view, ctx);
             lp.set_active_pane_group(pane_group.clone(), &self.working_directories_model, ctx);
@@ -6055,60 +6049,6 @@ impl Workspace {
 
     /// Searches this workspace's tabs for the given terminal view and focuses it.
     /// Returns true if the terminal view was found and focused.
-    /// Moves the Claude Code conversation running in a pane to the host's Claude Code extension:
-    /// Ctrl+C until the CLI has exited (one interrupts a running turn, two more quit), so the
-    /// conversation is never written by two at once, then the host opens it in its editor tab.
-    /// The pane's shell stays.
-    fn move_agent_conversation_to_host(
-        &mut self,
-        terminal_view_id: EntityId,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        let Some(session_id) = claude_session_id(terminal_view_id, ctx) else {
-            return;
-        };
-        let terminal_view = self.tabs.iter().find_map(|tab| {
-            let pane_group = tab.pane_group.as_ref(ctx);
-            pane_group
-                .find_pane_id_for_terminal_view(terminal_view_id, ctx)
-                .and_then(|pane_id| pane_group.terminal_view_from_pane_id(pane_id, ctx))
-        });
-        let Some(terminal_view) = terminal_view else {
-            return;
-        };
-        Self::stop_agent_then_open_in_host(terminal_view, session_id, 10, ctx);
-    }
-
-    fn stop_agent_then_open_in_host(
-        terminal_view: ViewHandle<TerminalView>,
-        session_id: String,
-        attempts_left: u32,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        let running = claude_session_id(terminal_view.id(), ctx).as_deref() == Some(&session_id);
-        if !running || attempts_left == 0 {
-            #[cfg(target_family = "wasm")]
-            ctx.spawn(
-                async move {
-                    crate::platform::wasm::open_agent_conversation_in_host(
-                        "claude",
-                        &session_id,
-                        "editor",
-                    )
-                    .await
-                },
-                |_, _, _| {},
-            );
-            return;
-        }
-        terminal_view.update(ctx, |view, ctx| {
-            view.write_user_bytes_to_pty(vec![crate::terminal::model::escape_sequences::C0::ETX], ctx);
-        });
-        ctx.spawn(Timer::after(Duration::from_millis(400)), move |_, _, ctx| {
-            Self::stop_agent_then_open_in_host(terminal_view, session_id, attempts_left - 1, ctx);
-        });
-    }
-
     fn focus_terminal_view_locally(
         &mut self,
         terminal_view_id: EntityId,
@@ -6851,22 +6791,6 @@ impl Workspace {
                     },
                     ctx,
                 );
-            }
-            LeftPanelEvent::MoveAgentConversationToHost(terminal_view_id) => {
-                self.move_agent_conversation_to_host(*terminal_view_id, ctx);
-            }
-            LeftPanelEvent::FocusTerminalView(terminal_view_id) => {
-                self.handle_action(
-                    &WorkspaceAction::FocusTerminalViewInWorkspace {
-                        terminal_view_id: *terminal_view_id,
-                    },
-                    ctx,
-                );
-            }
-            LeftPanelEvent::RunCommandInNewTab(command) => {
-                self.add_terminal_tab(false, ctx);
-                self.insert_in_input(command.trim(), true, true, false, ctx);
-                ctx.notify();
             }
             LeftPanelEvent::SignInRequested => {
                 self.open_require_login_modal(AuthViewVariant::RequireLoginCloseable, ctx);
@@ -9585,9 +9509,6 @@ impl Workspace {
         explicit_user_action: bool,
         ctx: &mut ViewContext<Self>,
     ) {
-        if !WarpDriveSettings::is_warp_drive_enabled(ctx) {
-            return;
-        }
         // Closing all left panels will also close warp drive so we need to retrieve
         // whether warp drive was open first, and toggle based on the initial value.
         let was_warp_drive_open = self.current_workspace_state.is_warp_drive_open;
@@ -10134,15 +10055,10 @@ impl Workspace {
             }
         }
 
-        // Embedded builds have no changelog (see `FeatureFlag::Changelog`).
-        if !cfg!(feature = "remote_tty") {
-            items.push(
-                MenuItemFields::new("What's new")
-                    .with_on_select_action(WorkspaceAction::ViewLatestChangelog)
-                    .into_item(),
-            );
-        }
         items.extend([
+            MenuItemFields::new("What's new")
+                .with_on_select_action(WorkspaceAction::ViewLatestChangelog)
+                .into_item(),
             MenuItemFields::new("Settings")
                 .with_on_select_action(WorkspaceAction::ShowSettings)
                 .into_item(),
@@ -10165,17 +10081,12 @@ impl Workspace {
                 .into_item(),
         );
 
-        items.push(
+        items.extend([
             MenuItemFields::new("Join our Slack community")
                 .with_on_select_action(WorkspaceAction::JoinSlack)
                 .into_item(),
-        );
-
-        // Embedded builds have no Warp account, so no sign-up, plans, referrals or log out.
-        if cfg!(feature = "remote_tty") {
-            return items;
-        }
-        items.push(MenuItem::Separator);
+            MenuItem::Separator,
+        ]);
 
         if self.auth_state.is_anonymous_or_logged_out() {
             items.push(
@@ -10260,11 +10171,6 @@ impl Workspace {
     }
 
     pub fn toggle_keybindings_page(&mut self, ctx: &mut ViewContext<Self>) {
-        // Embedded builds don't show the resource center side panel, so use the settings page.
-        if cfg!(feature = "remote_tty") {
-            self.show_settings_with_section(Some(SettingsSection::Keybindings), ctx);
-            return;
-        }
         let current_page = self
             .resource_center_view
             .read(ctx, |resource_center_view, _ctx| {
@@ -12396,20 +12302,6 @@ impl Workspace {
         self.vertical_tabs_panel
             .clear_detail_sidecar_if_for_pane_group(pane_group.id());
 
-        // The embedded app has no window to close (closing it leaves a dead page), so the last
-        // tab is replaced by a new one, as when its shell exits.
-        if cfg!(feature = "remote_tty") && self.tabs.len() == 1 {
-            self.add_new_session_tab_internal_with_default_session_mode_behavior(
-                NewSessionSource::Tab,
-                Some(ctx.window_id()),
-                None,
-                None,
-                false, /* hide_homepage */
-                DefaultSessionModeBehavior::Ignore,
-                ctx,
-            );
-        }
-
         // If this is the last tab, close the window instead of actually removing
         // the tab.
         if self.tabs.len() == 1 {
@@ -12428,18 +12320,14 @@ impl Workspace {
         if !re_adopted && detach_panes_for_close {
             let working_directories_model = self.working_directories_model.clone();
             pane_group.update(ctx, |pane_group, ctx| {
-                // Embedded builds keep a closed tab's running program alive while the close can
-                // be undone (Cmd+Shift+T brings it back running, like a reloaded page does); the
-                // shell ends when the close is final (the remote TerminalManager's detach).
                 pane_group.for_all_terminal_panes(
                     |terminal_view, ctx| {
-                        if !cfg!(feature = "remote_tty")
-                            && terminal_view
-                                .model
-                                .lock()
-                                .block_list()
-                                .active_block()
-                                .is_active_and_long_running()
+                        if terminal_view
+                            .model
+                            .lock()
+                            .block_list()
+                            .active_block()
+                            .is_active_and_long_running()
                         {
                             terminal_view.shutdown_pty(ctx);
                         }
@@ -12619,9 +12507,7 @@ impl Workspace {
         add_to_undo_stack: bool,
         ctx: &mut ViewContext<Self>,
     ) {
-        // Embedded builds replace the last tab instead of closing the window (see remove_tab),
-        // so it is closed like any other tab, with its own confirmation.
-        let is_last_tab = self.tabs.len() == 1 && !cfg!(feature = "remote_tty");
+        let is_last_tab = self.tabs.len() == 1;
         if !ContextFlag::CloseWindow.is_enabled() && is_last_tab {
             return;
         }
@@ -14899,9 +14785,6 @@ impl Workspace {
     }
 
     fn open_warp_drive_palette(&mut self, ctx: &mut ViewContext<Self>) {
-        if !WarpDriveSettings::is_warp_drive_enabled(ctx) {
-            return;
-        }
         self.palette.update(ctx, |view, ctx| {
             view.reset(ctx);
             view.set_active_query_filter(QueryFilter::Drive, ctx);
@@ -16385,23 +16268,6 @@ impl Workspace {
                 }
             }
             pane_group::Event::Exited { add_to_undo_stack } => {
-                // The embedded app has no window to close, so a last tab whose shell exited
-                // would stay as a dead tab: start a new tab in its place first.
-                if cfg!(feature = "remote_tty")
-                    && self.tabs.len() == 1
-                    && self.tabs[0].pane_group.id() == pane_group.id()
-                {
-                    let window_id = ctx.window_id();
-                    self.add_new_session_tab_internal_with_default_session_mode_behavior(
-                        NewSessionSource::Tab,
-                        Some(window_id),
-                        None,
-                        None,
-                        false, /* hide_homepage */
-                        DefaultSessionModeBehavior::Ignore,
-                        ctx,
-                    );
-                }
                 let tab = self.tabs.iter().position(|t| {
                     t.pane_group.id() == pane_group.id()
                         && t.pane_group.window_id(ctx) == pane_group.window_id(ctx)
@@ -20886,7 +20752,6 @@ impl Workspace {
                         ToolPanelView::GlobalSearch { .. } => "Global search",
                         ToolPanelView::WarpDrive => "Warp Drive",
                         ToolPanelView::ConversationListView => "Agent conversations",
-                        ToolPanelView::AgentConversations => "Agents",
                     }
                 } else {
                     "Tools panel"
@@ -20941,15 +20806,9 @@ impl Workspace {
                 ToolPanelView::GlobalSearch { .. } => "Global search",
                 ToolPanelView::WarpDrive => "Warp Drive",
                 ToolPanelView::ConversationListView => "Agent conversations",
-                ToolPanelView::AgentConversations => "Agents",
             }
         } else {
             "Tools panel"
-        };
-        let icon = if cfg!(feature = "remote_tty") {
-            icons::Icon::Stars
-        } else {
-            icons::Icon::Tool2
         };
 
         SavePosition::new(
@@ -20957,7 +20816,7 @@ impl Workspace {
                 Align::new(
                     self.render_tab_bar_icon_button(
                         appearance,
-                        icon,
+                        icons::Icon::Tool2,
                         &self.mouse_states.tools_panel_icon,
                         WorkspaceAction::ToggleLeftPanel,
                         tooltip_text.to_string(),
@@ -23843,10 +23702,10 @@ impl Workspace {
                 .insert(flags::SHOW_TERMINAL_INPUT_MESSAGE_LINE_FLAG);
         }
 
-        if input_settings.is_slash_commands_in_terminal_enabled() {
+        if *input_settings.enable_slash_commands_in_terminal.value() {
             context.set.insert(flags::SLASH_COMMANDS_IN_TERMINAL_FLAG);
         }
-        if input_settings.is_at_context_menu_in_terminal_enabled() {
+        if *input_settings.at_context_menu_in_terminal_mode.value() {
             context.set.insert(flags::AT_CONTEXT_MENU_IN_TERMINAL_FLAG);
         }
         if *input_settings.enable_ai_command_search_hash_trigger.value() {
@@ -23855,10 +23714,9 @@ impl Workspace {
                 .insert(flags::AI_COMMAND_SEARCH_HASH_TRIGGER_FLAG);
         }
 
-        if !cfg!(feature = "remote_tty")
-            && *input_settings
-                .outline_codebase_symbols_for_at_context_menu
-                .value()
+        if *input_settings
+            .outline_codebase_symbols_for_at_context_menu
+            .value()
         {
             context
                 .set
@@ -24139,10 +23997,6 @@ impl Workspace {
 
     /// Computes the list of available left panel views based on current AI settings and feature flags.
     fn compute_left_panel_views(ctx: &AppContext) -> Vec<ToolPanelView> {
-        // Embedded in a host app, the panel lists the machine's coding-agent conversations.
-        if cfg!(feature = "remote_tty") {
-            return vec![ToolPanelView::AgentConversations];
-        }
         let mut views = vec![];
         if cfg!(feature = "local_fs") && *CodeSettings::as_ref(ctx).show_project_explorer.value() {
             views.push(ToolPanelView::ProjectExplorer);
@@ -24614,14 +24468,8 @@ impl TypedActionView for Workspace {
                 ctx.notify();
             }
             OpenSettingsFile => {
-                #[cfg(target_family = "wasm")]
-                let opened_in_host = crate::platform::wasm::open_settings_file_in_host();
-                #[cfg(not(target_family = "wasm"))]
-                let opened_in_host = false;
-                if !opened_in_host {
-                    let path = crate::settings::user_preferences_toml_file_path();
-                    self.add_tab_for_code_file(path, None, ctx);
-                }
+                let path = crate::settings::user_preferences_toml_file_path();
+                self.add_tab_for_code_file(path, None, ctx);
             }
             OpenLocalToCloudHandoffPane {
                 launch,
@@ -25681,8 +25529,7 @@ impl TypedActionView for Workspace {
                 ctx.terminate_app(TerminationMode::Cancellable, None);
             }
             CloseWindow => {
-                // Embedded builds have one window, owned by the host; closing it leaves a dead page.
-                if ContextFlag::CloseWindow.is_enabled() && !cfg!(feature = "remote_tty") {
+                if ContextFlag::CloseWindow.is_enabled() {
                     ctx.close_window();
                 }
             }
@@ -25827,9 +25674,6 @@ impl TypedActionView for Workspace {
                 if !self.focus_terminal_view_locally(*terminal_view_id, ctx) {
                     self.focus_terminal_view_in_other_window(*terminal_view_id, ctx);
                 }
-            }
-            MoveAgentConversationToHost { terminal_view_id } => {
-                self.move_agent_conversation_to_host(*terminal_view_id, ctx);
             }
             FocusPane(locator) => {
                 self.focus_pane(*locator, ctx);

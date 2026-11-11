@@ -2,13 +2,14 @@ pub mod external_editor;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
-use warp_util::path::CleanPathResult;
 #[cfg(windows)]
 use warp_util::path::is_network_resource;
+use warp_util::path::{CleanPathResult, LineAndColumnArg};
 
 pub use self::external_editor::{open_file_path_in_external_editor, open_file_path_with_editor};
-pub use super::file_link::FileLink;
 use crate::terminal::ShellLaunchData;
+use crate::terminal::model::grid::grid_handler::{ContainsPoint, Link};
+use crate::terminal::model::index::Point;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FilePathType {
@@ -99,6 +100,26 @@ impl FilePathType {
             FilePathType::Absolute => path,
             FilePathType::Relative(directory) => directory.join(&path),
         }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileLink {
+    pub link: Link,
+    /// This path has been converted (if needed) into a native path from the shell.
+    pub absolute_path: PathBuf,
+    pub line_and_column_num: Option<LineAndColumnArg>,
+}
+
+impl FileLink {
+    pub fn absolute_path(&self) -> Option<PathBuf> {
+        Some(self.absolute_path.clone())
+    }
+}
+
+impl ContainsPoint for FileLink {
+    fn contains(&self, point: Point) -> bool {
+        self.link.contains(point)
     }
 }
 

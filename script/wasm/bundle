@@ -16,8 +16,7 @@ if [[ "$OSTYPE" == "darwin"* ]]; then
 fi
 
 WORKSPACE_ROOT_DIR="$(pwd)"
-# WARP_TARGET_DIR moves the build output out of the source tree (e.g. out of a synced folder).
-CARGO_TARGET_DIR="${WARP_TARGET_DIR:-$WORKSPACE_ROOT_DIR/target}/wasm32-unknown-unknown"
+CARGO_TARGET_DIR="$WORKSPACE_ROOT_DIR/target/wasm32-unknown-unknown"
 
 # By default we build dev bundles.
 RELEASE_CHANNEL="dev"
@@ -44,16 +43,6 @@ while (( "$#" )); do
     --debug)
       DEBUG=true
       shift
-      ;;
-    --profile)
-      # Overrides the cargo profile picked from the channel (e.g. wasm-fast for quick local builds).
-      if [ -n "$2" ] && [ "${2:0:1}" != "-" ]; then
-        PROFILE_OVERRIDE=$2
-        shift 2
-      else
-        echo "Error: Argument for $1 is missing" >&2
-        exit 1
-      fi
       ;;
     --check-only)
       echo 'Only running `cargo check` and not producing a bundle.'
@@ -126,9 +115,6 @@ elif [[ $RELEASE_CHANNEL = "local" || $RELEASE_CHANNEL = "dev" ]]; then
   CARGO_PROFILE="release-wasm-debug_assertions"
 else
   CARGO_PROFILE="release-wasm"
-fi
-if [ -n "$PROFILE_OVERRIDE" ]; then
-  CARGO_PROFILE="$PROFILE_OVERRIDE"
 fi
 
 # The `dev` profile needs to be special-cased for historical

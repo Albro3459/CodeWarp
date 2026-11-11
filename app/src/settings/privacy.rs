@@ -139,9 +139,6 @@ maybe_define_setting!(HasInitializedDefaultSecretRegexes, group: PrivacySettings
     private: true,
 });
 
-/// Embedded (`remote_tty`) builds force telemetry and crash reporting off.
-const EMBEDDED: bool = cfg!(feature = "remote_tty");
-
 /// Singleton model for managing the user's privacy settings (whether the user has enabled crash
 /// reporting and/or telemetry).
 pub struct PrivacySettings {
@@ -199,9 +196,6 @@ impl PrivacySettingsSnapshot {
     }
 
     pub fn should_disable_telemetry(&self) -> bool {
-        if EMBEDDED {
-            return true;
-        }
         // If a user has opted in to the agent mode analytics experiment, telemetry must be enabled.
         !self.is_telemetry_enabled
             && !self.is_telemetry_force_enabled
@@ -252,10 +246,8 @@ impl PrivacySettings {
         // Initialize from `WarpDrivePrivacySettings`, which is the source of truth for these
         // booleans.
         let warp_drive_privacy = WarpDrivePrivacySettings::as_ref(ctx);
-        // Embedded (`remote_tty`) builds never send telemetry or crash reports.
-        let is_telemetry_enabled = !EMBEDDED && *warp_drive_privacy.is_telemetry_enabled.value();
-        let is_crash_reporting_enabled =
-            !EMBEDDED && *warp_drive_privacy.is_crash_reporting_enabled.value();
+        let is_telemetry_enabled = *warp_drive_privacy.is_telemetry_enabled.value();
+        let is_crash_reporting_enabled = *warp_drive_privacy.is_crash_reporting_enabled.value();
         let is_cloud_conversation_storage_enabled = *warp_drive_privacy
             .is_cloud_conversation_storage_enabled
             .value();
@@ -316,7 +308,7 @@ impl PrivacySettings {
     }
 
     pub fn set_is_telemetry_force_enabled(&mut self, is_telemetry_force_enabled: bool) {
-        self.is_telemetry_force_enabled = is_telemetry_force_enabled && !EMBEDDED;
+        self.is_telemetry_force_enabled = is_telemetry_force_enabled;
     }
 
     pub fn is_enterprise_secret_redaction_enabled(&self) -> bool {
@@ -373,8 +365,8 @@ impl PrivacySettings {
 
     pub fn refresh_to_default(&mut self) {
         // TODO(zach): this seems incorrect - should we also update the values on disk?
-        self.is_telemetry_enabled = !EMBEDDED;
-        self.is_crash_reporting_enabled = !EMBEDDED;
+        self.is_telemetry_enabled = true;
+        self.is_crash_reporting_enabled = true;
         self.is_cloud_conversation_storage_enabled = true;
         self.is_telemetry_force_enabled = false;
         self.is_enterprise_secret_redaction_enabled = false;
@@ -486,7 +478,7 @@ impl PrivacySettings {
                 .then_some(false),
             is_telemetry_enabled: self.is_telemetry_enabled,
             is_crash_reporting_enabled: self.is_crash_reporting_enabled,
-            is_telemetry_force_enabled: self.is_telemetry_force_enabled && !EMBEDDED,
+            is_telemetry_force_enabled: self.is_telemetry_force_enabled,
             should_collect_ai_ugc_telemetry: should_collect_ai_ugc_telemetry(
                 app,
                 self.is_telemetry_enabled,
@@ -504,7 +496,6 @@ impl PrivacySettings {
         new_value: bool,
         ctx: &mut ModelContext<PrivacySettings>,
     ) {
-        let new_value = new_value && !EMBEDDED;
         let old_value = self.is_crash_reporting_enabled;
         if new_value != old_value {
             self.is_crash_reporting_enabled = new_value;
@@ -541,7 +532,6 @@ impl PrivacySettings {
         new_value: bool,
         ctx: &mut ModelContext<PrivacySettings>,
     ) {
-        let new_value = new_value && !EMBEDDED;
         let old_value = self.is_telemetry_enabled;
         if new_value != old_value {
             self.is_telemetry_enabled = new_value;

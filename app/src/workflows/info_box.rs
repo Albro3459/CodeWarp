@@ -772,9 +772,7 @@ impl WorkflowsMoreInfoView {
 
         let mut children = vec![workflow_container];
 
-        // Environment variable collections live in Warp Drive, which embedded builds don't have.
-        if !cfg!(feature = "remote_tty")
-            && self.workflow.should_show_env_var_selection()
+        if self.workflow.should_show_env_var_selection()
             && let Some(environment_variables_selection) =
                 self.render_environment_variables_selection(appearance, app)
         {

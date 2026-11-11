@@ -660,9 +660,6 @@ else if not functions -q warp_original_fish_should_add_to_history
   end
 end
 function fish_should_add_to_history
-  # Defining this function turns off fish's own rule of leaving out commands that start with a
-  # space, which keeps Warp's in-band commands (` warp_run_generator_command ...`) out of history.
-  string match --quiet -- ' *' $argv[1]; and return 1
   string match --quiet -- '*warp_run_external_ctrl_r_widget*' $argv[1]; and return 1
   string match --quiet -- '*warp_run_external_ctrl_t_widget*' $argv[1]; and return 1
   string match --quiet -- '*warp_run_external_alt_c_widget*' $argv[1]; and return 1

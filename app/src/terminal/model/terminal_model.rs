@@ -527,9 +527,6 @@ pub struct TerminalModel {
     /// bootstrap init scripts. Used to validate DCS hook integrity: hooks
     /// carrying an unrecognized session_id are rejected.
     registered_session_ids: HashSet<SessionId>,
-    /// Sessions of a running shell this terminal took over (remote_tty adoption): their
-    /// replayed `InitShell` must not get the bootstrap script, which they already ran.
-    adopted_session_ids: HashSet<SessionId>,
 
     /// The shell process backing this terminal, once it has been spawned.
     /// Cleared on exit so that nothing reads a descriptor the pty has closed.
@@ -1126,7 +1123,6 @@ impl TerminalModel {
             // Start mid-way through the u32 range to avoid collisions
             next_kitty_image_id: 2147483647,
             registered_session_ids: HashSet::new(),
-            adopted_session_ids: HashSet::new(),
             shell_process_info: None,
         }
     }
@@ -2544,17 +2540,6 @@ impl TerminalModel {
     /// this ID will be accepted by the integrity check.
     pub fn register_session_id(&mut self, session_id: SessionId) {
         self.registered_session_ids.insert(session_id);
-    }
-
-    /// Registers a session of a shell that's bootstrapped already (see `adopted_session_ids`).
-    pub fn register_adopted_session_id(&mut self, session_id: SessionId) {
-        self.registered_session_ids.insert(session_id);
-        self.adopted_session_ids.insert(session_id);
-    }
-
-    /// Whether `InitShell` for this session is a replay of an adopted shell's (once per session).
-    pub fn take_adopted_session_id(&mut self, session_id: SessionId) -> bool {
-        self.adopted_session_ids.remove(&session_id)
     }
 
     pub fn needs_bracketed_paste(&mut self) -> bool {

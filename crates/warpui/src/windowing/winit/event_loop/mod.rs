@@ -645,9 +645,6 @@ impl EventLoop {
             Event::UserEvent(CustomEvent::UpdateUIApp(callback)) => {
                 self.ui_app.update(callback);
             }
-            Event::UserEvent(CustomEvent::OpenUrls(urls)) => {
-                self.callbacks.open_urls(urls);
-            }
             Event::UserEvent(CustomEvent::GlobalShortcutTriggered(shortcut)) => {
                 self.callbacks.global_shortcut_triggered(shortcut)
             }

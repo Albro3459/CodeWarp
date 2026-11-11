@@ -9,7 +9,7 @@ use warp_util::path::LineAndColumnArg;
 use warpui::elements::{
     Align, ChildView, ConstrainedBox, Container, CrossAxisAlignment, DragBarSide, Element, Empty,
     Flex, MainAxisAlignment, MainAxisSize, MouseStateHandle, ParentElement, Resizable,
-    ResizableStateHandle, Shrinkable, Text, resizable_state_handle,
+    ResizableStateHandle, Shrinkable, resizable_state_handle,
 };
 use warpui::fonts::Weight;
 use warpui::platform::Cursor;
@@ -57,9 +57,6 @@ use crate::util::openable_file_type::{
     EditorLayout, is_markdown_file, resolve_file_target_with_editor_choice,
 };
 use crate::workspace::WorkspaceAction;
-use crate::workspace::view::agent_conversations::{
-    AgentConversationsEvent, AgentConversationsView,
-};
 use crate::workspace::view::conversation_list::view::{
     ConversationListView, Event as ConversationListViewEvent,
 };
@@ -80,7 +77,6 @@ struct MouseStateHandles {
     conversation_list_view_button: MouseStateHandle,
     global_search_button: MouseStateHandle,
     warp_drive_button: MouseStateHandle,
-    agent_conversations_button: MouseStateHandle,
     sign_in_button: MouseStateHandle,
 }
 
@@ -90,7 +86,6 @@ pub enum LeftPanelAction {
     GlobalSearch { entry_focus: GlobalSearchEntryFocus },
     WarpDrive,
     ConversationListView,
-    AgentConversations,
     SignIn,
 }
 
@@ -104,9 +99,9 @@ pub(crate) enum ToolPanelAvailability {
 impl ToolPanelView {
     fn availability(self, app: &AppContext) -> ToolPanelAvailability {
         match self {
-            ToolPanelView::ProjectExplorer
-            | ToolPanelView::GlobalSearch { .. }
-            | ToolPanelView::AgentConversations => ToolPanelAvailability::Available,
+            ToolPanelView::ProjectExplorer | ToolPanelView::GlobalSearch { .. } => {
+                ToolPanelAvailability::Available
+            }
             ToolPanelView::WarpDrive => {
                 if WarpDriveSettings::is_warp_drive_available(app) {
                     ToolPanelAvailability::Available
@@ -148,23 +143,14 @@ pub enum LeftPanelEvent {
         terminal_view_id: Option<warpui::EntityId>,
     },
     SignInRequested,
-    /// Run this command in a new terminal tab.
-    RunCommandInNewTab(String),
-    MoveAgentConversationToHost(warpui::EntityId),
-    /// Show the terminal pane with this view (from the Agents panel).
-    FocusTerminalView(warpui::EntityId),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolPanelView {
     ProjectExplorer,
-    GlobalSearch {
-        entry_focus: GlobalSearchEntryFocus,
-    },
+    GlobalSearch { entry_focus: GlobalSearchEntryFocus },
     WarpDrive,
     ConversationListView,
-    /// Recent coding-agent conversations listed by the embedding host (`remote_tty`).
-    AgentConversations,
 }
 
 /// Encapsulates the active view state to enforce that all mutations go through
@@ -204,12 +190,6 @@ mod active_view_state {
             left_panel.on_conversation_list_view_visibility_changed(true, ctx);
         }
 
-        if new_view == ToolPanelView::AgentConversations
-            && previous != ToolPanelView::AgentConversations
-        {
-            left_panel.refresh_agent_conversations(ctx);
-        }
-
         left_panel.update_active_file_tree_subscription_state(ctx);
     }
 }
@@ -238,7 +218,6 @@ pub struct LeftPanelView {
     close_button_mouse_state: MouseStateHandle,
     warp_drive_view: ViewHandle<DrivePanel>,
     conversation_list_view: ViewHandle<ConversationListView>,
-    agent_conversations_view: ViewHandle<AgentConversationsView>,
     active_view: active_view_state::ActiveViewState,
     toolbelt_buttons: Vec<ToolbeltButtonConfig>,
     active_pane_group: Option<WeakViewHandle<PaneGroup>>,
@@ -291,14 +270,11 @@ impl LeftPanelView {
             (
                 ToolPanelView::ProjectExplorer
                 | ToolPanelView::GlobalSearch { .. }
-                | ToolPanelView::WarpDrive
-                | ToolPanelView::AgentConversations,
+                | ToolPanelView::WarpDrive,
                 ToolPanelAvailability::RequiresAi,
             )
             | (
-                ToolPanelView::ProjectExplorer
-                | ToolPanelView::GlobalSearch { .. }
-                | ToolPanelView::AgentConversations,
+                ToolPanelView::ProjectExplorer | ToolPanelView::GlobalSearch { .. },
                 ToolPanelAvailability::RequiresAccount,
             )
             | (_, ToolPanelAvailability::Available) => {
@@ -377,21 +353,6 @@ impl LeftPanelView {
         };
         let warp_drive_view = ctx.add_typed_action_view(DrivePanel::new);
         let conversation_list_view = ctx.add_typed_action_view(ConversationListView::new);
-        let agent_conversations_view = ctx.add_typed_action_view(AgentConversationsView::new);
-        ctx.subscribe_to_view(
-            &agent_conversations_view,
-            |_me, _, event, ctx| match event {
-                AgentConversationsEvent::RunInNewTab(command) => {
-                    ctx.emit(LeftPanelEvent::RunCommandInNewTab(command.clone()));
-                }
-                AgentConversationsEvent::FocusTerminalView(terminal_view_id) => {
-                    ctx.emit(LeftPanelEvent::FocusTerminalView(*terminal_view_id));
-                }
-                AgentConversationsEvent::MoveToHost(terminal_view_id) => {
-                    ctx.emit(LeftPanelEvent::MoveAgentConversationToHost(*terminal_view_id));
-                }
-            },
-        );
 
         ctx.subscribe_to_view(&warp_drive_view, |_me, _, event, ctx| {
             ctx.emit(LeftPanelEvent::WarpDrive(event.clone()));
@@ -414,12 +375,7 @@ impl LeftPanelView {
             }
         });
 
-        let default_view = if cfg!(feature = "remote_tty") {
-            ToolPanelView::AgentConversations
-        } else {
-            ToolPanelView::WarpDrive
-        };
-        let active_view = views.first().copied().unwrap_or(default_view);
+        let active_view = views.first().copied().unwrap_or(ToolPanelView::WarpDrive);
         let toolbelt_buttons = views
             .iter()
             .map(|view| Self::create_toolbelt_button_config(view, ctx))
@@ -512,7 +468,6 @@ impl LeftPanelView {
             close_button_mouse_state: Default::default(),
             warp_drive_view,
             conversation_list_view,
-            agent_conversations_view,
             active_view: active_view_state::new(active_view),
             toolbelt_buttons,
             active_pane_group: None,
@@ -655,15 +610,6 @@ impl LeftPanelView {
                     tooltip_keybinding_names,
                 }
             }
-            ToolPanelView::AgentConversations => ToolbeltButtonConfig {
-                icon: Icon::Stars,
-                active_icon: None,
-                tooltip_text: "Agents".to_string(),
-                action: LeftPanelAction::AgentConversations,
-                render_with_active_state: false,
-                tooltip_keybinding: None,
-                tooltip_keybinding_names: Vec::new(),
-            },
         }
     }
 
@@ -928,7 +874,6 @@ impl LeftPanelView {
                     view.on_left_panel_focused(ctx);
                 });
             }
-            ToolPanelView::AgentConversations => ctx.focus(&self.agent_conversations_view),
         }
     }
 
@@ -1095,9 +1040,6 @@ impl LeftPanelView {
                 LeftPanelAction::ConversationListView => {
                     self.active_view.get() == ToolPanelView::ConversationListView
                 }
-                LeftPanelAction::AgentConversations => {
-                    self.active_view.get() == ToolPanelView::AgentConversations
-                }
                 LeftPanelAction::SignIn => false,
             };
         }
@@ -1244,9 +1186,6 @@ impl LeftPanelView {
                     send_telemetry_from_ctx!(TelemetryEvent::ConversationListViewOpened, ctx);
                 }
             }
-            LeftPanelAction::AgentConversations => {
-                active_view_state::set(self, ToolPanelView::AgentConversations, ctx);
-            }
             LeftPanelAction::SignIn => {
                 ctx.emit(LeftPanelEvent::SignInRequested);
             }
@@ -1257,16 +1196,8 @@ impl LeftPanelView {
         if ToolPanelView::ConversationListView == self.active_view.get() {
             self.on_conversation_list_view_visibility_changed(is_now_open, ctx);
         }
-        if is_now_open && ToolPanelView::AgentConversations == self.active_view.get() {
-            self.refresh_agent_conversations(ctx);
-        }
 
         self.update_active_file_tree_subscription_state(ctx);
-    }
-
-    fn refresh_agent_conversations(&self, ctx: &mut ViewContext<Self>) {
-        self.agent_conversations_view
-            .update(ctx, |view, ctx| view.refresh(ctx));
     }
 
     fn deactivate_file_tree_view_for_pane_group(
@@ -1363,7 +1294,6 @@ impl View for LeftPanelView {
                 }
                 ToolPanelView::WarpDrive => ctx.focus(&self.warp_drive_view),
                 ToolPanelView::ConversationListView => ctx.focus(&self.conversation_list_view),
-                ToolPanelView::AgentConversations => ctx.focus(&self.agent_conversations_view),
             }
         }
     }
@@ -1378,7 +1308,6 @@ impl View for LeftPanelView {
                 .clone(),
             self.mouse_state_handles.global_search_button.clone(),
             self.mouse_state_handles.warp_drive_button.clone(),
-            self.mouse_state_handles.agent_conversations_button.clone(),
         ];
 
         // If there is only one button in the toolbelt row,
@@ -1443,10 +1372,6 @@ impl View for LeftPanelView {
                     Shrinkable::new(1.0, ChildView::new(&self.conversation_list_view).finish())
                         .finish()
                 }
-                ToolPanelView::AgentConversations => {
-                    Shrinkable::new(1.0, ChildView::new(&self.agent_conversations_view).finish())
-                        .finish()
-                }
             }
         };
 
@@ -1455,16 +1380,6 @@ impl View for LeftPanelView {
 
             let header_left = if let Some(row) = toolbelt_button_row {
                 row
-            } else if active_view == ToolPanelView::AgentConversations {
-                // The only view, so name it in place of the toolbelt.
-                let theme = appearance.theme();
-                Text::new_inline(
-                    "Agents",
-                    appearance.ui_font_family(),
-                    appearance.ui_font_size() + 1.,
-                )
-                .with_color(theme.main_text_color(theme.background()).into())
-                .finish()
             } else {
                 Flex::row().finish()
             };

@@ -50,28 +50,25 @@ pub fn update_command_history(
         );
     });
 
-    let metadata = StartedCommandMetadata {
-        command: event.command.to_owned(),
-        start_ts: active_block.start_ts().copied(),
-        pwd: active_block.pwd().map(|pwd| pwd.to_owned()),
-        shell: Some(session.shell().shell_type().name().to_owned()),
-        username: Some(session.user().to_owned()),
-        hostname: Some(session.hostname().to_owned()),
-        session_id: Some(session_id),
-        cloud_workflow_id: event.workflow_id.to_owned(),
-        workflow_command: event.workflow_command.to_owned(),
-        git_branch: active_block
-            .git_branch()
-            .map(|git_branch| git_branch.to_owned()),
-        is_agent_executed,
-    };
-    // Embedded builds have no local database; the host app persists history instead.
-    #[cfg(all(target_family = "wasm", feature = "remote_tty"))]
-    crate::platform::wasm::host_history::record_started(&metadata);
-
     if let Some(sender) = model_event_sender {
         let sender_clone = sender.clone();
-        let insert_command_event = ModelEvent::InsertCommand { metadata };
+        let insert_command_event = ModelEvent::InsertCommand {
+            metadata: StartedCommandMetadata {
+                command: event.command.to_owned(),
+                start_ts: active_block.start_ts().copied(),
+                pwd: active_block.pwd().map(|pwd| pwd.to_owned()),
+                shell: Some(session.shell().shell_type().name().to_owned()),
+                username: Some(session.user().to_owned()),
+                hostname: Some(session.hostname().to_owned()),
+                session_id: Some(session_id),
+                cloud_workflow_id: event.workflow_id.to_owned(),
+                workflow_command: event.workflow_command.to_owned(),
+                git_branch: active_block
+                    .git_branch()
+                    .map(|git_branch| git_branch.to_owned()),
+                is_agent_executed,
+            },
+        };
         ctx.background_executor()
             .spawn(async move {
                 // Sending over a sync sender can block the current thread, so we do this async.

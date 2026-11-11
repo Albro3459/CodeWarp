@@ -55,7 +55,7 @@ define_settings_group!(DebugSettings, settings: [
     },
     show_memory_stats: ShowMemoryStats {
         type: bool,
-        default: false,
+        default: true,
         supported_platforms: SupportedPlatforms::ALL,
         sync_to_cloud: SyncToCloud::Never,
         surface: settings::SettingSurfaces::GUI,

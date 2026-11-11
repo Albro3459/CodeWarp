@@ -8304,7 +8304,7 @@ impl EditorView {
             && {
                 if !self.is_ai_input {
                     // In terminal mode, check the setting
-                    if !InputSettings::as_ref(ctx).is_at_context_menu_in_terminal_enabled() {
+                    if !*InputSettings::as_ref(ctx).at_context_menu_in_terminal_mode {
                         false
                     } else {
                         self.ai_context_menu_state
@@ -8707,7 +8707,7 @@ impl TypedActionView for EditorView {
                 if !self.is_ai_input && *open {
                     // In terminal mode, check the setting before opening
                     let input_settings = InputSettings::as_ref(ctx);
-                    if input_settings.is_at_context_menu_in_terminal_enabled() {
+                    if *input_settings.at_context_menu_in_terminal_mode {
                         ctx.emit(Event::SetAIContextMenuOpen(*open));
                     }
                     // If setting is false, don't emit the event to open the menu

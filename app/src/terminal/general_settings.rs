@@ -30,7 +30,7 @@ define_settings_group!(GeneralSettings, settings: [
     restore_session: RestoreSession {
         type: bool,
         default: true,
-        supported_platforms: SupportedPlatforms::ALL,
+        supported_platforms: SupportedPlatforms::DESKTOP,
         sync_to_cloud: SyncToCloud::Globally(RespectUserSyncSetting::Yes),
         surface: settings::SettingSurfaces::GUI,
         private: false,

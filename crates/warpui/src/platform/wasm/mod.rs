@@ -168,21 +168,6 @@ fn is_browser_history_shortcut(event: &web_sys::KeyboardEvent, key: &str) -> boo
     event.alt_key() && matches!(key, "arrowleft" | "arrowright")
 }
 
-/// Exposes `window.warpOpenUrl(url)` so an embedding host page can hand the app URLs (e.g.
-/// `warp://settings/warp_agent`) the way the OS does on desktop.
-pub(crate) fn add_open_url_hook(event_loop_proxy: winit::event_loop::EventLoopProxy<CustomEvent>) {
-    let open_url = wasm_bindgen::closure::Closure::<dyn Fn(String)>::new(move |url: String| {
-        let _ = event_loop_proxy.send_event(CustomEvent::OpenUrls(vec![url]));
-    });
-    let _ = js_sys::Reflect::set(
-        &gloo::utils::window(),
-        &"warpOpenUrl".into(),
-        open_url.as_ref(),
-    );
-    // The hook lives for the lifetime of the page.
-    open_url.forget();
-}
-
 pub(crate) fn add_paste_listener(event_loop_proxy: winit::event_loop::EventLoopProxy<CustomEvent>) {
     EventListener::new(&gloo::utils::document(), "paste", move |event| {
         let event = event.dyn_ref::<web_sys::ClipboardEvent>().unwrap_throw();

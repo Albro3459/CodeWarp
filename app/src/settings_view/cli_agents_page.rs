@@ -1,5 +1,4 @@
-//! The "Third party CLI agents" settings page, shown under the Agents umbrella. Embedded
-//! (`remote_tty`) builds show its rows on the AI page instead (see [`CliAgentsHost`]).
+//! The "Third party CLI agents" settings page, shown under the Agents umbrella.
 //!
 //! Everything on this page controls third-party coding agents (Claude Code,
 //! Codex, Gemini CLI) rather than Warp's own AI, so its settings are always
@@ -7,7 +6,6 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::marker::PhantomData;
 
 use enum_iterator::all;
 use markdown_parser::{FormattedText, FormattedTextFragment, FormattedTextLine};
@@ -55,29 +53,17 @@ use crate::{TelemetryEvent, send_telemetry_from_ctx};
 
 const PAGE_TITLE: &str = "Third party CLI agents";
 
-/// A settings page that shows the third-party CLI agent rows. They live on their own page in
-/// Warp, and on the single AI page in embedded (`remote_tty`) builds.
-pub(super) trait CliAgentsHost:
-    View + TypedActionView<Action: Clone + PartialEq> + Sized + 'static
-{
-    fn cli_agents(&self) -> &CliAgentsState<Self>;
-    fn cli_agents_mut(&mut self) -> &mut CliAgentsState<Self>;
-    fn wrap_cli_action(action: CLIAgentsPageAction) -> Self::Action;
-    /// Called when Escape is pressed in the command editor.
-    fn focus_modal(ctx: &mut ViewContext<Self>);
-}
-
-/// The child views and mouse states the CLI agent rows need, owned by their host page.
-pub(super) struct CliAgentsState<H: CliAgentsHost> {
+pub struct CLIAgentsPageView {
+    page: PageType<Self>,
     local_only_icon_tooltip_states: RefCell<HashMap<String, MouseStateHandle>>,
     cli_agent_footer_command_editor: ViewHandle<SubmittableTextInput>,
     cli_agent_footer_command_mouse_state_handles: Vec<MouseStateHandle>,
-    cli_agent_footer_command_agent_dropdowns: Vec<ViewHandle<Dropdown<H::Action>>>,
+    cli_agent_footer_command_agent_dropdowns: Vec<ViewHandle<Dropdown<CLIAgentsPageAction>>>,
     cli_agent_toolbar_inline_editor: ViewHandle<AgentToolbarInlineEditor>,
 }
 
-impl<H: CliAgentsHost> CliAgentsState<H> {
-    pub(super) fn new(ctx: &mut ViewContext<H>) -> Self {
+impl CLIAgentsPageView {
+    pub fn new(ctx: &mut ViewContext<Self>) -> Self {
         let cli_agent_footer_command_editor = ctx.add_typed_action_view(|ctx| {
             let mut input =
                 SubmittableTextInput::new(ctx).validate_on_edit(|s| Regex::new(s).is_ok());
@@ -97,9 +83,16 @@ impl<H: CliAgentsHost> CliAgentsState<H> {
                         settings.add_cli_agent_footer_enabled_command(command, ctx);
                     });
                 }
-                SubmittableTextInputEvent::Escape => H::focus_modal(ctx),
+                SubmittableTextInputEvent::Escape => ctx.emit(CLIAgentsPageEvent::FocusModal),
             },
         );
+
+        let cli_agent_footer_command_mouse_state_handles = AISettings::as_ref(ctx)
+            .cli_agent_footer_enabled_commands
+            .value()
+            .keys()
+            .map(|_| Default::default())
+            .collect();
 
         let cli_agent_toolbar_inline_editor = ctx.add_typed_action_view(|ctx| {
             AgentToolbarInlineEditor::new(AgentToolbarEditorMode::CLIAgent, ctx)
@@ -110,36 +103,43 @@ impl<H: CliAgentsHost> CliAgentsState<H> {
             // list, so both the per-row mouse states and the per-row agent
             // dropdowns have to be rebuilt to stay index-aligned with it.
             if let AISettingsChangedEvent::CLIAgentToolbarEnabledCommands { .. } = event {
-                let mouse_states = Self::create_mouse_state_handles(ctx);
-                let dropdowns = Self::create_cli_agent_dropdowns(ctx);
-                let state = me.cli_agents_mut();
-                state.cli_agent_footer_command_mouse_state_handles = mouse_states;
-                state.cli_agent_footer_command_agent_dropdowns = dropdowns;
+                me.cli_agent_footer_command_mouse_state_handles = AISettings::as_ref(ctx)
+                    .cli_agent_footer_enabled_commands
+                    .value()
+                    .keys()
+                    .map(|_| Default::default())
+                    .collect();
+                me.cli_agent_footer_command_agent_dropdowns = Self::create_cli_agent_dropdowns(ctx);
             }
             ctx.notify();
         });
 
         Self {
+            page: Self::build_page(),
             local_only_icon_tooltip_states: Default::default(),
             cli_agent_footer_command_editor,
-            cli_agent_footer_command_mouse_state_handles: Self::create_mouse_state_handles(ctx),
+            cli_agent_footer_command_mouse_state_handles,
             cli_agent_footer_command_agent_dropdowns: Self::create_cli_agent_dropdowns(ctx),
             cli_agent_toolbar_inline_editor,
         }
     }
 
-    fn create_mouse_state_handles(ctx: &ViewContext<H>) -> Vec<MouseStateHandle> {
-        AISettings::as_ref(ctx)
-            .cli_agent_footer_enabled_commands
-            .value()
-            .keys()
-            .map(|_| Default::default())
-            .collect()
+    fn build_page() -> PageType<Self> {
+        let widgets: Vec<Box<dyn SettingsWidget<View = Self>>> = vec![
+            Box::new(CLIAgentWidget::default()),
+            Box::new(CLIAgentAutoToggleRichInputWidget::default()),
+            Box::new(CLIAgentAutoOpenRichInputWidget::default()),
+            Box::new(CLIAgentAutoDismissRichInputWidget::default()),
+            Box::new(CLIAgentSubmitRichInputWidget::default()),
+            Box::new(CLIAgentCommandsWidget),
+            Box::new(CLIAgentToolbarLayoutWidget),
+        ];
+        PageType::new_uncategorized(widgets, Some(PageTitle::new(PAGE_TITLE)))
     }
 
     fn create_cli_agent_dropdowns(
-        ctx: &mut ViewContext<H>,
-    ) -> Vec<ViewHandle<Dropdown<H::Action>>> {
+        ctx: &mut ViewContext<Self>,
+    ) -> Vec<ViewHandle<Dropdown<CLIAgentsPageAction>>> {
         let entries: Vec<(String, CLIAgent)> = AISettings::as_ref(ctx)
             .cli_agent_footer_enabled_commands
             .value()
@@ -167,10 +167,10 @@ impl<H: CliAgentsHost> CliAgentsState<H> {
                         let icon = agent.icon();
                         let mut fields = MenuItemFields::new(agent.display_name())
                             .with_on_select_action(DropdownAction::select_action_and_close(
-                                H::wrap_cli_action(CLIAgentsPageAction::SetCLIAgentForCommand {
+                                CLIAgentsPageAction::SetCLIAgentForCommand {
                                     pattern: pattern_clone.clone(),
                                     agent: Some(agent),
-                                }),
+                                },
                             ));
                         if let Some(icon) = icon {
                             fields = fields.with_icon(icon);
@@ -181,10 +181,10 @@ impl<H: CliAgentsHost> CliAgentsState<H> {
                     items.push(
                         MenuItemFields::new("Other")
                             .with_on_select_action(DropdownAction::select_action_and_close(
-                                H::wrap_cli_action(CLIAgentsPageAction::SetCLIAgentForCommand {
+                                CLIAgentsPageAction::SetCLIAgentForCommand {
                                     pattern: pattern_clone.clone(),
                                     agent: None,
-                                }),
+                                },
                             ))
                             .into_item(),
                     );
@@ -211,60 +211,6 @@ impl<H: CliAgentsHost> CliAgentsState<H> {
             })
             .collect()
     }
-}
-
-pub struct CLIAgentsPageView {
-    page: PageType<Self>,
-    cli: CliAgentsState<Self>,
-}
-
-impl CLIAgentsPageView {
-    pub fn new(ctx: &mut ViewContext<Self>) -> Self {
-        Self {
-            page: Self::build_page(),
-            cli: CliAgentsState::new(ctx),
-        }
-    }
-
-    fn build_page() -> PageType<Self> {
-        let widgets: Vec<Box<dyn SettingsWidget<View = Self>>> = vec![
-            Box::new(CLIAgentWidget::<Self>::default()),
-            Box::new(CLIAgentAutoToggleRichInputWidget::default()),
-            Box::new(CLIAgentAutoOpenRichInputWidget::default()),
-            Box::new(CLIAgentAutoDismissRichInputWidget::default()),
-            Box::new(CLIAgentSubmitRichInputWidget::default()),
-            Box::new(CLIAgentCommandsWidget::<Self>::default()),
-            Box::new(CLIAgentToolbarLayoutWidget::<Self>::default()),
-        ];
-        PageType::new_uncategorized(widgets, Some(PageTitle::new(PAGE_TITLE)))
-    }
-}
-
-impl CliAgentsHost for CLIAgentsPageView {
-    fn cli_agents(&self) -> &CliAgentsState<Self> {
-        &self.cli
-    }
-
-    fn cli_agents_mut(&mut self) -> &mut CliAgentsState<Self> {
-        &mut self.cli
-    }
-
-    fn wrap_cli_action(action: CLIAgentsPageAction) -> CLIAgentsPageAction {
-        action
-    }
-
-    fn focus_modal(ctx: &mut ViewContext<Self>) {
-        ctx.emit(CLIAgentsPageEvent::FocusModal);
-    }
-}
-
-/// The CLI agent rows without Rich Input, for another page to show (the embedded AI page).
-pub(super) fn cli_agent_widgets<H: CliAgentsHost>() -> Vec<Box<dyn SettingsWidget<View = H>>> {
-    vec![
-        Box::new(CLIAgentWidget::<H>::default()),
-        Box::new(CLIAgentCommandsWidget::<H>::default()),
-        Box::new(CLIAgentToolbarLayoutWidget::<H>::default()),
-    ]
 }
 
 impl Entity for CLIAgentsPageView {
@@ -303,77 +249,69 @@ impl TypedActionView for CLIAgentsPageView {
     type Action = CLIAgentsPageAction;
 
     fn handle_action(&mut self, action: &Self::Action, ctx: &mut ViewContext<Self>) {
-        handle_cli_action(action, ctx);
-    }
-}
-
-/// Handles a CLI agent row's action for whichever page shows the rows.
-pub(super) fn handle_cli_action<H: CliAgentsHost>(
-    action: &CLIAgentsPageAction,
-    ctx: &mut ViewContext<H>,
-) {
-    match action {
-        CLIAgentsPageAction::ToggleCLIAgentToolbar => {
-            match AISettings::handle(ctx).update(ctx, |settings, ctx| {
-                settings
-                    .should_render_cli_agent_footer
-                    .toggle_and_save_value(ctx)
-            }) {
-                Ok(new_value) => {
-                    send_telemetry_from_ctx!(
-                        TelemetryEvent::ToggleCLIAgentToolbarSetting {
-                            is_enabled: new_value,
-                        },
-                        ctx
-                    );
+        match action {
+            CLIAgentsPageAction::ToggleCLIAgentToolbar => {
+                match AISettings::handle(ctx).update(ctx, |settings, ctx| {
+                    settings
+                        .should_render_cli_agent_footer
+                        .toggle_and_save_value(ctx)
+                }) {
+                    Ok(new_value) => {
+                        send_telemetry_from_ctx!(
+                            TelemetryEvent::ToggleCLIAgentToolbarSetting {
+                                is_enabled: new_value,
+                            },
+                            ctx
+                        );
+                    }
+                    Err(e) => {
+                        log::warn!("Failed to set value for CLI Agent Footer setting: {e:?}");
+                    }
                 }
-                Err(e) => {
-                    log::warn!("Failed to set value for CLI Agent Footer setting: {e:?}");
-                }
+                ctx.notify();
             }
-            ctx.notify();
-        }
-        CLIAgentsPageAction::ToggleAutoToggleRichInput => {
-            AISettings::handle(ctx).update(ctx, |settings, ctx| {
-                report_if_error!(settings.auto_toggle_rich_input.toggle_and_save_value(ctx));
-            });
-            ctx.notify();
-        }
-        CLIAgentsPageAction::ToggleAutoOpenRichInputOnCLIAgentStart => {
-            AISettings::handle(ctx).update(ctx, |settings, ctx| {
-                report_if_error!(
-                    settings
-                        .auto_open_rich_input_on_cli_agent_start
-                        .toggle_and_save_value(ctx)
-                );
-            });
-            ctx.notify();
-        }
-        CLIAgentsPageAction::ToggleAutoDismissRichInputAfterSubmit => {
-            AISettings::handle(ctx).update(ctx, |settings, ctx| {
-                report_if_error!(
-                    settings
-                        .auto_dismiss_rich_input_after_submit
-                        .toggle_and_save_value(ctx)
-                );
-            });
-            ctx.notify();
-        }
-        CLIAgentsPageAction::ToggleSubmitRichInputOnCtrlEnter => {
-            AISettings::handle(ctx).update(ctx, |settings, ctx| {
-                report_if_error!(settings.submit_on_ctrl_enter.toggle_and_save_value(ctx));
-            });
-            ctx.notify();
-        }
-        CLIAgentsPageAction::RemoveCLIAgentToolbarEnabledCommand(command) => {
-            AISettings::handle(ctx).update(ctx, |settings, ctx| {
-                settings.remove_cli_agent_footer_enabled_command(command, ctx);
-            });
-        }
-        CLIAgentsPageAction::SetCLIAgentForCommand { pattern, agent } => {
-            AISettings::handle(ctx).update(ctx, |settings, ctx| {
-                settings.set_cli_agent_for_command(pattern, *agent, ctx);
-            });
+            CLIAgentsPageAction::ToggleAutoToggleRichInput => {
+                AISettings::handle(ctx).update(ctx, |settings, ctx| {
+                    report_if_error!(settings.auto_toggle_rich_input.toggle_and_save_value(ctx));
+                });
+                ctx.notify();
+            }
+            CLIAgentsPageAction::ToggleAutoOpenRichInputOnCLIAgentStart => {
+                AISettings::handle(ctx).update(ctx, |settings, ctx| {
+                    report_if_error!(
+                        settings
+                            .auto_open_rich_input_on_cli_agent_start
+                            .toggle_and_save_value(ctx)
+                    );
+                });
+                ctx.notify();
+            }
+            CLIAgentsPageAction::ToggleAutoDismissRichInputAfterSubmit => {
+                AISettings::handle(ctx).update(ctx, |settings, ctx| {
+                    report_if_error!(
+                        settings
+                            .auto_dismiss_rich_input_after_submit
+                            .toggle_and_save_value(ctx)
+                    );
+                });
+                ctx.notify();
+            }
+            CLIAgentsPageAction::ToggleSubmitRichInputOnCtrlEnter => {
+                AISettings::handle(ctx).update(ctx, |settings, ctx| {
+                    report_if_error!(settings.submit_on_ctrl_enter.toggle_and_save_value(ctx));
+                });
+                ctx.notify();
+            }
+            CLIAgentsPageAction::RemoveCLIAgentToolbarEnabledCommand(command) => {
+                AISettings::handle(ctx).update(ctx, |settings, ctx| {
+                    settings.remove_cli_agent_footer_enabled_command(command, ctx);
+                });
+            }
+            CLIAgentsPageAction::SetCLIAgentForCommand { pattern, agent } => {
+                AISettings::handle(ctx).update(ctx, |settings, ctx| {
+                    settings.set_cli_agent_for_command(pattern, *agent, ctx);
+                });
+            }
         }
     }
 }
@@ -467,25 +405,16 @@ pub fn init_actions_from_parent_view<T: Action + Clone>(
 /// which changes whenever the widget moves modules.
 #[cfg(not(target_family = "wasm"))]
 pub fn cli_agent_settings_widget_id() -> &'static str {
-    CLIAgentWidget::<CLIAgentsPageView>::static_widget_id()
+    CLIAgentWidget::static_widget_id()
 }
 
-struct CLIAgentWidget<H> {
+#[derive(Default)]
+struct CLIAgentWidget {
     cli_agent_footer_toggle: SwitchStateHandle,
-    host: PhantomData<fn() -> H>,
 }
 
-impl<H> Default for CLIAgentWidget<H> {
-    fn default() -> Self {
-        Self {
-            cli_agent_footer_toggle: Default::default(),
-            host: PhantomData,
-        }
-    }
-}
-
-impl<H: CliAgentsHost> SettingsWidget for CLIAgentWidget<H> {
-    type View = H;
+impl SettingsWidget for CLIAgentWidget {
+    type View = CLIAgentsPageView;
 
     fn search_terms(&self) -> &str {
         "third party cli coding agent claude codex gemini toolbar footer quick actions show"
@@ -501,11 +430,11 @@ impl<H: CliAgentsHost> SettingsWidget for CLIAgentWidget<H> {
 
         let cli_agent_footer_toggle = render_ai_setting_toggle::<ShouldRenderCLIAgentToolbar>(
             "Show coding agent toolbar",
-            H::wrap_cli_action(CLIAgentsPageAction::ToggleCLIAgentToolbar),
+            CLIAgentsPageAction::ToggleCLIAgentToolbar,
             *ai_settings.should_render_cli_agent_footer,
             true,
             self.cli_agent_footer_toggle.clone(),
-            &view.cli_agents().local_only_icon_tooltip_states,
+            &view.local_only_icon_tooltip_states,
             app,
         );
 
@@ -592,7 +521,7 @@ impl SettingsWidget for CLIAgentAutoToggleRichInputWidget {
             LocalOnlyIconState::for_setting(
                 AutoToggleRichInput::storage_key(),
                 AutoToggleRichInput::sync_to_cloud(),
-                &mut view.cli.local_only_icon_tooltip_states.borrow_mut(),
+                &mut view.local_only_icon_tooltip_states.borrow_mut(),
                 app,
             ),
             ToggleState::Enabled,
@@ -646,7 +575,7 @@ impl SettingsWidget for CLIAgentAutoOpenRichInputWidget {
             *AISettings::as_ref(app).auto_open_rich_input_on_cli_agent_start,
             true,
             self.toggle.clone(),
-            &view.cli.local_only_icon_tooltip_states,
+            &view.local_only_icon_tooltip_states,
             app,
         )
     }
@@ -684,7 +613,7 @@ impl SettingsWidget for CLIAgentAutoDismissRichInputWidget {
             *AISettings::as_ref(app).auto_dismiss_rich_input_after_submit,
             true,
             self.toggle.clone(),
-            &view.cli.local_only_icon_tooltip_states,
+            &view.local_only_icon_tooltip_states,
             app,
         )
     }
@@ -722,22 +651,16 @@ impl SettingsWidget for CLIAgentSubmitRichInputWidget {
             *AISettings::as_ref(app).submit_on_ctrl_enter,
             true,
             self.toggle.clone(),
-            &view.cli.local_only_icon_tooltip_states,
+            &view.local_only_icon_tooltip_states,
             app,
         )
     }
 }
 
-struct CLIAgentCommandsWidget<H>(PhantomData<fn() -> H>);
+struct CLIAgentCommandsWidget;
 
-impl<H> Default for CLIAgentCommandsWidget<H> {
-    fn default() -> Self {
-        Self(PhantomData)
-    }
-}
-
-impl<H: CliAgentsHost> SettingsWidget for CLIAgentCommandsWidget<H> {
-    type View = H;
+impl SettingsWidget for CLIAgentCommandsWidget {
+    type View = CLIAgentsPageView;
 
     fn search_terms(&self) -> &str {
         "third party cli coding agent claude codex gemini toolbar commands regex patterns"
@@ -769,7 +692,6 @@ impl<H: CliAgentsHost> SettingsWidget for CLIAgentCommandsWidget<H> {
                 .build()
                 .finish(),
         );
-        let view = view.cli_agents();
         list_column.add_child(ChildView::new(&view.cli_agent_footer_command_editor).finish());
 
         let background = appearance.theme().surface_1();
@@ -783,9 +705,8 @@ impl<H: CliAgentsHost> SettingsWidget for CLIAgentCommandsWidget<H> {
         let len = items.len();
         for (rev_i, pattern) in items.iter().rev().enumerate() {
             let original_i = len - 1 - rev_i;
-            let remove_action = H::wrap_cli_action(
-                CLIAgentsPageAction::RemoveCLIAgentToolbarEnabledCommand(pattern.clone()),
-            );
+            let remove_action =
+                CLIAgentsPageAction::RemoveCLIAgentToolbarEnabledCommand(pattern.clone());
             let mouse_state = view
                 .cli_agent_footer_command_mouse_state_handles
                 .get(original_i)
@@ -868,16 +789,10 @@ impl<H: CliAgentsHost> SettingsWidget for CLIAgentCommandsWidget<H> {
     }
 }
 
-struct CLIAgentToolbarLayoutWidget<H>(PhantomData<fn() -> H>);
+struct CLIAgentToolbarLayoutWidget;
 
-impl<H> Default for CLIAgentToolbarLayoutWidget<H> {
-    fn default() -> Self {
-        Self(PhantomData)
-    }
-}
-
-impl<H: CliAgentsHost> SettingsWidget for CLIAgentToolbarLayoutWidget<H> {
-    type View = H;
+impl SettingsWidget for CLIAgentToolbarLayoutWidget {
+    type View = CLIAgentsPageView;
 
     fn search_terms(&self) -> &str {
         "third party cli coding agent toolbar layout chip chips rearrange re-arrange"
@@ -897,9 +812,6 @@ impl<H: CliAgentsHost> SettingsWidget for CLIAgentToolbarLayoutWidget<H> {
             return Empty::new().finish();
         }
 
-        render_toolbar_layout_editor(
-            &view.cli_agents().cli_agent_toolbar_inline_editor,
-            appearance,
-        )
+        render_toolbar_layout_editor(&view.cli_agent_toolbar_inline_editor, appearance)
     }
 }

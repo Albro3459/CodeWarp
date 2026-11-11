@@ -540,7 +540,38 @@ impl History {
                         session_ids,
                     },
                 );
-                self.spawn_history_file_read(host, session_id, read_history_file_future, ctx);
+                let host_clone = host.clone();
+                ctx.spawn(
+                    read_history_file_future,
+                    move |me, history_file_commands, ctx| {
+                        // `session_commands_to_append` are commands executed by the user while the
+                        // history file was being loaded.
+                        let (session_commands_to_append, session_ids) = match me
+                            .read_history_file_state
+                            .insert(host_clone, ReadHistoryFileState::Done)
+                        {
+                            Some(ReadHistoryFileState::InProgress {
+                                session_commands_to_append,
+                                session_ids,
+                            }) => (Some(session_commands_to_append), session_ids),
+                            _ => {
+                                // This branch should be unreachable, but don't panic!
+                                log::warn!("Marking ReadHistoryFileState::Done for session when \
+                                           its previous state was not ReadHistoryFileState::InProgress.");
+                                let mut session_ids = HashSet::new();
+                                session_ids.insert(session_id);
+                                (None, session_ids)
+                            }
+                        };
+                        me.load_history_file_commands(
+                            history_file_commands,
+                            session_commands_to_append,
+                            session_ids,
+                            host,
+                            ctx,
+                        );
+                    },
+                );
             }
             Some(ReadHistoryFileState::Done) => {
                 let Some(history_file_commands) = self.history_file_commands.get(&host) else {
@@ -567,68 +598,8 @@ impl History {
             }
             Some(ReadHistoryFileState::InProgress { session_ids, .. }) => {
                 session_ids.insert(session_id);
-                // The read in progress belongs to another session, and may never finish: e.g.
-                // an in-band read whose shell is busy with a program (a shell taken over after a
-                // page reload while it ran `tail -f` drops it), or a pane that went away. Until
-                // it does, no session of this host can show history, not even its own commands.
-                // So this session reads the file too; the first read to finish is used.
-                self.spawn_history_file_read(host, session_id, read_history_file_future, ctx);
             }
         }
-    }
-
-    /// Reads the history file for `host` in the background (through `session_id`'s session) and
-    /// loads it for every session waiting on it, unless another session's read finished first.
-    fn spawn_history_file_read<F>(
-        &mut self,
-        host: ShellHost,
-        session_id: SessionId,
-        read_history_file_future: F,
-        ctx: &mut ModelContext<Self>,
-    ) where
-        F: 'static + Future<Output = Vec<String>> + Send,
-    {
-        let host_clone = host.clone();
-        ctx.spawn(
-            read_history_file_future,
-            move |me, history_file_commands, ctx| {
-                if matches!(
-                    me.read_history_file_state.get(&host_clone),
-                    Some(ReadHistoryFileState::Done)
-                ) {
-                    // Another session's read finished first and initialized this session too.
-                    return;
-                }
-                // `session_commands_to_append` are commands executed by the user while the
-                // history file was being loaded.
-                let (session_commands_to_append, session_ids) = match me
-                    .read_history_file_state
-                    .insert(host_clone, ReadHistoryFileState::Done)
-                {
-                    Some(ReadHistoryFileState::InProgress {
-                        session_commands_to_append,
-                        session_ids,
-                    }) => (Some(session_commands_to_append), session_ids),
-                    _ => {
-                        // This branch should be unreachable, but don't panic!
-                        log::warn!(
-                            "Marking ReadHistoryFileState::Done for session when \
-                                   its previous state was not ReadHistoryFileState::InProgress."
-                        );
-                        let mut session_ids = HashSet::new();
-                        session_ids.insert(session_id);
-                        (None, session_ids)
-                    }
-                };
-                me.load_history_file_commands(
-                    history_file_commands,
-                    session_commands_to_append,
-                    session_ids,
-                    host,
-                    ctx,
-                );
-            },
-        );
     }
 
     /// Parses the given `history_file_commands` into `HistoryEntry`'s and sets the

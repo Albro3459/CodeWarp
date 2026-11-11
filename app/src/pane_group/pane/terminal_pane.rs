@@ -1009,17 +1009,6 @@ fn handle_terminal_view_event(
                                 },
                             );
                         }
-                        // The web build has no SQLite writer; the embedding host stores blocks.
-                        #[cfg(all(target_family = "wasm", feature = "remote_tty"))]
-                        if *GeneralSettings::as_ref(ctx).restore_session
-                            && AppExecutionMode::as_ref(ctx).can_save_session()
-                            && group.model_event_sender.is_none()
-                        {
-                            crate::platform::wasm::host_session::save_block(
-                                &pane.session_uuid(),
-                                block,
-                            );
-                        }
                         ctx.emit(pane_group::Event::ActiveSessionChanged);
                     }
                     None => {
