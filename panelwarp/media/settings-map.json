@@ -111,6 +111,7 @@
  "MatchAIFont": "appearance.text.match_ai_font",
  "MatchNotebookToMonospaceFontSize": "appearance.text.match_notebook_to_monospace_font_size",
  "MaximumGridSize": "terminal.maximum_grid_size",
+ "MaximumHistoryMemoryMb": "terminal.maximum_history_memory_mb",
  "MemoryEnabled": "agents.knowledge.rules_enabled",
  "MiddleClickPasteEnabled": "terminal.input.middle_click_paste_enabled",
  "MouseReportingEnabled": "terminal.mouse_reporting_enabled",

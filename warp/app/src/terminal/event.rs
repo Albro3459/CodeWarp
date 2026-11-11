@@ -7,6 +7,7 @@ use instant::Instant;
 pub use remote_server::setup::RemoteServerSetupState;
 pub use warp_terminal::event::{ExecutedExecutorCommandEvent, ParseGeneratorOutputError};
 use warp_util::lazy::Lazy;
+use warpui::units::Lines;
 
 use super::history::HistoryEntry;
 use super::model::ansi::{ExternalShellWidgetSelectionValue, FinishUpdateValue};
@@ -53,6 +54,8 @@ pub enum Event {
     BlockWorkingDirectoryUpdated(BlockWorkingDirectoryUpdatedEvent),
     /// Sent after a background block is started and added to the block list.
     BackgroundBlockStarted,
+    /// Sent after the oldest blocks were dropped to keep a pane within its memory budget
+    BlocksDropped(BlocksDroppedEvent),
     ClipboardStore(ClipboardType, String),
     ClipboardLoad(
         ClipboardType,
@@ -230,6 +233,26 @@ pub struct BlockCompletedEvent {
     pub restored_block_was_local: Option<bool>,
 }
 
+/// The oldest finished blocks of a pane were dropped to keep it within its memory budget. Every
+/// later block moved down by the number of dropped blocks before it
+#[derive(Clone, Debug)]
+pub struct BlocksDroppedEvent {
+    /// The indices the dropped blocks had, in ascending order
+    pub indices: Vec<BlockIndex>,
+    /// The height the dropped blocks took up in the block list
+    pub height: Lines,
+}
+
+impl BlocksDroppedEvent {
+    /// Where the block that was at `index` before the drop is now. `None` if it was dropped
+    pub fn index_after_drop(&self, index: BlockIndex) -> Option<BlockIndex> {
+        match self.indices.binary_search(&index) {
+            Ok(_) => None,
+            Err(dropped_before) => Some(BlockIndex(index.0 - dropped_before)),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct AfterBlockCompletedEvent {
     /// The delay from the CommandFinished ansi hook to the Precmd hook.
@@ -314,7 +337,10 @@ pub struct BlockWorkingDirectoryUpdatedEvent {
 #[derive(Clone, Debug)]
 /// Contents of a normal block that a user executed.
 pub struct UserBlockCompleted {
+    /// Where the block was when it completed. Blocks before it can be dropped later, which
+    /// moves it, so look the block up by `id`
     pub index: BlockIndex,
+    pub id: BlockId,
 
     /// The block's serialized representation. Cheap to clone once computed, since it's wrapped
     /// in an `Arc`.
@@ -354,6 +380,7 @@ impl UserBlockCompleted {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         index: BlockIndex,
+        id: BlockId,
         serialized_block: Lazy<Arc<SerializedBlock>, BlockList>,
         command: Lazy<String, BlockList>,
         command_with_obfuscated_secrets: Lazy<String, BlockList>,
@@ -366,6 +393,7 @@ impl UserBlockCompleted {
     ) -> Self {
         Self {
             index,
+            id,
             serialized_block,
             command,
             command_with_obfuscated_secrets,
@@ -395,6 +423,7 @@ impl UserBlockCompleted {
     ) -> Self {
         Self::new(
             index,
+            serialized_block.id.clone(),
             Lazy::provided(serialized_block),
             Lazy::provided(command),
             Lazy::provided(command_with_obfuscated_secrets),
@@ -426,6 +455,9 @@ impl Debug for Event {
             ),
             Event::AfterBlockStarted { .. } => write!(f, "BlockExecutionStarted"),
             Event::BackgroundBlockStarted => write!(f, "BackgroundBlockStarted"),
+            Event::BlocksDropped(event) => {
+                write!(f, "BlocksDropped({} blocks)", event.indices.len())
+            }
             Event::VisibleBootstrapBlock => write!(f, "VisibleBootstrapBlock"),
             Event::Title(title) => write!(f, "Title({title})"),
             Event::ClipboardStore(_, text) => write!(f, "ClipboardStore({text})"),

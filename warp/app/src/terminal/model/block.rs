@@ -586,6 +586,7 @@ impl From<&Block> for BlockType {
                     let id = block.id().clone();
                     BlockType::User(UserBlockCompleted::new(
                         index,
+                        id.clone(),
                         lazy_block_field!(id, |block| Arc::new(SerializedBlock::from(block))),
                         lazy_block_field!(id, Block::command_to_string),
                         lazy_block_field!(id, Block::compute_command_with_obfuscated_secrets),

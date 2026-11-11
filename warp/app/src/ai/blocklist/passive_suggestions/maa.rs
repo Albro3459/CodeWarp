@@ -490,7 +490,7 @@ impl PassiveSuggestionsModel {
                 .terminal_model
                 .lock()
                 .block_list()
-                .block_at(block_completed.index)
+                .block_with_id(&block_completed.id)
                 .is_some_and(|block| block.is_oz_environment_startup_command());
         if is_oz_environment_startup_command {
             return;
@@ -511,7 +511,7 @@ impl PassiveSuggestionsModel {
         // itself if needed, and `FairMutex` isn't reentrant.
         let conversation_id = {
             let model = self.terminal_model.lock();
-            let Some(block) = model.block_list().block_at(block_completed.index) else {
+            let Some(block) = model.block_list().block_with_id(&block_completed.id) else {
                 return;
             };
             block.agent_view_visibility().agent_view_conversation_id()

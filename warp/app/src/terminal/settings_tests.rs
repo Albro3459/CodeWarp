@@ -46,3 +46,9 @@ fn osc52_deserializes_all_variants_from_settings_value() {
 fn osc52_rejects_unknown_variant() {
     assert!(Osc52ClipboardAccess::from_file_value(&serde_json::json!("allow_all")).is_none());
 }
+
+#[test]
+fn history_memory_is_only_capped_in_the_browser() {
+    let expected = if cfg!(target_family = "wasm") { 128 } else { 0 };
+    assert_eq!(DEFAULT_MAXIMUM_HISTORY_MEMORY_MB, expected);
+}

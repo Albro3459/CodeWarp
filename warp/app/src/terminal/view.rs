@@ -412,7 +412,8 @@ use crate::terminal::cli_agent_sessions::{
 use crate::terminal::color::List;
 use crate::terminal::command_corrections_denylist::COMMAND_CORRECTIONS_PREFERRED_DENYLIST;
 use crate::terminal::event::{
-    AfterBlockCompletedEvent, BlockType, RemoteServerSetupState, TerminalMode, UserBlockCompleted,
+    AfterBlockCompletedEvent, BlockType, BlocksDroppedEvent, RemoteServerSetupState, TerminalMode,
+    UserBlockCompleted,
 };
 use crate::terminal::find::{BlockGridMatch, BlockListMatch, TerminalFindModel};
 use crate::terminal::general_settings::GeneralSettings;
@@ -3652,6 +3653,15 @@ impl TerminalView {
                     let mut model = me.model.lock();
                     model.update_max_grid_size(
                         *terminal_settings.as_ref(ctx).maximum_grid_size.value(),
+                    );
+                }
+                TerminalSettingsChangedEvent::MaximumHistoryMemoryMb { .. } => {
+                    let mut model = me.model.lock();
+                    model.update_max_history_memory(
+                        *terminal_settings
+                            .as_ref(ctx)
+                            .maximum_history_memory_mb
+                            .value(),
                     );
                 }
                 TerminalSettingsChangedEvent::Spacing { .. } => {
@@ -13182,6 +13192,7 @@ impl TerminalView {
                     input.handle_after_block_completed_event(block_type.clone(), ctx);
                 });
             }
+            ModelEvent::BlocksDropped(event) => self.handle_blocks_dropped(event, ctx),
             ModelEvent::BackgroundBlockStarted => {
                 // For now, this event is only used for telemetry. It may also
                 // be useful to request attention if the user's session starts
@@ -20430,6 +20441,91 @@ impl TerminalView {
             // restore-previous-query path (it reads `active_find_options`).
             find_model.clear_rich_content_matches(ctx);
         });
+        ctx.notify();
+    }
+
+    /// Moves the view's per-block state past blocks the model dropped for its memory budget. Every
+    /// index after a dropped block moved down, and the state of the dropped blocks is forgotten
+    fn handle_blocks_dropped(&mut self, event: &BlocksDroppedEvent, ctx: &mut ViewContext<Self>) {
+        let remap = |states: &mut HashMap<BlockIndex, MouseStateHandle>| {
+            *states = std::mem::take(states)
+                .into_iter()
+                .filter_map(|(index, state)| Some((event.index_after_drop(index)?, state)))
+                .collect();
+        };
+        remap(&mut self.bookmarked_blocks);
+        remap(&mut self.block_list_mouse_states.label_mouse_states);
+        remap(&mut self.block_list_mouse_states.bookmark_mouse_states);
+        remap(&mut self.block_list_mouse_states.filter_mouse_states);
+        self.hovered_block_index = self
+            .hovered_block_index
+            .and_then(|index| event.index_after_drop(index));
+        self.mouse_down_block_index = self
+            .mouse_down_block_index
+            .and_then(|index| event.index_after_drop(index));
+        if let Some(index) = self.active_filter_editor_block_index {
+            match event.index_after_drop(index) {
+                Some(index) => self.active_filter_editor_block_index = Some(index),
+                None => self.close_block_filter_editor(ctx),
+            }
+        }
+        self.agent_transcript_selection =
+            self.agent_transcript_selection
+                .and_then(|selection| match selection {
+                    AgentTranscriptNavigableItem::ShellBlock(index) => event
+                        .index_after_drop(index)
+                        .map(AgentTranscriptNavigableItem::ShellBlock),
+                    ai_block => Some(ai_block),
+                });
+
+        // A menu, tooltip or hovered link that was opened for a block names it by index, and
+        // these are short lived, so they are closed instead of moved
+        self.close_context_menu(ctx, false);
+        self.dismiss_tooltips(ctx);
+        self.highlighted_link.take(&mut self.model.lock());
+        self.last_hover_fragment_boundary = None;
+        self.hovered_secret = None;
+
+        if !self.selected_blocks.is_empty() {
+            self.change_block_selections(
+                |selected_blocks| {
+                    if !selected_blocks.remap_indices(|index| event.index_after_drop(index)) {
+                        selected_blocks.reset();
+                    }
+                },
+                ctx,
+            );
+        }
+
+        // Matches are kept by block index, so they are found again
+        let is_alt_screen_active = self.model.lock().is_alt_screen_active();
+        if !is_alt_screen_active {
+            let find_options = self
+                .find_model
+                .as_ref(ctx)
+                .is_find_bar_open()
+                .then(|| self.find_model.as_ref(ctx).active_find_options().cloned())
+                .flatten();
+            self.find_model
+                .update(ctx, |find_model, ctx| match find_options {
+                    Some(find_options) => find_model.run_find(find_options, ctx),
+                    None => find_model.clear_matches(ctx),
+                });
+        }
+
+        // Keep the same lines on screen when the user is scrolled back
+        let is_inverted_blocklist = InputModeSettings::as_ref(ctx)
+            .input_mode
+            .value()
+            .is_inverted_blocklist();
+        self.scroll_position = ScrollState::new(
+            self.scroll_position
+                .position()
+                .after_oldest_lines_removed(event.height, is_inverted_blocklist),
+        );
+        self.scroll_position_before_entering_agent_view = self
+            .scroll_position_before_entering_agent_view
+            .map(|position| position.after_oldest_lines_removed(event.height, is_inverted_blocklist));
         ctx.notify();
     }
 

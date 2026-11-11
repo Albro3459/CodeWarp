@@ -166,6 +166,41 @@ pub enum ScrollPosition {
     },
 }
 
+impl ScrollPosition {
+    /// The same position once `height` lines were removed from the oldest end of the block list,
+    /// which is the top unless the block list is inverted. Following the newest block needs no
+    /// change
+    pub fn after_oldest_lines_removed(self, height: Lines, is_inverted_blocklist: bool) -> Self {
+        let shift = |scroll_lines: ScrollLines| match scroll_lines {
+            ScrollLines::ScrollTop(top) if !is_inverted_blocklist => {
+                ScrollLines::ScrollTop((top - height).max(Lines::zero()))
+            }
+            ScrollLines::ScrollBottom(bottom) if is_inverted_blocklist => {
+                ScrollLines::ScrollBottom((bottom - height).max(Lines::zero()))
+            }
+            other => other,
+        };
+        match self {
+            Self::FollowsBottomOfMostRecentBlock => self,
+            Self::WaterfallGapFollowsBottomOfMostRecentBlock {
+                scroll_top_in_lines,
+            } => Self::WaterfallGapFollowsBottomOfMostRecentBlock {
+                scroll_top_in_lines: (scroll_top_in_lines - height).max(Lines::zero()),
+            },
+            Self::FixedAtPosition { scroll_lines } => Self::FixedAtPosition {
+                scroll_lines: shift(scroll_lines),
+            },
+            Self::FixedWithinLongRunningBlock {
+                scroll_lines,
+                num_output_lines_truncated,
+            } => Self::FixedWithinLongRunningBlock {
+                scroll_lines: shift(scroll_lines),
+                num_output_lines_truncated,
+            },
+        }
+    }
+}
+
 /// Represents the location of a find match to be used for calculating scroll position.
 #[derive(Debug, Clone, Copy)]
 pub enum FindMatchScrollLocation {
