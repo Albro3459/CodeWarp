@@ -299,9 +299,14 @@ impl Prompt {
         ctx: &mut ModelContext<Self>,
     ) {
         if let AISettingsChangedEvent::IsAnyAIEnabled { .. } = event {
-            log::debug!("Loading new prompt configuration");
-            self.config = Self::from_user_settings(ctx);
-            ctx.emit(PromptEvent::Changed);
+            // This event also fires whenever focus moves to another terminal. Every terminal
+            // reruns its chips on `Changed`, so only report a config that is really different.
+            let config = Self::from_user_settings(ctx);
+            if config != self.config {
+                log::debug!("Loading new prompt configuration");
+                self.config = config;
+                ctx.emit(PromptEvent::Changed);
+            }
         }
     }
 
