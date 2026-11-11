@@ -638,6 +638,13 @@ const scenarios = {
       const perCommand = ((afterCommands.wasmMB - beforeCommands.wasmMB) * 1024) / 100;
       expect('a short command keeps under 120 KB', perCommand < 120, `${round(perCommand)} KB per command`);
 
+      // The PTY host must not queue a flood, and must send it in frames worth parsing
+      await setUpPane(warp, 0);
+      const flooded = await flood(warp, server, 0, { lines: 1000000 });
+      expect('a flood reaches the page in large frames', flooded.messageKB > 8, `${round(flooded.messageKB)} KB per frame`);
+      expect('the page keeps up with the program', flooded.behindSec < 1.5, `${round(flooded.behindSec)} s behind after ${round(flooded.MB)} MB`);
+      expect('the PTY host does not queue the flood', flooded.serverPeakMB < 130, `${round(flooded.serverPeakMB)} MB at its peak`);
+
       // The prompt still works after all of the above
       const prompt = await runCommand(warp, 0, 'echo still-works');
       expect('commands still run', prompt.finished.t > prompt.started.t, 'ran a command after the checks');
