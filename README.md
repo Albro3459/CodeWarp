@@ -22,6 +22,35 @@ File paths inside `docs/` still point at the old separate checkouts.
 | `upstream-warp` | `warpdotdev/warp` |
 | `upstream-panelwarp` | `Albro3459/panelwarp` |
 
+The upstream remotes and the `git fetch --all` skip live in `.gitconfig` at the repo root. Git does not read that file until a clone turns it on.
+
+## Setting up a clone
+
+```sh
+git clone git@github.com:Albro3459/t3-code-warp.git
+cd t3-code-warp
+git config --local include.path ../.gitconfig
+```
+
+Check it with `git remote -v`. The commit identity is not shared. Set it per clone if the global one is wrong for this repo:
+
+```sh
+git config --local user.name "<name>"
+git config --local user.email "<email>"
+```
+
+Updating an import also needs the commit that was imported last, and a clone does not have it:
+
+- `panelwarp/` needs nothing extra, its history is in this repo
+- `t3code/` can fetch it from GitHub:
+
+  ```sh
+  last=$(git log -1 --format=%B --grep='git-subtree-dir: t3code$' | sed -n 's/^git-subtree-split: //p')
+  git fetch --depth 1 upstream-t3 "${last}:refs/upstream/t3code/last"
+  ```
+
+- `warp/` was imported from a branch that only exists in the local Warp clone on the first machine. Update the Warp import there, or copy that clone over
+
 ## Updating an import
 
 `t3code/` and `warp/` are squashed, so their upstream history stays out of this repo. `panelwarp/` keeps its full history. Use the same mode for a folder every time.

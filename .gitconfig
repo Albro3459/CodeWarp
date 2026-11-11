@@ -1,0 +1,20 @@
+# Shared git settings for this repo. Git does not read this file on its own.
+# Turn it on once per clone:
+#   git config --local include.path ../.gitconfig
+
+# skipFetchAll keeps `git fetch --all` from pulling every upstream branch
+[remote "upstream-t3"]
+	url = https://github.com/pingdotgg/t3code.git
+	fetch = +refs/heads/*:refs/remotes/upstream-t3/*
+	tagOpt = --no-tags
+	skipFetchAll = true
+[remote "upstream-warp"]
+	url = https://github.com/warpdotdev/warp.git
+	fetch = +refs/heads/*:refs/remotes/upstream-warp/*
+	tagOpt = --no-tags
+	skipFetchAll = true
+[remote "upstream-panelwarp"]
+	url = git@github.com:Albro3459/panelwarp.git
+	fetch = +refs/heads/*:refs/remotes/upstream-panelwarp/*
+	tagOpt = --no-tags
+	skipFetchAll = true
