@@ -60,6 +60,25 @@ const FALLBACK_FONTS_DIR = path.join(__dirname, 'media', 'fallback-fonts');
 const DETACHED_TIMEOUT_MS = 10 * 60 * 1000;
 const DETACHED_BUFFER_BYTES = 2 * 1024 * 1024;
 
+// PTY reads (1 KB at most on macOS) that arrive together go out as one frame, since the page
+// handles each frame as its own task. After a quiet spell a frame leaves on the next event loop
+// turn, so a key echo isn't held back. While output streams (the last frame left under
+// FRAME_WAIT_MS ago) it waits up to FRAME_WAIT_MS to fill up, as programs that print line by line
+// write a few bytes at a time. Frames stay under MAX_FRAME_BYTES so the page never parses a huge
+// one in one go
+const MAX_FRAME_BYTES = 64 * 1024;
+const FRAME_WAIT_MS = 2;
+
+// A page that falls behind stops the PTY reads, so the kernel blocks the program like a real
+// terminal does. The backlog counted here is what the host holds. The socket buffers on both
+// ends hold a few MB more, so at the page's 17 MB/s or more ctrl-c shows within about half a
+// second. Reading starts again once the backlog is under OUTPUT_LOW_WATER
+const OUTPUT_HIGH_WATER = 1024 * 1024;
+const OUTPUT_LOW_WATER = 256 * 1024;
+// A shell that exits while its reads are paused has its unread output thrown away by node-pty
+// 200 ms later, so a paused shell is checked this often and read to the end once it is gone
+const PAUSED_EXIT_POLL_MS = 50;
+
 /** `dir` if it's an absolute path to an existing directory. */
 function existingDirectory(dir) {
   if (!dir || !path.isAbsolute(dir)) return null;
@@ -71,6 +90,95 @@ function existingDirectory(dir) {
 }
 
 const isOpen = (ws) => ws?.readyState === 1; // WebSocket.OPEN
+
+/** Sends shell output in frames of up to MAX_FRAME_BYTES */
+function sendFrames(ws, data, onSent) {
+  for (let start = 0; start < data.length; start += MAX_FRAME_BYTES) {
+    ws.send(data.subarray(start, start + MAX_FRAME_BYTES), { binary: true }, onSent);
+  }
+}
+
+/** Keeps output for when the page reattaches, dropping the oldest past the cap */
+function keepForReattach(session, data) {
+  session.pending.push(data);
+  session.pendingBytes += data.length;
+  while (session.pendingBytes > DETACHED_BUFFER_BYTES && session.pending.length > 1) {
+    session.pendingBytes -= session.pending.shift().length;
+  }
+}
+
+/** Output the page hasn't taken yet: queued here, or not yet written to its socket */
+const backlog = (session) => session.outBytes + (isOpen(session.ws) ? session.ws.bufferedAmount : 0);
+
+/** Stops reading the PTY while the page is behind. A detached shell always reads (see
+ * keepForReattach), and so does one that has exited, since nothing can block it any more */
+function updateFlow(session) {
+  const attached = isOpen(session.ws);
+  if (!session.paused && attached && backlog(session) > OUTPUT_HIGH_WATER && isAlive(session.term.pid)) {
+    session.paused = true;
+    session.term.pause();
+    session.exitWatch = setInterval(() => updateFlow(session), PAUSED_EXIT_POLL_MS);
+    session.exitWatch.unref();
+  } else if (
+    session.paused &&
+    (!attached || backlog(session) < OUTPUT_LOW_WATER || !isAlive(session.term.pid))
+  ) {
+    session.paused = false;
+    clearInterval(session.exitWatch);
+    session.term.resume();
+  }
+}
+
+/** Sends the queued output as one frame (or a few past MAX_FRAME_BYTES), or keeps it if the page is gone */
+function flushOutput(session) {
+  // A flush that was scheduled must not fire later and cut the next frame short
+  session.cancelFlush?.();
+  session.cancelFlush = null;
+  if (session.outBytes) {
+    const data = session.out.length === 1 ? session.out[0] : Buffer.concat(session.out, session.outBytes);
+    session.out = [];
+    session.outBytes = 0;
+    if (isOpen(session.ws)) {
+      sendFrames(session.ws, data, session.onSent);
+      session.lastFrameAt = performance.now();
+    } else {
+      keepForReattach(session, data);
+    }
+  }
+  updateFlow(session);
+}
+
+/** Queues a PTY read for the page, joined with the reads around it */
+function queueOutput(session, data) {
+  if (!isOpen(session.ws)) {
+    // Detached: what was queued for the page comes first
+    flushOutput(session);
+    keepForReattach(session, data);
+    return;
+  }
+  if (session.outBytes + data.length > MAX_FRAME_BYTES) flushOutput(session);
+  session.out.push(data);
+  session.outBytes += data.length;
+  if (session.outBytes >= MAX_FRAME_BYTES) {
+    flushOutput(session);
+  } else if (!session.cancelFlush) {
+    const flush = () => flushOutput(session);
+    if (performance.now() - session.lastFrameAt < FRAME_WAIT_MS) {
+      const timer = setTimeout(flush, FRAME_WAIT_MS);
+      session.cancelFlush = () => clearTimeout(timer);
+    } else {
+      // Reads that are ready now arrive in this turn, so a lone one leaves right after them
+      const immediate = setImmediate(flush);
+      session.cancelFlush = () => clearImmediate(immediate);
+    }
+  }
+}
+
+/** Sends a control message after the output before it */
+function sendControl(session, message) {
+  flushOutput(session);
+  if (isOpen(session.ws)) session.ws.send(JSON.stringify(message));
+}
 
 /** A full-screen program redraws on a size change; an adopted one is nudged to (see adopt). */
 const REDRAW_NUDGE_MS = 500;
@@ -106,7 +214,7 @@ function watchPasswordPrompts(session, shellName) {
       const flags = stdout.split(/\s+/);
       if (flags.includes('-echo') && flags.includes('icanon') && isOpen(session.ws)) {
         reported = foreground;
-        session.ws.send(JSON.stringify('password_prompt'));
+        sendControl(session, 'password_prompt');
       }
     });
   }, PASSWORD_POLL_MS);
@@ -339,7 +447,15 @@ async function startServer({
       pending: [],
       pendingBytes: 0,
       expiry: null,
+      // Output for the attached page, not yet sent (see queueOutput)
+      out: [],
+      outBytes: 0,
+      cancelFlush: null,
+      lastFrameAt: 0,
+      paused: false,
+      exitWatch: null,
     };
+    session.onSent = () => updateFlow(session);
     sessions.set(session.id, session);
     log(`session ${term.pid}: ${launch.file} ${cols}x${rows} in ${sessionCwd}`);
 
@@ -350,32 +466,24 @@ async function startServer({
     term.onData((data) => {
       debug('pty->warp', data);
       session.recorder.record(data, isOpen(session.ws));
-      if (isOpen(session.ws)) {
-        session.ws.send(data, { binary: true });
-        return;
-      }
-      // Detached: keep the output for when the page reattaches, dropping the oldest past the cap.
-      session.pending.push(data);
-      session.pendingBytes += data.length;
-      while (session.pendingBytes > DETACHED_BUFFER_BYTES && session.pending.length > 1) {
-        session.pendingBytes -= session.pending.shift().length;
-      }
+      queueOutput(session, data);
     });
     const passwordWatch = watchPasswordPrompts(session, path.basename(launch.file));
     term.onExit(({ exitCode }) => {
       sessions.delete(session.id);
       clearTimeout(session.expiry);
       clearInterval(passwordWatch);
+      clearInterval(session.exitWatch);
       log(`session ${term.pid} exited (${exitCode})`);
       if (isOpen(session.ws)) {
-        session.ws.send(JSON.stringify({ exited: exitCode }));
+        sendControl(session, { exited: exitCode });
         session.ws.close(1000, 'shell exited');
       }
     });
 
     session.debug = debug;
     attach(session, ws);
-    ws.send(JSON.stringify({ session: session.id }));
+    sendControl(session, { session: session.id });
   }
 
   /** Page connections passed through to a previous PTY host. */
@@ -452,7 +560,8 @@ async function startServer({
         adopt: { session: session.id, session_ids: session.recorder.sessionIds, running: session.recorder.running },
       }),
     );
-    for (const chunk of replay) ws.send(chunk, { binary: true });
+    // Counts toward the backlog once attached, so its frames also let the PTY reads resume
+    sendFrames(ws, Buffer.concat(replay), session.onSent);
     ws.send(JSON.stringify('adopted'));
     // The replay already has what was buffered while detached.
     session.pending = [];
@@ -482,9 +591,13 @@ async function startServer({
     if (session.ws && session.ws !== ws) session.ws.close(4000, 'replaced');
     session.ws = ws;
     clearTimeout(session.expiry);
-    for (const chunk of session.pending) ws.send(chunk, { binary: true });
+    // Output queued for a replaced page goes to this one, then what was kept while detached
+    for (const chunk of session.pending) session.out.push(chunk);
+    session.outBytes += session.pendingBytes;
     session.pending = [];
     session.pendingBytes = 0;
+    // Also reads the PTY again if it was paused for the previous page
+    flushOutput(session);
 
     ws.on('message', (data, isBinary) => {
       if (isBinary) {
@@ -509,6 +622,8 @@ async function startServer({
     ws.on('close', (code) => {
       if (session.ws !== ws || !sessions.has(session.id)) return;
       session.ws = null;
+      // Keeps what the page didn't get and reads the PTY again
+      flushOutput(session);
       log(`session ${session.term.pid} disconnected (${code}); waiting for the page to reattach`);
       session.expiry = setTimeout(() => {
         log(`session ${session.term.pid} not reattached; closing it`);
@@ -603,6 +718,8 @@ async function startServer({
         sessions: all.length + proxies.size,
         attached: all.filter((s) => isOpen(s.ws)).length + proxies.size,
         lastActivity,
+        /** Shell output held for pages, which the PTY reads keep bounded */
+        heldBytes: all.reduce((n, s) => n + backlog(s) + s.pendingBytes, 0),
       };
     },
     /** Drops every page connection without ending the shells, like a network change does (tests). */
