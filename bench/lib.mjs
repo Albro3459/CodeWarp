@@ -45,7 +45,7 @@ export async function startServer(bundle, { userShell = false } = {}) {
   const zdotdir = path.join(OUT_DIR, 'zdotdir');
   fs.mkdirSync(zdotdir, { recursive: true });
   fs.writeFileSync(path.join(zdotdir, '.zshrc'), '');
-  const child = spawn(process.execPath, [path.join(REPO, 'panelwarp/server.js'), bundle], {
+  const child = spawn(process.execPath, [process.env.BENCH_SERVER || path.join(REPO, 'panelwarp/server.js'), bundle], {
     env: {
       ...process.env,
       WARP_PANEL_TOKEN: crypto.randomBytes(16).toString('hex'),

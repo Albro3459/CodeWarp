@@ -589,6 +589,67 @@ const scenarios = {
       return result;
     });
   },
+
+  /** Pass or fail checks for the fixes the measurements led to. Fails the run if one regresses */
+  async check({ chrome, bundle }) {
+    return withServer(bundle, {}, async (server) => {
+      const checks = [];
+      const expect = (name, ok, detail) => {
+        checks.push({ name, ok, detail });
+        console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}: ${detail}`);
+      };
+      const warp = await openWarp(chrome, server.pageUrl);
+      for (let tabs = 2; tabs <= 6; tabs++) await newPane(warp);
+      await sleep(4000);
+
+      // A tab event must not make the other shells run anything
+      const traffic = async (action) => {
+        const before = await snapshot(warp);
+        await action();
+        await sleep(2500);
+        const after = await snapshot(warp);
+        return before.sockets.reduce((sum, socket, i) => sum + after.sockets[i].txBytes - socket.txBytes, 0);
+      };
+      expect('switching tabs sends nothing to the shells', (await traffic(() => warp.page.keyboard.press('Meta+2'))) === 0, 'bytes sent to open shells');
+      const openedBefore = warp.sockets;
+      const sentOnOpen = await traffic(() => newPane(warp));
+      expect('opening a tab sends nothing to the older shells', sentOnOpen === 0, `${sentOnOpen} bytes sent to ${openedBefore} older shells`);
+      const sentOnClose = await traffic(() => warp.page.keyboard.press('Meta+w'));
+      expect('closing a tab sends nothing to the shells', sentOnClose === 0, `${sentOnClose} bytes`);
+
+      // Switching tabs must not grow memory
+      const beforeSwitches = await sample(warp, server.pid, '');
+      for (let i = 0; i < 100; i++) {
+        await warp.page.keyboard.press(`Meta+${(i % 5) + 1}`);
+        await sleep(150);
+      }
+      await sleep(2000);
+      const afterSwitches = await sample(warp, server.pid, '');
+      const switchGrowth = afterSwitches.wasmMB - beforeSwitches.wasmMB;
+      expect('100 tab switches keep wasm memory flat', switchGrowth < 5, `${round(switchGrowth)} MB grown, limit 5`);
+
+      // Warp's own commands while typing must not pile up as hidden blocks
+      await warp.page.keyboard.press('Meta+1');
+      await sleep(500);
+      const beforeCommands = await sample(warp, server.pid, '');
+      for (let i = 0; i < 100; i++) await runCommand(warp, 0, `echo ${i}`);
+      await sleep(1000);
+      const afterCommands = await sample(warp, server.pid, '');
+      const perCommand = ((afterCommands.wasmMB - beforeCommands.wasmMB) * 1024) / 100;
+      expect('a short command keeps under 120 KB', perCommand < 120, `${round(perCommand)} KB per command`);
+
+      // The prompt still works after all of the above
+      const prompt = await runCommand(warp, 0, 'echo still-works');
+      expect('commands still run', prompt.finished.t > prompt.started.t, 'ran a command after the checks');
+
+      await warp.page.screenshot({ path: path.join(OUT_DIR, 'check.png') });
+      await warp.page.close();
+      const failed = checks.filter((check) => !check.ok);
+      if (failed.length) throw new Error(`${failed.length} of ${checks.length} checks failed`);
+      console.log(`all ${checks.length} checks passed`);
+      return { checks };
+    });
+  },
 };
 
 const [name, bundleArg] = process.argv.slice(2);

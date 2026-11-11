@@ -33,6 +33,7 @@ Raw results are written as JSON outside the repo, to `$BENCH_OUT_DIR` or the sys
 | `BENCH_CHROME_PORT` | `9241` |
 | `BENCH_PROFILE_DIR` | `~/.br0wser/profiles/warpbench` |
 | `BENCH_PTY_PORT`, `BENCH_STATIC_PORT` | `3041`, `8091` |
+| `BENCH_SERVER` | `panelwarp/server.js`. Point it at another copy to compare two versions of the PTY host |
 
 ## Scenarios
 
@@ -52,6 +53,8 @@ Raw results are written as JSON outside the repo, to `$BENCH_OUT_DIR` or the sys
 | `switch` | Time to switch between tabs that hold output |
 | `newtab` | Where the time goes when a tab is opened with up to 30 tabs open |
 | `fanout` | What every other shell is sent when a tab is opened, switched to or closed |
+| `churn` | Memory before and after 400 switches between 10 idle tabs |
+| `check` | Pass or fail checks for the fixes that came out of the measurements. Exits non-zero if one regresses |
 
 ## How things are measured
 
