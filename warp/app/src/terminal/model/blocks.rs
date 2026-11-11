@@ -69,6 +69,16 @@ pub(super) enum ActiveBlockCompletion {
     NewlyFinished,
 }
 
+/// What is kept of a hidden in-band block that was dropped as soon as it finished
+struct DiscardedInBandBlock {
+    /// A late or repeated hook can still name the dropped block
+    id: BlockId,
+    /// The block that took its place. The rest only applies while that block is active.
+    replaced_by: BlockId,
+    exit_code: ExitCode,
+    after_block_completed: AfterBlockCompletedEvent,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct ActiveConversationContext {
     conversation_id: AIConversationId,
@@ -338,6 +348,10 @@ pub struct BlockList {
     /// Whether the next prompt must avoid repeating deferred completion work for an already-finished
     /// active block that recovery advanced past.
     skip_next_after_block_completed_event: bool,
+
+    /// What later hooks still need from the hidden in-band block that was dropped when the last
+    /// command finished. `None` if that command's block was kept.
+    discarded_in_band_block: Option<DiscardedInBandBlock>,
 
     /// The number of in-band commands that are "in-flight", where "in-flight" is defined as
     /// written to the PTY without yet a completed block.
@@ -700,6 +714,7 @@ impl BlockList {
             restored_session_ts: None,
             latest_block_finished_time: None,
             skip_next_after_block_completed_event: false,
+            discarded_in_band_block: None,
             early_output: EarlyOutput::new(event_proxy),
             in_flight_in_band_command_count: 0,
             last_populated_precmd_payload: None,
@@ -913,7 +928,12 @@ impl BlockList {
     pub(super) fn classify_next_block_id(&self, next_block_id: &BlockId) -> NextBlockIdDisposition {
         if self.active_block_id() == next_block_id {
             NextBlockIdDisposition::ActiveDuplicate
-        } else if self.block_index_for_id(next_block_id).is_some() {
+        } else if self.block_index_for_id(next_block_id).is_some()
+            || self
+                .discarded_in_band_block
+                .as_ref()
+                .is_some_and(|discarded| &discarded.id == next_block_id)
+        {
             NextBlockIdDisposition::ExistingCollision
         } else {
             NextBlockIdDisposition::Novel
@@ -922,6 +942,9 @@ impl BlockList {
 
     /// Returns the exit code of the completed command immediately preceding the active block.
     pub(super) fn previous_command_exit_code(&self) -> Option<ExitCode> {
+        if let Some(discarded) = self.in_band_block_discarded_before_active() {
+            return Some(discarded.exit_code);
+        }
         [2usize, 3usize]
             .into_iter()
             .flat_map(|offset| self.blocks.len().checked_sub(offset))
@@ -3297,6 +3320,12 @@ impl BlockList {
             self.in_flight_in_band_command_count =
                 self.in_flight_in_band_command_count.saturating_sub(1);
         }
+        // A hidden in-band block is never shown again once it finishes. Warp runs these on its
+        // own all the time, so keeping them grows the block list without bound.
+        let discard_finished_block = self.active_block().is_for_in_band_command
+            && !self.show_in_band_command_blocks
+            && self.bootstrap_stage.is_done();
+        let finished_block_index = self.active_block_index();
         let next_bootstrap_stage = if !self.bootstrap_stage.is_done() {
             self.bootstrap_stage.next_stage()
         } else {
@@ -3324,6 +3353,10 @@ impl BlockList {
             None, /* prompt_metadata */
             None, /* restored_block_was_local */
         );
+        self.discarded_in_band_block = None;
+        if discard_finished_block {
+            self.discard_finished_in_band_block(finished_block_index);
+        }
         if next_bootstrap_stage == BootstrapStage::ScriptExecution {
             self.start_active_block();
             self.update_active_block_height();
@@ -3341,6 +3374,36 @@ impl BlockList {
         } else {
             ActiveBlockCompletion::NewlyFinished
         }
+    }
+
+    /// Drops the finished in-band block at `index`, which sits right before the new active block.
+    /// The exit code and the completed event the next prompt reports are kept, since both are
+    /// otherwise read from the block.
+    fn discard_finished_in_band_block(&mut self, index: BlockIndex) {
+        let Some(block) = self.remove_block_at_index(index) else {
+            return;
+        };
+        self.discarded_in_band_block = Some(DiscardedInBandBlock {
+            id: block.id().clone(),
+            replaced_by: self.active_block_id().clone(),
+            exit_code: block.exit_code(),
+            after_block_completed: AfterBlockCompletedEvent {
+                command_finished_to_precmd_delay: None,
+                block_type: (&block).into(),
+                num_secrets_obfuscated: block.num_secrets_obfuscated(),
+                cloud_workflow_id: block.cloud_workflow_state(),
+                cloud_env_var_collection_id: block.cloud_env_var_collection_state(),
+            },
+        });
+    }
+
+    /// The dropped in-band block, if it was the last command to finish before the active block.
+    /// Other paths can swap the active block without a command finishing (a shell re-init, a
+    /// restored block, a clear), and the dropped block says nothing about those.
+    fn in_band_block_discarded_before_active(&self) -> Option<&DiscardedInBandBlock> {
+        self.discarded_in_band_block
+            .as_ref()
+            .filter(|discarded| &discarded.replaced_by == self.active_block_id())
     }
 
     /// Applies normal prompt metadata to the active block and finalizes the previous block's
@@ -3387,6 +3450,12 @@ impl BlockList {
             .find(|block| !block.is_background());
         if self.skip_next_after_block_completed_event {
             self.skip_next_after_block_completed_event = false;
+        } else if let Some(discarded) = self.in_band_block_discarded_before_active() {
+            self.event_proxy
+                .send_app_event(AfterBlockCompleted(AfterBlockCompletedEvent {
+                    command_finished_to_precmd_delay: block_finished_to_precmd_delay,
+                    ..discarded.after_block_completed.clone()
+                }));
         } else if let Some(previous_block) = previous_block {
             self.send_after_block_completed_event(previous_block, block_finished_to_precmd_delay);
         } else {

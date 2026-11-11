@@ -2234,6 +2234,243 @@ pub fn test_emits_after_block_completed_event() {
     ));
 }
 
+fn run_in_band_command(block_list: &mut BlockList) {
+    block_list.start_active_block_for_in_band_command();
+    block_list.preexec(PreexecValue {
+        command: "warp_run_generator_command 1234 foo".to_owned(),
+        session_id: None,
+    });
+    command_finished_and_precmd(block_list);
+}
+
+fn assert_block_indices_are_consistent(block_list: &BlockList) {
+    for (index, block) in block_list.blocks().iter().enumerate() {
+        assert_eq!(block.index(), BlockIndex::from(index));
+        assert_eq!(
+            block_list.block_index_for_id(block.id()),
+            Some(BlockIndex::from(index))
+        );
+    }
+}
+
+#[test]
+fn test_finished_in_band_blocks_are_dropped() {
+    let mut block_list =
+        new_bootstrapped_block_list(None, None, ChannelEventListener::new_for_test());
+    insert_block(&mut block_list, "command\n", "output\n");
+    let blocks_before = block_list.blocks().len();
+    let height_before = block_list.block_heights().summary().height;
+
+    // Warp runs these on its own, many per tab switch and per key press.
+    for _ in 0..100 {
+        run_in_band_command(&mut block_list);
+    }
+
+    assert_eq!(block_list.blocks().len(), blocks_before);
+    assert_eq!(block_list.block_heights().summary().height, height_before);
+    assert!(!block_list.active_block().is_in_band_command_block());
+    assert!(!block_list.is_writing_or_executing_in_band_command());
+    assert_block_indices_are_consistent(&block_list);
+
+    // The session keeps working for the user afterwards.
+    let index = insert_block(&mut block_list, "next command\n", "next output\n");
+    assert_eq!(block_list.blocks().len(), blocks_before + 1);
+    assert_eq!(
+        block_list.block_at(index).unwrap().command_to_string(),
+        "next command"
+    );
+    assert_block_indices_are_consistent(&block_list);
+}
+
+#[test]
+fn test_in_band_block_is_dropped_while_a_background_block_is_live() {
+    let mut block_list =
+        new_bootstrapped_block_list(None, None, ChannelEventListener::new_for_test());
+    insert_block(&mut block_list, "command\n", "output\n");
+    input_string(&mut block_list, "background");
+    let blocks_before = block_list.blocks().len();
+
+    run_in_band_command(&mut block_list);
+    run_in_band_command(&mut block_list);
+
+    // The background block is still the one right before the active block.
+    assert_eq!(block_list.blocks().len(), blocks_before);
+    assert!(block_list.background_block_mut().is_some());
+    assert_block_indices_are_consistent(&block_list);
+}
+
+#[test]
+fn test_shown_in_band_blocks_are_kept() {
+    let mut block_list =
+        new_bootstrapped_block_list(None, None, ChannelEventListener::new_for_test());
+    block_list.set_show_in_band_command_blocks(true);
+    let blocks_before = block_list.blocks().len();
+
+    run_in_band_command(&mut block_list);
+
+    assert_eq!(block_list.blocks().len(), blocks_before + 1);
+    assert_block_indices_are_consistent(&block_list);
+}
+
+#[test]
+fn test_dropped_in_band_block_still_supplies_the_previous_exit_code() {
+    let mut block_list =
+        new_bootstrapped_block_list(None, None, ChannelEventListener::new_for_test());
+
+    // A user command that fails.
+    block_list.start_active_block();
+    block_list.preexec(PreexecValue {
+        command: "false".to_owned(),
+        session_id: None,
+    });
+    block_list.complete_active_block_and_advance(ansi::CompletionMetadata {
+        exit_code: 1.into(),
+        next_block_id: BlockId::new(),
+    });
+    block_list.apply_precmd_to_active(PromptMetadata::default());
+    assert_eq!(block_list.previous_command_exit_code(), Some(1.into()));
+
+    // The in-band command after it succeeds. Duplicate completion hooks are detected by
+    // comparing against the exit code of the command that just finished, which is the
+    // in-band one even though its block is gone.
+    run_in_band_command(&mut block_list);
+    assert_eq!(block_list.previous_command_exit_code(), Some(0.into()));
+
+    // The next user command reports its own exit code again.
+    block_list.start_active_block();
+    block_list.preexec(PreexecValue {
+        command: "false".to_owned(),
+        session_id: None,
+    });
+    block_list.complete_active_block_and_advance(ansi::CompletionMetadata {
+        exit_code: 2.into(),
+        next_block_id: BlockId::new(),
+    });
+    assert_eq!(block_list.previous_command_exit_code(), Some(2.into()));
+}
+
+#[test]
+fn test_dropped_in_band_block_id_still_collides() {
+    let mut block_list =
+        new_bootstrapped_block_list(None, None, ChannelEventListener::new_for_test());
+    let in_band_block_id = block_list.active_block_id().clone();
+
+    run_in_band_command(&mut block_list);
+
+    // A late or repeated hook that names the dropped block must not start a new block.
+    assert!(block_list.block_with_id(&in_band_block_id).is_none());
+    assert_eq!(
+        block_list.classify_next_block_id(&in_band_block_id),
+        NextBlockIdDisposition::ExistingCollision
+    );
+}
+
+#[test]
+fn test_dropped_in_band_block_is_forgotten_when_the_active_block_is_replaced() {
+    let (events_tx, events_rx) = async_channel::unbounded();
+    let mut block_list = new_bootstrapped_block_list(
+        None,
+        None,
+        ChannelEventListener::builder_for_test()
+            .with_terminal_events_tx(events_tx)
+            .build(),
+    );
+    insert_block(&mut block_list, "command\n", "output\n");
+
+    // An in-band command that fails, so its exit code can be told apart.
+    block_list.start_active_block_for_in_band_command();
+    block_list.preexec(PreexecValue {
+        command: "warp_run_generator_command 1234 foo".to_owned(),
+        session_id: None,
+    });
+    block_list.complete_active_block_and_advance(ansi::CompletionMetadata {
+        exit_code: 7.into(),
+        next_block_id: BlockId::new(),
+    });
+    block_list.apply_precmd_to_active(PromptMetadata {
+        is_after_in_band_command: true,
+        ..Default::default()
+    });
+    assert_eq!(block_list.previous_command_exit_code(), Some(7.into()));
+
+    // A shell re-init replaces the active block without a command finishing.
+    block_list.reinit_shell();
+    while events_rx.try_recv().is_ok() {}
+
+    assert_eq!(block_list.previous_command_exit_code(), Some(0.into()));
+    block_list.apply_precmd_to_active(PromptMetadata::default());
+    while let Ok(event) = events_rx.try_recv() {
+        if let Event::AfterBlockCompleted(event) = event {
+            assert!(!matches!(event.block_type, BlockType::InBandCommand));
+        }
+    }
+    assert_block_indices_are_consistent(&block_list);
+}
+
+#[test]
+fn test_in_band_block_is_dropped_after_the_screen_was_cleared() {
+    let mut block_list =
+        new_bootstrapped_block_list(None, None, ChannelEventListener::new_for_test());
+    insert_block(&mut block_list, "command\n", "output\n");
+    // Clearing leaves a gap item next to the active block in the height tree.
+    block_list.set_next_gap_height_in_lines(17.0.into_lines());
+    block_list.clear_visible_screen();
+    assert!(block_list.active_gap().is_some());
+    let blocks_before = block_list.blocks().len();
+    let summary_before = block_list.block_heights().summary();
+
+    for _ in 0..3 {
+        run_in_band_command(&mut block_list);
+    }
+
+    let summary_after = block_list.block_heights().summary();
+    assert_eq!(block_list.blocks().len(), blocks_before);
+    assert_eq!(summary_after.block_count, summary_before.block_count);
+    assert_eq!(summary_after.total_count, summary_before.total_count);
+    assert_eq!(summary_after.height, summary_before.height);
+    assert!(block_list.active_gap().is_some());
+    assert_block_indices_are_consistent(&block_list);
+
+    let index = insert_block(&mut block_list, "next command\n", "next output\n");
+    assert_eq!(
+        block_list.block_at(index).unwrap().command_to_string(),
+        "next command"
+    );
+    assert_block_indices_are_consistent(&block_list);
+}
+
+#[test]
+fn test_dropped_in_band_block_reports_completion_at_every_prompt() {
+    let (events_tx, events_rx) = async_channel::unbounded();
+    let mut block_list = new_bootstrapped_block_list(
+        None,
+        None,
+        ChannelEventListener::builder_for_test()
+            .with_terminal_events_tx(events_tx)
+            .build(),
+    );
+    insert_block(&mut block_list, "command\n", "output\n");
+    while events_rx.try_recv().is_ok() {}
+
+    run_in_band_command(&mut block_list);
+    // A second prompt without a command in between, as the shell sends on a redraw.
+    block_list.apply_precmd_to_active(PromptMetadata::default());
+
+    let mut block_types = Vec::new();
+    while let Ok(event) = events_rx.try_recv() {
+        if let Event::AfterBlockCompleted(event) = event {
+            block_types.push(event.block_type);
+        }
+    }
+    // Both prompts report the in-band block, never the user block before it.
+    assert_eq!(block_types.len(), 2);
+    assert!(
+        block_types
+            .iter()
+            .all(|block_type| matches!(block_type, BlockType::InBandCommand))
+    );
+}
+
 #[test]
 fn test_background_blocks_finished() {
     let (events_tx, events_rx) = async_channel::unbounded();
@@ -2302,9 +2539,10 @@ fn test_background_blocks_finished() {
     // There's now a completion event for the first user block, one for the
     // background block, and one for the second user block. Likewise, the block
     // list now contains the bootstrap blocks, the first user block, the background
-    // block, the in-band generator block, the second user block, and the active block.
+    // block, the second user block, and the active block. The in-band generator
+    // block was dropped when it finished.
     assert_eq!(block_completed_events.len(), 3);
-    assert_eq!(block_list.blocks().len(), 8);
+    assert_eq!(block_list.blocks().len(), 7);
 
     match &block_completed_events[1].block_type {
         BlockType::Background(block) => {

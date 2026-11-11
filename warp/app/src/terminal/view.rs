@@ -12407,10 +12407,14 @@ impl TerminalView {
                 });
 
                 // Notify find model that this block completed so it gets scanned with final output.
-                let completed_block_index = block_completed_event.block_index;
-                self.find_model.update(ctx, |find_model, ctx| {
-                    find_model.notify_block_completed(completed_block_index, ctx);
-                });
+                // A hidden in-band block is dropped when it finishes, and its index now belongs
+                // to the next active block.
+                if !matches!(block_completed_event.block_type, BlockType::InBandCommand) {
+                    let completed_block_index = block_completed_event.block_index;
+                    self.find_model.update(ctx, |find_model, ctx| {
+                        find_model.notify_block_completed(completed_block_index, ctx);
+                    });
+                }
 
                 if !matches!(block_completed_event.block_type, BlockType::BootstrapHidden)
                     && let Some(env_var_block) = self.active_env_var_collection_block(ctx)

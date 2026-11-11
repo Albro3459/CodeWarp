@@ -14,6 +14,7 @@ use warpui::text::{SelectionType, str_to_byte_vec};
 use super::*;
 use crate::ai::agent::conversation::AIConversationId;
 use crate::terminal::color;
+use crate::terminal::event::BlockType;
 use crate::terminal::event_listener::ChannelEventListener;
 use crate::terminal::model::ObfuscateSecrets;
 use crate::terminal::model::ansi::{CompletionMetadata, Handler, Processor};
@@ -1514,7 +1515,11 @@ fn precmd_with_completion_metadata_completion_recovery_is_disabled_by_default() 
 #[test]
 fn precmd_with_completion_metadata_recovers_in_band_completion_and_reuses_cached_prompt() {
     let _recovery_enabled = FeatureFlag::TerminalLifecycleRecovery.override_enabled(true);
-    let mut terminal = TerminalModel::mock(None, None);
+    let (event_tx, event_rx) = async_channel::unbounded();
+    let event_proxy = ChannelEventListener::builder_for_test()
+        .with_terminal_events_tx(event_tx)
+        .build();
+    let mut terminal = TerminalModel::mock(None, Some(event_proxy));
     normal_command_finished_and_precmd(
         &mut terminal,
         PromptMetadata {
@@ -1523,6 +1528,8 @@ fn precmd_with_completion_metadata_recovers_in_band_completion_and_reuses_cached
         },
     );
     let completed_block_id = terminal.active_block_id().clone();
+    let block_count = terminal.block_list().blocks().len();
+    while event_rx.try_recv().is_ok() {}
     assert_eq!(
         terminal.start_in_band_command_execution(),
         StartCommandOutcome::Accepted
@@ -1545,13 +1552,41 @@ fn precmd_with_completion_metadata_recovers_in_band_completion_and_reuses_cached
         },
     });
 
-    let completed_block = terminal
-        .block_list()
-        .block_with_id(&completed_block_id)
-        .expect("The recovered in-band block should remain in the block list.");
-    assert!(completed_block.is_in_band_command_block());
-    assert_eq!(completed_block.state(), BlockState::DoneWithExecution);
+    // The recovered in-band block is finished and dropped like any other hidden in-band block,
+    // so the new active block takes its place.
+    assert!(
+        terminal
+            .block_list()
+            .block_with_id(&completed_block_id)
+            .is_none()
+    );
+    assert_eq!(terminal.block_list().blocks().len(), block_count);
     assert_eq!(terminal.active_block_id(), &next_block_id);
+
+    // Recovery still finished the block as an in-band command before it was dropped.
+    let events: Vec<_> = std::iter::from_fn(|| event_rx.try_recv().ok()).collect();
+    let completed_in_band_blocks = events
+        .iter()
+        .filter(|event| {
+            matches!(
+                event,
+                Event::BlockCompleted(completed)
+                    if matches!(completed.block_type, BlockType::InBandCommand)
+            )
+        })
+        .count();
+    assert_eq!(completed_in_band_blocks, 1);
+    let reported_in_band_blocks = events
+        .iter()
+        .filter(|event| {
+            matches!(
+                event,
+                Event::AfterBlockCompleted(completed)
+                    if matches!(completed.block_type, BlockType::InBandCommand)
+            )
+        })
+        .count();
+    assert_eq!(reported_in_band_blocks, 1);
     assert!(
         !terminal
             .block_list()
