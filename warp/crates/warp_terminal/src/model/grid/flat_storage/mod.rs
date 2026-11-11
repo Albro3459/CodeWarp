@@ -388,6 +388,14 @@ struct EndOfPromptMarker {
     has_extra_trailing_newline: bool,
 }
 
+/// The memory a `BTreeMap` takes for entries of `entries_size` bytes in total
+/// that were inserted in ascending key order, which is how flat storage fills
+/// its maps. A node that overflows on an append keeps 6 of its 11 slots, so
+/// the nodes end up a little over half full.
+fn size_in_appended_btree(entries_size: usize) -> usize {
+    entries_size / 6 * 11
+}
+
 /// [`GetSize`] is entirely stack-allocated, so the default impl is
 /// sufficient.
 impl GetSize for EndOfPromptMarker {}

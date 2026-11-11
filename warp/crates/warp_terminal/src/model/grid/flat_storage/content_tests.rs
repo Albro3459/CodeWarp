@@ -44,3 +44,33 @@ fn test_truncate_front_drops_old_chunks() {
     // Ensure the filled chunk was dropped.
     assert!(content.filled_chunks.is_empty());
 }
+
+#[test]
+fn test_size_counts_the_bytes_in_filled_chunks() {
+    let mut content = Content::new();
+    let a = Grapheme::new_from_str("a");
+    let bytes = 100 * Chunk::CHUNK_SIZE;
+    for _ in 0..bytes {
+        content.push_grapheme(&a);
+    }
+
+    // Chunks keep their bytes inline, so the estimate has to count the chunks themselves. The
+    // map's nodes are a little over half full, which is where the upper bound comes from.
+    let size = content.get_size();
+    assert!(size >= bytes, "{size} B for {bytes} B of content");
+    assert!(size <= bytes * 2, "{size} B for {bytes} B of content");
+}
+
+#[test]
+fn test_size_shrinks_when_old_chunks_are_dropped() {
+    let mut content = Content::new();
+    let a = Grapheme::new_from_str("a");
+    for _ in 0..100 * Chunk::CHUNK_SIZE {
+        content.push_grapheme(&a);
+    }
+    let size_before = content.get_size();
+
+    content.truncate_front(ByteOffset::from(90 * Chunk::CHUNK_SIZE));
+
+    assert!(content.get_size() < size_before / 5);
+}

@@ -85,7 +85,7 @@ impl<A: PartialEq + std::fmt::Debug> AttributeMap<A> {
 
 impl<A: GetSize> GetSize for AttributeMap<A> {
     fn get_heap_size(&self) -> usize {
-        self.map.get_heap_size()
+        super::size_in_appended_btree(self.map.get_heap_size())
     }
 }
 

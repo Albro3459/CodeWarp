@@ -159,9 +159,13 @@ impl Index<Range<ByteOffset>> for Content {
 // Manually implement `GetSize` instead of using the derive macro because
 // actually traversing the BTreeMap is expensive, and using this estimate
 // is close enough for our purposes.
+//
+// A chunk holds its bytes inline, so it has no heap size of its own and each
+// filled chunk costs its full size inside the map's nodes.
 impl GetSize for Content {
     fn get_heap_size(&self) -> usize {
-        self.active_chunk.get_heap_size() * (1 + self.filled_chunks.len())
+        let entry_size = std::mem::size_of::<(ByteOffset, Chunk)>();
+        super::size_in_appended_btree(self.filled_chunks.len() * entry_size)
     }
 }
 
