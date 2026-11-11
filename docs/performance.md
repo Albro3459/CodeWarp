@@ -4,6 +4,8 @@ Research from Nov 10, 2026. The target is one persistent Warp WASM runtime per T
 tab, shared by that page's thread workspaces. One runtime is a fixed requirement. A maximum
 of five Warp terminal tabs per thread is a tentative product limit, not measured capacity.
 
+The measurements this audit asks for were run on Nov 11, 2026 for the standalone page host. See [measurements.md](measurements.md).
+
 This is a source and artifact audit. It did not run a browser CPU/GPU profile or edit Warp.
 The inspected Warp checkout is based on commit `c75f182d1` with local embedded-build
 changes, so source observations describe that working tree rather than a clean upstream
