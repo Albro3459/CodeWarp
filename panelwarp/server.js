@@ -527,22 +527,45 @@ async function startServer({
         continue;
       }
       log(`pane ${url.searchParams.get('pane')}: passing through to the previous PTY host ${host.pid}`);
+      // The previous host's socket stands in for the PTY: its output is joined into frames, and
+      // reading it stops while the page is behind, which in turn fills the previous host's send
+      // buffer (a host with flow control then stops reading its PTY, an older one keeps growing)
+      const relay = {
+        ws,
+        term: { pid: host.pid, pause: () => old.pause(), resume: () => old.resume() },
+        pending: [],
+        pendingBytes: 0,
+        out: [],
+        outBytes: 0,
+        cancelFlush: null,
+        lastFrameAt: 0,
+        paused: false,
+        exitWatch: null,
+      };
+      relay.onSent = () => updateFlow(relay);
       deliver = (data, isBinary) => {
-        if (ws.readyState === WebSocket.OPEN) ws.send(data, { binary: isBinary });
+        if (!isOpen(ws)) return;
+        if (isBinary) {
+          queueOutput(relay, data);
+        } else {
+          flushOutput(relay);
+          ws.send(data, { binary: false });
+        }
       };
       for (const [data, isBinary] of received) deliver(data, isBinary);
       ws.on('message', (data, isBinary) => {
         if (old.readyState === WebSocket.OPEN) old.send(data, { binary: isBinary });
       });
-      const entry = { ws, old };
-      proxies.add(entry);
+      proxies.add(relay);
       // The previous host keeps the shell detached for its own timeout when the page goes away.
       ws.on('close', () => {
-        proxies.delete(entry);
-        old.close();
+        proxies.delete(relay);
+        // A close handshake would wait behind output nobody reads any more
+        old.terminate();
       });
       old.on('close', (code, reason) => {
-        proxies.delete(entry);
+        proxies.delete(relay);
+        flushOutput(relay);
         if (ws.readyState === WebSocket.OPEN) ws.close(code >= 3000 && code < 5000 ? code : 1000, reason);
       });
       return old;
@@ -718,8 +741,8 @@ async function startServer({
         sessions: all.length + proxies.size,
         attached: all.filter((s) => isOpen(s.ws)).length + proxies.size,
         lastActivity,
-        /** Shell output held for pages, which the PTY reads keep bounded */
-        heldBytes: all.reduce((n, s) => n + backlog(s) + s.pendingBytes, 0),
+        /** Shell output held for pages, which pausing the reads keeps bounded */
+        heldBytes: all.reduce((n, s) => n + backlog(s) + s.pendingBytes, 0) + [...proxies].reduce((n, p) => n + backlog(p), 0),
       };
     },
     /** Drops every page connection without ending the shells, like a network change does (tests). */

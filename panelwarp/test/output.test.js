@@ -4,8 +4,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { once } = require('node:events');
 const { test } = require('node:test');
-const { WebSocket } = require('ws');
+const { WebSocket, WebSocketServer } = require('ws');
 const { startServer } = require('../server');
 
 const SHELL = fs.existsSync('/bin/zsh') ? '/bin/zsh' : '/bin/bash';
@@ -103,9 +104,9 @@ class Page {
   }
 }
 
-async function setup(t) {
+async function setup(t, options) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'panelwarp-output-'));
-  const server = await startServer({ bundleDir: __dirname, token: 'f'.repeat(64), shell: SHELL, log: () => {} });
+  const server = await startServer({ bundleDir: __dirname, token: 'f'.repeat(64), shell: SHELL, log: () => {}, ...options });
   const pages = [];
   t.after(() => {
     for (const page of pages) page.ws.terminate();
@@ -371,4 +372,84 @@ test('steady output across a dropped connection and a reattach loses nothing', {
 
   // What the first page got plus what the second got is the whole output, once
   assertSameOutput(page.text.slice(start) + again.text.slice(0, end), numberedLines(lines));
+});
+
+test("output passed through to the previous build's host pauses with the page and arrives whole", { timeout: 180000 }, async (t) => {
+  const previous = await setup(t);
+  const pane = 'ef56';
+  const first = await previous.open(`&pane=${pane}`);
+  await until(() => first.control('session'), 'the session id');
+  const hook = (name) => Buffer.from(JSON.stringify({ hook: name, value: { session_id: 7 } })).toString('hex');
+  first.type(`printf '\\033P$d%s\\033\\\\' ${hook('InitShell')} ${hook('Bootstrapped')}; echo RE''ADY\r`);
+  await first.waitFor('READY\r\n');
+  first.ws.terminate();
+  await until(() => previous.server.stats().attached === 0, 'the page to be gone');
+
+  const { server, open } = await setup(t, {
+    previousHosts: [{ pid: process.pid, ptyBaseUrl: previous.server.ptyBaseUrl }],
+  });
+  const page = await open(`&pane=${pane}`);
+  await until(() => page.messages.some((m) => m.control === 'adopted'), 'the handover');
+  assert.equal(server.stats().sessions, 1);
+  // 47 MB, past what both hosts and the four socket buffers between the program and the page hold
+  const lines = 6000000;
+  const { file, linesFile } = previous;
+  page.type(exactOutput(`echo ST''ART; cat ${linesFile(lines)}; touch ${file('done')}; echo EN''D`));
+  const start = (await page.waitFor('START\n')).end;
+
+  await stopReading(page, server);
+  // The previous host has flow control too, so the pause reaches the program
+  assert.ok(previous.server.stats().heldBytes <= HELD_LIMIT, `previous host holds ${previous.server.stats().heldBytes} B`);
+  assert.ok(!fs.existsSync(file('done')), 'the program is blocked');
+
+  page.ws.resume();
+  const end = (await page.waitFor('END\n', start, 120000)).index;
+  assertSameOutput(page.text.slice(start, end), numberedLines(lines));
+  assert.ok(page.frames.every((f) => f.bytes <= 64 * KiB), 'no frame over 64 KiB');
+});
+
+test('a previous host without flow control is read only as fast as the page reads, up to its exit', { timeout: 120000 }, async (t) => {
+  // A build before flow control sends every PTY read as its own message, whatever the page does
+  const output = Buffer.from(numberedLines(5000000));
+  const previous = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+  let previousSide;
+  previous.on('connection', (ws) => {
+    previousSide = ws;
+    ws.send(JSON.stringify({ adopt: { session: 'abc', session_ids: ['42'], running: false } }));
+    ws.send(JSON.stringify('adopted'));
+    for (let i = 0; i < output.length; i += KiB) ws.send(output.subarray(i, i + KiB), { binary: true });
+    ws.send(JSON.stringify({ exited: 3 }));
+    ws.close(1000, 'shell exited');
+  });
+  t.after(() => {
+    for (const client of previous.clients) client.terminate();
+    previous.close();
+  });
+  await once(previous, 'listening');
+  const { server } = await setup(t, {
+    previousHosts: [{ pid: process.pid, ptyBaseUrl: `ws://127.0.0.1:${previous.address().port}/create` }],
+  });
+
+  const page = new Page(`${server.ptyBaseUrl}&shell=zsh&pane=abc123`);
+  t.after(() => page.ws.terminate());
+  await once(page.ws, 'open');
+  page.ws.pause();
+  await until(() => server.stats().heldBytes > 512 * KiB, 'the host to queue output');
+  for (let i = 0; i < 20; i++) {
+    assert.ok(server.stats().heldBytes <= HELD_LIMIT, `host holds ${server.stats().heldBytes} B`);
+    await delay(50);
+  }
+  // What the host doesn't read stays with the previous host, which has already sent the exit
+  assert.ok(previousSide.bufferedAmount > 0, 'the previous host holds the rest');
+
+  page.ws.resume();
+  assert.equal(await page.closed, 1000);
+  assert.ok(page.messages[0].control.adopt);
+  assert.equal(page.messages[1].control, 'adopted');
+  assert.deepEqual(page.messages.at(-1), { control: { exited: 3 }, at: output.length });
+  assert.ok(page.messages.slice(2, -1).every((m) => m.binary));
+  assertSameOutput(page.text, output.toString('latin1'));
+  // The 1 KiB messages are joined into frames of up to 64 KiB
+  assert.ok(page.frames.every((f) => f.bytes <= 64 * KiB), 'no frame over 64 KiB');
+  assert.ok(page.frames.length < output.length / (16 * KiB), `${page.frames.length} frames for ${output.length} B`);
 });

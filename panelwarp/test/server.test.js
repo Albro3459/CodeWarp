@@ -52,10 +52,10 @@ test("a shell handed over by the previous build's PTY host reaches the page whol
     });
   });
 
+  // Output that arrives together is joined into one frame, as for a shell of this host
   assert.deepEqual(received, [
     [handover[0], false],
-    ['bootstrap', true],
-    ['prompt', true],
+    ['bootstrapprompt', true],
     ['"adopted"', false],
     ['later output', true],
   ]);
