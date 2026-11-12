@@ -499,8 +499,14 @@ impl ansi::Handler for GridHandler {
             let c = self.grid.cursor().charsets[self.ansi_handler_state.active_charset].map('\t');
             let cell = self.grid.cursor_cell();
             // Overwrite empty cells or ones containing whitespace with the
-            // current charset's tab character.
-            if cell.c == cell::DEFAULT_CHAR || cell.c == ' ' {
+            // current charset's tab character. The spacer of a wide char is
+            // empty but part of it, and a tab in it hides the rest of the row
+            // when the row is copied as text.
+            if (cell.c == cell::DEFAULT_CHAR || cell.c == ' ')
+                && !cell
+                    .flags
+                    .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+            {
                 cell.c = c;
             }
 
@@ -887,8 +893,22 @@ impl ansi::Handler for GridHandler {
     /// Reset all important fields in the term struct.
     #[inline]
     fn reset_state(&mut self) {
+        // A finished grid that keeps its rows in flat storage gets back the
+        // height it would have had with them in grid storage, so what is
+        // written next can move the cursor up as far as before
+        let height = (self.flat_storage.rows_over_max() + 1).min(self.total_rows());
+
         self.grid.reset();
         self.flat_storage.clear();
+
+        // The grid is written again, so it resizes like any other until it
+        // finishes again
+        if self.rows_in_flat_storage {
+            self.rows_in_flat_storage = false;
+            self.flat_storage.set_rows_over_max(0);
+            let columns = self.columns();
+            self.grid.set_stored_rows(Vec::new(), height, columns);
+        }
 
         self.clear_secrets();
 

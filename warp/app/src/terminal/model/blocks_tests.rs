@@ -3796,18 +3796,24 @@ fn test_history_estimate_of_blocks_in_flat_storage() {
             (
                 history_bytes_of(&block_list, std::slice::from_ref(block.id())),
                 block.grid_storage_lines(),
+                block.flat_storage_heap_bytes(),
             )
         })
     };
 
-    let [(one_line, one_line_rows), (ten_lines, ten_lines_rows)] = measure();
+    let [
+        (one_line, one_line_rows, one_line_flat_bytes),
+        (ten_lines, ten_lines_rows, _),
+    ] = measure();
     assert!(one_line_rows > 4);
     assert!(ten_lines_rows > 10);
+    // Empty flat storage allocates nothing, and its struct is counted with the block
+    assert_eq!(one_line_flat_bytes, 0);
 
     let _flag = FeatureFlag::MaximizeFlatStorage.override_enabled(true);
     let [
-        (one_line_flat, one_line_rows_flat),
-        (ten_lines_flat, ten_lines_rows_flat),
+        (one_line_flat, one_line_rows_flat, _),
+        (ten_lines_flat, ten_lines_rows_flat, _),
     ] = measure();
     // One row for each of the four grids
     assert_eq!(one_line_rows_flat, 4);

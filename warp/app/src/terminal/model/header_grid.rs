@@ -146,7 +146,7 @@ impl HeaderGrid {
         honor_ps1: bool,
         perform_reset_grid_checks: PerformResetGridChecks,
     ) -> Self {
-        let prompt_grid = BlockGrid::new(
+        let mut prompt_grid = BlockGrid::new(
             sizes.size,
             // Even though prompt is most likely only 1-2 lines, we allow for the bigger
             // max_scroll_limit, to account for resizing the window/pane.
@@ -156,6 +156,8 @@ impl HeaderGrid {
             // We ignore checking if we've received the Reset Grid OSC on the prompt grid.
             PerformResetGridChecks::No,
         );
+        // The prompt is written again into the finished grid each time the shell reprints it
+        prompt_grid.keep_rows_when_finished();
         let prompt_and_command_grid = BlockGrid::new(
             sizes.size,
             sizes.max_block_scroll_limit,

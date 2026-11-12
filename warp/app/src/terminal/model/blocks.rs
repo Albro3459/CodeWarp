@@ -77,15 +77,18 @@ const BYTES_PER_MEGABYTE: usize = 1024 * 1024;
 const HISTORY_MEMORY_TARGET_PERCENT: usize = 90;
 
 /// What a block holds besides its grids: strings, per-command state, what the view keeps for it
-/// and allocator overhead. Measured in the browser, where a one line command takes about 29 KB
-/// and its grids account for about three quarters of that
-const HISTORY_BLOCK_OVERHEAD_BYTES: usize = 8 * 1024;
+/// and allocator overhead. Measured in the browser, where a one line command takes about 19 KB
+/// once its finished rows are in flat storage, and the block with its grids accounts for about
+/// half of that
+const HISTORY_BLOCK_OVERHEAD_BYTES: usize = 10 * 1024;
 
 /// Estimates what a finished block holds. [`Block::estimated_memory_usage_bytes`] only counts
 /// grid storage, while a long block keeps nearly all of its rows in flat storage. Measuring flat
 /// storage walks its rows
 fn estimated_history_memory_bytes(block: &Block) -> usize {
-    block.estimated_memory_usage_bytes() + block.flat_storage_bytes() + HISTORY_BLOCK_OVERHEAD_BYTES
+    block.estimated_memory_usage_bytes()
+        + block.flat_storage_heap_bytes()
+        + HISTORY_BLOCK_OVERHEAD_BYTES
 }
 
 /// The level that brings the history of all panes, `pane_bytes`, under a limit on all of them

@@ -3373,3 +3373,740 @@ fn test_row_erased_left_with_a_background_colour_keeps_it_in_scrollback() {
         assert_eq!(scrolled[col].bg, red, "col {col}");
     }
 }
+
+/// Parses `output` into `grid`
+fn print(grid: &mut GridHandler, output: &str) {
+    ansi::Processor::new().parse_bytes(grid, output.as_bytes(), &mut std::io::sink());
+}
+
+/// The text of the whole grid, without escape sequences
+fn grid_text(grid: &GridHandler) -> String {
+    grid.bounds_to_string(
+        Point::new(0, 0),
+        Point::new(grid.total_rows() - 1, grid.columns() - 1),
+        false,
+        RespectObfuscatedSecrets::No,
+        false,
+        RespectDisplayedOutput::No,
+    )
+}
+
+#[test]
+fn test_bracket_search_in_finished_grid_in_flat_storage() {
+    let brackets = || {
+        let mut grid = GridHandler::new_for_test_with_scroll_limit(10, 20, MAX_SCROLL_LIMIT);
+        print(&mut grid, "fn main() {\r\n  call(a, b);  \r\n}\r\n");
+        grid.finish();
+        (
+            grid.bracket_search(Point::new(0, 10)),
+            grid.bracket_search(Point::new(1, 6)),
+            grid.bracket_search(Point::new(2, 0)),
+            grid.row_has_trailing_whitespace(1, 13),
+            grid.row_has_trailing_whitespace(1, 2),
+        )
+    };
+    let expected = brackets();
+    assert_eq!(expected.0, Some(Point::new(2, 0)));
+
+    let _flag = FeatureFlag::MaximizeFlatStorage.override_enabled(true);
+    assert_eq!(brackets(), expected);
+}
+
+#[test]
+fn test_finish_keeps_the_spacer_of_a_wide_char_under_the_cursor() {
+    // The cursor ends on a wide character, and a cursor saved with a wrap
+    // pending sits at the end of the same row
+    let finish = |resize_to: Option<usize>| {
+        let mut grid = GridHandler::new_for_test_with_scroll_limit(5, 5, MAX_SCROLL_LIMIT);
+        print(&mut grid, "line\r\nabcde\x1b7\rz界\x1b[2G");
+        grid.finish();
+        if let Some(rows) = resize_to {
+            grid.resize(SizeInfo::new_without_font_metrics(rows, 5));
+        }
+        grid_text(&grid)
+    };
+    assert_eq!(finish(None), "line\nz界");
+    assert_eq!(finish(Some(9)), "line\nz界");
+
+    let _flag = FeatureFlag::MaximizeFlatStorage.override_enabled(true);
+    assert_eq!(finish(None), "line\nz界");
+    assert_eq!(finish(Some(9)), "line\nz界");
+}
+
+#[test]
+fn test_finish_in_flat_storage_keeps_the_cursor_in_place() {
+    let finish = |output: &str| {
+        let mut block_grid = BlockGrid::new(
+            SizeInfo::new_without_font_metrics(5, 20),
+            MAX_SCROLL_LIMIT,
+            ChannelEventListener::new_for_test(),
+            ObfuscateSecrets::No,
+            PerformResetGridChecks::No,
+        );
+        block_grid.start();
+        ansi::Processor::new().parse_bytes(
+            &mut block_grid,
+            output.as_bytes(),
+            &mut std::io::sink(),
+        );
+        block_grid.finish();
+        let grid = block_grid.grid_handler();
+        (
+            grid.cursor_point(),
+            block_grid.len(),
+            block_grid.end_point(),
+        )
+    };
+    // A wide character before the cursor, and a cursor after a tab
+    let outputs = ["one\r\ntwo 世", "one\r\ntwo\t", "\x1b7one\r\ntwo\r\n"];
+    let expected = outputs.map(finish);
+    assert_eq!(expected[0].0, Point::new(1, 6));
+
+    let _flag = FeatureFlag::MaximizeFlatStorage.override_enabled(true);
+    assert_eq!(outputs.map(finish), expected);
+}
+
+#[test]
+fn test_output_after_finish_in_flat_storage() {
+    // Written again without a reset, a finished grid scrolls at its new bottom row
+    let long: String = (0..12).map(|i| format!("line {i}\r\n")).collect();
+    let cases = [
+        ("a\r\nb\r\n", "c\r\nd\r\n", "a\nb\nc\nd\n"),
+        ("a\r\nb", "c\r\nd", "a\nbc\nd"),
+        (long.as_str(), "x\r\ny\r\nz\r\n", ""),
+    ];
+    let write_twice = |first: &str, second: &str| {
+        let mut grid = GridHandler::new_for_test_with_scroll_limit(5, 20, MAX_SCROLL_LIMIT);
+        print(&mut grid, first);
+        grid.finish();
+        print(&mut grid, second);
+        grid.finish();
+        grid_text(&grid)
+    };
+    let expected = cases.map(|(first, second, _)| write_twice(first, second));
+    assert_eq!(expected[0], cases[0].2);
+    assert_eq!(expected[1], cases[1].2);
+    assert!(expected[2].ends_with("line 11\nx\ny\nz\n"));
+
+    let _flag = FeatureFlag::MaximizeFlatStorage.override_enabled(true);
+    assert_eq!(
+        cases.map(|(first, second, _)| write_twice(first, second)),
+        expected
+    );
+}
+
+#[test]
+fn test_reset_after_finish_in_flat_storage_gives_the_height_back() {
+    // A prompt printed again after a reset can move the cursor up to its first line
+    let reprints = [
+        "top\r\nbottom> ",
+        "top\r\nmid\r\nbottom> ",
+        "top\r\nbottom> \x1b7\x1b[1A\x1b[10Gright\x1b8",
+        "\x1b[Jtop\r\nbottom> \x1b[K",
+        "top\r\nbottom> \x1b[1A\x1b[2K\rTOP\x1b[1B\x1b[9G",
+    ];
+    let reprint = |output: &str| {
+        let mut grid = GridHandler::new_for_test_with_scroll_limit(10, 20, MAX_SCROLL_LIMIT);
+        print(&mut grid, "top\r\nbottom> ");
+        grid.finish();
+        ansi::Handler::reset_state(&mut grid);
+        print(&mut grid, output);
+        grid.finish();
+        (grid_text(&grid), grid.cursor_point(), grid.total_rows())
+    };
+    let expected = reprints.map(reprint);
+    assert_eq!(expected[2].0, "top      right\nbottom> ");
+
+    let _flag = FeatureFlag::MaximizeFlatStorage.override_enabled(true);
+    assert_eq!(reprints.map(reprint), expected);
+}
+
+#[test]
+fn test_finish_clears_colored_cells_after_the_cursor() {
+    // The line feed after the blue line fills the cursor row with blue. The
+    // cursor cell holds nothing, unless the cursor moved back onto the "b".
+    let finish_and_narrow = |output: &str| {
+        let mut grid = GridHandler::new_for_test_with_scroll_limit(5, 10, MAX_SCROLL_LIMIT);
+        print(&mut grid, output);
+        grid.finish();
+        let cursor_row = grid
+            .row(grid.cursor_point().row)
+            .expect("cursor row should exist")[..]
+            .iter()
+            .map(|cell| cell.bg)
+            .collect_vec();
+        grid.resize(SizeInfo::new_without_font_metrics(5, 4));
+        (
+            cursor_row,
+            grid.total_rows(),
+            grid.cursor_point(),
+            grid_text(&grid),
+        )
+    };
+    let outputs = ["\x1b[44mblue\r\nab", "\x1b[44mblue\r\nab\x1b[D"];
+    let expected = outputs.map(finish_and_narrow);
+    let background = Color::Named(NamedColor::Background);
+    let blue = Color::Named(NamedColor::Blue);
+    assert_eq!(expected[0].0[1], blue);
+    assert!(expected[0].0[2..].iter().all(|bg| *bg == background));
+    assert_eq!(expected[0].1, 2);
+    assert_eq!(expected[1].0[1], blue);
+    assert!(expected[1].0[2..].iter().all(|bg| *bg == background));
+    assert!(expected[1].3.ends_with("ab"));
+
+    let _flag = FeatureFlag::MaximizeFlatStorage.override_enabled(true);
+    assert_eq!(outputs.map(finish_and_narrow), expected);
+}
+
+#[test]
+fn test_finished_grid_written_again_resizes_like_grid_storage() {
+    // The command grid is reset and written again when the shell prints the
+    // prompt again, and the pane can change size while it is written
+    let rewrite = |rows: usize, columns: usize| {
+        let mut block_grid = BlockGrid::new(
+            SizeInfo::new_without_font_metrics(24, 40),
+            MAX_SCROLL_LIMIT,
+            ChannelEventListener::new_for_test(),
+            ObfuscateSecrets::No,
+            PerformResetGridChecks::No,
+        );
+        let mut processor = ansi::Processor::new();
+        block_grid.start();
+        processor.parse_bytes(
+            &mut block_grid,
+            b"~/src\r\n$ echo typed ahead",
+            &mut std::io::sink(),
+        );
+        block_grid.finish();
+        ansi::Handler::reset_state(&mut block_grid);
+        block_grid.start();
+        processor.parse_bytes(&mut block_grid, b"~/src\r\n$ ", &mut std::io::sink());
+        block_grid.resize(SizeInfo::new_without_font_metrics(rows, columns));
+        let visible_rows = block_grid.grid_handler().visible_rows();
+        // The line editor redraws both lines of the prompt
+        processor.parse_bytes(
+            &mut block_grid,
+            b"\x1b[1A\r\x1b[K~/src (main)\r\n$ ls",
+            &mut std::io::sink(),
+        );
+        block_grid.finish();
+        (visible_rows, grid_text(block_grid.grid_handler()))
+    };
+    // One row taller, the same size, a pane one row high and a narrower one
+    let sizes = [(25, 40), (24, 40), (1, 40), (24, 30)];
+    let expected = sizes.map(|(rows, columns)| rewrite(rows, columns));
+    assert_eq!(expected[0], (2, "~/src (main)\n$ ls".to_owned()));
+
+    let _flag = FeatureFlag::MaximizeFlatStorage.override_enabled(true);
+    assert_eq!(
+        sizes.map(|(rows, columns)| rewrite(rows, columns)),
+        expected
+    );
+}
+
+#[test]
+fn test_split_finished_grid_resizes_like_grid_storage() {
+    let split_and_resize = |rows: usize| {
+        let mut grid = GridHandler::new_for_test_with_scroll_limit(10, 20, MAX_SCROLL_LIMIT);
+        print(&mut grid, "zero\r\none\r\ntwo\r\nthree\r\nfour\r\n");
+        grid.finish();
+        let (mut top, _) = grid.split(NonZeroUsize::new(3).unwrap());
+        top.resize(SizeInfo::new_without_font_metrics(rows, 20));
+        (top.visible_rows(), top.total_rows(), grid_text(&top))
+    };
+    let expected = [1, 5].map(split_and_resize);
+    assert_eq!(expected[0].0, 1);
+
+    let _flag = FeatureFlag::MaximizeFlatStorage.override_enabled(true);
+    assert_eq!([1, 5].map(split_and_resize), expected);
+}
+
+#[test]
+fn test_height_only_resize_of_finished_grid_in_flat_storage_changes_nothing() {
+    let _flag = FeatureFlag::MaximizeFlatStorage.override_enabled(true);
+    let mut grid = GridHandler::new_for_test_with_scroll_limit(10, 20, MAX_SCROLL_LIMIT);
+    print(&mut grid, "\x1b[44mone\x1b[0m\r\n世two\r\nthree\r\n");
+    grid.finish();
+    let snapshot = |grid: &GridHandler| {
+        (
+            grid_contents(grid),
+            format!("{:?}", grid.grid_storage()),
+            grid.flat_storage.estimated_memory_usage_bytes(),
+            grid.num_lines_truncated(),
+        )
+    };
+    let finished = snapshot(&grid);
+
+    // Taller, shorter and back, with nothing past the scroll limit
+    for rows in [12, 4, 10] {
+        grid.resize(SizeInfo::new_without_font_metrics(rows, 20));
+        assert_eq!(grid.flat_storage.rows_over_max(), rows - 1);
+        assert_eq!(snapshot(&grid), finished, "{rows} rows");
+    }
+}
+
+#[test]
+fn test_selection_ending_on_a_leading_wide_char_spacer() {
+    // The wide char that did not fit at the end of a row starts the next one,
+    // and a selection that ends on its spacer includes it
+    let selections = || {
+        let mut grid = GridHandler::new_for_test_with_scroll_limit(6, 5, MAX_SCROLL_LIMIT);
+        print(&mut grid, "abcd世e\r\nwxyz界q\r\n");
+        grid.finish();
+        let selection = |row: usize| {
+            grid.bounds_to_string(
+                Point::new(row, 0),
+                Point::new(row, 4),
+                false,
+                RespectObfuscatedSecrets::No,
+                false,
+                RespectDisplayedOutput::No,
+            )
+        };
+        (selection(0), selection(2))
+    };
+    let expected = selections();
+    assert_eq!(expected, ("abcd世".to_owned(), "wxyz界".to_owned()));
+
+    let _flag = FeatureFlag::MaximizeFlatStorage.override_enabled(true);
+    assert_eq!(selections(), expected);
+}
+
+#[test]
+fn test_finish_ends_the_wrap_of_the_cursor_row() {
+    // The cursor goes back up into a wrapped line, so finish drops the row
+    // the line wrapped into
+    let finish_and_resize = || {
+        let mut grid = GridHandler::new_for_test_with_scroll_limit(5, 4, MAX_SCROLL_LIMIT);
+        print(&mut grid, "abcdefgh\x1b[1A");
+        grid.finish();
+        let finished = (grid.total_rows(), grid.row_wraps(0), grid_text(&grid));
+        let resized = [(5, 10), (5, 2), (5, 10)].map(|(rows, columns)| {
+            grid.resize(SizeInfo::new_without_font_metrics(rows, columns));
+            (grid.total_rows(), grid.cursor_point(), grid_text(&grid))
+        });
+        (finished, resized)
+    };
+    let expected = finish_and_resize();
+    assert_eq!(expected.0, (1, false, "abcd".to_owned()));
+    assert_eq!(expected.1[2], (1, Point::new(0, 3), "abcd".to_owned()));
+
+    let _flag = FeatureFlag::MaximizeFlatStorage.override_enabled(true);
+    assert_eq!(finish_and_resize(), expected);
+}
+
+#[test]
+fn test_tab_does_not_write_into_a_wide_char_spacer() {
+    // The second tab starts on the spacer of the wide char
+    let mut grid = GridHandler::new_for_test_with_scroll_limit(5, 12, MAX_SCROLL_LIMIT);
+    print(&mut grid, "1234567世\r\t\tx");
+    grid.finish();
+    let row = grid.row(0).expect("row should exist");
+    assert!(row[8].flags.contains(Flags::WIDE_CHAR_SPACER));
+    assert_eq!(row[8].c, DEFAULT_CHAR);
+    drop(row);
+    assert_eq!(grid_text(&grid), "1234567世  x");
+}
+
+#[test]
+fn test_cursor_after_a_wide_char_keeps_its_place_through_resizes() {
+    let resize_back_and_forth = || {
+        let mut block_grid = finished_block_grid(5, 12, MAX_SCROLL_LIMIT, "one\r\nab界");
+        let mut cursors = vec![block_grid.grid_handler().cursor_point()];
+        for columns in [9, 12, 5, 12] {
+            block_grid.resize(SizeInfo::new_without_font_metrics(5, columns));
+            cursors.push(block_grid.grid_handler().cursor_point());
+        }
+        (cursors, block_grid.len())
+    };
+    let expected = resize_back_and_forth();
+    assert_eq!(expected.0[0], Point::new(1, 4));
+    assert_eq!(expected.0[4], Point::new(1, 4));
+
+    let _flag = FeatureFlag::MaximizeFlatStorage.override_enabled(true);
+    assert_eq!(resize_back_and_forth(), expected);
+}
+
+/// A small random number generator, so the fuzz test below runs the same
+/// cases every time
+struct Lcg(u64);
+
+impl Lcg {
+    fn next(&mut self) -> u64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        self.0 >> 33
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+}
+
+/// Random output that is mostly text, with colors, wide characters, tabs,
+/// erases, and with `cursor_moves` also cursor moves and saved cursors
+fn random_output(rng: &mut Lcg, columns: usize, cursor_moves: bool) -> String {
+    const TEXT: &[&str] = &[
+        "a", "b", "c", " ", " ", "(", ")", "x", "y", "z", "世", "界", "/", ".", "1",
+    ];
+    let mut output = String::new();
+    for _ in 0..1 + rng.below(25) {
+        let operation = match rng.below(20) {
+            3 | 4 | 7 | 8 if !cursor_moves => 19,
+            operation => operation,
+        };
+        match operation {
+            0 => output.push('\r'),
+            1 => output.push_str(&format!("\x1b[3{}m", rng.below(8))),
+            2 => output.push_str("\x1b[0m"),
+            3 => output.push_str(&format!("\x1b[{}A", 1 + rng.below(3))),
+            4 => output.push_str(&format!(
+                "\x1b[{};{}H",
+                1 + rng.below(8),
+                1 + rng.below(columns)
+            )),
+            5 => output.push_str("\x1b[K"),
+            6 => output.push_str("\x1b[J"),
+            7 => output.push_str("\x1b7"),
+            8 => output.push_str("\x1b8"),
+            9 => output.push('\t'),
+            10 => output.push_str("\r\n"),
+            11 => output.push_str("\x1b[1;44m"),
+            _ => {
+                for _ in 0..rng.below(columns * 2 + 3) {
+                    output.push_str(TEXT[rng.below(TEXT.len())]);
+                }
+                if rng.below(4) != 0 {
+                    output.push_str("\r\n");
+                }
+            }
+        }
+    }
+    output
+}
+
+/// What the block list reads of a finished grid
+#[derive(Debug, PartialEq)]
+struct FinishedGrid {
+    cells: Vec<Vec<Cell>>,
+    wraps: Vec<bool>,
+    cursor: Point,
+    len: usize,
+    len_displayed: usize,
+    has_received_content: bool,
+    shows_as_empty: bool,
+    end_point: Point,
+    max_content_row: usize,
+    rightmost_cell: Option<usize>,
+}
+
+fn finished_grid_state(block_grid: &BlockGrid) -> FinishedGrid {
+    let grid = block_grid.grid_handler();
+    let cells = (0..grid.total_rows())
+        .map(|row| {
+            grid.row(row).expect("row should exist")[..]
+                .iter()
+                .map(|cell| {
+                    let mut cell = cell.clone();
+                    cell.flags.remove(Flags::HAS_CURSOR);
+                    // Flat storage keeps no content in spacers and gives them the
+                    // style of their wide char. In grid storage a tab can write
+                    // into one, and a leading spacer can miss the style.
+                    let spacer_flags =
+                        Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER | Flags::WRAPLINE;
+                    if cell
+                        .flags
+                        .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+                    {
+                        let flags = cell.flags & spacer_flags;
+                        cell = Cell::default();
+                        cell.flags = flags;
+                    }
+                    cell
+                })
+                .collect_vec()
+        })
+        .collect_vec();
+    FinishedGrid {
+        cells,
+        wraps: (0..grid.total_rows())
+            .map(|row| grid.row_wraps(row))
+            .collect(),
+        cursor: grid.cursor_point(),
+        len: block_grid.len(),
+        len_displayed: block_grid.len_displayed(),
+        has_received_content: block_grid.has_received_content(),
+        shows_as_empty: block_grid.should_show_as_empty_when_finished(),
+        end_point: block_grid.end_point(),
+        max_content_row: grid.max_content_row(),
+        rightmost_cell: grid.rightmost_nonempty_cell(None),
+    }
+}
+
+/// The grid's text without its blanks and line breaks, so it says nothing
+/// about where they are
+fn grid_text_without_blanks(grid: &GridHandler) -> String {
+    grid_text(grid)
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect()
+}
+
+/// Prints `output` into a grid of `rows` by `columns` that keeps
+/// `scroll_limit` rows of scrollback, and finishes it
+fn finished_block_grid(
+    rows: usize,
+    columns: usize,
+    scroll_limit: usize,
+    output: &str,
+) -> BlockGrid {
+    let mut block_grid = BlockGrid::new(
+        SizeInfo::new_without_font_metrics(rows, columns),
+        scroll_limit,
+        ChannelEventListener::new_for_test(),
+        ObfuscateSecrets::No,
+        PerformResetGridChecks::No,
+    );
+    block_grid.start();
+    ansi::Processor::new().parse_bytes(&mut block_grid, output.as_bytes(), &mut std::io::sink());
+    block_grid.finish();
+    block_grid
+}
+
+/// A random case for the fuzz test below: grid size, scroll limit, output
+/// and the sizes the grid is resized to
+struct FuzzCase {
+    rows: usize,
+    columns: usize,
+    scroll_limit: usize,
+    output: String,
+    sizes: Vec<(usize, usize)>,
+}
+
+fn fuzz_cases(count: usize, cursor_moves: bool) -> Vec<FuzzCase> {
+    let mut rng = Lcg(0x5eed_1234_abcd);
+    (0..count)
+        .map(|_| {
+            let rows = 1 + rng.below(12);
+            let columns = 3 + rng.below(30);
+            let output = random_output(&mut rng, columns, cursor_moves);
+            let sizes = (0..rng.below(5))
+                .map(|_| (1 + rng.below(20), 2 + rng.below(40)))
+                .collect_vec();
+            // One case in four keeps a few rows of scrollback
+            let scroll_limit = if rng.below(4) == 0 {
+                rng.below(4)
+            } else {
+                MAX_SCROLL_LIMIT
+            };
+            FuzzCase {
+                rows,
+                columns,
+                scroll_limit,
+                output,
+                sizes,
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn test_finished_grids_in_flat_storage_match_grid_storage() {
+    // What is read after finish, and the text after each resize. With flat
+    // storage it also checks that the grid keeps one visible row and no more
+    // rows than the scroll limit and a visible region of the new height.
+    let run = |case: &FuzzCase| {
+        let mut block_grid =
+            finished_block_grid(case.rows, case.columns, case.scroll_limit, &case.output);
+        let finished = finished_grid_state(&block_grid);
+        let texts = case
+            .sizes
+            .iter()
+            .map(|&(rows, columns)| {
+                block_grid.resize(SizeInfo::new_without_font_metrics(rows, columns));
+                let grid = block_grid.grid_handler();
+                if FeatureFlag::MaximizeFlatStorage.is_enabled() {
+                    assert_eq!(grid.visible_rows(), 1, "{:?}", case.output);
+                    assert!(
+                        grid.total_rows() <= case.scroll_limit + rows,
+                        "{:?}",
+                        case.output
+                    );
+                }
+                grid_text_without_blanks(grid)
+            })
+            .collect_vec();
+        (finished, texts)
+    };
+
+    let cases = fuzz_cases(2000, true);
+    let expected = cases.iter().map(run).collect_vec();
+
+    // Right after finish everything matches. After a resize the same
+    // characters are there in the same order, but the cursor tracking in a
+    // reflow can leave blank cells and rows in different places when the
+    // cursor is far from the text. With a small scroll limit those rows
+    // decide which old rows are dropped, so only finish is compared.
+    let _flag = FeatureFlag::MaximizeFlatStorage.override_enabled(true);
+    for (case, expected) in cases.iter().zip(expected) {
+        let (finished, texts) = run(case);
+        let message = format!(
+            "rows={} columns={} scroll_limit={} output={:?} sizes={:?}",
+            case.rows, case.columns, case.scroll_limit, case.output, case.sizes
+        );
+        assert_eq!(finished, expected.0, "{message}");
+        if case.scroll_limit == MAX_SCROLL_LIMIT {
+            assert_eq!(texts, expected.1, "{message}");
+        }
+    }
+}
+
+#[test]
+fn test_finished_grid_in_flat_storage_resizes_the_same_by_any_path() {
+    // Resizing through several sizes ends the same as resizing straight to
+    // the last one. With cursor moves only the text is the same: a reflow
+    // treats the cursor and what was written around it differently from no
+    // reflow, and leaves a blank cell or row in another place.
+    let _flag = FeatureFlag::MaximizeFlatStorage.override_enabled(true);
+    for cursor_moves in [false, true] {
+        for case in fuzz_cases(2000, cursor_moves) {
+            let Some(&(rows, columns)) = case.sizes.last() else {
+                continue;
+            };
+            // A small scroll limit drops rows on the way that a direct resize keeps
+            if case.scroll_limit != MAX_SCROLL_LIMIT {
+                continue;
+            }
+            let mut through =
+                finished_block_grid(case.rows, case.columns, case.scroll_limit, &case.output);
+            for &(rows, columns) in &case.sizes {
+                through.resize(SizeInfo::new_without_font_metrics(rows, columns));
+            }
+            let mut straight =
+                finished_block_grid(case.rows, case.columns, case.scroll_limit, &case.output);
+            straight.resize(SizeInfo::new_without_font_metrics(rows, columns));
+
+            let message = format!(
+                "rows={} columns={} output={:?} sizes={:?}",
+                case.rows, case.columns, case.output, case.sizes
+            );
+            if cursor_moves {
+                assert_eq!(
+                    grid_text_without_blanks(through.grid_handler()),
+                    grid_text_without_blanks(straight.grid_handler()),
+                    "{message}"
+                );
+            } else {
+                assert_eq!(
+                    finished_grid_state(&through),
+                    finished_grid_state(&straight),
+                    "{message}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn test_cursor_on_the_spacer_of_a_wide_char_stays_there_through_a_resize() {
+    for output in ["ab界\x08", "ab界\x1b[D", "ab界\x1b[4G"] {
+        let mut resized = GridHandler::new_for_test_with_scroll_limit(10, 12, 1000);
+        print(&mut resized, output);
+        assert_eq!(resized.cursor_point(), Point::new(0, 3), "{output:?}");
+        resized.resize(SizeInfo::new_without_font_metrics(10, 9));
+        assert_eq!(resized.cursor_point(), Point::new(0, 3), "{output:?}");
+
+        // What is typed next lands where it would have without the resize
+        let mut untouched = GridHandler::new_for_test_with_scroll_limit(10, 12, 1000);
+        print(&mut untouched, output);
+        print(&mut untouched, "Z");
+        print(&mut resized, "Z");
+        assert_eq!(grid_text(&resized), grid_text(&untouched), "{output:?}");
+    }
+}
+
+#[test]
+fn test_cursor_after_an_erased_wide_char_that_wrapped_follows_the_text() {
+    for output in ["abcd世\x08\x08\x1b[K", "abcd世\r\x1b[K", "abcd世\x1b[2D\x1b[J"] {
+        for columns in [10, 4, 7] {
+            let mut grid = GridHandler::new_for_test_with_scroll_limit(10, 5, 1000);
+            print(&mut grid, output);
+            grid.resize(SizeInfo::new_without_font_metrics(10, columns));
+            print(&mut grid, "Z");
+            assert_eq!(
+                grid_text_without_blanks(&grid),
+                "abcdZ",
+                "{output:?} at {columns} columns"
+            );
+        }
+    }
+}
+
+#[test]
+fn test_finished_grid_written_again_after_a_reset_starts_clean() {
+    for flat_storage in [false, true] {
+        let _flag = flat_storage.then(|| FeatureFlag::MaximizeFlatStorage.override_enabled(true));
+        for keeps_rows in [false, true] {
+            for first in ["12345", "ab界\x1b[2D", "abc\x1b[D"] {
+                let mut grid = GridHandler::new_for_test_with_scroll_limit(5, 5, 1000);
+                if keeps_rows {
+                    grid.keep_rows_when_finished();
+                }
+                print(&mut grid, first);
+                grid.finish();
+                ansi::Handler::reset_state(&mut grid);
+                print(&mut grid, "$ ");
+                grid.finish();
+                assert_eq!(
+                    grid_text(&grid).trim_end(),
+                    "$",
+                    "{first:?}, flat storage {flat_storage}, keeps rows {keeps_rows}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn test_cursor_row_kept_by_finish_scrolls_out_whole() {
+    let run = |flat_storage: bool, output: &str| {
+        let _flag = flat_storage.then(|| FeatureFlag::MaximizeFlatStorage.override_enabled(true));
+        let mut grid = GridHandler::new_for_test_with_scroll_limit(4, 5, 1000);
+        print(&mut grid, "top\r\n");
+        print(&mut grid, output);
+        grid.finish();
+        print(&mut grid, "\r\nX\r\nY\r\nZ\r\nW");
+        grid_text(&grid)
+    };
+    for (output, kept) in [("hello\x1b[2D", "hel"), ("ab界\x1b[2D", "ab界"), ("abcde", "abcde")] {
+        let text = run(false, output);
+        assert!(text.contains(&format!("{kept}\n")), "{output:?}: {text:?}");
+        assert_eq!(run(true, output), text, "{output:?}");
+    }
+}
+
+#[test]
+fn test_late_output_in_flat_storage_keeps_the_cursor_on_its_row_through_a_resize() {
+    let run = |flat_storage: bool, output: &str, rows: usize, columns: usize| {
+        let _flag = flat_storage.then(|| FeatureFlag::MaximizeFlatStorage.override_enabled(true));
+        let mut grid = GridHandler::new_for_test_with_scroll_limit(10, 12, 1000);
+        grid.finish();
+        for c in output.chars() {
+            print(&mut grid, &c.to_string());
+        }
+        grid.resize(SizeInfo::new_without_font_metrics(rows, columns));
+        (grid.cursor_point(), grid_text(&grid))
+    };
+    for (output, rows, columns) in [
+        ("界z1/ ycabx世ya/y(.))世za\r", 14, 26),
+        ("\x1b[1;44m", 15, 24),
+    ] {
+        assert_eq!(
+            run(true, output, rows, columns),
+            run(false, output, rows, columns),
+            "{output:?}"
+        );
+    }
+}

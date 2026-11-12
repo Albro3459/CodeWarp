@@ -315,6 +315,12 @@ impl BlockGrid {
         self.grid_handler.enable_full_grid_clear_behavior();
     }
 
+    /// Keeps the rows of this grid in grid storage when it finishes, for a
+    /// grid that is reset and written again after it finishes
+    pub fn keep_rows_when_finished(&mut self) {
+        self.grid_handler.keep_rows_when_finished();
+    }
+
     /// Returns a freshly-computed value of rightmost_nonempty_cell if this grid isn't
     /// finished yet. Otherwise, return a memoized value since the grid won't be mutated anymore.
     pub fn rightmost_visible_nonempty_cell(&self) -> Option<usize> {
@@ -697,6 +703,13 @@ impl BlockGrid {
         self.grid_handler()
             .flat_storage
             .estimated_memory_usage_bytes()
+    }
+
+    /// What flat storage allocates, without the struct inline in the grid
+    pub fn flat_storage_heap_bytes(&self) -> usize {
+        self.grid_handler()
+            .flat_storage
+            .estimated_heap_usage_bytes()
     }
 
     pub fn disable_reset_grid_checks(&mut self) {

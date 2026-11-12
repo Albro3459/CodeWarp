@@ -1661,16 +1661,24 @@ fn test_mark_end_of_prompt_with_some_rows_in_flat_storage() {
         panic!("Expected to have a well-defined prompt end point; got: {prompt_end_point:?}");
     };
     assert_eq!(point, Point::new(0, 39));
-    assert!(block.header_grid.prompt_and_command_grid().grid_storage()[point].is_end_of_prompt());
+    // Read through the handler, which finds the row in either storage
+    let row = block
+        .header_grid
+        .prompt_and_command_grid()
+        .grid_handler()
+        .row(point.row)
+        .expect("the prompt row should exist");
+    assert!(row[point.col].is_end_of_prompt());
 }
 
 #[test]
 fn test_reprinted_prompt_in_flat_storage() {
     use warp_terminal::model::grid::Dimensions as _;
 
-    // Two lines with an empty one between them. zsh prints the prompt again after the terminal
-    // is resized, into the same block and its finished prompt grid
-    let ps1 = "~/src\r\n\r\nuser% ";
+    // Three lines with an empty one between them, and text written on the first line from the
+    // last. zsh prints the prompt again after the terminal is resized, into the same block and
+    // its finished prompt grid, which needs its height to move the cursor up
+    let ps1 = "~/src\r\n\r\nuser% \x1b7\x1b[2A\x1b[20Gright\x1b8";
     let print_prompt = |block: &mut Block| {
         block.prompt_marker(ansi::PromptMarker::StartPrompt {
             kind: ansi::PromptKind::Initial,
@@ -1708,11 +1716,13 @@ fn test_reprinted_prompt_in_flat_storage() {
 
     let (first, second, rows) = print_twice();
     assert_eq!(first.1, 3);
+    assert!(second.0.contains("right"));
     assert!(rows > 1);
 
+    // The prompt grid keeps its rows
     let _flag = FeatureFlag::MaximizeFlatStorage.override_enabled(true);
     let (first_flat, second_flat, rows_flat) = print_twice();
-    assert_eq!(rows_flat, 1);
+    assert_eq!(rows_flat, rows);
     assert_eq!(first_flat, first);
     assert_eq!(second_flat, second);
 }
