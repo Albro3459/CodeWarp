@@ -74,3 +74,16 @@ fn test_size_shrinks_when_old_chunks_are_dropped() {
 
     assert!(content.get_size() < size_before / 5);
 }
+
+#[test]
+fn test_size_counts_a_whole_node_for_the_first_filled_chunk() {
+    let mut content = Content::new();
+    let a = Grapheme::new_from_str("a");
+    for _ in 0..Chunk::CHUNK_SIZE + 1 {
+        content.push_grapheme(&a);
+    }
+    assert_eq!(content.filled_chunks.len(), 1);
+
+    // The map allocates a node with room for 11 chunks to hold the first one.
+    assert!(content.get_heap_size() >= 11 * Chunk::CHUNK_SIZE);
+}

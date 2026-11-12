@@ -165,7 +165,7 @@ impl Index<Range<ByteOffset>> for Content {
 impl GetSize for Content {
     fn get_heap_size(&self) -> usize {
         let entry_size = std::mem::size_of::<(ByteOffset, Chunk)>();
-        super::size_in_appended_btree(self.filled_chunks.len() * entry_size)
+        super::size_in_appended_btree(self.filled_chunks.len(), entry_size)
     }
 }
 

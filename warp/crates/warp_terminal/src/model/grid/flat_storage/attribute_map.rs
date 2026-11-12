@@ -85,7 +85,9 @@ impl<A: PartialEq + std::fmt::Debug> AttributeMap<A> {
 
 impl<A: GetSize> GetSize for AttributeMap<A> {
     fn get_heap_size(&self) -> usize {
-        super::size_in_appended_btree(self.map.get_heap_size())
+        // The values are small `Copy` types, so every entry has the same size
+        let entry_size = std::mem::size_of::<(ByteOffset, A)>();
+        super::size_in_appended_btree(self.map.len(), entry_size)
     }
 }
 
