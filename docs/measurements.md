@@ -4,7 +4,7 @@ Measured Nov 11, 2026 with the harness in [bench/](../bench/README.md). This is 
 
 The page under test is the standalone host, `panelwarp/server.js` plus `panelwarp/media/host.html`, in one Chrome tab. T3 Code is not involved yet.
 
-The findings and every section after [After the fixes](#after-the-fixes) describe the code before any change. Five fixes followed on the same day, and that section has the numbers with them in place.
+The findings and every section after [After the fixes](#after-the-fixes) describe the code before any change. Fixes followed in two passes, and that section has the numbers with them in place.
 
 ## Findings
 
@@ -19,53 +19,98 @@ Findings 1 and 2 decide whether one runtime can hold every thread's terminals. T
 
 ## After the fixes
 
-Findings 1, 2, 3 and 5 are fixed in this repo. Finding 4 is how WebAssembly works and stays.
+Findings 1, 2, 3 and 5 are fixed in this repo. Finding 4 is how WebAssembly works and stays, which is why the second pass went after everything that raises the page's highest size.
 
-| | Before | After |
-| --- | --- | --- |
-| Bytes sent to each other shell on a tab switch | 441 | 0 |
-| New tab to usable prompt with 1 other tab open, and with 29 | 0.46 s, 1.2 s | 0.43 s, 0.44 s |
-| Wasm memory over 400 switches between 10 tabs | 125 MB to 553 MB | 112 MB to 112 MB |
-| Shell CPU for those 400 switches | 51 s | 0.5 s |
-| Wasm memory per idle tab | 4.6 MB, rising to 9 MB | 3.7 MB, flat |
-| Wasm memory with 20 idle tabs | 211 MB | 149 MB |
-| Closing 19 of 20 tabs | grows by 50 MB | no growth |
-| Wasm memory per one line command | 280 KB | 63 KB |
-| History of one pane after 70 full plain blocks | 620 MB and growing | levels off at 135 MB |
-| 305 MB flood: rate | 17 MB/s | 28 MB/s |
-| 305 MB flood: page finishes after the program | 13.5 s | 0.1 s |
-| 305 MB flood: PTY host at its peak | 743 MB | 122 MB |
-| Size of a WebSocket frame during a flood | 1 KB | 56 KB |
-| Usable prompt, warm | 935 ms | 880 ms |
-| Key to frame while a hidden tab floods, median | 12 ms | 12 ms |
+| | Before | First pass | Second pass |
+| --- | --- | --- | --- |
+| Size of the wasm file | 106 MB | 106 MB | 54 MB |
+| Wasm memory of a fresh page with one tab | 78 MB | 78 MB | 28 MB |
+| Renderer process of a fresh page | 283 MB | | 186 MB |
+| Wasm memory with 20 idle tabs | 211 MB | 149 MB | 81 MB |
+| Wasm memory per idle tab | 4.6 MB, rising to 9 MB | 3.7 MB | 2.8 MB |
+| Bytes sent to each other shell on a tab switch | 441 | 0 | 0 |
+| New tab to usable prompt with 1 other tab open, and with 29 | 0.46 s, 1.2 s | 0.43 s, 0.44 s | 0.45 s, 0.46 s |
+| Wasm memory over 400 switches between 10 tabs | 125 MB to 553 MB | 112 MB to 112 MB | 60 MB to 61 MB |
+| Wasm memory per one line command | 280 KB | 63 KB | 29 KB |
+| Wasm memory per full block of plain output | 8.9 MB | 8.3 MB | 5.1 MB |
+| Wasm memory per full block of coloured output | 18.5 MB | 18.5 MB | 9.6 MB |
+| Growth from the first full coloured block on a fresh page | 84 MB | 84 MB | 12 MB |
+| History of one pane after 70 full plain blocks | 620 MB and growing | levels off at 135 MB with 15 blocks | levels off at 131 MB with 26 blocks |
+| 72 full blocks over 4 tabs under a 64 MB limit on all history | no such limit | no such limit | 68 MB |
+| 305 MB flood: rate | 17 MB/s | 28 MB/s | 28 MB/s |
+| 305 MB flood: page finishes after the program | 13.5 s | 0.1 s | 0.1 s |
+| 305 MB flood: PTY host at its peak | 743 MB | 122 MB | 130 MB |
+| First frame on the canvas, warm | 267 ms | | 204 ms |
+| Usable prompt, warm | 935 ms | 880 ms | 847 ms |
+| Key to frame while a hidden tab floods, median | 12 ms | 12 ms | 12 ms |
 
-Both columns are `release-wasm` builds on the same machine. The 620 MB in the before column is 70 blocks at the measured 8.9 MB each, the before runs stopped at 30. The after build keeps debug info, which was stripped from the wasm file for these runs so the file is the same 106 MB.
+All columns are `release-wasm` builds on the same machine. The 620 MB in the before column is 70 blocks at the measured 8.9 MB each, the before runs stopped at 30. The builds keep debug info, which was stripped from the wasm file for these runs.
 
-What changed:
+What changed in the first pass:
 
 1. **Tab events.** The prompt reported a change every time focus moved, and every terminal reran its chips. It now reports a change only when its config differs (`warp/app/src/context_chips/prompt.rs`)
 2. **Hidden blocks.** Warp kept a hidden block for each command it runs on its own. They are dropped when they finish. These blocks were the leak, and most of what a short command held (`warp/app/src/terminal/model/blocks.rs`)
-3. **History budget.** A pane drops its oldest finished blocks once they are estimated to hold more than `terminal.maximum_history_memory_mb`, 128 on the web build and no limit elsewhere. On the web the setting is stored in localStorage under `MaximumHistoryMemoryMb`, so a host page can set it
-4. **Size estimate.** Warp's estimate counted a block's text as zero bytes, so the budget never triggered for plain output. It now matches what the browser measures to within a few percent for full blocks
+3. **History budget.** A pane drops its oldest finished blocks once they are estimated to hold more than `terminal.maximum_history_memory_mb`, 128 on the web build and no limit elsewhere
+4. **Size estimate.** Warp's estimate counted a block's text as zero bytes, so the budget never triggered for plain output
 5. **PTY host.** PTY reads go out joined into frames of up to 64 KiB, and the host stops reading the PTY when the page is more than 1 MiB behind (`panelwarp/server.js`)
 
-`node bench/run.mjs check` fails if any of these regress. It passes all 10 checks on the fixed build and fails 9 of them on the old one.
+What changed in the second pass:
+
+6. **Grammars.** The tree-sitter grammars of 34 languages were linked into the wasm build. Their parse tables were 48 MB of its 57 MB of static data, which a page holds for its whole life. Only the code editor uses them. They are now built for non-wasm targets only (`warp/crates/languages/Cargo.toml`)
+7. **Block text.** The 1 KB text chunks sat inline in a map whose nodes end up just over half full. They are boxed now (`warp/crates/warp_terminal/src/model/grid/flat_storage/content.rs`)
+8. **Short blocks.** Every grid reserved 16 KB for a stack of keyboard modes and a first text chunk it rarely used, and a block has four grids. Both are now allocated on first use
+9. **Colour changes.** Each one was a map entry of about 20 bytes for 9 bytes of data. They now sit in two sorted deques (`flat_storage/attribute_map.rs`)
+10. **Saved blocks.** A finished block is turned into text with escape sequences and then JSON, so the host can save it. Every coloured cell got its own escape sequence, and the JSON held the bytes as an array of numbers in a buffer that doubled up to 32 MB. That was the 84 MB jump on the first coloured output. Cells that look the same now share one sequence and the JSON holds text (`grid_handler.rs`, `warp/app/src/terminal/model/block/serialized_block.rs`)
+11. **Limit on all panes together.** `terminal.maximum_total_history_memory_mb`, 512 on the web build and off elsewhere. Over it, the panes that hold the most drop their oldest blocks first, idle ones included (`warp/app/src/terminal/history_memory_ledger.rs`)
+12. **Pass-through.** Shells that a previous host build still owns are relayed with the same flow control as the host's own
+13. **Workflows panel.** Every pane built the panel's whole list when it was created and cloned every workflow on each render, 0.6 MB per pane. The list is now built when the panel opens and the bundled workflows are shared (`warp/app/src/workflows/categories.rs`)
+
+On the web both history settings live in localStorage, under `MaximumHistoryMemoryMb` and `MaximumTotalHistoryMemoryMb`, so a host page can set them. The stored item is the setting's JSON value as a JSON string: `"64"` including the quotes for 64.
+
+The bundle script now also remaps the builder's home folder to `~` in the wasm file. Panic messages carry source paths, so the file used to hold the user name of whoever built it.
+
+`node bench/run.mjs check` fails if any of these regress.
 
 Behaviour that changed on purpose:
 
 - Switching to a tab no longer refreshes that tab's git chips. A branch changed in another tab shows after the next command or the periodic refresh
-- A pane loses its oldest output once it is over the budget. The drop clears a text selection in that pane
+- A pane loses its oldest output once it is over its budget, and an idle pane loses some when the page as a whole is over the limit. The drop clears a text selection in that pane
 - A program that prints faster than the page reads is slowed to the page's speed, like in any terminal. The 305 MB flood takes 11 s instead of 4 s to print, and is on screen 0.1 s later instead of 13.5 s later
 - The debug setting that shows in-band blocks only shows the ones that run after it is turned on
+- The web build shows code without syntax highlighting
+- A saved block is about a quarter of its old size, so more coloured blocks fit under the host's 4 MB limit and a restored session keeps more output. Blocks saved before still restore
 
 Still open:
 
-- **Block text is stored wastefully.** A full plain block holds 8.3 MB for 4 MB of text, because the 1 KB chunks sit inline in a map whose nodes end up just over half full. Boxing the chunks should cut history memory by around 40%
-- **Budget per pane, not per page.** 30 panes at their budget is 4 GB. A page level budget, or a lower limit for panes that are not on screen, is the next step for many threads
+- **An idle tab still costs about 2.8 MB.** 60 panes are 170 MB before any output. [Where an idle tab's memory goes](#where-an-idle-tabs-memory-goes) has the breakdown and what each cut would take
+- **Output shorter than the screen stays in cell rows.** A row there takes 3.6 KB at 180 columns, against about 100 bytes once it moves to flat storage. Warp has an unused flag for moving finished blocks over, `MaximizeFlatStorage`. It has never shipped and has no tests
+- **Dense colour fragments the heap.** A pane filled with blocks that change colour every 8 columns levels off 199 MB above the start, for a 128 MB budget. The colour maps are single buffers of several MB that grow by doubling, and freed ones do not always fit the next. Plain output levels off at 131 MB
+- **`wasm-opt` is not run.** It is not installed here. It should take a few percent off the 47 MB of code
+- **About 3 MB of fonts, icons and tables in the static data** could be fetched on demand or left out: Roboto beyond the regular weight, dock icons for macOS, syntect, the time zone table
+- **A pane whose newest block is larger than its share keeps it**, and the other panes do not make up for it
 - **Panes made only of agent blocks have no cap.** Blocks an agent asked for or that belong to a conversation are never dropped
-- **The pass-through to a previous PTY host has no backpressure**
+- **A previous PTY host from before flow control still queues without limit** in its own process while it is passed through. That ends when its shells do
 - **The share block modal names its block by index**, which a drop can shift. It needs a Warp login, which the embedded build does not have
-- The 32 KB added per block for what it holds outside its grids comes from one measurement of a one line command. A pane of thousands of short commands was not run up to its budget
+
+## Where an idle tab's memory goes
+
+Measured in the second pass with an allocation probe in a scratch build: it sampled allocations with their call stacks and subtracted frees, so the live bytes could be summed by call site. The sampled total matched the growth of wasm memory within 5%. Nearly all of a tab's cost is live, not garbage left behind.
+
+| Per idle tab, before the workflows fix | KB |
+| --- | --- |
+| Terminal grids: a block kept ready for background output with 4 full screen grids (544), the active block (329), the alt screen (165), two copies of the prompt (305), header rows (150) | 1,550 |
+| Element trees of views that are not on screen: menus, buttons, popups, settings pages, the trees of hidden tabs | 739 |
+| Workflows panel | 585 |
+| Input editor | 194 |
+| Session and shell state, 50 of it the set of executables on the PATH | 180 |
+| View bookkeeping, rendering, settings, other | 204 |
+| Total | 3,451 |
+
+The workflows panel is fixed. What is left, largest first:
+
+- **Grids are allocated at full screen size.** A cell is 20 bytes, so one grid of 180 by 38 is 137 KB, and an idle pane holds about ten of them. Giving the background block and the alt screen one row until they get content would save about 0.7 MB per tab. One attempt at the background block saved nothing, because zsh writes a carriage return at idle and that creates the block anyway
+- **Element trees of off-screen views** are 0.7 MB per tab and 5.3 MB of a fresh page: the keybindings page 0.8 MB, the autosuggestion menu 0.75 MB, dropdown menus 0.6 MB, settings pages 0.7 MB. Warp's presenter keeps a rendered tree for every view and renders each again when it changes, shown or not. Dropping the trees of views that were not laid out, and rendering them when layout reaches them, took a fresh page from 30.3 MB to 24.3 MB and a tab to 2.1 MB in a scratch build. It is not in this repo: it moves rendering into layout, and the block list holds the terminal model's lock while it lays out agent blocks, which lock the same model when they render. Plain shell panes never hit that, an agent block would hang the page. An opt-in per view would be the safe form
+- **At startup** the command allowlist regexes for agents take 0.85 MB, completion signatures 0.5 MB, the telemetry redaction regex 0.26 MB and font data 2.4 MB. All but the fonts could be built on first use
 
 ## Setup
 

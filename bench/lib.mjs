@@ -108,7 +108,7 @@ export async function connectChrome() {
 
 /** Opens the Warp page with the probe installed. `cold` drops the HTTP cache, the compiled code
  * cache and the wasm copy the page host keeps in Cache Storage */
-export async function openWarp(chrome, pageUrl, { cold = false } = {}) {
+export async function openWarp(chrome, pageUrl, { cold = false, settings = {} } = {}) {
   const context = chrome.browser.contexts()[0];
   const rendererCpu = async () => {
     const { processInfo } = await chrome.system.send('SystemInfo.getProcessInfo');
@@ -118,6 +118,13 @@ export async function openWarp(chrome, pageUrl, { cold = false } = {}) {
   const page = await context.newPage();
   const cdp = await context.newCDPSession(page);
   await page.addInitScript({ path: path.join(HERE, 'probe.js') });
+  // Warp on the web keeps each setting in localStorage: its JSON value, stored as a JSON
+  // string. The ones a scenario sets are removed first, so a run never starts with what an
+  // earlier one left
+  await page.addInitScript((entries) => {
+    for (const key of ['MaximumHistoryMemoryMb', 'MaximumTotalHistoryMemoryMb']) localStorage.removeItem(key);
+    for (const [key, value] of Object.entries(entries)) localStorage.setItem(key, JSON.stringify(JSON.stringify(value)));
+  }, settings);
   if (cold) {
     await cdp.send('Network.clearBrowserCache');
     await cdp.send('Storage.clearDataForOrigin', { origin: new URL(pageUrl).origin, storageTypes: 'all' });
@@ -230,6 +237,8 @@ export async function processes(warp, serverPid) {
 /** One row of the numbers most scenarios report */
 export async function sample(warp, serverPid, label) {
   const [page, procs] = await Promise.all([snapshot(warp), processes(warp, serverPid)]);
+  // Without the memory, every growth would read as 0 and pass
+  if (page.wasmBytes == null) throw new Error('the probe did not see the wasm memory');
   return {
     label,
     t: page.now,

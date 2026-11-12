@@ -21,7 +21,11 @@ node bench/run.mjs <scenario>
 
 The first run starts a separate Chrome with its own profile and leaves it open for later runs. Its window has to stay visible on screen, and it should be the only thing using that Chrome. Each run starts its own PTY host on fixed ports and stops it at the end.
 
+The machine has to stay awake. A run that sits for minutes without output on an idle machine is usually the machine napping, and it carries on when the machine wakes.
+
 Shells start with an empty zsh config, so prompt times do not depend on the machine's setup and bench commands stay out of the real shell history. Only the `load` scenario also runs with the real config.
+
+Warp on the web keeps its settings in the page's localStorage. A scenario can set some before the page loads, and every run first removes the ones a scenario may set, so nothing carries over.
 
 Raw results are written as JSON outside the repo, to `$BENCH_OUT_DIR` or the system temp folder. Screenshots go there too. They show the machine's user and host name, so keep them out of commits.
 
@@ -55,6 +59,8 @@ Raw results are written as JSON outside the repo, to `$BENCH_OUT_DIR` or the sys
 | `fanout` | What every other shell is sent when a tab is opened, switched to or closed |
 | `churn` | Memory before and after 400 switches between 10 idle tabs |
 | `budget` | Memory over 70 full plain blocks and 30 coloured ones in one pane, to see the history budget hold |
+| `short` | Memory over 1,200 one line commands in a pane with an 8 MB history budget, to see short blocks counted at what they hold |
+| `pages` | Memory while four tabs take turns printing 72 full blocks under a 64 MB limit on all history |
 | `check` | Pass or fail checks for the fixes that came out of the measurements. Exits non-zero if one regresses |
 
 ## How things are measured

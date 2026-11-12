@@ -439,6 +439,57 @@ const scenarios = {
     });
   },
 
+  /** Whether short blocks are counted at what they hold: 1,200 one line commands in a pane
+   * with an 8 MB history budget */
+  async short({ chrome, bundle }) {
+    return withServer(bundle, {}, async (server) => {
+      const warp = await openWarp(chrome, server.pageUrl, { settings: { MaximumHistoryMemoryMb: 8 } });
+      await sleep(3000);
+      const rows = [await sample(warp, server.pid, 'start')];
+      for (let i = 1; i <= 12; i++) {
+        for (let n = 0; n < 100; n++) await runCommand(warp, 0, `echo ${n}`);
+        await sleep(1000);
+        rows.push(await sample(warp, server.pid, `${i * 100} commands`));
+        const row = rows[rows.length - 1];
+        console.log(row.label, round(row.wasmMB), round(row.rendererMB));
+      }
+      table(rows.map(({ label, wasmMB, rendererMB }) => ({ label, wasmMB, rendererMB })));
+      await warp.page.screenshot({ path: path.join(OUT_DIR, 'short.png') });
+      await warp.page.close();
+      return { rows };
+    });
+  },
+
+  /** Whether the history of all panes together stays under the page limit: four tabs take
+   * turns printing full blocks under a 64 MB limit, 72 blocks in all */
+  async pages({ chrome, bundle }) {
+    return withServer(bundle, {}, async (server) => {
+      const warp = await openWarp(chrome, server.pageUrl, { settings: { MaximumTotalHistoryMemoryMb: 64 } });
+      await setUpPane(warp, 0);
+      for (let pane = 1; pane < 4; pane++) {
+        await newPane(warp);
+        await setUpPane(warp, pane);
+      }
+      await sleep(3000);
+      const rows = [await sample(warp, server.pid, 'start')];
+      for (let turn = 1; turn <= 6; turn++) {
+        for (let pane = 0; pane < 4; pane++) {
+          await warp.page.keyboard.press(`Meta+${pane + 1}`);
+          await sleep(300);
+          for (let i = 0; i < 3; i++) await runCommand(warp, pane, `python3 $F --lines 50000 --done $D/pages-${process.pid}.json`);
+        }
+        await sleep(1500);
+        rows.push(await sample(warp, server.pid, `${turn * 3} blocks in each of 4 tabs`));
+        const row = rows[rows.length - 1];
+        console.log(row.label, round(row.wasmMB), round(row.rendererMB));
+      }
+      table(rows.map(({ label, wasmMB, rendererMB }) => ({ label, wasmMB, rendererMB })));
+      await warp.page.screenshot({ path: path.join(OUT_DIR, 'pages.png') });
+      await warp.page.close();
+      return { rows };
+    });
+  },
+
   /** Memory kept per short command block */
   async blocks({ chrome, bundle }) {
     return withServer(bundle, {}, async (server) => {
@@ -625,7 +676,11 @@ const scenarios = {
         checks.push({ name, ok, detail });
         console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}: ${detail}`);
       };
-      const warp = await openWarp(chrome, server.pageUrl);
+      let warp = await openWarp(chrome, server.pageUrl);
+      await sleep(2000);
+      // Static data is held for the page's whole life. The grammars alone were 48 MB of it
+      const fresh = await sample(warp, server.pid, '');
+      expect('a fresh page starts under 45 MB of wasm memory', fresh.wasmMB < 45, `${round(fresh.wasmMB)} MB with one tab`);
       for (let tabs = 2; tabs <= 6; tabs++) await newPane(warp);
       await sleep(4000);
 
@@ -655,17 +710,9 @@ const scenarios = {
       const switchGrowth = afterSwitches.wasmMB - beforeSwitches.wasmMB;
       expect('100 tab switches keep wasm memory flat', switchGrowth < 5, `${round(switchGrowth)} MB grown, limit 5`);
 
-      // Warp's own commands while typing must not pile up as hidden blocks
+      // The PTY host must not queue a flood, and must send it in frames worth parsing
       await warp.page.keyboard.press('Meta+1');
       await sleep(500);
-      const beforeCommands = await sample(warp, server.pid, '');
-      for (let i = 0; i < 100; i++) await runCommand(warp, 0, `echo ${i}`);
-      await sleep(1000);
-      const afterCommands = await sample(warp, server.pid, '');
-      const perCommand = ((afterCommands.wasmMB - beforeCommands.wasmMB) * 1024) / 100;
-      expect('a short command keeps under 120 KB', perCommand < 120, `${round(perCommand)} KB per command`);
-
-      // The PTY host must not queue a flood, and must send it in frames worth parsing
       await setUpPane(warp, 0);
       const flooded = await flood(warp, server, 0, { lines: 1000000 });
       expect('a flood reaches the page in large frames', flooded.messageKB > 8, `${round(flooded.messageKB)} KB per frame`);
@@ -673,19 +720,66 @@ const scenarios = {
       expect('the PTY host does not queue the flood', flooded.serverPeakMB < 130, `${round(flooded.serverPeakMB)} MB at its peak`);
 
       // One pane's history must stay within its memory budget, 128 MB by default. Without it
-      // 25 full blocks hold about 210 MB
+      // 40 full blocks hold about 210 MB
+      const fullBlock = `python3 $F --lines 50000 --done $D/check-${process.pid}.json`;
       const beforeHistory = await sample(warp, server.pid, '');
-      for (let i = 0; i < 25; i++) await runCommand(warp, 0, `python3 $F --lines 50000 --done $D/check-${process.pid}.json`);
+      for (let i = 0; i < 40; i++) await runCommand(warp, 0, fullBlock);
       await sleep(1500);
       const afterHistory = await sample(warp, server.pid, '');
       const historyGrowth = afterHistory.wasmMB - beforeHistory.wasmMB;
-      expect('25 full blocks stay within the history budget', historyGrowth < 165, `${round(historyGrowth)} MB grown, limit 165`);
+      expect('40 full blocks stay within the history budget', historyGrowth < 165, `${round(historyGrowth)} MB grown, limit 165`);
 
       // The prompt still works after all of the above
       const prompt = await runCommand(warp, 0, 'echo still-works');
       expect('commands still run', prompt.finished.t > prompt.started.t, 'ran a command after the checks');
-
       await warp.page.screenshot({ path: path.join(OUT_DIR, 'check.png') });
+      await warp.page.close();
+
+      // All panes together must stay within the page limit, here 32 MB. Without it 18 full
+      // blocks over three tabs hold about 95 MB, each tab well inside its own budget
+      warp = await openWarp(chrome, server.pageUrl, { settings: { MaximumTotalHistoryMemoryMb: 32 } });
+      await setUpPane(warp, 0);
+      await sleep(2000);
+
+      // Saving a finished block for the host must not copy its output many times over. The
+      // first block of coloured output used to grow the page by about 80 MB
+      const beforeColour = await sample(warp, server.pid, '');
+      await runCommand(warp, 0, `${fullBlock} --mode ansi`);
+      await sleep(1500);
+      const colourGrowth = (await sample(warp, server.pid, '')).wasmMB - beforeColour.wasmMB;
+      expect('a full block of coloured output grows the page by under 30 MB', colourGrowth < 30, `${round(colourGrowth)} MB grown`);
+
+      for (let pane = 1; pane < 3; pane++) {
+        await newPane(warp);
+        await setUpPane(warp, pane);
+      }
+      await sleep(2000);
+      const beforeTotal = await sample(warp, server.pid, '');
+      for (let pane = 0; pane < 3; pane++) {
+        await warp.page.keyboard.press(`Meta+${pane + 1}`);
+        await sleep(300);
+        for (let i = 0; i < 6; i++) await runCommand(warp, pane, fullBlock);
+      }
+      await sleep(1500);
+      const afterTotal = await sample(warp, server.pid, '');
+      const totalGrowth = afterTotal.wasmMB - beforeTotal.wasmMB;
+      expect('three tabs stay within the limit on all history', totalGrowth < 60, `${round(totalGrowth)} MB grown, limit 60`);
+      await warp.page.close();
+
+      // Short commands, on a fresh page so space freed earlier cannot hide their growth. Warp's
+      // own hidden commands must not pile up, and the 6 MB budget must hold, which it only
+      // does if short blocks are counted at about what they take. Without it 500 hold 14 MB
+      warp = await openWarp(chrome, server.pageUrl, { settings: { MaximumHistoryMemoryMb: 6 } });
+      await sleep(2000);
+      const beforeCommands = await sample(warp, server.pid, '');
+      for (let i = 0; i < 150; i++) await runCommand(warp, 0, `echo ${i}`);
+      await sleep(1000);
+      const perCommand = (((await sample(warp, server.pid, '')).wasmMB - beforeCommands.wasmMB) * 1024) / 150;
+      expect('a short command keeps under 45 KB', perCommand < 45, `${round(perCommand)} KB per command`);
+      for (let i = 150; i < 500; i++) await runCommand(warp, 0, `echo ${i}`);
+      await sleep(1000);
+      const commandGrowth = (await sample(warp, server.pid, '')).wasmMB - beforeCommands.wasmMB;
+      expect('500 short commands stay within a 6 MB budget', commandGrowth < 9, `${round(commandGrowth)} MB grown, limit 9`);
       await warp.page.close();
       const failed = checks.filter((check) => !check.ok);
       if (failed.length) throw new Error(`${failed.length} of ${checks.length} checks failed`);

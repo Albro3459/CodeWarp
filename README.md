@@ -118,13 +118,13 @@ cd warp
 ./script/wasm/bundle --no-split --channel oss --profile wasm-fast --features remote_tty
 ```
 
-The bundle lands in `warp/target/wasm32-unknown-unknown/<profile>/bundle`. It needs Homebrew's `llvm`, `wasm-bindgen` 0.2.117 and the toolchain pinned in `warp/rust-toolchain.toml`. A `release-wasm` bundle keeps its debug info and is about 500 MB.
+The bundle lands in `warp/target/wasm32-unknown-unknown/<profile>/bundle`. It needs Homebrew's `llvm`, `wasm-bindgen` 0.2.117 and the toolchain pinned in `warp/rust-toolchain.toml`. A `release-wasm` bundle keeps its debug info and is about 450 MB, 54 MB without it.
 
 Tests:
 
 ```sh
 cd warp
-cargo test -p warp --lib -- terminal::model terminal::settings context_chips::prompt
+cargo test -p warp --lib -- terminal::model terminal::settings terminal::history_memory_ledger context_chips::prompt workflows
 cargo test -p warp_terminal --lib -- --test-threads=1
 cd ../panelwarp && npm install && npm test
 WARP_BUNDLE=<bundle dir> node ../bench/run.mjs check
