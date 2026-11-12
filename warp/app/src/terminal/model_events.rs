@@ -229,6 +229,7 @@ impl ModelEventDispatcher {
             }
             Event::BackgroundBlockStarted => ModelEvent::BackgroundBlockStarted,
             Event::BlocksDropped(event) => ModelEvent::BlocksDropped(event),
+            Event::HistoryMemoryMeasured(bytes) => ModelEvent::HistoryMemoryMeasured(bytes),
             Event::ClipboardStore(clipboard_type, text) => {
                 ModelEvent::ClipboardStore(clipboard_type, text)
             }
@@ -402,6 +403,8 @@ pub enum ModelEvent {
     BackgroundBlockStarted,
     /// Sent after the oldest blocks were dropped to keep the pane within its memory budget
     BlocksDropped(BlocksDroppedEvent),
+    /// The bytes the pane's finished blocks are estimated to hold
+    HistoryMemoryMeasured(usize),
     ClipboardStore(ClipboardType, String),
     ClipboardLoad(
         ClipboardType,

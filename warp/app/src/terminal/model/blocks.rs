@@ -88,6 +88,40 @@ fn estimated_history_memory_bytes(block: &Block) -> usize {
     block.estimated_memory_usage_bytes() + block.flat_storage_bytes() + HISTORY_BLOCK_OVERHEAD_BYTES
 }
 
+/// The level that brings the history of all panes, `pane_bytes`, under a limit on all of them
+/// together: each pane above it drops its oldest blocks down to it, so the panes holding the
+/// most give up first. It is set so the panes together end up at
+/// [`HISTORY_MEMORY_TARGET_PERCENT`] of the limit. `None` when the limit is 0, and `usize::MAX`
+/// while the panes are within it. A pane keeps its newest block even when that alone is over
+/// the level, and the other panes do not make up for it
+pub fn history_memory_level(
+    pane_bytes: impl IntoIterator<Item = usize>,
+    limit_megabytes: usize,
+) -> Option<usize> {
+    if limit_megabytes == 0 {
+        return None;
+    }
+    let limit_bytes = limit_megabytes.saturating_mul(BYTES_PER_MEGABYTE);
+    let mut pane_bytes = pane_bytes.into_iter().collect::<Vec<_>>();
+    let total_bytes = pane_bytes
+        .iter()
+        .fold(0usize, |total, bytes| total.saturating_add(*bytes));
+    if total_bytes <= limit_bytes {
+        return Some(usize::MAX);
+    }
+
+    pane_bytes.sort_unstable();
+    let mut remaining_bytes = limit_bytes / 100 * HISTORY_MEMORY_TARGET_PERCENT;
+    for (i, bytes) in pane_bytes.iter().enumerate() {
+        let panes_left = pane_bytes.len() - i;
+        if bytes.saturating_mul(panes_left) > remaining_bytes {
+            return Some(remaining_bytes / panes_left);
+        }
+        remaining_bytes -= bytes;
+    }
+    Some(usize::MAX)
+}
+
 /// What is kept of a hidden in-band block that was dropped as soon as it finished
 struct DiscardedInBandBlock {
     /// A late or repeated hook can still name the dropped block
@@ -325,6 +359,10 @@ pub struct BlockList {
     /// The estimated size of each finished block that may be dropped. Measuring a block walks
     /// its rows, so each one is measured once
     history_block_memory_bytes: FxHashMap<BlockId, usize>,
+    /// This pane's share of the limit on the history of all panes together, see
+    /// [`history_memory_level`]. `None` when that limit is off, and then the pane does not report
+    /// its history either
+    history_memory_level_bytes: Option<usize>,
 
     /// The event proxy that proxies terminal events (such as wakeups) to the view.
     event_proxy: ChannelEventListener,
@@ -726,6 +764,7 @@ impl BlockList {
             max_grid_size_limit: sizes.max_block_scroll_limit,
             max_history_memory_bytes: 0,
             history_block_memory_bytes: FxHashMap::default(),
+            history_memory_level_bytes: None,
             event_proxy: event_proxy.clone(),
             selection: None,
             rich_content_selections: Vec::new(),
@@ -1693,6 +1732,17 @@ impl BlockList {
         self.drop_oldest_blocks_over_memory_budget();
     }
 
+    /// Sets this pane's share of the limit on all panes together and drops the oldest blocks
+    /// over it now
+    pub fn update_history_memory_level(&mut self, level_bytes: Option<usize>) {
+        let previous = std::mem::replace(&mut self.history_memory_level_bytes, level_bytes);
+        // Every pane hears of every change. One that did not go down has nothing to drop here
+        if previous.is_some_and(|previous| level_bytes.is_some_and(|level| level >= previous)) {
+            return;
+        }
+        self.drop_oldest_blocks_over_memory_budget();
+    }
+
     /// Whether the memory budget may drop this finished block. Blocks that other features look
     /// up again are kept: the shell's bootstrap blocks, commands an agent requested, blocks
     /// created inside an agent conversation, and blocks waiting to be sent to an agent as
@@ -1718,10 +1768,11 @@ impl BlockList {
 
     /// Drops the oldest finished blocks while they are estimated to hold more memory than the
     /// budget. A drop goes down to [`HISTORY_MEMORY_TARGET_PERCENT`] of the budget so the next
-    /// few commands do not drop again. The newest of them is always kept, since it is usually
-    /// the output the user is reading
+    /// few commands do not drop again, or down to the pane's level if that is lower. The newest
+    /// of them is always kept, since it is usually the output the user is reading. Sends what
+    /// is left when the limit on all panes is on
     fn drop_oldest_blocks_over_memory_budget(&mut self) {
-        if self.max_history_memory_bytes == 0 {
+        if self.max_history_memory_bytes == 0 && self.history_memory_level_bytes.is_none() {
             self.history_block_memory_bytes = FxHashMap::default();
             return;
         }
@@ -1748,34 +1799,39 @@ impl BlockList {
             total_bytes += bytes;
             droppable.push((index, bytes));
         }
-        if total_bytes <= self.max_history_memory_bytes {
-            return;
+        let mut target_bytes = self.history_memory_level_bytes.unwrap_or(usize::MAX);
+        if self.max_history_memory_bytes != 0 && total_bytes > self.max_history_memory_bytes {
+            target_bytes = target_bytes
+                .min(self.max_history_memory_bytes / 100 * HISTORY_MEMORY_TARGET_PERCENT);
         }
-
-        let target_bytes = self.max_history_memory_bytes / 100 * HISTORY_MEMORY_TARGET_PERCENT;
-        droppable.pop();
-        let mut indices_to_remove = Vec::new();
-        for (index, bytes) in droppable {
-            if total_bytes <= target_bytes {
-                break;
+        if total_bytes > target_bytes {
+            droppable.pop();
+            let mut indices_to_remove = Vec::new();
+            for (index, bytes) in droppable {
+                if total_bytes <= target_bytes {
+                    break;
+                }
+                total_bytes -= bytes;
+                self.history_block_memory_bytes
+                    .remove(self.blocks[index.0].id());
+                indices_to_remove.push(index);
             }
-            total_bytes -= bytes;
-            self.history_block_memory_bytes
-                .remove(self.blocks[index.0].id());
-            indices_to_remove.push(index);
-        }
-        if indices_to_remove.is_empty() {
-            return;
+            if !indices_to_remove.is_empty() {
+                let height_before = self.block_heights.summary().height;
+                self.remove_command_blocks_at_indices(indices_to_remove.clone());
+                let height = height_before - self.block_heights.summary().height;
+                self.event_proxy
+                    .send_app_event(TerminalEvent::BlocksDropped(BlocksDroppedEvent {
+                        indices: indices_to_remove,
+                        height,
+                    }));
+            }
         }
 
-        let height_before = self.block_heights.summary().height;
-        self.remove_command_blocks_at_indices(indices_to_remove.clone());
-        let height = height_before - self.block_heights.summary().height;
-        self.event_proxy
-            .send_app_event(TerminalEvent::BlocksDropped(BlocksDroppedEvent {
-                indices: indices_to_remove,
-                height,
-            }));
+        if self.history_memory_level_bytes.is_some() {
+            self.event_proxy
+                .send_app_event(TerminalEvent::HistoryMemoryMeasured(total_bytes));
+        }
     }
 
     /// Gets the active background block, if one exists.
@@ -4145,6 +4201,10 @@ impl ansi::Handler for BlockList {
 
                 // Remove the active gap since it was removed from the block heights sum tree.
                 self.active_gap.take();
+
+                // The other panes should stop giving up blocks for history this one no
+                // longer holds
+                self.drop_oldest_blocks_over_memory_budget();
             }
             ClearMode::All => {
                 // TODO(alokedesai): Investigate how we can call `clear_visible_screen` here to have

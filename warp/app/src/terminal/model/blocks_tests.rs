@@ -3340,6 +3340,221 @@ fn test_history_memory_is_measured_once_per_block() {
     assert!(!block_list.history_block_memory_bytes.contains_key(&id));
 }
 
+fn history_memory_measured(events_rx: &async_channel::Receiver<Event>) -> Vec<usize> {
+    drain_terminal_events(events_rx)
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::HistoryMemoryMeasured(bytes) => Some(bytes),
+            _ => None,
+        })
+        .collect()
+}
+
+fn block_list_with_events() -> (BlockList, async_channel::Receiver<Event>) {
+    let (events_tx, events_rx) = async_channel::unbounded();
+    let block_list = new_bootstrapped_block_list(
+        None,
+        None,
+        ChannelEventListener::builder_for_test()
+            .with_terminal_events_tx(events_tx)
+            .build(),
+    );
+    (block_list, events_rx)
+}
+
+#[test]
+fn test_history_memory_level_lets_the_panes_holding_the_most_give_up_first() {
+    const MB: usize = BYTES_PER_MEGABYTE;
+    assert_eq!(history_memory_level([MB, 20 * MB], 0), None);
+    // Exactly at the limit is still within it
+    assert_eq!(
+        history_memory_level([3 * MB, 3 * MB, 4 * MB], 10),
+        Some(usize::MAX)
+    );
+    assert_eq!(history_memory_level([], 10), Some(usize::MAX));
+    // One pane goes down to 90% of the limit
+    assert_eq!(history_memory_level([20 * MB], 10), Some(9_437_130));
+    // The two small panes stay whole and the two large ones split what is left
+    assert_eq!(
+        history_memory_level([20 * MB, MB, 10 * MB, 2 * MB], 10),
+        Some(3_145_701)
+    );
+    assert_eq!(history_memory_level([4 * MB; 3], 10), Some(3_145_710));
+    assert_eq!(history_memory_level([MB, 30 * MB], 10), Some(8_388_554));
+}
+
+#[test]
+fn test_history_memory_level_drops_a_pane_over_it_down_to_it() {
+    let (mut block_list, events_rx) = block_list_with_events();
+    let mut ids = Vec::new();
+    for i in 0..8 {
+        ids.push(insert_block_with_output_lines(
+            &mut block_list,
+            &format!("command {i}"),
+            200,
+        ));
+    }
+    // Without a limit on all panes the pane reports nothing
+    assert!(history_memory_measured(&events_rx).is_empty());
+    let total = droppable_history_bytes(&block_list);
+    let sizes = ids
+        .iter()
+        .map(|id| history_bytes_of(&block_list, std::slice::from_ref(id)))
+        .collect_vec();
+
+    // A pane at or under its level keeps everything
+    block_list.update_history_memory_level(Some(usize::MAX));
+    block_list.update_history_memory_level(Some(total));
+    for id in &ids {
+        assert!(block_list.block_index_for_id(id).is_some());
+    }
+    assert_eq!(history_memory_measured(&events_rx), vec![total, total]);
+
+    // Over it, the oldest go until the pane is at the level, not 90% of it
+    let level = total / 2;
+    block_list.update_history_memory_level(Some(level));
+    let dropped = ids
+        .iter()
+        .take_while(|id| block_list.block_index_for_id(id).is_none())
+        .count();
+    assert!(dropped >= 1);
+    for id in &ids[dropped..] {
+        assert!(block_list.block_index_for_id(id).is_some());
+    }
+    let remaining = droppable_history_bytes(&block_list);
+    assert!(remaining <= level);
+    assert!(remaining + sizes[dropped - 1] > level);
+    assert_eq!(history_memory_measured(&events_rx), vec![remaining]);
+    assert_block_list_is_consistent(&mut block_list);
+
+    // The newest finished block stays whatever the level
+    block_list.update_history_memory_level(Some(0));
+    for id in &ids[..ids.len() - 1] {
+        assert!(block_list.block_index_for_id(id).is_none());
+    }
+    assert!(block_list.block_index_for_id(ids.last().unwrap()).is_some());
+    assert_eq!(
+        history_memory_measured(&events_rx),
+        vec![sizes[ids.len() - 1]]
+    );
+
+    // A level that goes back up has nothing to drop, so the pane does not measure again
+    block_list.update_history_memory_level(Some(usize::MAX));
+    assert!(history_memory_measured(&events_rx).is_empty());
+
+    // Clearing the pane tells the other panes its history is gone
+    block_list.clear_screen(ClearMode::ResetAndClear);
+    assert_eq!(history_memory_measured(&events_rx), vec![0]);
+}
+
+#[test]
+fn test_history_memory_pane_budget_applies_when_it_is_below_the_level() {
+    let (mut block_list, events_rx) = block_list_with_events();
+    let mut ids = Vec::new();
+    for i in 0..8 {
+        ids.push(insert_block_with_output_lines(
+            &mut block_list,
+            &format!("command {i}"),
+            200,
+        ));
+    }
+    let total = droppable_history_bytes(&block_list);
+    let sizes = ids
+        .iter()
+        .map(|id| history_bytes_of(&block_list, std::slice::from_ref(id)))
+        .collect_vec();
+
+    // The level leaves the pane alone, its own budget still drops it to 90% of the budget
+    block_list.update_history_memory_level(Some(total));
+    let budget = total - 1;
+    let target = budget / 100 * HISTORY_MEMORY_TARGET_PERCENT;
+    block_list.set_max_history_memory_bytes(budget);
+    let dropped = ids
+        .iter()
+        .take_while(|id| block_list.block_index_for_id(id).is_none())
+        .count();
+    let remaining = droppable_history_bytes(&block_list);
+    assert!(remaining <= target);
+    assert!(remaining + sizes[dropped - 1] > target);
+    assert_eq!(history_memory_measured(&events_rx).last(), Some(&remaining));
+
+    // A level below that wins
+    block_list.update_history_memory_level(Some(remaining / 2));
+    assert!(droppable_history_bytes(&block_list) <= remaining / 2);
+}
+
+#[test]
+fn test_idle_pane_shrinks_when_another_pane_grows() {
+    use crate::terminal::history_memory_ledger::HistoryMemoryLedger;
+    use crate::terminal::settings::TerminalSettings;
+    use crate::test_util::settings::initialize_settings_for_tests;
+    use settings::Setting as _;
+    use warpui::SingletonEntity as _;
+
+    fn level_bytes(app: &App) -> Option<usize> {
+        HistoryMemoryLedger::handle(app).read(app, |ledger, _| ledger.level_bytes())
+    }
+
+    // The first half of what a terminal view does: pass the pane's history on to the ledger
+    fn report(app: &mut App, pane: EntityId, events_rx: &async_channel::Receiver<Event>) {
+        for bytes in history_memory_measured(events_rx) {
+            HistoryMemoryLedger::handle(app).update(app, |ledger, ctx| {
+                ledger.update_pane(pane, bytes, ctx);
+            });
+        }
+    }
+
+    App::test((), |mut app| async move {
+        initialize_settings_for_tests(&mut app);
+        TerminalSettings::handle(&app).update(&mut app, |settings, ctx| {
+            let _ = settings.maximum_total_history_memory_mb.set_value(1, ctx);
+        });
+        let limit = BYTES_PER_MEGABYTE;
+        let target = limit / 100 * HISTORY_MEMORY_TARGET_PERCENT;
+        let (idle_pane, busy_pane) = (EntityId::new(), EntityId::new());
+        let (mut idle, idle_rx) = block_list_with_events();
+        let (mut busy, busy_rx) = block_list_with_events();
+        idle.update_history_memory_level(level_bytes(&app));
+        busy.update_history_memory_level(level_bytes(&app));
+
+        let mut idle_ids = Vec::new();
+        while droppable_history_bytes(&idle) < limit * 6 / 10 {
+            let command = format!("idle {}", idle_ids.len());
+            idle_ids.push(insert_block_with_output_lines(&mut idle, &command, 200));
+        }
+        report(&mut app, idle_pane, &idle_rx);
+        assert_eq!(level_bytes(&app), Some(usize::MAX));
+
+        // The busy pane runs commands until the two together are over the limit
+        let mut commands = 0;
+        while level_bytes(&app) == Some(usize::MAX) {
+            insert_block_with_output_lines(&mut busy, &format!("busy {commands}"), 200);
+            report(&mut app, busy_pane, &busy_rx);
+            commands += 1;
+        }
+        let idle_bytes = droppable_history_bytes(&idle);
+        let busy_bytes = droppable_history_bytes(&busy);
+        assert!(idle_bytes + busy_bytes > limit);
+        let level = level_bytes(&app).unwrap();
+        assert!(level < idle_bytes);
+        assert_eq!(idle_bytes.min(level) + busy_bytes.min(level), target);
+
+        // The idle pane runs nothing and still gives up its oldest blocks
+        idle.update_history_memory_level(Some(level));
+        busy.update_history_memory_level(Some(level));
+        assert!(droppable_history_bytes(&idle) <= level);
+        assert!(idle.block_index_for_id(&idle_ids[0]).is_none());
+        assert!(idle.block_index_for_id(idle_ids.last().unwrap()).is_some());
+        assert!(droppable_history_bytes(&idle) + droppable_history_bytes(&busy) <= target);
+        assert_block_list_is_consistent(&mut idle);
+
+        // Once both report, they are within the limit and the level is lifted
+        report(&mut app, idle_pane, &idle_rx);
+        report(&mut app, busy_pane, &busy_rx);
+        assert_eq!(level_bytes(&app), Some(usize::MAX));
+    });
+}
+
 #[test]
 fn test_block_selection_follows_blocks_dropped_before_it() {
     let event = BlocksDroppedEvent {

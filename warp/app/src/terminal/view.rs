@@ -418,6 +418,7 @@ use crate::terminal::event::{
 use crate::terminal::find::{BlockGridMatch, BlockListMatch, TerminalFindModel};
 use crate::terminal::general_settings::GeneralSettings;
 use crate::terminal::grid_size_util::grid_cell_dimensions;
+use crate::terminal::history_memory_ledger::{HistoryMemoryLedger, HistoryMemoryShare};
 use crate::terminal::input::inline_menu::InlineMenuPositioner;
 #[cfg(not(target_family = "wasm"))]
 use crate::terminal::input::slash_commands::fork_button_action;
@@ -2714,6 +2715,7 @@ pub struct TerminalView {
 
     /// The [`EntityId`] for this terminal view.
     view_id: EntityId,
+    _history_memory_share: HistoryMemoryShare,
 
     current_state: TerminalViewStateChange,
 
@@ -3684,6 +3686,15 @@ impl TerminalView {
             },
         );
 
+        let history_memory_ledger = HistoryMemoryLedger::handle(ctx);
+        ctx.subscribe_to_model(&history_memory_ledger, |me, ledger, _, ctx| {
+            let level_bytes = ledger.as_ref(ctx).level_bytes();
+            me.model.lock().update_history_memory_level(level_bytes);
+        });
+        model
+            .lock()
+            .update_history_memory_level(history_memory_ledger.as_ref(ctx).level_bytes());
+
         ctx.subscribe_to_model(&PaneSettings::handle(ctx), |_, _, event, ctx| {
             if matches!(
                 event,
@@ -4451,6 +4462,7 @@ impl TerminalView {
             privacy_settings_snapshot: privacy_settings_handle.as_ref(ctx).get_snapshot(ctx),
             was_ever_visible: false,
             view_id: ctx.view_id(),
+            _history_memory_share: history_memory_ledger.as_ref(ctx).share(ctx.view_id()),
             current_state: TerminalViewStateChange::default(),
             did_notify_long_running: false,
             is_focused_and_active: true,
@@ -13193,6 +13205,12 @@ impl TerminalView {
                 });
             }
             ModelEvent::BlocksDropped(event) => self.handle_blocks_dropped(event, ctx),
+            ModelEvent::HistoryMemoryMeasured(bytes) => {
+                let view_id = self.view_id;
+                HistoryMemoryLedger::handle(ctx).update(ctx, |ledger, ctx| {
+                    ledger.update_pane(view_id, *bytes, ctx);
+                });
+            }
             ModelEvent::BackgroundBlockStarted => {
                 // For now, this event is only used for telemetry. It may also
                 // be useful to request attention if the user's session starts

@@ -1512,6 +1512,11 @@ impl TerminalModel {
         self.block_list_mut().update_max_history_memory(megabytes);
     }
 
+    pub fn update_history_memory_level(&mut self, level_bytes: Option<usize>) {
+        self.block_list_mut()
+            .update_history_memory_level(level_bytes);
+    }
+
     #[cfg(any(test, feature = "integration_tests"))]
     pub fn are_any_events_pending(&self) -> bool {
         self.event_proxy.are_any_events_pending()

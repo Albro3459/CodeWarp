@@ -52,3 +52,9 @@ fn history_memory_is_only_capped_in_the_browser() {
     let expected = if cfg!(target_family = "wasm") { 128 } else { 0 };
     assert_eq!(DEFAULT_MAXIMUM_HISTORY_MEMORY_MB, expected);
 }
+
+#[test]
+fn total_history_memory_is_only_capped_in_the_browser() {
+    let expected = if cfg!(target_family = "wasm") { 512 } else { 0 };
+    assert_eq!(DEFAULT_MAXIMUM_TOTAL_HISTORY_MEMORY_MB, expected);
+}

@@ -56,6 +56,9 @@ pub enum Event {
     BackgroundBlockStarted,
     /// Sent after the oldest blocks were dropped to keep a pane within its memory budget
     BlocksDropped(BlocksDroppedEvent),
+    /// The bytes a pane's finished blocks are estimated to hold, sent after each memory budget
+    /// pass while the limit on all panes is on
+    HistoryMemoryMeasured(usize),
     ClipboardStore(ClipboardType, String),
     ClipboardLoad(
         ClipboardType,
@@ -458,6 +461,7 @@ impl Debug for Event {
             Event::BlocksDropped(event) => {
                 write!(f, "BlocksDropped({} blocks)", event.indices.len())
             }
+            Event::HistoryMemoryMeasured(bytes) => write!(f, "HistoryMemoryMeasured({bytes})"),
             Event::VisibleBootstrapBlock => write!(f, "VisibleBootstrapBlock"),
             Event::Title(title) => write!(f, "Title({title})"),
             Event::ClipboardStore(_, text) => write!(f, "ClipboardStore({text})"),
