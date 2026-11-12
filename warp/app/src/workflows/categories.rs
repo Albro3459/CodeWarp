@@ -354,7 +354,7 @@ impl SelectionState {
 
 /// A workflow with all necessary information to render.
 struct WorkflowForRender<'a> {
-    workflow_type: &'a WorkflowType,
+    workflow_type: &'a Arc<WorkflowType>,
     workflow_source: WorkflowSource,
     mouse_state_handle: &'a MouseStateHandle,
     workflow_match: WorkflowMatchType,
@@ -366,17 +366,20 @@ impl CategoriesView {
         app_workflows: impl IntoIterator<Item = Workflow>,
         ctx: &mut ViewContext<Self>,
     ) -> Self {
+        thread_local! {
+            // The bundled workflows are the same for every pane, so they are converted once and
+            // each view holds `Arc`s to them
+            static GLOBAL: HashMap<WorkflowTag, Vec<Arc<WorkflowType>>> =
+                CategoriesView::categorize_workflows(
+                    global_workflows()
+                        .into_iter()
+                        .map(Workflow::from) // convert from the public-facing Workflow type to the warp-internal Workflow type
+                        .map(WorkflowType::Local)
+                        .map(Arc::new),
+                );
+        }
         let mut categorized_workflows = HashMap::new();
-        categorized_workflows.insert(
-            WorkflowSource::Global,
-            Self::categorize_workflows(
-                global_workflows()
-                    .into_iter()
-                    .map(Workflow::from) // convert from the public-facing Workflow type to the warp-internal Workflow type
-                    .map(WorkflowType::Local)
-                    .map(Arc::new),
-            ),
-        );
+        categorized_workflows.insert(WorkflowSource::Global, GLOBAL.with(Clone::clone));
         categorized_workflows.insert(
             WorkflowSource::Local,
             Self::categorize_workflows(
@@ -423,7 +426,8 @@ impl CategoriesView {
             category_names: Default::default(),
             search_term: String::new(),
         };
-        workflows_view.compute_active_workflows(ctx);
+        // The list is built when the view opens: `on_load` always recomputes it, so a pane that
+        // never opens workflows holds no list and renders none
         workflows_view.compute_category_names();
 
         workflows_view
@@ -658,7 +662,7 @@ impl CategoriesView {
             .nth(index)
             .map(|filtered_workflows| {
                 (
-                    filtered_workflows.workflow_type,
+                    filtered_workflows.workflow_type.as_ref(),
                     filtered_workflows.workflow_source,
                 )
             })
