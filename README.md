@@ -72,6 +72,14 @@ git fetch --depth 1 upstream-warp <commit>:refs/upstream/warp/base
 git subtree merge --prefix=warp --squash refs/upstream/warp/base
 ```
 
+When a Warp pull changes the pin in `warp/rust-toolchain.toml`, install that toolchain and make it the default. rustup does not download a missing toolchain on its own here, so the build fails until this is done:
+
+```sh
+cd warp
+rustup toolchain install
+rustup default <new version>
+```
+
 panelwarp, after new commits on `dev`:
 
 ```sh
