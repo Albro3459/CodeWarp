@@ -54,11 +54,11 @@ fn test_size_counts_the_bytes_in_filled_chunks() {
         content.push_grapheme(&a);
     }
 
-    // Chunks keep their bytes inline, so the estimate has to count the chunks themselves. The
-    // map's nodes are a little over half full, which is where the upper bound comes from.
+    // Each chunk is one allocation a little larger than the bytes it holds, and the map only
+    // adds a key and a pointer per chunk.
     let size = content.get_size();
     assert!(size >= bytes, "{size} B for {bytes} B of content");
-    assert!(size <= bytes * 2, "{size} B for {bytes} B of content");
+    assert!(size <= bytes + bytes / 10, "{size} B for {bytes} B of content");
 }
 
 #[test]
@@ -73,17 +73,4 @@ fn test_size_shrinks_when_old_chunks_are_dropped() {
     content.truncate_front(ByteOffset::from(90 * Chunk::CHUNK_SIZE));
 
     assert!(content.get_size() < size_before / 5);
-}
-
-#[test]
-fn test_size_counts_a_whole_node_for_the_first_filled_chunk() {
-    let mut content = Content::new();
-    let a = Grapheme::new_from_str("a");
-    for _ in 0..Chunk::CHUNK_SIZE + 1 {
-        content.push_grapheme(&a);
-    }
-    assert_eq!(content.filled_chunks.len(), 1);
-
-    // The map allocates a node with room for 11 chunks to hold the first one.
-    assert!(content.get_heap_size() >= 11 * Chunk::CHUNK_SIZE);
 }

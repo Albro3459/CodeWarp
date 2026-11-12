@@ -41,17 +41,21 @@ pub struct Content {
     /// easily find all chunks starting from a given offset using the
     /// [`BTreeMap::range`] API, passing an open range starting from the
     /// target offset.
-    filled_chunks: BTreeMap<ByteOffset, Chunk>,
+    ///
+    /// Chunks are boxed so the map's nodes only hold pointers.  Nodes of a
+    /// map built by appending end up just over half full, which wasted
+    /// almost as many bytes as the content itself when chunks sat inline.
+    filled_chunks: BTreeMap<ByteOffset, Box<Chunk>>,
 
     /// The current chunk being built.
-    active_chunk: Chunk,
+    active_chunk: Box<Chunk>,
 }
 
 impl Content {
     pub fn new() -> Self {
         Self {
             filled_chunks: Default::default(),
-            active_chunk: Chunk::new(ByteOffset::zero()),
+            active_chunk: Box::new(Chunk::new(ByteOffset::zero())),
         }
     }
 
@@ -68,8 +72,10 @@ impl Content {
         if self.active_chunk.len() + grapheme_len > self.active_chunk.capacity() {
             // Set a new chunk as the last chunk.
             let new_start_offset = self.active_chunk.content_range().end;
-            let full_chunk =
-                std::mem::replace(&mut self.active_chunk, Chunk::new(new_start_offset));
+            let full_chunk = std::mem::replace(
+                &mut self.active_chunk,
+                Box::new(Chunk::new(new_start_offset)),
+            );
 
             // Insert the now-full chunk into the map.
             let chunk_end_byte_offset = full_chunk.content_range().end - 1;
@@ -160,12 +166,14 @@ impl Index<Range<ByteOffset>> for Content {
 // actually traversing the BTreeMap is expensive, and using this estimate
 // is close enough for our purposes.
 //
-// A chunk holds its bytes inline, so it has no heap size of its own and each
-// filled chunk costs its full size inside the map's nodes.
+// Every chunk is its own allocation of the same size, and the map's nodes
+// hold a key and a pointer per filled chunk.
 impl GetSize for Content {
     fn get_heap_size(&self) -> usize {
-        let entry_size = std::mem::size_of::<(ByteOffset, Chunk)>();
-        super::size_in_appended_btree(self.filled_chunks.len(), entry_size)
+        let chunks = self.filled_chunks.len() + 1;
+        let entry_size = std::mem::size_of::<(ByteOffset, Box<Chunk>)>();
+        chunks * std::mem::size_of::<Chunk>()
+            + super::size_in_appended_btree(self.filled_chunks.len(), entry_size)
     }
 }
 
