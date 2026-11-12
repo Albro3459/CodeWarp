@@ -2824,3 +2824,39 @@ fn test_full_grid_clear_drops_active_hyperlink() {
         }
     }
 }
+
+#[test]
+fn keyboard_mode_stack_restores_modes_and_keeps_its_depth_limit() {
+    let mut grid = GridHandler::new_for_test(2, 4);
+    let stack_len = |grid: &GridHandler| grid.ansi_handler_state.keyboard_mode_stack.len();
+    assert_eq!(stack_len(&grid), 0);
+    // Nothing is reserved until a program pushes a mode.
+    assert_eq!(grid.ansi_handler_state.keyboard_mode_stack.capacity(), 0);
+
+    grid.push_keyboard_mode(KeyboardModes::DISAMBIGUATE_ESC_CODES);
+    grid.push_keyboard_mode(KeyboardModes::REPORT_EVENT_TYPES);
+    assert_eq!(
+        grid.ansi_handler_state.keyboard_mode,
+        KeyboardModes::REPORT_EVENT_TYPES
+    );
+
+    grid.pop_keyboard_modes(1);
+    assert_eq!(
+        grid.ansi_handler_state.keyboard_mode,
+        KeyboardModes::DISAMBIGUATE_ESC_CODES
+    );
+    grid.pop_keyboard_modes(5);
+    assert_eq!(grid.ansi_handler_state.keyboard_mode, KeyboardModes::NO_MODE);
+    assert_eq!(stack_len(&grid), 0);
+
+    // The stack is not allocated up front, and still stops growing at its limit.
+    for _ in 0..KEYBOARD_MODE_STACK_MAX_DEPTH + 10 {
+        grid.push_keyboard_mode(KeyboardModes::REPORT_ALL_KEYS_AS_ESC);
+    }
+    assert_eq!(stack_len(&grid), KEYBOARD_MODE_STACK_MAX_DEPTH);
+
+    grid.reset_keyboard_mode_state();
+    assert_eq!(stack_len(&grid), 0);
+    assert_eq!(grid.ansi_handler_state.keyboard_mode_stack.capacity(), 0);
+    assert_eq!(grid.ansi_handler_state.keyboard_mode, KeyboardModes::NO_MODE);
+}

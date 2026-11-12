@@ -47,15 +47,17 @@ pub struct Content {
     /// almost as many bytes as the content itself when chunks sat inline.
     filled_chunks: BTreeMap<ByteOffset, Box<Chunk>>,
 
-    /// The current chunk being built.
-    active_chunk: Box<Chunk>,
+    /// The current chunk being built.  It is allocated by the first push:
+    /// most grids are short enough to never reach flat storage, and every
+    /// block has four of them.
+    active_chunk: Option<Box<Chunk>>,
 }
 
 impl Content {
     pub fn new() -> Self {
         Self {
             filled_chunks: Default::default(),
-            active_chunk: Box::new(Chunk::new(ByteOffset::zero())),
+            active_chunk: None,
         }
     }
 
@@ -68,21 +70,23 @@ impl Content {
             Chunk::CHUNK_SIZE
         );
 
+        let active_chunk = self
+            .active_chunk
+            .get_or_insert_with(|| Box::new(Chunk::new(ByteOffset::zero())));
+
         // Check to make sure there's enough room in the active chunk.
-        if self.active_chunk.len() + grapheme_len > self.active_chunk.capacity() {
+        if active_chunk.len() + grapheme_len > active_chunk.capacity() {
             // Set a new chunk as the last chunk.
-            let new_start_offset = self.active_chunk.content_range().end;
-            let full_chunk = std::mem::replace(
-                &mut self.active_chunk,
-                Box::new(Chunk::new(new_start_offset)),
-            );
+            let new_start_offset = active_chunk.content_range().end;
+            let full_chunk =
+                std::mem::replace(active_chunk, Box::new(Chunk::new(new_start_offset)));
 
             // Insert the now-full chunk into the map.
             let chunk_end_byte_offset = full_chunk.content_range().end - 1;
             self.filled_chunks.insert(chunk_end_byte_offset, full_chunk);
         }
 
-        self.active_chunk.push_char_or_str(grapheme.content());
+        active_chunk.push_char_or_str(grapheme.content());
     }
 
     /// Truncates the content to the given length, in bytes.
@@ -91,11 +95,13 @@ impl Content {
         let mut truncated_chunks = self.filled_chunks.split_off(&new_len);
         // If we split off any chunks, the first removed chunk is our new active chunk.
         if let Some((_, active_chunk)) = truncated_chunks.pop_first() {
-            self.active_chunk = active_chunk;
+            self.active_chunk = Some(active_chunk);
         }
 
         // Shorten the active chunk accordingly.
-        self.active_chunk.truncate(new_len);
+        if let Some(active_chunk) = &mut self.active_chunk {
+            active_chunk.truncate(new_len);
+        }
 
         debug_assert_eq!(self.end_offset(), new_len.as_usize());
     }
@@ -124,7 +130,9 @@ impl Content {
     /// nature of the buffer, it is not a true measure of the actual amount of
     /// content stored.
     pub fn end_offset(&self) -> usize {
-        self.active_chunk.start_offset.as_usize() + self.active_chunk.len()
+        self.active_chunk
+            .as_ref()
+            .map_or(0, |chunk| chunk.content_range().end.as_usize())
     }
 }
 
@@ -134,12 +142,17 @@ impl Index<Range<ByteOffset>> for Content {
     fn index(&self, index: Range<ByteOffset>) -> &Self::Output {
         // Get the chunk that contains the start of the range, and the offset
         // of the start of that chunk.
-        let chunk = self
+        let Some(chunk) = self
             .filled_chunks
             .range(index.start..)
             .next()
             .map(|(_, v)| v)
-            .unwrap_or(&self.active_chunk);
+            .or(self.active_chunk.as_ref())
+        else {
+            // Nothing has been pushed yet, so only the empty range is valid.
+            debug_assert!(index.is_empty());
+            return "";
+        };
 
         // Compute the start and end of the range within the chunk.
         debug_assert!(
@@ -170,7 +183,7 @@ impl Index<Range<ByteOffset>> for Content {
 // hold a key and a pointer per filled chunk.
 impl GetSize for Content {
     fn get_heap_size(&self) -> usize {
-        let chunks = self.filled_chunks.len() + 1;
+        let chunks = self.filled_chunks.len() + usize::from(self.active_chunk.is_some());
         let entry_size = std::mem::size_of::<(ByteOffset, Box<Chunk>)>();
         chunks * std::mem::size_of::<Chunk>()
             + super::size_in_appended_btree(self.filled_chunks.len(), entry_size)

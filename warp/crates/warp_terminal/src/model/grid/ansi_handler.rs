@@ -138,7 +138,12 @@ impl State {
             dirty_cells_range: Default::default(),
             pane_size: size_info.pane_size_px(),
             keyboard_mode: KeyboardModes::NO_MODE,
-            keyboard_mode_stack: BoundedVecDeque::new(super::KEYBOARD_MODE_STACK_MAX_DEPTH),
+            // Few programs push a keyboard mode, and every grid of every block has a stack,
+            // so its space is only allocated once something is pushed
+            keyboard_mode_stack: BoundedVecDeque::with_capacity(
+                0,
+                super::KEYBOARD_MODE_STACK_MAX_DEPTH,
+            ),
         }
     }
 }

@@ -389,8 +389,8 @@ struct EndOfPromptMarker {
 }
 
 /// The memory a `BTreeMap` takes for `entries` entries of `entry_size` bytes
-/// each that were inserted in ascending key order, which is how flat storage
-/// fills its maps. A node has room for 11 entries and is allocated whole. One
+/// each that were inserted in ascending key order, which is how the content
+/// fills its chunk map. A node has room for 11 entries and is allocated whole. One
 /// that overflows on an append keeps 6 of them, so the nodes end up a little
 /// over half full.
 fn size_in_appended_btree(entries: usize, entry_size: usize) -> usize {

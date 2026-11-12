@@ -17,9 +17,10 @@ fn test_large_grapheme_starts_new_chunk() {
     content.push_grapheme(&grapheme);
 
     assert_eq!(content.filled_chunks.len(), 1);
-    assert_eq!(grapheme.len().as_usize(), content.active_chunk.len());
+    let active_chunk = content.active_chunk.as_ref().unwrap();
+    assert_eq!(grapheme.len().as_usize(), active_chunk.len());
     assert_eq!(
-        content.active_chunk.start_offset,
+        active_chunk.start_offset,
         ByteOffset::from(Chunk::CHUNK_SIZE - 1)
     );
 }
@@ -34,13 +35,15 @@ fn test_truncate_front_drops_old_chunks() {
     let grapheme = Grapheme::new_from_str("🚀");
     content.push_grapheme(&grapheme);
 
+    let active_chunk_start = content.active_chunk.as_ref().unwrap().start_offset;
+
     // Drop everything before the active chunk except for one byte.
-    content.truncate_front(content.active_chunk.start_offset - 1);
+    content.truncate_front(active_chunk_start - 1);
     // This should't affect the one filled chunk.
     assert_eq!(content.filled_chunks.len(), 1);
 
     // Drop everything before the active chunk.
-    content.truncate_front(content.active_chunk.start_offset);
+    content.truncate_front(active_chunk_start);
     // Ensure the filled chunk was dropped.
     assert!(content.filled_chunks.is_empty());
 }
@@ -73,4 +76,39 @@ fn test_size_shrinks_when_old_chunks_are_dropped() {
     content.truncate_front(ByteOffset::from(90 * Chunk::CHUNK_SIZE));
 
     assert!(content.get_size() < size_before / 5);
+}
+
+#[test]
+fn test_empty_content_allocates_nothing() {
+    let mut content = Content::new();
+    assert_eq!(content.get_heap_size(), 0);
+    assert_eq!(content.end_offset(), 0);
+    assert_eq!(&content[ByteOffset::zero()..ByteOffset::zero()], "");
+
+    // Truncating before anything was pushed leaves it empty.
+    content.truncate(ByteOffset::zero());
+    content.truncate_front(ByteOffset::zero());
+    assert_eq!(content.get_heap_size(), 0);
+
+    content.push_grapheme(&Grapheme::new_from_str("a"));
+    assert_eq!(content.end_offset(), 1);
+    assert_eq!(&content[ByteOffset::zero()..ByteOffset::from(1)], "a");
+    assert!(content.get_heap_size() >= Chunk::CHUNK_SIZE);
+}
+
+#[test]
+fn test_push_after_truncating_everything() {
+    let mut content = Content::new();
+    let a = Grapheme::new_from_str("a");
+    for _ in 0..3 * Chunk::CHUNK_SIZE {
+        content.push_grapheme(&a);
+    }
+
+    content.truncate(ByteOffset::zero());
+    assert_eq!(content.end_offset(), 0);
+    assert!(content.filled_chunks.is_empty());
+
+    content.push_grapheme(&Grapheme::new_from_str("b"));
+    assert_eq!(content.end_offset(), 1);
+    assert_eq!(&content[ByteOffset::zero()..ByteOffset::from(1)], "b");
 }
