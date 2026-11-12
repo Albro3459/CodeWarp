@@ -20466,7 +20466,10 @@ impl TerminalView {
         if let Some(index) = self.active_filter_editor_block_index {
             match event.index_after_drop(index) {
                 Some(index) => self.active_filter_editor_block_index = Some(index),
-                None => self.close_block_filter_editor(ctx),
+                None => {
+                    self.close_block_filter_editor(ctx);
+                    self.redetermine_global_focus(ctx);
+                }
             }
         }
         self.agent_transcript_selection =
@@ -20479,8 +20482,14 @@ impl TerminalView {
                 });
 
         // A menu, tooltip or hovered link that was opened for a block names it by index, and
-        // these are short lived, so they are closed instead of moved
-        self.close_context_menu(ctx, false);
+        // these are short lived, so they are closed instead of moved. An open menu holds the
+        // focus, which goes back to where it belongs when the menu closes
+        let is_block_list_menu_open = self.context_menu_state.as_ref().is_some_and(|state| {
+            matches!(state.menu_type, ContextMenuType::BlockList { .. })
+        });
+        if is_block_list_menu_open {
+            self.close_context_menu(ctx, true);
+        }
         self.dismiss_tooltips(ctx);
         self.highlighted_link.take(&mut self.model.lock());
         self.last_hover_fragment_boundary = None;
