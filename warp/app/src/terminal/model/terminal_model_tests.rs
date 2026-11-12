@@ -2369,3 +2369,20 @@ fn cloud_mode_setup_phase_ended_does_not_emit_when_not_sharing() {
     let events: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
     assert!(events.is_empty());
 }
+
+#[test]
+fn entering_the_alt_screen_allocates_no_rows() {
+    let mut terminal = TerminalModel::mock(None, None);
+    let heap_bytes = |terminal: &TerminalModel| {
+        terminal
+            .alt_screen()
+            .grid_handler()
+            .grid_storage()
+            .estimated_heap_usage_bytes()
+    };
+    let before = heap_bytes(&terminal);
+
+    terminal.enter_alt_screen(true);
+
+    assert_eq!(heap_bytes(&terminal), before);
+}

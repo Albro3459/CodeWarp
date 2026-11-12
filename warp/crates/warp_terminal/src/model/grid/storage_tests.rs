@@ -1,4 +1,7 @@
-use crate::model::cell::Cell;
+use std::mem;
+
+use crate::model::ansi::{Color, NamedColor};
+use crate::model::cell::{Cell, LineLength as _};
 use crate::model::grid::row::Row;
 use crate::model::grid::storage::Storage;
 
@@ -875,4 +878,210 @@ fn partially_filled_row(content: char, columns_to_fill: usize, total_columns: us
         row[col] = cell;
     }
     row
+}
+
+#[test]
+fn blank_row_reads_as_default_cells() {
+    let row = Row::new(4);
+    let defaults = vec![Cell::default(); 4];
+
+    assert_eq!(row.estimated_heap_usage_bytes(), 0);
+    assert_eq!(row.len(), 4);
+    assert_eq!(row[3], Cell::default());
+    assert_eq!(row.get(3), Some(&Cell::default()));
+    assert_eq!(row.get(4), None);
+    assert_eq!(row.last(), Some(&Cell::default()));
+    assert_eq!(&row[..], &defaults[..]);
+    assert_eq!(&row[1..3], &defaults[1..3]);
+    assert_eq!(&row[..2], &defaults[..2]);
+    assert_eq!(&row[2..], &defaults[2..]);
+    assert_eq!(&row[..=1], &defaults[..=1]);
+    assert!(row.dirty_cells().is_empty());
+    assert!(row.is_clear());
+    assert!(row.has_no_end_of_prompt_marker());
+    assert_eq!(row.line_length(), 0);
+    assert_eq!(row, Row::from_vec(defaults, 0));
+}
+
+#[test]
+#[should_panic]
+fn blank_row_read_past_the_end_panics() {
+    let row = Row::new(4);
+    let _ = &row[4];
+}
+
+#[test]
+fn writing_a_cell_allocates_the_row() {
+    let mut row = Row::new(4);
+    row[2].c = 'x';
+
+    assert_eq!(row.estimated_heap_usage_bytes(), 4 * mem::size_of::<Cell>());
+    assert_eq!(row.len(), 4);
+    assert_eq!(row.occ, 3);
+    assert_eq!(row[2].c, 'x');
+    assert_eq!(row[0], Cell::default());
+    assert_eq!(row[3], Cell::default());
+    assert_eq!(row.dirty_cells().len(), 3);
+    assert!(!row.is_clear());
+    assert_eq!(row.line_length(), 3);
+}
+
+#[test]
+fn writing_through_a_slice_allocates_the_row() {
+    let mut row = Row::new(4);
+    row[1..3][1].c = 'x';
+
+    assert_eq!(row.estimated_heap_usage_bytes(), 4 * mem::size_of::<Cell>());
+    assert_eq!(row[2].c, 'x');
+
+    let mut row = Row::new(4);
+    for cell in &mut row {
+        cell.c = 'y';
+    }
+    assert_eq!(row.len(), 4);
+    assert!(row[..].iter().all(|cell| cell.c == 'y'));
+}
+
+#[test]
+fn blank_row_stays_blank_through_resize_reset_and_clear() {
+    let mut row = Row::new(4);
+
+    row.grow(8);
+    assert_eq!(row.len(), 8);
+    assert_eq!(row.shrink(3), None);
+    assert_eq!(row.len(), 3);
+    row.truncate(2);
+    assert_eq!(row.len(), 2);
+    row.reset(&Cell::default());
+    row.clear(.., Color::Named(NamedColor::Background));
+
+    assert_eq!(row.estimated_heap_usage_bytes(), 0);
+    assert_eq!(row.len(), 2);
+    assert_eq!(row[1], Cell::default());
+}
+
+#[test]
+fn coloured_reset_and_clear_allocate_a_blank_row() {
+    let red = Color::Named(NamedColor::Red);
+
+    let mut row = Row::new(3);
+    row.reset(&Cell::from(red));
+    assert_eq!(row.estimated_heap_usage_bytes(), 3 * mem::size_of::<Cell>());
+    assert!(row[..].iter().all(|cell| cell.bg == red));
+
+    let mut row = Row::new(3);
+    row.clear(1..3, red);
+    assert_eq!(row[0], Cell::default());
+    assert_eq!(row[1], Cell::from(red));
+    assert_eq!(row[2], Cell::from(red));
+}
+
+#[test]
+fn blank_row_serializes_like_an_allocated_one() {
+    let blank = Row::new(3);
+    let allocated = Row::from_vec(vec![Cell::default(); 3], 0);
+
+    let json = serde_json::to_string(&blank).unwrap();
+    assert_eq!(json, serde_json::to_string(&allocated).unwrap());
+
+    let restored: Row = serde_json::from_str(&json).unwrap();
+    assert_eq!(restored, blank);
+    assert_eq!(restored.len(), 3);
+}
+
+#[test]
+fn heap_estimate_counts_only_allocated_rows() {
+    let mut storage = Storage::with_capacity(3, 10, false);
+    let row_structs = storage.inner.capacity() * mem::size_of::<Row>();
+    assert_eq!(storage.estimated_heap_usage_bytes(), row_structs);
+
+    storage[1][0].c = 'x';
+    assert_eq!(
+        storage.estimated_heap_usage_bytes(),
+        row_structs + 10 * mem::size_of::<Cell>()
+    );
+}
+
+#[test]
+fn swap_moves_blank_and_allocated_rows() {
+    let mut storage = Storage::with_capacity(2, 3, false);
+    storage[0][1].c = 'x';
+
+    storage.swap(0, 1);
+
+    assert_eq!(storage[1][1].c, 'x');
+    assert_eq!(storage[0][1], Cell::default());
+    assert_eq!(storage[0].estimated_heap_usage_bytes(), 0);
+}
+
+#[test]
+fn edits_that_add_or_remove_cells_allocate_a_blank_row() {
+    let mut x = Cell::default();
+    x.c = 'x';
+
+    let mut row = Row::new(4);
+    row.append(&mut vec![x.clone()]);
+    assert_eq!(row.len(), 5);
+    assert_eq!(row[4], x);
+    assert_eq!(row[0], Cell::default());
+
+    let mut row = Row::new(4);
+    row.append_front(vec![x.clone()]);
+    assert_eq!(row.len(), 5);
+    assert_eq!(row[0], x);
+    assert_eq!(row[4], Cell::default());
+
+    let mut row = Row::new(4);
+    let front = row.front_split_off(1);
+    assert_eq!(front, vec![Cell::default()]);
+    assert_eq!(row.len(), 3);
+
+    let mut row = Row::new(4);
+    *row.last_mut().unwrap() = x.clone();
+    assert_eq!(row[3], x);
+    assert_eq!(row.occ, 4);
+
+    let mut row = Row::new(4);
+    *row.get_mut(2).unwrap() = x.clone();
+    assert_eq!(row[2], x);
+    assert!(row.get_mut(4).is_none());
+}
+
+#[test]
+fn clone_of_a_blank_row_is_blank_and_separate() {
+    let blank = Row::new(6);
+    let mut copy = blank.clone();
+    assert_eq!(copy, blank);
+    assert_eq!(copy.estimated_heap_usage_bytes(), 0);
+
+    copy[1].c = 'x';
+    assert_ne!(copy, blank);
+    assert_eq!(blank.estimated_heap_usage_bytes(), 0);
+}
+
+#[test]
+#[should_panic]
+fn blank_row_write_past_the_end_panics() {
+    let mut row = Row::new(3);
+    row[3].c = 'x';
+}
+
+#[test]
+fn blank_rows_of_different_widths_read_their_own_width() {
+    let narrow = Row::new(3);
+    assert_eq!(narrow[..].len(), 3);
+    let wide = Row::new(500);
+    assert_eq!(wide[..].len(), 500);
+    assert!(wide[..].iter().all(|cell| *cell == Cell::default()));
+    assert_eq!(narrow[..].len(), 3);
+}
+
+#[test]
+fn erasing_up_to_a_cell_marks_that_cell_dirty() {
+    let red = Color::Named(NamedColor::Red);
+    let mut row = Row::new(10);
+    row.clear(..=5, red);
+    assert_eq!(row[5], Cell::from(red));
+    assert_eq!(row[6], Cell::default());
+    assert_eq!(row.occ, 6);
 }

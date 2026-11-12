@@ -9,7 +9,7 @@ use warp_core::features::FeatureFlag;
 
 use super::*;
 use crate::terminal::model::ansi::{Attr, Handler};
-use crate::terminal::model::cell::Flags;
+use crate::terminal::model::cell::{Cell, Flags};
 use crate::terminal::model::header_grid::PromptEndPoint;
 use crate::terminal::model::session::SessionInfo;
 use crate::terminal::model::test_utils::{
@@ -564,6 +564,26 @@ fn test_background_block() {
         block.height(&crate::terminal::model::block::TranscriptScope::Terminal),
         4.2
     );
+}
+
+#[test]
+fn test_fresh_block_grids_hold_no_cells() {
+    let size = SizeInfo::new_without_font_metrics(38, 180);
+    let mut block = TestBlockBuilder::new().with_size_info(size).build();
+    let row_bytes = 180 * std::mem::size_of::<Cell>();
+
+    // Four grids the size of the screen, none of them written to yet.
+    assert!(block.grid_storage_bytes() < 2 * row_bytes);
+
+    // The carriage return the shell writes at idle does not allocate anything.
+    block.start_background(None);
+    let started = block.grid_storage_bytes();
+    block.carriage_return();
+    assert_eq!(block.grid_storage_bytes(), started);
+
+    block.input('x');
+    assert_eq!(block.grid_storage_bytes(), started + row_bytes);
+    assert_eq!(block.output_grid.contents_to_string(true, None), "x\r\n");
 }
 
 #[test]

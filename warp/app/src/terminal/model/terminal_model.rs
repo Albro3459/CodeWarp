@@ -2206,7 +2206,7 @@ impl TerminalModel {
             self.alt_screen
                 .grid_storage_mut()
                 .region_mut(..)
-                .each(|cell| *cell = bg.into());
+                .clear(bg);
             self.alt_screen.grid_handler_mut().clear_secrets();
         }
 

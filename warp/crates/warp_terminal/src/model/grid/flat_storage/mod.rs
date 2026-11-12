@@ -138,10 +138,17 @@ impl FlatStorage {
     pub fn pop_rows(&mut self, count: usize) -> Vec<Row> {
         let start_row = self.total_rows().saturating_sub(count);
 
-        // Materialize the rows that we're popping off.
+        // Materialize the rows that we're popping off.  Empty rows come back
+        // blank, so they hold no cells until something is written to them.
         let rows = self
             .rows_from(start_row)
-            .map(Rc::unwrap_or_clone)
+            .map(|row| {
+                if row.len() > 0 && row[..].iter().all(|cell| *cell == cell::Cell::DEFAULT) {
+                    Row::new(row.len())
+                } else {
+                    Rc::unwrap_or_clone(row)
+                }
+            })
             .collect_vec();
 
         // Truncate internal data structures to exclude the rows we're

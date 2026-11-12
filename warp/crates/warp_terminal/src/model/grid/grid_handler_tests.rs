@@ -3176,3 +3176,200 @@ fn test_end_of_prompt_in_flat_storage_survives_resize() {
     assert_eq!(grid.prompt_end_point(), expected.prompt_end_point());
     assert_eq!(grid_contents(&grid), grid_contents(&expected));
 }
+
+fn new_grid_handler(rows: usize, columns: usize) -> GridHandler {
+    GridHandler::new(
+        SizeInfo::new_without_font_metrics(rows, columns),
+        MAX_SCROLL_LIMIT,
+        ChannelEventListener::new_for_test(),
+        false,
+        ObfuscateSecrets::No,
+        PerformResetGridChecks::default(),
+    )
+}
+
+fn grid_heap_bytes(grid: &GridHandler) -> usize {
+    grid.grid_storage().estimated_heap_usage_bytes()
+}
+
+#[test]
+fn test_fresh_grid_handler_holds_no_cells() {
+    let grid = new_grid_handler(38, 180);
+
+    assert!(grid_heap_bytes(&grid) < 180 * mem::size_of::<Cell>());
+    let row = grid.row(37).expect("row should exist");
+    assert_eq!(row.len(), 180);
+    assert!(row[..].iter().all(|cell| *cell == Cell::default()));
+}
+
+#[test]
+fn test_written_rows_read_back_and_blank_rows_stay_blank() {
+    let mut grid = new_grid_handler(5, 10);
+    let empty = grid_heap_bytes(&grid);
+
+    for c in "ab".chars() {
+        grid.input(c);
+    }
+    grid.carriage_return();
+    grid.linefeed();
+    grid.linefeed();
+    grid.input('c');
+
+    assert_eq!(
+        grid_heap_bytes(&grid),
+        empty + 2 * 10 * mem::size_of::<Cell>()
+    );
+    assert_eq!(
+        grid.bounds_to_string(
+            Point::new(0, 0),
+            Point::new(4, 9),
+            true,
+            RespectObfuscatedSecrets::No,
+            false,
+            RespectDisplayedOutput::No
+        ),
+        "ab\r\n\r\nc\r\n\r\n\r\n"
+    );
+    let blank = grid.row(1).expect("row should exist");
+    assert_eq!(blank.get(9), Some(&Cell::default()));
+    assert!(blank.is_clear());
+    assert_eq!(
+        grid.cell_type(Point::new(1, 4)),
+        grid.cell_type(Point::new(4, 4))
+    );
+}
+
+#[test]
+fn test_erasing_blank_rows_keeps_them_blank() {
+    let mut grid = new_grid_handler(5, 10);
+    grid.input('a');
+    let heap = grid_heap_bytes(&grid);
+
+    grid.goto(VisibleRow(2), 3);
+    grid.clear_line(ansi::LineClearMode::Right);
+    grid.clear_line(ansi::LineClearMode::Left);
+    grid.clear_line(ansi::LineClearMode::All);
+    grid.erase_chars(4);
+    grid.clear_screen(ansi::ClearMode::Below);
+
+    assert_eq!(grid_heap_bytes(&grid), heap);
+    assert_eq!(grid.grid_storage()[0][0].c, 'a');
+
+    grid.clear_screen(ansi::ClearMode::Above);
+    assert_eq!(grid.grid_storage()[0][0], Cell::default());
+    assert_eq!(grid_heap_bytes(&grid), heap);
+}
+
+#[test]
+fn test_erasing_with_a_background_colour_fills_blank_rows() {
+    let red = Color::Named(NamedColor::Red);
+    let mut grid = new_grid_handler(3, 4);
+
+    grid.goto(VisibleRow(1), 1);
+    grid.terminal_attribute(ansi::Attr::Background(red));
+    grid.clear_line(ansi::LineClearMode::Right);
+
+    let storage = grid.grid_storage();
+    assert_eq!(storage[1][0], Cell::default());
+    for col in 1..4 {
+        assert_eq!(storage[1][col], Cell::from(red));
+    }
+    assert_eq!(storage[0].estimated_heap_usage_bytes(), 0);
+    assert_eq!(storage[2].estimated_heap_usage_bytes(), 0);
+
+    grid.clear_screen(ansi::ClearMode::Below);
+    let storage = grid.grid_storage();
+    assert!(storage[2][..].iter().all(|cell| *cell == Cell::from(red)));
+    assert_eq!(storage[0].estimated_heap_usage_bytes(), 0);
+}
+
+#[test]
+fn test_resizing_keeps_blank_rows_blank() {
+    let mut grid = new_grid_handler(4, 8);
+    for c in "hello".chars() {
+        grid.input(c);
+    }
+    let one_row = 8 * mem::size_of::<Cell>();
+    assert_eq!(
+        grid_heap_bytes(&grid),
+        grid_heap_bytes(&new_grid_handler(4, 8)) + one_row
+    );
+
+    for (rows, columns) in [(4, 20), (10, 20), (10, 8), (3, 8)] {
+        grid.resize(SizeInfo::new_without_font_metrics(rows, columns));
+
+        let storage = grid.grid_storage();
+        let allocated = (0..storage.total_rows())
+            .filter(|&row| storage[row].estimated_heap_usage_bytes() > 0)
+            .count();
+        assert_eq!(allocated, 1, "after resizing to {rows}x{columns}");
+        assert_eq!(
+            grid.bounds_to_string(
+                Point::new(0, 0),
+                Point::new(0, columns - 1),
+                true,
+                RespectObfuscatedSecrets::No,
+                false,
+                RespectDisplayedOutput::No
+            ),
+            "hello\r\n"
+        );
+    }
+}
+
+#[test]
+fn test_erase_left_with_a_background_colour_marks_the_cursor_cell_dirty() {
+    let red = Color::Named(NamedColor::Red);
+    let mut grid = new_grid_handler(3, 10);
+
+    grid.goto(VisibleRow(0), 5);
+    grid.terminal_attribute(ansi::Attr::Background(red));
+    grid.clear_line(ansi::LineClearMode::Left);
+
+    let row = &grid.grid_storage()[0];
+    assert_eq!(row[5], Cell::from(red));
+    assert!(row.occ >= 6, "occ is {}", row.occ);
+}
+
+/// The row is recycled as the new bottom line when the screen scrolls, and
+/// `Row::reset` only resets the cells marked dirty
+#[test]
+fn test_row_erased_left_with_a_background_colour_is_clean_when_reused() {
+    let red = Color::Named(NamedColor::Red);
+    let mut grid = new_grid_handler(3, 10);
+
+    grid.goto(VisibleRow(0), 5);
+    grid.terminal_attribute(ansi::Attr::Background(red));
+    grid.clear_line(ansi::LineClearMode::Left);
+    grid.terminal_attribute(ansi::Attr::Reset);
+
+    // Scroll the top row out. Its `Row` becomes the new bottom line.
+    grid.goto(VisibleRow(2), 0);
+    grid.linefeed();
+
+    let bottom = &grid.grid_storage()[VisibleRow(2)];
+    for col in 0..10 {
+        assert_eq!(bottom[col], Cell::default(), "col {col}");
+    }
+}
+
+/// The same row in scrollback: flat storage stores only the cells marked dirty
+#[test]
+fn test_row_erased_left_with_a_background_colour_keeps_it_in_scrollback() {
+    let red = Color::Named(NamedColor::Red);
+    let mut grid = new_grid_handler(3, 10);
+
+    grid.goto(VisibleRow(0), 5);
+    grid.terminal_attribute(ansi::Attr::Background(red));
+    grid.clear_line(ansi::LineClearMode::Left);
+    grid.terminal_attribute(ansi::Attr::Reset);
+
+    grid.goto(VisibleRow(2), 0);
+    grid.linefeed();
+
+    assert_eq!(grid.history_size(), 1);
+    let scrolled = grid.row(0).expect("row should exist");
+    for col in 0..=5 {
+        assert_eq!(scrolled[col].bg, red, "col {col}");
+    }
+}
