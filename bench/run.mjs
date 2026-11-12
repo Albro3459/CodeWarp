@@ -683,6 +683,9 @@ const scenarios = {
       expect('a fresh page starts under 45 MB of wasm memory', fresh.wasmMB < 45, `${round(fresh.wasmMB)} MB with one tab`);
       for (let tabs = 2; tabs <= 6; tabs++) await newPane(warp);
       await sleep(4000);
+      // An idle pane holds about ten grids the size of the screen. Blank rows must not hold cells
+      const idleTabMB = ((await sample(warp, server.pid, '')).wasmMB - fresh.wasmMB) / 5;
+      expect('an idle tab keeps under 2.2 MB', idleTabMB < 2.2, `${round(idleTabMB, 2)} MB per tab`);
 
       // A tab event must not make the other shells run anything
       const traffic = async (action) => {
