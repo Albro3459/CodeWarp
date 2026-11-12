@@ -67,6 +67,8 @@ What changed in the second pass:
 
 On the web both history settings live in localStorage, under `MaximumHistoryMemoryMb` and `MaximumTotalHistoryMemoryMb`, so a host page can set them. The stored item is the setting's JSON value as a JSON string: `"64"` including the quotes for 64.
 
+`wasm-opt -Os` on the finished wasm file is the last step of a release build. The numbers above are from before it. It takes the file from 54 MB to 50 MB and makes fast output 4 to 9% quicker: plain lines 28.6 to 31.1 MB/s, coloured lines 41.2 to 42.9, one line rewritten in place 44.5 to 48.1. Load time and memory do not change. `-O3` gave the same within noise. `panelwarp/scripts/build-warp.sh` already ran it at `-O2`, the benchmark builds had skipped it.
+
 The bundle script now also remaps the builder's home folder to `~` in the wasm file. Panic messages carry source paths, so the file used to hold the user name of whoever built it.
 
 `node bench/run.mjs check` fails if any of these regress.
@@ -85,7 +87,6 @@ Still open:
 - **An idle tab still costs about 2.8 MB.** 60 panes are 170 MB before any output. [Where an idle tab's memory goes](#where-an-idle-tabs-memory-goes) has the breakdown and what each cut would take
 - **Output shorter than the screen stays in cell rows.** A row there takes 3.6 KB at 180 columns, against about 100 bytes once it moves to flat storage. Warp has an unused flag for moving finished blocks over, `MaximizeFlatStorage`. It has never shipped and has no tests
 - **Dense colour fragments the heap.** A pane filled with blocks that change colour every 8 columns levels off 199 MB above the start, for a 128 MB budget. The colour maps are single buffers of several MB that grow by doubling, and freed ones do not always fit the next. Plain output levels off at 131 MB
-- **`wasm-opt` is not run.** It is not installed here. It should take a few percent off the 47 MB of code
 - **About 3 MB of fonts, icons and tables in the static data** could be fetched on demand or left out: Roboto beyond the regular weight, dock icons for macOS, syntect, the time zone table
 - **A pane whose newest block is larger than its share keeps it**, and the other panes do not make up for it
 - **Panes made only of agent blocks have no cap.** Blocks an agent asked for or that belong to a conversation are never dropped
@@ -130,7 +131,7 @@ Limits of this pass:
 
 - One machine, and a fast one. One browser. Page and host on localhost, so there is no network cost
 - Most scenarios ran once. Load ran 5 to 12 times per case, floods twice
-- The bundle skipped `wasm-opt`, so CPU bound numbers could improve a little with a full release build
+- The bundle skipped `wasm-opt`. Measured since: fast output is 4 to 9% quicker with it, see [After the fixes](#after-the-fixes)
 - The probe adds a frame clock that costs about 2.5% of a core. Only the idle CPU figures exclude it
 - The wasm has no name section, so a CPU profile cannot name Warp functions. Causes were found by reading the code
 

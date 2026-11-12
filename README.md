@@ -118,7 +118,12 @@ cd warp
 ./script/wasm/bundle --no-split --channel oss --profile wasm-fast --features remote_tty
 ```
 
-The bundle lands in `warp/target/wasm32-unknown-unknown/<profile>/bundle`. It needs Homebrew's `llvm`, `wasm-bindgen` 0.2.117 and the toolchain pinned in `warp/rust-toolchain.toml`. A `release-wasm` bundle keeps its debug info and is about 450 MB, 54 MB without it.
+The bundle lands in `warp/target/wasm32-unknown-unknown/<profile>/bundle`. It needs Homebrew's `llvm`, `wasm-bindgen` 0.2.117 and the toolchain pinned in `warp/rust-toolchain.toml`. A `release-wasm` bundle keeps its debug info and is about 450 MB. `wasm-opt` from Homebrew's `binaryen` drops it and optimises the rest, down to 50 MB with fast output 4 to 9% quicker:
+
+```sh
+cd target/wasm32-unknown-unknown/release-wasm/bundle/wasm
+wasm-opt -Os --strip-debug --strip-producers warp_bg.wasm -o warp_bg.wasm
+```
 
 Tests:
 
