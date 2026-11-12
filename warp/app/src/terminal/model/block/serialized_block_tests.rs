@@ -61,3 +61,35 @@ fn from_json_accepts_integer_array_bytes() {
     assert_eq!(block.stylized_command, b"echo hello");
     assert_eq!(block.stylized_output, b"hello world");
 }
+
+#[test]
+fn text_json_round_trips_through_serde_json() {
+    let command = "echo \"\u{1b}[31mred\u{1b}[0m\" \\ tab\there";
+    let output = "\u{1b}[38;5;196mcaf\u{e9} \u{1f680}\u{1b}[0m\r\nline two\u{0}\u{7f}\r\n";
+    let block = SerializedBlock::new_for_test(command.into(), output.into());
+
+    let json = block.to_text_json().unwrap();
+    // Text, where serde_json alone writes `[27,91,51,...]`
+    assert!(
+        json.contains(r#""stylized_output":"\u001b[38;5;196mcaf"#),
+        "{json}"
+    );
+
+    // This is how the web build reads saved blocks back
+    let restored: SerializedBlock = serde_json::from_str(&json).unwrap();
+    assert_eq!(restored.stylized_command, command.as_bytes());
+    assert_eq!(restored.stylized_output, output.as_bytes());
+    assert_eq!(restored.start_ts, block.start_ts);
+}
+
+#[test]
+fn text_json_keeps_bytes_that_are_not_text_as_numbers() {
+    let block = SerializedBlock::new_for_test(b"ls".to_vec(), vec![0xff, 0xfe, b'a']);
+
+    let json = block.to_text_json().unwrap();
+    assert!(json.contains(r#""stylized_command":"ls""#), "{json}");
+    assert!(json.contains(r#""stylized_output":[255,254,97]"#), "{json}");
+
+    let restored: SerializedBlock = serde_json::from_str(&json).unwrap();
+    assert_eq!(restored.stylized_output, vec![0xff, 0xfe, b'a']);
+}

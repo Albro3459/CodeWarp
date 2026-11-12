@@ -721,7 +721,7 @@ pub mod host_session {
 
     /// Sends a finished block of a terminal pane to the host.
     pub fn save_block(pane_uuid: &[u8], block: &SerializedBlock) {
-        if let Ok(json) = serde_json::to_string(block) {
+        if let Some(json) = block.to_text_json() {
             let _ = super::ffi::save_block(&hex::encode(pane_uuid), &json);
         }
     }

@@ -207,6 +207,24 @@ pub struct SerializedBlock {
     pub agent_view_visibility: Option<SerializedAgentViewVisibility>,
 }
 
+/// Writes byte fields as JSON strings when they are UTF-8, and as an array of numbers
+/// otherwise. `serde_bytes` reads either form back.
+#[cfg(any(test, all(target_family = "wasm", feature = "remote_tty")))]
+struct BytesAsText;
+
+#[cfg(any(test, all(target_family = "wasm", feature = "remote_tty")))]
+impl serde_json::ser::Formatter for BytesAsText {
+    fn write_byte_array<W>(&mut self, writer: &mut W, value: &[u8]) -> std::io::Result<()>
+    where
+        W: ?Sized + std::io::Write,
+    {
+        match std::str::from_utf8(value) {
+            Ok(text) => serde_json::to_writer(writer, text).map_err(std::io::Error::other),
+            Err(_) => serde_json::ser::CompactFormatter.write_byte_array(writer, value),
+        }
+    }
+}
+
 impl SerializedBlock {
     /// Sets the command & output and `did_execute` to true.
     /// Everything else is a default value.
@@ -253,6 +271,32 @@ impl SerializedBlock {
             ByteFmtDeserializer::new_base64(&mut de, base64::alphabet::STANDARD, base64_config);
         Self::deserialize(base64_de)
             .map_err(|e| anyhow::anyhow!("Failed to deserialize block from JSON: {e}"))
+    }
+
+    /// Serialize this block to JSON with the command and output written as text, which plain
+    /// [`serde_json`] reads back. Its own writer turns bytes into an array of numbers, about
+    /// four characters per byte, and builds it in a buffer that doubles as it grows. On the
+    /// web that buffer reached 32 MB for a block of colored output.
+    #[cfg(any(test, all(target_family = "wasm", feature = "remote_tty")))]
+    pub fn to_text_json(&self) -> Option<String> {
+        // The length of `bytes` written as a JSON string: `\u001b` for most control characters
+        let text_len = |bytes: &[u8]| {
+            bytes
+                .iter()
+                .map(|byte| match byte {
+                    b'"' | b'\\' | b'\n' | b'\r' | b'\t' | 0x08 | 0x0c => 2,
+                    0..=0x1f => 6,
+                    _ => 1,
+                })
+                .sum::<usize>()
+        };
+        // Sized up front, so a large block's JSON is not regrown and copied as it is written
+        let capacity =
+            text_len(&self.stylized_command) + text_len(&self.stylized_output) + 16 * 1024;
+        let mut json = Vec::with_capacity(capacity);
+        let mut serializer = serde_json::Serializer::with_formatter(&mut json, BytesAsText);
+        self.serialize(&mut serializer).ok()?;
+        String::from_utf8(json).ok()
     }
 
     pub fn has_failed(&self) -> bool {

@@ -978,25 +978,26 @@ impl GridHandler {
         Some(self.hyperlink_registry.get(id)?.uri.as_str())
     }
 
-    /// Converts a cell to a string, with ansi escape sequences
-    fn cell_to_string(cell: &Cell) -> String {
-        let cell_content = cell.content_for_display();
+    /// The flags that [`Self::cell_style_sequence`] writes.
+    const STYLE_FLAGS: Flags = Flags::BOLD
+        .union(Flags::DIM)
+        .union(Flags::ITALIC)
+        .union(Flags::UNDERLINE)
+        .union(Flags::STRIKEOUT)
+        .union(Flags::INVERSE)
+        .union(Flags::HIDDEN)
+        .union(Flags::DOUBLE_UNDERLINE);
 
-        let style_checker = Flags::BOLD
-            | Flags::DIM
-            | Flags::ITALIC
-            | Flags::UNDERLINE
-            | Flags::STRIKEOUT
-            | Flags::INVERSE
-            | Flags::HIDDEN
-            | Flags::DOUBLE_UNDERLINE;
-        let contains_style = cell.flags.intersects(style_checker);
+    /// Returns the escape sequence that sets a cell's colors and style, or
+    /// `None` for a cell that has neither.
+    fn cell_style_sequence(cell: &Cell) -> Option<String> {
+        let contains_style = cell.flags.intersects(Self::STYLE_FLAGS);
 
         let color_sequence = match (cell.fg, cell.bg) {
             (Color::Named(NamedColor::Foreground), Color::Named(NamedColor::Background))
                 if !contains_style =>
             {
-                return cell_content.to_string();
+                return None;
             }
             (Color::Named(NamedColor::Foreground), Color::Named(NamedColor::Background)) => None,
             (Color::Named(NamedColor::Foreground), _) => {
@@ -1048,21 +1049,17 @@ impl GridHandler {
             None
         };
 
-        match (color_sequence, style_sequence) {
+        Some(match (color_sequence, style_sequence) {
             (Some(color_sequence), Some(style_sequence)) => {
-                format!(
-                    "{CSI_START}{color_sequence};{style_sequence}m{cell_content}{SGR_RESET_ATTRIBUTES}"
-                )
+                format!("{CSI_START}{color_sequence};{style_sequence}m")
             }
             (color_sequence, style_sequence) => {
                 let color_sequence = color_sequence.unwrap_or_default();
                 let style_sequence = style_sequence.unwrap_or_default();
 
-                format!(
-                    "{CSI_START}{color_sequence}{style_sequence}m{cell_content}{SGR_RESET_ATTRIBUTES}",
-                )
+                format!("{CSI_START}{color_sequence}{style_sequence}m")
             }
-        }
+        })
     }
 
     /// Convert a single line in the grid to a String.
@@ -1094,6 +1091,10 @@ impl GridHandler {
         }
 
         let mut tab_mode = false;
+        // The colors and style of the run of cells being written, while it has an
+        // escape sequence open.  Cells that look the same share one sequence, where
+        // one per cell made a colored line about 17 times its size.
+        let mut open_style = None;
         let should_show_secrets = force_secrets_obfuscated
             || (respect_obfuscated_secrets == RespectObfuscatedSecrets::Yes
                 && self.get_secret_obfuscation().is_visually_obfuscated());
@@ -1131,6 +1132,9 @@ impl GridHandler {
                         .secret_by_handle(handle)
                         .is_some_and(Secret::is_obfuscated)
                 {
+                    if open_style.take().is_some() {
+                        text.push_str(SGR_RESET_ATTRIBUTES);
+                    }
                     text.push('*');
                     obfuscated_char = true;
                 }
@@ -1138,12 +1142,23 @@ impl GridHandler {
                 // If it's not obfuscated, push cell's primary character.
                 if !obfuscated_char {
                     if include_esc_sequences {
-                        text.push_str(&Self::cell_to_string(cell));
-                    } else {
-                        text.push_char_or_str(cell.content_for_display());
+                        let style = (cell.fg, cell.bg, cell.flags & Self::STYLE_FLAGS);
+                        if open_style != Some(style) {
+                            if open_style.take().is_some() {
+                                text.push_str(SGR_RESET_ATTRIBUTES);
+                            }
+                            if let Some(style_sequence) = Self::cell_style_sequence(cell) {
+                                text.push_str(&style_sequence);
+                                open_style = Some(style);
+                            }
+                        }
                     }
+                    text.push_char_or_str(cell.content_for_display());
                 }
             }
+        }
+        if open_style.is_some() {
+            text.push_str(SGR_RESET_ATTRIBUTES);
         }
 
         if cols.end >= self.columns() - 1

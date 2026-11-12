@@ -1323,79 +1323,75 @@ fn test_fragment_boundary_at_point() {
 
 #[test]
 fn test_serializing_string() {
+    let style_sequence = |cell: &Cell| GridHandler::cell_style_sequence(cell).unwrap();
+
     // a
     let a = Cell::from('a');
-    assert_eq!(GridHandler::cell_to_string(&a), "a");
+    assert_eq!(GridHandler::cell_style_sequence(&a), None);
 
     // b, red foreground
     let mut b = Cell::from('b');
     b.fg = Color::Named(NamedColor::Red);
-    assert_eq!(GridHandler::cell_to_string(&b), "\x1b[31mb\x1b[0m");
+    assert_eq!(style_sequence(&b), "\x1b[31m");
 
     // c, blue foreground, white background
     let mut c = Cell::from('c');
     c.fg = Color::Named(NamedColor::Blue);
     c.bg = Color::Named(NamedColor::White);
-    assert_eq!(GridHandler::cell_to_string(&c), "\x1b[34;47mc\x1b[0m");
+    assert_eq!(style_sequence(&c), "\x1b[34;47m");
 
     // d, bold
     let mut d = Cell::from('d');
     d.flags = Flags::BOLD;
-    assert_eq!(GridHandler::cell_to_string(&d), "\x1b[1md\x1b[0m");
+    assert_eq!(style_sequence(&d), "\x1b[1m");
 
     // e, italic, underline, strike
     let mut e = Cell::from('e');
     e.flags = Flags::ITALIC | Flags::UNDERLINE | Flags::STRIKEOUT;
-    assert_eq!(GridHandler::cell_to_string(&e), "\x1b[3;4;9me\x1b[0m");
+    assert_eq!(style_sequence(&e), "\x1b[3;4;9m");
 
     // f, italic, green background
     let mut f = Cell::from('f');
     f.bg = Color::Named(NamedColor::Green);
     f.flags = Flags::ITALIC;
-    assert_eq!(GridHandler::cell_to_string(&f), "\x1b[42;3mf\x1b[0m");
+    assert_eq!(style_sequence(&f), "\x1b[42;3m");
 
     // g, yellow background, white foreground, underline, strike
     let mut g = Cell::from('g');
     g.bg = Color::Named(NamedColor::Yellow);
     g.fg = Color::Named(NamedColor::White);
     g.flags = Flags::UNDERLINE | Flags::STRIKEOUT;
-    assert_eq!(GridHandler::cell_to_string(&g), "\x1b[37;43;4;9mg\x1b[0m");
+    assert_eq!(style_sequence(&g), "\x1b[37;43;4;9m");
 
     // h, named fg, 256-color bg
     let mut h = Cell::from('h');
     h.bg = Color::Indexed(196);
     h.fg = Color::Named(NamedColor::Cyan);
-    assert_eq!(GridHandler::cell_to_string(&h), "\x1b[36;48;5;196mh\x1b[0m");
+    assert_eq!(style_sequence(&h), "\x1b[36;48;5;196m");
 
     // i, true-color fg, named bg
     let mut i = Cell::from('i');
     i.bg = Color::Named(NamedColor::Magenta);
     i.fg = Color::Spec(ColorU::new(24, 143, 3, 255));
-    assert_eq!(
-        GridHandler::cell_to_string(&i),
-        "\x1b[38;2;24;143;3;45mi\x1b[0m"
-    );
+    assert_eq!(style_sequence(&i), "\x1b[38;2;24;143;3;45m");
 
     // j, 256-color fg, true-color bg
     let mut j = Cell::from('j');
     j.bg = Color::Spec(ColorU::new(130, 32, 10, 255));
     j.fg = Color::Indexed(67);
-    assert_eq!(
-        GridHandler::cell_to_string(&j),
-        "\x1b[38;5;67;48;2;130;32;10mj\x1b[0m"
-    );
+    assert_eq!(style_sequence(&j), "\x1b[38;5;67;48;2;130;32;10m");
 
     // k, default fg and bg
     let mut k = Cell::from('k');
     k.bg = Color::Named(NamedColor::Background);
     k.fg = Color::Named(NamedColor::Foreground);
-    assert_eq!(GridHandler::cell_to_string(&k), "k");
+    assert_eq!(GridHandler::cell_style_sequence(&k), None);
 
     // l, bright colors
     let mut l = Cell::from('l');
     l.bg = Color::Named(NamedColor::BrightBlue);
     l.fg = Color::Named(NamedColor::BrightRed);
-    assert_eq!(GridHandler::cell_to_string(&l), "\x1b[91;104ml\x1b[0m");
+    assert_eq!(style_sequence(&l), "\x1b[91;104m");
 
     // m, handles an exceptional case with impossible colors
     let mut m = Cell::from('m');
@@ -1403,13 +1399,51 @@ fn test_serializing_string() {
     m.bg = Color::Named(NamedColor::Foreground);
     m.fg = Color::Named(NamedColor::Background);
     // should not crash. should fall back to default codes for fg/bg
-    assert_eq!(GridHandler::cell_to_string(&m), "\x1b[39;49mm\x1b[0m");
+    assert_eq!(style_sequence(&m), "\x1b[39;49m");
 
     // n, dim colors preserved
     let mut n = Cell::from('n');
     n.fg = Color::Named(NamedColor::Red);
     n.flags = Flags::DIM;
-    assert_eq!(GridHandler::cell_to_string(&n), "\x1b[31;2mn\x1b[0m");
+    assert_eq!(style_sequence(&n), "\x1b[31;2m");
+}
+
+#[test]
+fn test_cells_that_look_the_same_share_one_escape_sequence() {
+    let mut grid = GridHandler::new_for_test(3, 10);
+    let red = ansi::Attr::Foreground(Color::Named(NamedColor::Red));
+    let line = |grid: &GridHandler, row| {
+        grid.bounds_to_string(
+            Point::new(row, 0),
+            Point::new(row, 9),
+            true,
+            RespectObfuscatedSecrets::No,
+            false,
+            RespectDisplayedOutput::No,
+        )
+    };
+
+    // Two red cells, two plain ones, then a red and a bold red one
+    grid.terminal_attribute(red);
+    grid.input('a');
+    grid.input('b');
+    grid.terminal_attribute(ansi::Attr::Reset);
+    grid.input('c');
+    grid.input('d');
+    grid.terminal_attribute(red);
+    grid.input('e');
+    grid.terminal_attribute(ansi::Attr::Bold);
+    grid.input('f');
+    assert_eq!(
+        line(&grid, 0),
+        "\x1b[31mab\x1b[0mcd\x1b[31me\x1b[0m\x1b[31;1mf\x1b[0m\r\n"
+    );
+
+    // A run ends with its line, and the next line starts its own
+    grid.carriage_return();
+    grid.linefeed();
+    grid.input('g');
+    assert_eq!(line(&grid, 1), "\x1b[31;1mg\x1b[0m\r\n");
 }
 
 #[test]
