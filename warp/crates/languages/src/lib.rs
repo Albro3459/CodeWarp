@@ -257,6 +257,7 @@ fn to_arborium_name(lang: &str) -> &str {
 }
 
 /// Get the bundled highlight query from arborium for a given language.
+#[cfg(not(target_family = "wasm"))]
 fn get_arborium_highlight_query(lang: &str) -> Option<&str> {
     match lang {
         "rust" => Some(arborium::lang_rust::HIGHLIGHTS_QUERY),
@@ -296,6 +297,12 @@ fn get_arborium_highlight_query(lang: &str) -> Option<&str> {
         "markdown" => Some(arborium::lang_markdown::HIGHLIGHTS_QUERY),
         _ => None,
     }
+}
+
+/// The wasm build has no grammars, see this crate's Cargo.toml.
+#[cfg(target_family = "wasm")]
+fn get_arborium_highlight_query(_lang: &str) -> Option<&str> {
+    None
 }
 
 fn load_language(lang: &str) -> Option<Language> {

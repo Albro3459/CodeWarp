@@ -13,3 +13,43 @@ arborium.workspace = true
 lazy_static.workspace = true
 warp_editor = { path = "../editor" }
 warp_util.workspace = true
+
+# The grammars' parse tables are 48 MB of static data. A wasm page would hold them in memory for
+# its whole life, so that build ships none and code shows without highlighting
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+arborium = { workspace = true, features = [
+  "lang-rust",
+  "lang-go",
+  "lang-yaml",
+  "lang-python",
+  "lang-javascript",
+  "lang-typescript",
+  "lang-tsx",
+  "lang-java",
+  "lang-cpp",
+  "lang-bash",
+  "lang-c-sharp",
+  "lang-html",
+  "lang-css",
+  "lang-c",
+  "lang-json",
+  "lang-jq",
+  "lang-hcl",
+  "lang-lua",
+  "lang-nix",
+  "lang-ruby",
+  "lang-php",
+  "lang-toml",
+  "lang-swift",
+  "lang-kotlin",
+  "lang-scala",
+  "lang-powershell",
+  "lang-elixir",
+  "lang-sql",
+  "lang-starlark",
+  "lang-objc",
+  "lang-xml",
+  "lang-vue",
+  "lang-dockerfile",
+  "lang-markdown",
+] }
