@@ -2,6 +2,7 @@
 // Apache license; see: crates/warp_terminal/src/model/LICENSE-ALACRITTY.
 
 use std::ops::BitOrAssign;
+use std::sync::Arc;
 
 use warp_util::path::LineAndColumnArg;
 use warpui_core::text::words::is_default_word_boundary;
@@ -2893,4 +2894,285 @@ fn keyboard_mode_stack_restores_modes_and_keeps_its_depth_limit() {
     assert_eq!(stack_len(&grid), 0);
     assert_eq!(grid.ansi_handler_state.keyboard_mode_stack.capacity(), 0);
     assert_eq!(grid.ansi_handler_state.keyboard_mode, KeyboardModes::NO_MODE);
+}
+
+/// Output of a short command, shorter than the 20 by 20 grid it is printed into. It has colours,
+/// bold, a line that wraps, wide characters with one pushed to the next row, an OSC 8 hyperlink,
+/// a URL and a file path.
+const SHORT_OUTPUT: &str = "plain line\r\n\
+    \x1b[31mred\x1b[0m \x1b[1;44mbold on blue\x1b[0m\r\n\
+    a line that is longer than twenty columns\r\n\
+    世界 wide  世界世界世界\r\n\
+    \x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\ https://warp.dev\r\n\
+    see src/main.rs:12\r\n";
+
+/// A 20 by 20 grid that printed `output` and finished
+fn finished_grid(output: &str) -> GridHandler {
+    let mut grid = GridHandler::new_for_test_with_scroll_limit(20, 20, MAX_SCROLL_LIMIT);
+    ansi::Processor::new().parse_bytes(&mut grid, output.as_bytes(), &mut std::io::sink());
+    grid.finish();
+    grid
+}
+
+/// What a reader sees of a grid, whichever storage holds its rows
+#[derive(Debug, PartialEq)]
+struct GridContents {
+    cells: Vec<Vec<Cell>>,
+    wraps: Vec<bool>,
+    cursor: Point,
+    text: String,
+    text_with_styles: String,
+}
+
+fn grid_contents(grid: &GridHandler) -> GridContents {
+    let cells = (0..grid.total_rows())
+        .map(|row| {
+            grid.row(row).expect("row should exist")[..]
+                .iter()
+                .map(|cell| {
+                    let mut cell = cell.clone();
+                    // Only set while a resize is in progress
+                    cell.flags.remove(Flags::HAS_CURSOR);
+                    cell
+                })
+                .collect_vec()
+        })
+        .collect_vec();
+    let text = |include_esc_sequences| {
+        grid.bounds_to_string(
+            Point::new(0, 0),
+            Point::new(grid.total_rows() - 1, grid.columns() - 1),
+            include_esc_sequences,
+            RespectObfuscatedSecrets::No,
+            false,
+            RespectDisplayedOutput::No,
+        )
+    };
+    GridContents {
+        cells,
+        wraps: (0..grid.total_rows())
+            .map(|row| grid.row_wraps(row))
+            .collect(),
+        cursor: grid.cursor_point(),
+        text: text(false),
+        text_with_styles: text(true),
+    }
+}
+
+fn long_output() -> String {
+    (0..30)
+        .map(|i| format!("\x1b[3{}mline {i}\x1b[0m\r\n", i % 8))
+        .collect()
+}
+
+#[test]
+fn test_finished_grid_moves_to_flat_storage_unchanged() {
+    let long_output = long_output();
+    let outputs = [SHORT_OUTPUT, "no trailing newline", long_output.as_str()];
+    let expected = outputs
+        .iter()
+        .map(|output| grid_contents(&finished_grid(output)))
+        .collect_vec();
+
+    // The comparison covers styles, wide characters and wrapping
+    let short = &expected[0];
+    assert_eq!(short.cells[1][0].fg, Color::Named(NamedColor::Red));
+    assert!(short.cells[1][4].flags.contains(Flags::BOLD));
+    assert!(short.cells[5][11].flags.contains(Flags::WIDE_CHAR));
+    assert!(
+        short.cells[5][19]
+            .flags
+            .contains(Flags::LEADING_WIDE_CHAR_SPACER)
+    );
+    assert!(short.wraps[2]);
+
+    let _flag = FeatureFlag::MaximizeFlatStorage.override_enabled(true);
+    for (output, expected) in outputs.iter().zip(expected) {
+        let grid = finished_grid(output);
+        assert_eq!(grid.visible_rows(), 1, "{output:?}");
+        assert_eq!(grid.history_size(), grid.total_rows() - 1, "{output:?}");
+        assert_eq!(grid_contents(&grid), expected, "{output:?}");
+    }
+}
+
+#[test]
+fn test_finishing_a_one_row_grid_leaves_flat_storage_empty() {
+    let _flag = FeatureFlag::MaximizeFlatStorage.override_enabled(true);
+    let grid = finished_grid("user % ");
+    assert_eq!(grid.total_rows(), 1);
+    assert_eq!(grid.history_size(), 0);
+    assert_eq!(
+        grid.flat_storage.estimated_memory_usage_bytes(),
+        FlatStorage::new(20, Some(MAX_SCROLL_LIMIT), None).estimated_memory_usage_bytes()
+    );
+}
+
+#[test]
+fn test_finished_grid_stays_in_flat_storage_across_resizes() {
+    // Narrower, so more lines wrap and wide characters move, then wider and taller than before,
+    // then back to the first width with fewer rows
+    let sizes = [(20, 7), (40, 33), (5, 20)];
+    let resize_all = |grid: &mut GridHandler| {
+        sizes
+            .iter()
+            .map(|&(rows, columns)| {
+                grid.resize(SizeInfo::new_without_font_metrics(rows, columns));
+                grid_contents(grid)
+            })
+            .collect_vec()
+    };
+    let original = grid_contents(&finished_grid(SHORT_OUTPUT));
+    let expected = resize_all(&mut finished_grid(SHORT_OUTPUT));
+
+    let _flag = FeatureFlag::MaximizeFlatStorage.override_enabled(true);
+    let mut grid = finished_grid(SHORT_OUTPUT);
+    let resized = resize_all(&mut grid);
+    assert_eq!(resized, expected);
+    assert_eq!(grid.visible_rows(), 1);
+    assert_eq!(grid.history_size(), grid.total_rows() - 1);
+
+    // Each width reflows the same text, and the last one gives back the original rows
+    for contents in &resized {
+        assert_eq!(contents.text, original.text);
+    }
+    assert_eq!(resized[2], original);
+
+    // A resize that only changes the height leaves the grid alone
+    grid.resize(SizeInfo::new_without_font_metrics(30, 20));
+    assert_eq!(grid.visible_rows(), 1);
+    assert_eq!(grid_contents(&grid), original);
+}
+
+#[test]
+fn test_reads_of_a_finished_grid_in_flat_storage() {
+    let _hyperlinks = FeatureFlag::OscHyperlinks.override_enabled(true);
+    let mut expected = finished_grid(SHORT_OUTPUT);
+    let mut grid = {
+        let _flag = FeatureFlag::MaximizeFlatStorage.override_enabled(true);
+        finished_grid(SHORT_OUTPUT)
+    };
+    assert_eq!(grid.visible_rows(), 1);
+
+    // A selection from the middle of one line to the middle of a later one
+    let selection = |grid: &GridHandler| {
+        grid.bounds_to_string(
+            Point::new(1, 4),
+            Point::new(6, 1),
+            false,
+            RespectObfuscatedSecrets::No,
+            false,
+            RespectDisplayedOutput::No,
+        )
+    };
+    assert!(selection(&expected).starts_with("bold on blue\n"));
+    assert_eq!(selection(&grid), selection(&expected));
+
+    for row in 0..expected.total_rows() {
+        for col in 0..expected.columns() {
+            let point = Point::new(row, col);
+            assert_eq!(grid.cell_type(point), expected.cell_type(point));
+            assert_eq!(grid.url_at_point(point), expected.url_at_point(point));
+            assert_eq!(
+                grid.hyperlink_at_point(point),
+                expected.hyperlink_at_point(point)
+            );
+            assert_eq!(
+                grid.hyperlink_uri_at_point(point),
+                expected.hyperlink_uri_at_point(point)
+            );
+            assert_eq!(
+                grid.possible_file_paths_at_point(point),
+                expected.possible_file_paths_at_point(point)
+            );
+            assert_eq!(
+                grid.line_search_left(point),
+                expected.line_search_left(point)
+            );
+            assert_eq!(
+                grid.line_search_right(point),
+                expected.line_search_right(point)
+            );
+            assert_eq!(
+                grid.semantic_search_left(point, is_default_word_boundary),
+                expected.semantic_search_left(point, is_default_word_boundary)
+            );
+            assert_eq!(
+                grid.semantic_search_right(point, is_default_word_boundary),
+                expected.semantic_search_right(point, is_default_word_boundary)
+            );
+        }
+    }
+    // The links the loop compared are there to find
+    assert_eq!(
+        grid.hyperlink_uri_at_point(Point::new(7, 1)),
+        Some("https://example.com")
+    );
+    assert!(grid.url_at_point(Point::new(7, 10)).is_some());
+    assert!(
+        !grid
+            .possible_file_paths_at_point(Point::new(9, 6))
+            .is_empty()
+    );
+
+    let dfas = RegexDFAs::new("wide|line").unwrap();
+    let matches = grid.find(&dfas).collect_vec();
+    assert!(!matches.is_empty());
+    assert_eq!(matches, expected.find(&dfas).collect_vec());
+
+    assert_eq!(grid.has_visible_chars(), expected.has_visible_chars());
+    assert_eq!(
+        grid.rightmost_nonempty_cell(None),
+        expected.rightmost_nonempty_cell(None)
+    );
+    assert_eq!(
+        grid.bottommost_nonempty_row(),
+        expected.bottommost_nonempty_row()
+    );
+    assert_eq!(grid.max_content_row(), expected.max_content_row());
+    assert_eq!(grid.rows_to_cursor(), expected.rows_to_cursor());
+
+    // Filtering shows the same lines
+    for grid in [&mut grid, &mut expected] {
+        grid.filter_lines(Arc::new(RegexDFAs::new("line").unwrap()), 0, false);
+    }
+    assert_eq!(grid.len_displayed(), expected.len_displayed());
+    let displayed = |grid: &GridHandler| {
+        let rows = grid.len_displayed().expect("grid should be filtered");
+        grid.bounds_to_string(
+            Point::new(0, 0),
+            Point::new(rows - 1, grid.columns() - 1),
+            false,
+            RespectObfuscatedSecrets::No,
+            false,
+            RespectDisplayedOutput::Yes,
+        )
+    };
+    assert_eq!(displayed(&grid), displayed(&expected));
+}
+
+#[test]
+fn test_end_of_prompt_in_flat_storage_survives_resize() {
+    let prompt_and_command = || {
+        let mut grid = GridHandler::new_for_test_with_scroll_limit(20, 20, MAX_SCROLL_LIMIT);
+        let mut processor = ansi::Processor::new();
+        processor.parse_bytes(&mut grid, b"~/src/project\r\nuser % ", &mut std::io::sink());
+        grid.mark_end_of_prompt(Point::new(1, 6), false);
+        processor.parse_bytes(&mut grid, b"ls -la\r\n", &mut std::io::sink());
+        grid.finish();
+        grid
+    };
+    let narrow = SizeInfo::new_without_font_metrics(20, 4);
+
+    let mut expected = prompt_and_command();
+    let before_resize = expected.prompt_end_point();
+    assert_eq!(before_resize, Some(Point::new(1, 6)));
+    expected.resize(narrow);
+
+    let _flag = FeatureFlag::MaximizeFlatStorage.override_enabled(true);
+    let mut grid = prompt_and_command();
+    assert_eq!(grid.visible_rows(), 1);
+    assert_eq!(grid.prompt_end_point(), before_resize);
+    grid.resize(narrow);
+    assert_eq!(grid.prompt_end_point(), expected.prompt_end_point());
+    assert_eq!(grid_contents(&grid), grid_contents(&expected));
 }

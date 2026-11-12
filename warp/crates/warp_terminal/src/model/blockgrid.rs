@@ -245,8 +245,11 @@ impl BlockGrid {
     /// content should be truncated away once the program is finished -- hence, pre-finish content
     /// but no post-finish content.
     pub fn has_received_content(&self) -> bool {
-        !(self.grid_storage().max_cursor_point.row.0 == 0
-            && self.grid_storage().max_cursor_point.col == 0)
+        // Rows in flat storage count too: a finished grid can keep all but
+        // its cursor row there
+        self.grid_handler.history_size() > 0
+            || !(self.grid_storage().max_cursor_point.row.0 == 0
+                && self.grid_storage().max_cursor_point.col == 0)
     }
 
     /// Determine whether the grid will have content once it's been finished.

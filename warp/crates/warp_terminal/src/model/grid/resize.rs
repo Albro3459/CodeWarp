@@ -2,6 +2,7 @@
 // Apache license; see: crates/warp_terminal/src/model/LICENSE-ALACRITTY.
 
 use string_offset::ByteOffset;
+use warp_core::features::FeatureFlag;
 use warp_errors::report_error;
 
 use super::{FullGridClearBehavior, GridHandler};
@@ -20,15 +21,21 @@ impl GridHandler {
         let old_rows = self.visible_rows();
 
         let num_cols = size.columns();
-        let num_rows = size.rows();
-
-        if old_cols == num_cols && old_rows == num_rows {
-            log::debug!("Term::resize dimensions unchanged");
-            return;
-        }
+        let mut num_rows = size.rows();
 
         if num_rows == 0 {
             log::debug!("Ignoring resize down to zero visible lines");
+            return;
+        }
+
+        // A finished grid keeps its rows where `finish` put them, in flat
+        // storage, so only a change of width reflows it
+        if self.finished && FeatureFlag::MaximizeFlatStorage.is_enabled() {
+            num_rows = 1;
+        }
+
+        if old_cols == num_cols && old_rows == num_rows {
+            log::debug!("Term::resize dimensions unchanged");
             return;
         }
 

@@ -3696,3 +3696,122 @@ fn test_completed_block_is_found_by_id_after_older_blocks_are_dropped() {
     );
     assert_eq!(completed.command.get(&block_list).as_str(), "newest command");
 }
+
+/// Runs `ls` after a two line prompt. Its output has `lines` lines that start with a red word,
+/// then one line that wraps.
+fn insert_coloured_block(block_list: &mut BlockList, lines: usize) -> BlockIndex {
+    block_list.prompt_only_precmd(PromptMetadata {
+        ps1: Some(hex::encode("~/src\nuser% ")),
+        honor_ps1: Some(true),
+        ..Default::default()
+    });
+    block_list.prompt_marker(ansi::PromptMarker::StartPrompt {
+        kind: ansi::PromptKind::Initial,
+    });
+    input_string(block_list, "~/src");
+    block_list.carriage_return();
+    block_list.linefeed();
+    input_string(block_list, "user% ");
+    block_list.prompt_marker(ansi::PromptMarker::EndPrompt);
+
+    block_list.start_active_block();
+    let block_index = block_list.active_block_index();
+    input_string(block_list, "ls");
+    block_list.preexec(Default::default());
+
+    let red = ansi::Attr::Foreground(ansi::Color::Named(ansi::NamedColor::Red));
+    for i in 0..lines {
+        block_list.terminal_attribute(red);
+        input_string(block_list, "red");
+        block_list.terminal_attribute(ansi::Attr::Reset);
+        input_string(block_list, &format!(" {i}"));
+        block_list.carriage_return();
+        block_list.linefeed();
+    }
+    input_string(block_list, "a line that wraps");
+    block_list.carriage_return();
+    block_list.linefeed();
+    command_finished_and_precmd(block_list);
+
+    block_index
+}
+
+#[test]
+fn test_block_in_flat_storage_saves_and_restores_the_same() {
+    use warp_terminal::model::grid::Dimensions as _;
+
+    // What a block saves, the output of the block restored from it, what that one saves, and how
+    // many output rows both keep in grid storage
+    let save_and_restore = || {
+        let mut block_list =
+            new_bootstrapped_block_list(None, Some(true), ChannelEventListener::new_for_test());
+        let index = insert_coloured_block(&mut block_list, 5);
+        let block = block_list.block_at(index).unwrap();
+        let saved = SerializedBlock::from(block);
+
+        let items: [SerializedBlockListItem; 1] = [saved.clone().into()];
+        let restored_list = TestBlockListBuilder::new()
+            .with_restored_blocks(&items)
+            .build();
+        let restored = &restored_list.blocks()[0];
+        (
+            saved,
+            restored.output_grid().contents_to_string(true, None),
+            SerializedBlock::from(restored),
+            [block, restored].map(|block| block.output_grid().grid_storage().total_rows()),
+        )
+    };
+
+    let (saved, restored_output, resaved, rows) = save_and_restore();
+    assert!(String::from_utf8_lossy(&saved.stylized_output).contains("\x1b[31mred"));
+    assert!(rows[0] > 1 && rows[1] > 1);
+
+    let _flag = FeatureFlag::MaximizeFlatStorage.override_enabled(true);
+    let (saved_flat, restored_output_flat, resaved_flat, rows_flat) = save_and_restore();
+    assert_eq!(rows_flat, [1, 1]);
+    assert_eq!(saved_flat.stylized_command, saved.stylized_command);
+    assert_eq!(saved_flat.stylized_output, saved.stylized_output);
+    assert_eq!(saved_flat.ps1, saved.ps1);
+    assert_eq!(restored_output_flat, restored_output);
+    assert_eq!(resaved_flat.stylized_command, resaved.stylized_command);
+    assert_eq!(resaved_flat.stylized_output, resaved.stylized_output);
+}
+
+#[test]
+fn test_history_estimate_of_blocks_in_flat_storage() {
+    // A one line command and a ten line one, 180 columns wide. Returns what the history budget
+    // counts for each and how many rows they keep in grid storage
+    let measure = || {
+        let mut block_sizes = test_utils::block_size();
+        block_sizes.size = crate::terminal::SizeInfo::new_without_font_metrics(40, 180);
+        let mut block_list = new_bootstrapped_block_list(
+            Some(block_sizes),
+            None,
+            ChannelEventListener::new_for_test(),
+        );
+        [1, 10].map(|lines| {
+            let output = "0123456\n".repeat(lines);
+            let index = insert_block(&mut block_list, "echo", &output);
+            let block = block_list.block_at(index).unwrap();
+            (
+                history_bytes_of(&block_list, std::slice::from_ref(block.id())),
+                block.grid_storage_lines(),
+            )
+        })
+    };
+
+    let [(one_line, one_line_rows), (ten_lines, ten_lines_rows)] = measure();
+    assert!(one_line_rows > 4);
+    assert!(ten_lines_rows > 10);
+
+    let _flag = FeatureFlag::MaximizeFlatStorage.override_enabled(true);
+    let [
+        (one_line_flat, one_line_rows_flat),
+        (ten_lines_flat, ten_lines_rows_flat),
+    ] = measure();
+    // One row for each of the four grids
+    assert_eq!(one_line_rows_flat, 4);
+    assert_eq!(ten_lines_rows_flat, 4);
+    assert!(one_line_flat < one_line);
+    assert!(ten_lines_flat < ten_lines / 2);
+}

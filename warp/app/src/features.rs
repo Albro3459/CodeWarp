@@ -550,5 +550,10 @@ fn enabled_features() -> HashSet<FeatureFlag> {
         )
     });
 
+    // A browser page holds every pane's history in one wasm memory. Rows of a finished block take
+    // about 3.6 KB each as cells and about 100 bytes as text in flat storage.
+    #[cfg(target_family = "wasm")]
+    flags.insert(FeatureFlag::MaximizeFlatStorage);
+
     flags
 }

@@ -103,6 +103,12 @@ impl Content {
             active_chunk.truncate(new_len);
         }
 
+        // With nothing left, the next push allocates the chunk again. A resize
+        // moves every row of a grid through here, and most grids keep none.
+        if new_len.as_usize() == 0 {
+            self.active_chunk = None;
+        }
+
         debug_assert_eq!(self.end_offset(), new_len.as_usize());
     }
 

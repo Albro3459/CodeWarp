@@ -405,8 +405,11 @@ impl Storage {
 
     pub fn estimated_heap_usage_bytes(&self) -> usize {
         // We expect all rows to have the same internal capacity, so we can
-        // avoid summing up the heap usage from every row.
-        self.inner.capacity() * self.inner[0].estimated_memory_usage_bytes()
+        // avoid summing up the heap usage from every row. Spare capacity
+        // only holds the row structs, not their cells: rows popped out of
+        // flat storage on a resize come in a vector with room for more.
+        self.inner.capacity() * mem::size_of::<Row>()
+            + self.inner.len() * self.inner[0].estimated_heap_usage_bytes()
     }
 }
 

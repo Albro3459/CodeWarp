@@ -277,3 +277,44 @@ pub fn test_cursor_display_point_not_clipped_when_trimming_disabled() {
         Some(CursorDisplayPoint::HiddenCache(Point::new(0, 1)))
     );
 }
+
+#[test]
+fn test_finished_grid_in_flat_storage_keeps_its_length_and_state() {
+    // What the block list reads of a finished grid to lay out and show it
+    let state = |output: &str| {
+        let mut block_grid = BlockGrid::new(
+            SizeInfo::new_without_font_metrics(10, 7),
+            1000, /* max_scroll_limit */
+            ChannelEventListener::new_for_test(),
+            ObfuscateSecrets::No,
+            PerformResetGridChecks::default(),
+        );
+        block_grid.start();
+        ansi::Processor::new().parse_bytes(
+            &mut block_grid,
+            output.as_bytes(),
+            &mut std::io::sink(),
+        );
+        block_grid.finish();
+        (
+            block_grid.len(),
+            block_grid.len_displayed(),
+            block_grid.has_received_content(),
+            block_grid.should_show_as_empty_when_finished(),
+            block_grid.cursor_display_point(),
+            block_grid.rightmost_visible_nonempty_cell(),
+        )
+    };
+    let outputs = [
+        "",
+        "hello",
+        "hello\r\n",
+        "a\r\nb\r\n",
+        "a line that wraps\r\n\r\n",
+    ];
+    let expected = outputs.map(state);
+    assert!(expected[2].2);
+
+    let _flag = FeatureFlag::MaximizeFlatStorage.override_enabled(true);
+    assert_eq!(outputs.map(state), expected);
+}

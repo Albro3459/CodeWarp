@@ -1868,8 +1868,9 @@ impl GridHandler {
         self.on_finish_byte_processing(&ansi::ProcessorInput::new(&[]));
 
         // If we're using flat storage, push as many rows as possible into
-        // flat storage to minimize memory consumption.
-        if FeatureFlag::MaximizeFlatStorage.is_enabled() {
+        // flat storage to minimize memory consumption. A grid of one row has
+        // nothing to move, and going through flat storage would allocate it.
+        if FeatureFlag::MaximizeFlatStorage.is_enabled() && self.visible_rows() > 1 {
             self.resize_storage(1, self.columns());
         }
     }

@@ -352,3 +352,44 @@ fn test_blank_cells_before_hyperlink_are_not_clickable() {
     assert_eq!(flat[2].c, 'a');
     assert_eq!(flat[2].hyperlink_id(), Some(id));
 }
+
+#[test]
+fn test_popping_every_row_frees_the_content() {
+    let num_cols = 5;
+    let rows = "hello\nworld\n".to_rows(num_cols);
+    let mut storage = FlatStorage::new(num_cols, None, None);
+    storage.push_rows(&rows);
+    assert!(storage.content.get_heap_size() > 0);
+
+    // A resize of a grid that keeps no rows here pops every row it pushed
+    let popped = storage.pop_rows(rows.len());
+    assert_rows_equal(&popped, &rows);
+    assert_eq!(storage.total_rows(), 0);
+    assert_eq!(storage.content.get_heap_size(), 0);
+
+    // The content is allocated again on the next push
+    storage.push_rows(&rows);
+    let flat_rows = storage
+        .rows_from(0)
+        .map(|row| row.as_ref().clone())
+        .collect_vec();
+    assert_rows_equal(&flat_rows, &rows);
+}
+
+#[test]
+fn test_popping_every_row_after_truncate_front_keeps_offsets() {
+    let num_cols = 5;
+    let mut storage = FlatStorage::new(num_cols, None, None);
+    storage.push_rows(&"first\nsecond\nthird\n".to_rows(num_cols));
+    storage.truncate_rows_front(1);
+
+    // The remaining rows start past offset zero, so the content stays
+    let rows = storage.pop_rows(storage.total_rows());
+    assert_eq!(storage.total_rows(), 0);
+    storage.push_rows(&rows);
+    let flat_rows = storage
+        .rows_from(0)
+        .map(|row| row.as_ref().clone())
+        .collect_vec();
+    assert_rows_equal(&flat_rows, &rows);
+}

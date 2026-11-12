@@ -1645,6 +1645,59 @@ fn test_mark_end_of_prompt_with_some_rows_in_flat_storage() {
 }
 
 #[test]
+fn test_reprinted_prompt_in_flat_storage() {
+    use warp_terminal::model::grid::Dimensions as _;
+
+    // Two lines with an empty one between them. zsh prints the prompt again after the terminal
+    // is resized, into the same block and its finished prompt grid
+    let ps1 = "~/src\r\n\r\nuser% ";
+    let print_prompt = |block: &mut Block| {
+        block.prompt_marker(ansi::PromptMarker::StartPrompt {
+            kind: ansi::PromptKind::Initial,
+        });
+        Processor::new().parse_bytes(block, ps1.as_bytes(), &mut std::io::sink());
+        block.prompt_marker(ansi::PromptMarker::EndPrompt);
+    };
+    let prompt_state = |block: &Block| {
+        (
+            block.prompt_contents_to_string(true),
+            block.prompt_number_of_rows(),
+            block.header_grid.prompt_end_point(),
+            block
+                .prompt_and_command_grid()
+                .contents_to_string(true, None),
+        )
+    };
+    let print_twice = || {
+        let mut block = TestBlockBuilder::new()
+            .with_honor_ps1(true)
+            .with_size_info(SizeInfo::new_without_font_metrics(10, 40))
+            .build();
+        block.prompt_only_precmd(PromptMetadata {
+            ps1: Some(hex::encode(ps1)),
+            honor_ps1: Some(true),
+            ..Default::default()
+        });
+        print_prompt(&mut block);
+        let first = prompt_state(&block);
+        let rows = block.prompt_grid().grid_storage().total_rows();
+        block.resize(SizeInfo::new_without_font_metrics(10, 30));
+        print_prompt(&mut block);
+        (first, prompt_state(&block), rows)
+    };
+
+    let (first, second, rows) = print_twice();
+    assert_eq!(first.1, 3);
+    assert!(rows > 1);
+
+    let _flag = FeatureFlag::MaximizeFlatStorage.override_enabled(true);
+    let (first_flat, second_flat, rows_flat) = print_twice();
+    assert_eq!(rows_flat, 1);
+    assert_eq!(first_flat, first);
+    assert_eq!(second_flat, second);
+}
+
+#[test]
 fn test_restored_block_was_local() {
     // Test default value is None
     let mut block = TestBlockBuilder::new()
