@@ -80,30 +80,38 @@ async function reachable(endpoint) {
 }
 
 /** Attaches to the bench Chrome, starting it first if it is not running. It stays open between
- * runs. The flags stop Chrome from throttling frames and timers when its window is covered */
+ * runs. The flags stop Chrome from throttling frames and timers when its window is covered.
+ * On macOS it starts through `open -g`, which leaves the app the user is in at the front */
 export async function connectChrome() {
   const endpoint = `http://127.0.0.1:${CHROME_PORT}`;
   if (!(await reachable(endpoint))) {
-    spawn(
-      CHROME,
-      [
-        `--remote-debugging-port=${CHROME_PORT}`,
-        `--user-data-dir=${PROFILE_DIR}`,
-        '--no-first-run',
-        '--no-default-browser-check',
-        '--disable-backgrounding-occluded-windows',
-        '--disable-renderer-backgrounding',
-        '--disable-background-timer-throttling',
-        '--window-size=1440,900',
-        'about:blank',
-      ],
-      { detached: true, stdio: 'ignore' },
-    ).unref();
+    const flags = [
+      `--remote-debugging-port=${CHROME_PORT}`,
+      `--user-data-dir=${PROFILE_DIR}`,
+      '--no-first-run',
+      '--no-default-browser-check',
+      '--disable-backgrounding-occluded-windows',
+      '--disable-renderer-backgrounding',
+      '--disable-background-timer-throttling',
+      '--window-size=1440,900',
+      '--no-startup-window',
+    ];
+    const app = /^(.*\.app)\/Contents\/MacOS\//.exec(CHROME)?.[1];
+    const [command, args] = app ? ['open', ['-g', '-n', '-a', app, '--args', ...flags]] : [CHROME, flags];
+    spawn(command, args, { detached: true, stdio: 'ignore' }).unref();
     for (let i = 0; i < 100 && !(await reachable(endpoint)); i++) await sleep(200);
   }
   const { chromium } = loadPlaywright();
   const browser = await chromium.connectOverCDP(endpoint);
   return { browser, system: await browser.newBrowserCDPSession(), version: browser.version() };
+}
+
+/** Opens a blank page in a window of its own, behind the app the user is in. A tab in a shared
+ * window would be hidden, and a hidden tab stops drawing frames */
+async function openBackgroundPage(chrome, context) {
+  const opened = context.waitForEvent('page');
+  await chrome.system.send('Target.createTarget', { url: 'about:blank', newWindow: true, background: true });
+  return opened;
 }
 
 /** Opens the Warp page with the probe installed. `cold` drops the HTTP cache, the compiled code
@@ -115,7 +123,7 @@ export async function openWarp(chrome, pageUrl, { cold = false, settings = {} } 
     return new Map(processInfo.filter((p) => p.type === 'renderer').map((p) => [p.id, p.cpuTime]));
   };
   const cpuBefore = await rendererCpu();
-  const page = await context.newPage();
+  const page = await openBackgroundPage(chrome, context);
   const cdp = await context.newCDPSession(page);
   await page.addInitScript({ path: path.join(HERE, 'probe.js') });
   // Warp on the web keeps each setting in localStorage: its JSON value, stored as a JSON
@@ -134,7 +142,6 @@ export async function openWarp(chrome, pageUrl, { cold = false, settings = {} } 
     targetId: (await cdp.send('Target.getTargetInfo')).targetInfo.targetId,
   });
   await chrome.system.send('Browser.setWindowBounds', { windowId, bounds: { width: 1440, height: 900 } });
-  await page.bringToFront();
   await page.goto(pageUrl, { waitUntil: 'commit' });
   const warp = { page, cdp, chrome, sockets: 0 };
   warp.prompt = await waitPrompt(warp);

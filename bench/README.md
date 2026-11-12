@@ -19,7 +19,7 @@ export WARP_BUNDLE=<bundle dir>
 node bench/run.mjs <scenario>
 ```
 
-The first run starts a separate Chrome with its own profile and leaves it open for later runs. Its window has to stay visible on screen, and it should be the only thing using that Chrome. Each run starts its own PTY host on fixed ports and stops it at the end.
+The first run starts a separate Chrome with its own profile and leaves it open for later runs. It starts in the background, and each page opens in a window of its own behind the other windows on screen, so a run does not take the keyboard from whoever is at the machine. Keys go to the page over the debugging port, not through the system. The windows can be covered but must not be minimised, and it should be the only thing using that Chrome. Each run starts its own PTY host on fixed ports and stops it at the end.
 
 The machine has to stay awake. A run that sits for minutes without output on an idle machine is usually the machine napping, and it carries on when the machine wakes.
 
