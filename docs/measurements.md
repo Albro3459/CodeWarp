@@ -2,7 +2,9 @@
 
 Measured Nov 11, 2026 with the harness in [bench/](../bench/README.md). This is the measurement pass that [performance.md](performance.md) asked for before choosing an architecture.
 
-The page under test is the standalone host, `panelwarp/server.js` plus `panelwarp/media/host.html`, in one Chrome tab. T3 Code is not involved yet. Nothing in `warp/` or `panelwarp/` was changed.
+The page under test is the standalone host, `panelwarp/server.js` plus `panelwarp/media/host.html`, in one Chrome tab. T3 Code is not involved yet.
+
+The findings and every section after [After the fixes](#after-the-fixes) describe the code before any change. Five fixes followed on the same day, and that section has the numbers with them in place.
 
 ## Findings
 
@@ -14,6 +16,56 @@ The page under test is the standalone host, `panelwarp/server.js` plus `panelwar
 6. **Startup, idle cost and responsiveness are fine.** A usable prompt takes under 1 s. Idle tabs use no CPU. Typing and tab switching stay at one or two frames even while a hidden tab floods
 
 Findings 1 and 2 decide whether one runtime can hold every thread's terminals. They come from one small piece of Warp code and look fixable there. See [Tab events](#tab-events).
+
+## After the fixes
+
+Findings 1, 2, 3 and 5 are fixed in this repo. Finding 4 is how WebAssembly works and stays.
+
+| | Before | After |
+| --- | --- | --- |
+| Bytes sent to each other shell on a tab switch | 441 | 0 |
+| New tab to usable prompt with 1 other tab open, and with 29 | 0.46 s, 1.2 s | 0.43 s, 0.44 s |
+| Wasm memory over 400 switches between 10 tabs | 125 MB to 553 MB | 112 MB to 112 MB |
+| Shell CPU for those 400 switches | 51 s | 0.5 s |
+| Wasm memory per idle tab | 4.6 MB, rising to 9 MB | 3.7 MB, flat |
+| Wasm memory with 20 idle tabs | 211 MB | 149 MB |
+| Closing 19 of 20 tabs | grows by 50 MB | no growth |
+| Wasm memory per one line command | 280 KB | 63 KB |
+| History of one pane after 70 full plain blocks | 620 MB and growing | levels off at 135 MB |
+| 305 MB flood: rate | 17 MB/s | 28 MB/s |
+| 305 MB flood: page finishes after the program | 13.5 s | 0.1 s |
+| 305 MB flood: PTY host at its peak | 743 MB | 122 MB |
+| Size of a WebSocket frame during a flood | 1 KB | 56 KB |
+| Usable prompt, warm | 935 ms | 880 ms |
+| Key to frame while a hidden tab floods, median | 12 ms | 12 ms |
+
+Both columns are `release-wasm` builds on the same machine. The 620 MB in the before column is 70 blocks at the measured 8.9 MB each, the before runs stopped at 30. The after build keeps debug info, which was stripped from the wasm file for these runs so the file is the same 106 MB.
+
+What changed:
+
+1. **Tab events.** The prompt reported a change every time focus moved, and every terminal reran its chips. It now reports a change only when its config differs (`warp/app/src/context_chips/prompt.rs`)
+2. **Hidden blocks.** Warp kept a hidden block for each command it runs on its own. They are dropped when they finish. These blocks were the leak, and most of what a short command held (`warp/app/src/terminal/model/blocks.rs`)
+3. **History budget.** A pane drops its oldest finished blocks once they are estimated to hold more than `terminal.maximum_history_memory_mb`, 128 on the web build and no limit elsewhere. On the web the setting is stored in localStorage under `MaximumHistoryMemoryMb`, so a host page can set it
+4. **Size estimate.** Warp's estimate counted a block's text as zero bytes, so the budget never triggered for plain output. It now matches what the browser measures to within a few percent for full blocks
+5. **PTY host.** PTY reads go out joined into frames of up to 64 KiB, and the host stops reading the PTY when the page is more than 1 MiB behind (`panelwarp/server.js`)
+
+`node bench/run.mjs check` fails if any of these regress. It passes all 10 checks on the fixed build and fails 9 of them on the old one.
+
+Behaviour that changed on purpose:
+
+- Switching to a tab no longer refreshes that tab's git chips. A branch changed in another tab shows after the next command or the periodic refresh
+- A pane loses its oldest output once it is over the budget. The drop clears a text selection in that pane
+- A program that prints faster than the page reads is slowed to the page's speed, like in any terminal. The 305 MB flood takes 11 s instead of 4 s to print, and is on screen 0.1 s later instead of 13.5 s later
+- The debug setting that shows in-band blocks only shows the ones that run after it is turned on
+
+Still open:
+
+- **Block text is stored wastefully.** A full plain block holds 8.3 MB for 4 MB of text, because the 1 KB chunks sit inline in a map whose nodes end up just over half full. Boxing the chunks should cut history memory by around 40%
+- **Budget per pane, not per page.** 30 panes at their budget is 4 GB. A page level budget, or a lower limit for panes that are not on screen, is the next step for many threads
+- **Panes made only of agent blocks have no cap.** Blocks an agent asked for or that belong to a conversation are never dropped
+- **The pass-through to a previous PTY host has no backpressure**
+- **The share block modal names its block by index**, which a drop can shift. It needs a Warp login, which the embedded build does not have
+- The 32 KB added per block for what it holds outside its grids comes from one measurement of a one line command. A pane of thousands of short commands was not run up to its budget
 
 ## Setup
 
@@ -175,7 +227,7 @@ Hidden output costs CPU and battery. It does not cost responsiveness, because Wa
 
 ## What this changes in the plan
 
-The designs are in [per-thread-tabs.md](per-thread-tabs.md). The measurements add one fix in front of any prototype and change what eviction can do.
+The designs are in [per-thread-tabs.md](per-thread-tabs.md). The measurements add one fix in front of any prototype and change what eviction can do. Items 1, 5 and 6 are done, and item 3 has its first version. See [After the fixes](#after-the-fixes).
 
 1. **Fix the prompt refresh first.** It is a few lines in `warp/`. Without it, one runtime for all threads means every tab switch in one thread runs commands in every other thread's shells and leaks memory for each. Run `tabs`, `newtab` and `churn` again after the fix
 2. **CPU is not what limits the number of terminals.** Idle tabs are free and hidden output does not hurt typing. Keeping many threads' workspaces alive in one runtime, design D or E, is sound on that side
@@ -192,7 +244,7 @@ The designs are in [per-thread-tabs.md](per-thread-tabs.md). The measurements ad
 - Safari and Firefox, a slower machine, a real network
 - GPU memory per page. The GPU process total did not move with tabs or output
 - More than one Warp page in the same browser
-- What the tab event fix does, and where the leaked memory is held
+- Linux. The PTY host's pause and its tests were only run on macOS
 
 ## Running it again
 
