@@ -155,7 +155,7 @@ Warp reads and writes its settings in localStorage, and the T3 server keeps a co
 
 **Where the copy lives.** `<stateDir>/warp/storage.json` on the environment that serves the T3 page: `{ version, revision, entries }`, where `entries` holds the raw localStorage strings exactly as Warp writes them. That covers Warp's private settings and keybindings too, which settings.toml cannot hold. Writes are atomic and serialized, and each bumps `revision`. The server accepts only `warp:` keys, so no client can plant `t3code:*` keys that every browser would then write into T3's own state. One copy per T3 install, which is one user on that machine.
 
-**`~/.warp` is never written.** Desktop Warp keeps settings.toml in memory and rewrites the whole file on its next change, so a write from T3 could be lost or could overwrite the user's own edit. A rewrite from Node also drops comments. The web-only history limits (128 and 512 MB) would cap desktop history, where the default is no limit. And for a remote environment, that machine's `~/.warp` is not the user's desktop config anyway. panelwarp never wrote it either. A one-way "Import from ~/.warp" comes later, reusing panelwarp's conversion and skipping the web-only keys.
+**Separate from `~/.warp`.** Warp's settings and keybindings in T3 are their own, starting from Warp's web defaults. T3 never links them to the user's `~/.warp`, never reads it on its own and never writes it. Desktop Warp keeps settings.toml in memory and rewrites the whole file on its next change, so a write from T3 could be lost or could overwrite the user's own edit. A rewrite from Node also drops comments. The web-only history limits (128 and 512 MB) would cap desktop history, where the default is no limit. And for a remote environment, that machine's `~/.warp` is not the user's desktop config anyway. panelwarp kept its own copy too. Later, T3 offers a one-time copy: "Import from ~/.warp" reads `settings.toml` and `keybindings.yaml` once, with panelwarp's conversion, skips the web-only, `host.ai.*` and `agents.*` keys, and leaves the two copies independent afterwards. `~/.warp` is stable Warp's folder on macOS, and other channels and Linux use other folders (`warp/crates/warp_core/src/paths.rs`). For a remote environment, an upload of the files from the user's own machine fits better than reading that machine's folder.
 
 **Startup.** T3's page opens the settings subscription while the wasm downloads. Its first message is the copy, which goes to the iframe as the snapshot. The host page replaces the `warp:*` keys with it, so a stale browser loses to the server, then starts Warp. If the copy has not arrived after 5 s, Warp starts from the cached keys, and the copy is applied as an update when it arrives. The shell and cwd never wait on this (decision 7).
 
@@ -172,7 +172,7 @@ Warp reads and writes its settings in localStorage, and the T3 server keeps a co
 
 Files: a route `apps/web/src/routes/_chat.settings.warp.tsx`, `components/settings/WarpSettings.tsx` with `SettingsPageContainer`, `SettingsSection` and `<pre>` blocks, the page path, label and nav group in `components/settings/settingsSearch.ts`, and an icon in `SettingsSidebarNav.tsx`, whose map is exhaustive. `routeTree.gen.ts` regenerates.
 
-Later: editing through the same update RPC, the import from `~/.warp`, and deciding what the VS Code panel settings (`host.keys_to_host`, `host.memory_warning_gb`, history sync) mean in T3 or hiding them. Turning AI private routing off must keep a confirm step.
+Later: editing through the same update RPC, the one-time import from `~/.warp`, and deciding what the VS Code panel settings (`host.keys_to_host`, `host.memory_warning_gb`, history sync) mean in T3 or hiding them.
 
 ### 11. Saved layout, so a reload keeps its shells
 
@@ -189,7 +189,32 @@ A page reload starts a new Warp runtime. Its panes adopt their running shells on
 
 Warp draws only when something changes, so an idle hidden Warp costs nothing. A shell flooding in a hidden iframe is another matter: Warp does not watch its own visibility, the measurements found the same 91% main-thread load whether its pane showed or not, and Chrome is known to throttle hidden cross-origin frames, which this is not. This is measured right after step 2. If hidden frames keep drawing, the fix is a small host hook that stops Warp's frame loop while the iframe is hidden.
 
-### 13. Not in the PoC
+### 13. Terminal only
+
+Warp in T3 is purely a terminal: blocks, keyboard shortcuts and keybindings, the input editor with multi-line editing and completions, settings, and Warpify in subshells and over SSH. No AI, no Agent view or agents panel, no accounts, sign-in, Drive or sharing, no file viewer or code editor, and no project explorer or folder tree. Like panelwarp, it has no account at all.
+
+**Off at runtime, not compiled out.** All of these are compiled into today's wasm build, and the panelwarp patches only hide some of them. Compiling them out is not realistic: `app/src/ai` alone is 220k lines outside tests, `terminal/view.rs` mentions agents 1,724 times, and `UserWorkspaces` has 1,528 references. Many of the singletons involved must stay registered, because code that reads a missing one panics at runtime. So the PoC turns them off and hides their entry points behind a new cargo feature, `terminal_only`. It implies `remote_tty`, and T3's bundle builds with both. Gating on `remote_tty` alone would also strip the VS Code panel's AI.
+
+Stage 1 work (about 20 files and 250 to 400 lines of small gates):
+
+- **No sign-in request (step 2).** A fresh wasm start begins in `WebImport` and asks Warp's server for the user by session cookie (`warp/app/src/auth/web_handoff.rs`, `auth/auth_manager.rs`). The workspace is built only after that fails (`warp/app/src/root_view.rs`). Under `terminal_only` the root view builds the workspace directly, the way its logged-in branch does, without emitting `SkippedLogin` while it is still being built (its other listeners are AI and onboarding). No browser running T3's Warp contacts Warp's servers, and the telemetry loops never start. The stored-token path stays untouched, though in T3 nothing ever stores a Warp user. This request sits in every load number, so it goes in with the feature's skeleton in step 2, before the step 3 measurement.
+- **AI off.** AI is already off at runtime here: `is_any_ai_enabled` is false and the Agent view reports itself unavailable. The three host AI checks in `warp/app/src/settings/ai.rs` return false too: `#` command search, Next Command (which today fires a host request after every failed command) and prompt suggestions. The AI settings page and the input menu's AI item go, and hidden settings pages fall back to Appearance instead of the AI page (`warp/app/src/settings_view/mod.rs`).
+- **Agents off.** The tools panel button and the toggles that open the left panel are gated. With no views, the left panel falls back to the agent conversations panel under `remote_tty` (`workspace/view/left_panel.rs`), which polls the host every 4 s, so that default becomes inert too. The CLI agent footer, notifications and env injection are off. The bootstrap exports `TERM_PROGRAM` itself, so dropping the injected variables loses nothing.
+- **Warpify kept.** The subshell Warpify prompt is drawn inside the agent footer (`terminal/view/use_agent_footer/warpify_footer.rs`), which `should_render_use_agent_footer` shows for an active Warpify before any AI check. The footer stays, with its "Use agent" button hidden, and the CLI agent footer is turned off in the branch after that early return, not by skipping the footer view. SSH Warpify uses the bootstrap's ssh wrapper and depends on none of this.
+- **Flags.** A `terminal_only` list in `warp/app/src/features.rs` turns off only flags that are themselves entry points: global search, palette file search, create project, Get Started, the tab bar avatar, MCP server and agent tips. The agent mode and agent view flags stay as they are. They guard hundreds of off paths that upstream rarely runs, and AI is already off. The project explorer and global search are already left out on wasm by `local_fs`.
+- **Agent allowlist.** The agent command allowlist and denylist compile to 0.85 MB of regexes at startup (measured), and the execution profiles model reads them straight from the `cloud_object_models` crate. That crate gets its own `terminal_only` feature, which the app's turns on, and its existing test-only branch that leaves the lists empty becomes `any(test, feature = "terminal_only")`. Only agents read the lists.
+- **Dead UI.** The block menu's "Share...", the reauth banner, "Save as workflow" and upgrade prompts are hidden. The file tree and global search views are no longer built and dropped on every tab switch. AI, project explorer and global search bindings join the hidden embedded bindings.
+
+This shrinks no wasm. It should take about 1 MB off a fresh page, may take up to 200 ms off load if the sign-in request sits in the startup path (unverified), and stops the host requests and polling. Idle tab memory and flood rates should not move.
+
+Later, after the evaluation:
+
+- **Not building hidden views.** The opt-in lazy element trees from measurements.md took a fresh page from 30.3 to 24.3 MB and a tab from 2.8 to 2.1 MB in a scratch build, and cover AI and other views without touching them. The hazard found then, agent blocks locking the model during layout, does not arise with the Agent view off. The allocation probe prices it first.
+- **Compiling out leaves**, chosen from a size profile of the wasm: the host AI path, the agents panel, the AI and account settings pages, the cloud agent views, and the code editor, file tree and global search under `local_fs`. An estimated 1 to 4 MB of wasm over one to three weeks, unverified until the profile runs.
+
+**File links.** With the host hooks gone from T3's page, paths in output are not clickable, at no cost. URLs still open. Later, file links can open in T3's file surface with no Rust change: a `POST /api/warp/resolve-paths` that stats candidates on the environment (porting `panelwarp/filePaths.js` and its limits), then the parent maps the absolute path to the thread's workspace and calls T3's `openFile(ref, relativePath, line)`. T3 takes no column, and paths outside the workspace need a fallback such as Copy path.
+
+### 14. Not in the PoC
 
 T3's "hit every surface" list, entry by entry:
 
@@ -198,24 +223,28 @@ T3's "hit every surface" list, entry by entry:
 - **Agents.** No MCP tools for Warp.
 - **Connection modes.** Local and the tunnel, with the page served by the environment. Threads on other environments are gated off (decision 1).
 - **Docs.** No user docs until it ships.
-- Also later: theme sync (T3 exposes `useTheme` and `terminalThemeFromApp`), saved blocks, command history, AI and agent hooks, notifications.
+- Also later: opening file links in T3's file surface (decision 13), theme sync (T3 exposes `useTheme` and `terminalThemeFromApp`), saved blocks, command history, notifications. AI, agents and accounts never come back.
 
 ## Stage 1: local
 
-Prerequisites, which need the user's OK because they install tools:
+Toolchain (set up Nov 13):
 
-- `vp` (Vite+), from `curl -fsSL https://vite.plus | bash`. It also provides T3's pinned Node 26.12.1 and pnpm 12.14.0. Node here is 22.
-- `vp i` in `t3code/`, and `npm install` in `panelwarp/`.
+- Node comes from fnm. `.nvmrc` at the repo root says `26.12.1`, the exact version T3's `engines` field pins.
+- `vp` (Vite+) was installed with `curl -fsSL https://vite.plus | bash` and `VP_NODE_MANAGER=no`, so fnm keeps managing Node. vp adds pnpm 12.14.0 and sources `~/.config/vite-plus/env` from `~/.zshrc`, `~/.zshenv` and `~/.profile`. Its own Node shim sits last on `PATH`.
+- `vp i` ran in `t3code/`. Its `prepare` step pointed this whole repo's git hooks at `t3code/.vite-hooks`, whose pre-commit formats every staged file, including docs, `panelwarp/` and `bench/`. `vp hooks disable` in `t3code/` turned them off and recorded `vp.hooks.disabled` in the local git config, so a later `vp i` does not install them again.
+- Before committing T3 changes, run its checks by hand from `t3code/`: `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=diff.relative GIT_CONFIG_VALUE_0=true vp run check:changed`. Without `diff.relative`, git prints paths from this repo's root, and the script, which matches `apps/...`, checks none of T3's files. Confirm the file count it prints, or run the typecheck, lint and tests directly.
+- `panelwarp/node_modules` is already installed.
 - Dev state goes to `~/.t3/dev`, seeded read-only from the real database. Never point a server at `~/.t3/userdata`, and never set `VITE_HTTP_URL` or `VITE_WS_URL`.
 
 Steps, each committed when its check passes:
 
 1. **Server routes.** `WarpHost`, `/api/warp/pty`, the bundle and host page routes, the filtered env, the auth and invalidation race. Tests, following T3's rules: the auth guard, query stripping, and the proxy's pull rule, with fakes and no wall clock. **Check:** a Node client opens `/api/warp/pty`, runs `yes` without reading, and T3's memory stays flat while the shell pauses. Restarting the dev server leaves the shell running and a reconnect gets it back.
-2. **Warp changes and host page.** The `{ assetBase, storagePrefix }` global, a release bundle, `t3-host.html`. **Check:** the page loads alone at `/api/warp/` on the dev origin, reaches a prompt, and its first frame and prompt times are close to the standalone page's. Only `warp:` keys appear in localStorage.
+2. **Warp changes and host page.** The `{ assetBase, storagePrefix }` global, the `terminal_only` feature with the sign-in skip (decision 13), a release bundle built with `remote_tty,terminal_only`, `t3-host.html`. **Check:** the page loads alone at `/api/warp/` on the dev origin, reaches a prompt, and its first frame and prompt times are close to the standalone page's. Only `warp:` keys appear in localStorage, and nothing in the network panel goes to Warp's servers.
 3. **Embedding check.** A throwaway iframe of `/api/warp/` dropped into the dev T3 page, not committed. **Check and record:** typing in T3's composer and switching threads while Warp floods, and main-thread and GPU time while the flooding iframe is hidden (decision 12). If either is bad, stop and rethink before building the surface.
 4. **Surface.** The kind, the gate, the slot, the frame host, W in both lists, thread cwd, focus, key routing, "Reload Warp", the empty snapshot answer. **Check:** items 1 to 6 and 8 of the stage 1 list below.
 5. **Saved layout.** Before settings, because every full reload while building leaves shells orphaned for 10 minutes. **Check:** items 7 and 9 below, two tabs keep separate layouts, a duplicated tab starts fresh, and "Restore Warp tabs" brings back a closed tab's shells within 10 minutes.
 6. **Settings.** The server copy, the two RPCs, startup and change sync, the read-only page. Tests: WarpStorage persistence and key validation, and the permission tests for the guarded RPC. **Check:** the settings items below, and T3's own `t3code:*` keys are untouched.
+7. **Terminal only.** The rest of decision 13, and the bundle rebuilt with it. **Check:** wasm check builds with and without the feature, so panelwarp's build is unchanged. Targeted Warp tests for settings, warpify, link detection and keybindings. `bench/run.mjs check`, `smoke`, `load`, `switch` and `churn` against the previous bundle. Item 11 below.
 
 Stage 1 is done when, in an app window on this machine:
 
@@ -229,6 +258,7 @@ Stage 1 is done when, in an app window on this machine:
 8. Restarting T3's dev server leaves the shells running, and the panes reconnect.
 9. A page reload brings back the tabs with their shells still running.
 10. The Warp settings page shows Warp's settings as JSON and its keybindings as YAML, with Warp closed. A setting changed inside Warp shows there within a second, and a second tab in the same browser and a second browser both pick it up.
+11. Warp is only a terminal. Typing, Shift-Enter multi-line editing, Tab completions, history autosuggestions and Ctrl-R work. Warpify works in a `bash` inside zsh (no "Use agent" button) and over `ssh`. `#` types a literal `#`. A failed command makes no host call. The command palette, settings sidebar, keyboard shortcuts page and block menu show no AI, agent, Drive, sharing or file items. Running `claude` in a pane shows no agent footer. Nothing in the network panel goes to Warp's servers.
 
 Measurements, with `bench/` pointed at the T3 page where it can be:
 
@@ -267,6 +297,7 @@ Write the stage 1 and 2 numbers into this repo's docs. Then decide among:
 - Per-thread tab sets (design D).
 - The middle step from the server-state discussion: a headless Warp model in the sidecar for panes nobody is watching, so hidden output stops crossing the network, floods never slow the program, and a long sleep keeps its blocks.
 - An acknowledgement window on the PTY stream, if Ctrl-C over the tunnel is slow.
+- The later terminal-only stages from decision 13: lazy element trees, then compiling out leaves, if memory per tab or the wasm size matters.
 - Lowering the cost of the iframe sharing T3's main thread, if that measurement is bad.
 
 ## Risks
