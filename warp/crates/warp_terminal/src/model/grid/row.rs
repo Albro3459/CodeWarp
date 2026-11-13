@@ -381,10 +381,13 @@ fn out_of_range(index: usize, len: usize) -> ! {
 impl IndexMut<usize> for Row {
     #[inline]
     fn index_mut(&mut self, index: usize) -> &mut Cell {
-        if index >= self.inner.len() {
-            self.allocate_cells();
-        }
         self.occ = max(self.occ, index + 1);
+        // One compare on the path every written character takes. It also
+        // stands in for the bounds check.
+        if index < self.inner.len() {
+            return &mut self.inner[index];
+        }
+        self.allocate_cells();
         &mut self.inner[index]
     }
 }

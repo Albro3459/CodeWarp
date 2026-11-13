@@ -242,16 +242,11 @@ impl FlatStorage {
                         .flags()
                         .intersects(cell::Flags::LEADING_WIDE_CHAR_SPACER)
                     {
-                        // The blank cells before it are part of the row, as they
-                        // are before any written cell. A tab leaves them. Dropped,
-                        // the row gets shorter and reflows the next row's wide
-                        // char up into them.
-                        for _ in last_cell..(idx - 1) {
-                            entry_builder.process_grapheme_info_unchecked(
-                                Grapheme::EMPTY_CELL.sizing_info(),
-                            );
-                            self.content.push_grapheme(&Grapheme::EMPTY_CELL);
-                        }
+                        self.push_blank_cells_before_leading_spacer(
+                            &mut entry_builder,
+                            last_cell,
+                            idx,
+                        );
                         entry_builder.add_leading_wide_char_spacer();
                     }
                     last_cell = idx;
@@ -313,6 +308,28 @@ impl FlatStorage {
             }
 
             entry_builder.append_to_index(&mut self.index);
+        }
+    }
+
+    /// Pushes the blank cells between the last cell pushed and a leading wide
+    /// char spacer. They are part of the row, as they are before any written
+    /// cell. A tab leaves them. Dropped, the row gets shorter and reflows the
+    /// next row's wide char up into them.
+    ///
+    /// Kept out of line so the loop over cells stays small. Inlined, the
+    /// release build ran that loop slower on plain output, which has no wide
+    /// chars.
+    #[cold]
+    #[inline(never)]
+    fn push_blank_cells_before_leading_spacer(
+        &mut self,
+        entry_builder: &mut index::EntryBuilder,
+        last_cell: isize,
+        idx: isize,
+    ) {
+        for _ in last_cell..(idx - 1) {
+            entry_builder.process_grapheme_info_unchecked(Grapheme::EMPTY_CELL.sizing_info());
+            self.content.push_grapheme(&Grapheme::EMPTY_CELL);
         }
     }
 
