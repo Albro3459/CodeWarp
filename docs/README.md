@@ -4,6 +4,8 @@ Research from Nov 9–10, 2026. The T3 integration and server-owned Warp model a
 
 The standalone page host was measured in Chrome on Nov 11, 2026. See [measurements.md](measurements.md). Where the notes below guess at cost, the measurements take priority.
 
+The plan for the first T3 integration, a Warp surface opened with W, is in [warp-surface-plan.md](warp-surface-plan.md) (Nov 13, 2026). Where it disagrees with the notes below, it was checked against newer source and takes priority.
+
 The original integration notes target T3 Code 0.1.7. The terminal follow-up checks [T3 commit `73fb49d`](https://github.com/pingdotgg/t3code/tree/73fb49d0b3a61bff74aebc362fc6c17d6c0d39be), including its singleton Ghostty runtime and server output protocol. Older `/Users/abrodsky/...` paths in the detailed notes identify the original research machine. Current Warp source was inspected at `/Users/alexbrodsky/GitHub/warp`, based on upstream `c75f182` with local embedded-build changes, so it is not a clean upstream source snapshot.
 
 Read these together:

@@ -1,0 +1,281 @@
+# Warp surface in T3 Code: PoC plan
+
+Plan from Nov 13, 2026, for branch `warp-surface`. Nothing here is built yet. It draws on the research in [measurements.md](measurements.md), [t3code-surfaces.md](t3code-surfaces.md), [panelwarp-host-contract.md](panelwarp-host-contract.md), [per-thread-tabs.md](per-thread-tabs.md) and [server-state.md](server-state.md). Those were checked again against the T3 Code v0.1.9 source in `t3code/` and the current `panelwarp/` and `warp/`, and an independent review checked this plan's main claims against the code, including the vendored Effect source in `t3code/.repos/effect`.
+
+## Goal
+
+Pressing W in T3 Code's "Open a surface" launcher, or picking "Warp" from the "+" menu, opens Warp in the right panel. It runs the user's shell in the thread's working directory.
+
+1. **Stage 1, local.** T3 Code from source in a browser on this machine (`vp run dev`).
+2. **Stage 2, remote.** The same build, reached over T3 Connect through the tunnel hostname.
+3. **Evaluate.** Measure both, then decide what comes next: per-thread tab sets, the server-side headless model for panes nobody is watching, or neither.
+
+## Fixed constraints
+
+- One Warp wasm runtime per T3 browser tab, in one iframe that is never unmounted or moved in the DOM. Only an explicit "Reload Warp" replaces it.
+- Browser performance comes first. T3's own rules apply too: no repainting animations, and nothing heavy for users who never open Warp.
+- Warp's terminal model stays in the browser for the PoC. The stream gets room for sequence numbers later, so a server model can resume from an offset.
+- Changes land in this repo's copies of `t3code/`, `warp/` and `panelwarp/`. No upstream PRs.
+
+## How it fits together
+
+```
+Browser, one T3 tab
+  T3 page (Vite origin in dev, the T3 server's origin when built and over the tunnel)
+    right panel: WarpSurface, an empty slot that reports its rect
+    document.body: one fixed-position iframe, created on first open
+      /api/warp/  T3's host page
+        Warp wasm, from /api/warp/bundle/...
+          one WebSocket per pane: /api/warp/pty?...
+    settings: a subscription to the server's copy of Warp's settings
+
+T3 server (same origin), every /api/warp/* route authenticated
+  /api/warp/         host page          ┐ served by T3 from files on disk
+  /api/warp/bundle/* wasm, assets, fonts┘ (.br when the browser accepts it)
+  /api/warp/layout/* saved layout per browser tab, JSON files
+  /api/warp/pty      WebSocket proxy with backpressure
+                         │ loopback, daemon token added by T3
+                         ▼
+  panelwarp daemon, detached, started on first use with ensurePtyHost
+    shells (node-pty), replay and adoption, 64 KiB frames, pause at 1 MiB behind
+```
+
+Everything Warp needs sits under `/api/warp/`. Vite's dev proxy already forwards `/api` with WebSocket support (`t3code/packages/shared/src/devProxy.ts`) and trusts the Vite origin for cookies. T3 Connect forwards every path on the tunnel hostname to the server and keeps the Host header. So the same URLs work in dev, in a built server, and through the tunnel.
+
+## Decisions
+
+### 1. Surface kind
+
+A `warp` singleton surface per thread, letter W. W is free: the launcher letters are B T F D P L M S, and no default keybinding uses a bare `w`. The edits are additive (paths under `t3code/`):
+
+| File | Edit |
+| --- | --- |
+| `apps/web/src/rightPanelStore.ts` | `"warp"` in `RIGHT_PANEL_KINDS`, the union member, a `case` in `singletonSurface`. Persist version stays 14, the migration keeps unknown kinds |
+| `apps/web/src/components/RightPanelTabs.tsx` | Optional `onAddWarp` and `warpAvailable` props, a launcher row and a "+" row (W), reason texts, title and icon cases, props passed to the empty state. The launcher's `data-surface-launcher-keys` picks up W from the row, so the composer will not take the letter |
+| `apps/web/src/components/chat/RightPanelSurfaceContent.tsx` | `case "warp"` rendering `WarpSurface` with `threadRef`, `files.workspaceRoot` and `visible`, with no `key` |
+| `apps/web/src/components/chat/useRightPanelActions.ts` | `addWarpSurface`, next to `addDeviceSurface` |
+| `apps/web/src/components/ChatView.tsx` | Pass `onAddWarp` and `warpAvailable` |
+| `apps/web/src/closedViewStore.ts` | `case "warp"` so a closed Warp tab survives a reload in the reopen list |
+
+`PullRequestsPage.tsx` also renders the tab bar. The new props stay optional so it needs no edit.
+
+**Which machine.** The iframe always talks to the server that served the page, the primary environment. A thread on another environment has a `worktreePath` that does not exist there, and the daemon would quietly start in its default folder. So `warpAvailable` needs the thread's environment to be the primary one, and `terminal:operate` on it. On other threads the row shows "Warp runs on the machine serving this page" instead.
+
+### 2. One persistent iframe
+
+T3 already ships the pattern for Electron webviews: a slot (`BrowserSurfaceSlot.tsx`), a lease store with owner symbols (`browserSurfaceStore.ts`), and a host that positions fixed elements over the slot (`ElectronBrowserHost.tsx`, `hostedBrowserWebviewStyle.ts`).
+
+- `warpFrameHost.ts` is a module singleton. It creates the iframe on `document.body` the first time a `WarpSurface` mounts, so a user who never presses W downloads nothing. It keeps the element and its `message` listener on `window` so a dev hot reload does not make a second of either, and it never removes the iframe or changes its `src`.
+- `WarpSurface.tsx` renders `<div data-warp-slot>` and copies `BrowserSurfaceSlot`'s measuring: `observeResize`, the panel shell, the sidebar gap, window resize and capture-phase scroll. It writes the iframe's style directly, outside React renders.
+- **Panel animation.** The panel animates its width while the content stays at full width and the shell clips it. T3 does not clip its own webviews during that animation, but a fixed iframe would cover the chat, so it gets a `clip-path` from the intersection of the slot and the shell. During the narrow-window sheet's slide-in, `ResizeObserver` sees nothing, so the host follows the rect with `requestAnimationFrame` until it settles.
+- **Drag resize.** The iframe moves every frame but its size changes only when the drag ends. The resize hook sets `transition-property: none` on the shell for the drag and clears it after, so the host takes the size when that clears, or on `lostpointercapture` from the handle.
+- **Z order.** 30 inline, 47 in sheet mode (the sheet is 46). Dialogs are 50 and menus 130, so popups stay on top.
+- **Hiding.** When the Warp tab is not the active surface, the panel is closed, or `BackgroundThreadContext` is set (Settings, Usage): keep the last size, move it offscreen, `visibility: hidden`, `pointer-events: none`. Never `display: none` or 0 by 0, which would shrink every shell. If the iframe had focus, focus goes back to the panel toggle first.
+- **Menus.** A click inside the iframe does not reach T3's document, so an open T3 menu may stay open. On the parent window's `blur` with the iframe active, close open layers.
+- **Reload Warp.** A wasm panic or out-of-memory in an iframe that never reloads would leave a dead panel. A "Reload Warp" action in the surface's menu removes the iframe, lets its sockets close, then creates a new one. The daemon adopts only detached shells, so the old sockets must be gone first. The saved layout (decision 11) brings back the tabs and their shells.
+- **Not configured.** Before creating the iframe, the host sends a `HEAD` to `/api/warp/`. If the server has no Warp bundle or panelwarp folder configured, the slot says so instead of loading.
+
+### 3. Same origin, under `/api/warp/`
+
+Over T3 Connect there is one hostname, so the iframe is same-origin with T3. A sandboxed opaque origin would lose localStorage, which Warp needs.
+
+- Cookie auth covers stage 1 and stage 2, because in both the page comes from the server it talks to. No ticket is needed in the URL. Every `/api/warp/*` request is authenticated, including the page and bundle.
+- T3's host page uses `postMessage` with exact origins anyway, and sends `frame-ancestors 'self'`. The hosted app (app.t3.codes) and the desktop app reach environments cross-origin with bearer or DPoP auth, and the same protocol should work there later.
+- The cost: Warp's code runs with T3's full authority and shares T3's localStorage quota.
+- **Same main thread.** A same-origin iframe shares the T3 page's renderer process and main thread. A Warp flood keeps that thread about 90% busy, so T3's own UI shares what is left. This is measured right after step 2, before the surface is built.
+
+### 4. Two small Warp changes
+
+The host page sets one global before Warp starts, `{ assetBase, storagePrefix }`. Both default to empty, so the standalone page, the VS Code extension and the bench keep working unchanged.
+
+- **Asset base.** host.html imports `/assets/client/wasm/warp.js`, and Warp builds image and fallback font URLs as `origin + "/assets/client/static/..."` in `make_absolute_url` (`warp/crates/warp_util/src/assets.rs`), the only place that builds them. On T3's origin those paths fall into the single-page app's `index.html` fallback, and in dev they never reach the server. T3's page sets `/api/warp/bundle`.
+- **Storage prefix.** Only `LocalStoragePreferences` (`warp/crates/warpui_extras/src/user_preferences/local_storage.rs`) touches localStorage, keybindings included. T3's page sets `warp:`, so the host page can replace, list and watch exactly Warp's keys and never touch `t3code:*`.
+
+### 5. PTY host: panelwarp's daemon behind a T3 proxy
+
+T3 starts panelwarp's daemon with `ensurePtyHost` (`panelwarp/ptyHost.js`), loaded with `createRequire` from a configured panelwarp folder, and proxies its WebSockets.
+
+- Shells survive T3 restarts and updates, because the daemon is detached. T3's own terminals die on restart and only their history comes back.
+- panelwarp's framing, flow control, replay, adoption and their tests carry over unchanged. Porting into T3's server would need pause, resume and binary output in T3's `PtyAdapter`, and the tests would have to be rewritten for T3's no-wall-clock rules.
+- The daemon brings its own node-pty from `panelwarp/node_modules`, so nothing new is native on T3's side.
+
+The T3 side is a `WarpHost` service plus a thin route layer added to `layerMakeRoutes` in `apps/server/src/server.ts`:
+
+- **Lazy and single-flight.** Nothing starts at server launch. The first Warp request starts the daemon, which takes up to 15 s. A restored layout opens every pane at once, and `ensurePtyHost` has no lock, so parallel calls could each spawn a daemon. `WarpHost` keeps one shared in-flight start for all requests.
+- **Auth.** `authenticateMediaRequest(AuthTerminalOperateScope)`, the scope T3's terminal requires. The socket also races `sessions.awaitInvalidation`, like `/ws`, so a revoked session closes its shells' sockets. The device hub and preview routes do not do this.
+- **Connect before accepting.** Warp never retries a pane whose first connection fails (`warp/app/src/terminal/remote_tty/event_loop.rs`). So the route waits for the daemon and opens the upstream socket before it accepts the browser's, instead of failing fast.
+- **Token.** T3 adds the daemon's token to the upstream URL. It never reaches the browser. `wsTicket`, `dpop` and any `token` from the client are stripped.
+- **Backpressure.** Effect's socket writer calls `ws.send` and returns, so a plain frame pump would hide a slow browser from the daemon and T3's memory would grow without limit. The upstream is `Socket.makeWebSocket` with `NodeWS.layerWebSocketConstructor`, whose reader stops reading the TCP socket when nothing pulls. The proxy pulls only while the browser socket's `writableLength` (through `toIncomingMessage`, as `ServerBrowserStream.ts` does) is under 1 MiB, and otherwise waits for `drain`. The daemon then sees the backlog and pauses the shell. Text and binary frames keep their types through Effect's reader and writer, which the protocol depends on. DeviceHubProxy's upstream is undici, which cannot pause, so it is not the model here. Its error-swallowing wrapper around the socket constructor stays, as cheap insurance against a socket closed while connecting.
+- **Compression off.** T3 negotiates permessage-deflate on every socket, and ws's compression queue and Node's thread pool are shared by the whole process, so a compressed flood would compete with T3's own `/ws`. The Warp route turns it off, as the preview stream does. An env var turns it on for a tunnel measurement, which keeps it out of the settings contract every client receives.
+- **Shell environment.** The daemon passes its environment to shells. T3's terminal strips `T3CODE_*`, `VITE_*`, `PORT`, `ELECTRON_*` and multiplexer variables. `ensurePtyHost` gets an `env` option so T3 passes the same filtered set (a small panelwarp change).
+- **Lifetime.** The daemon exits 5 minutes after its last shell, and a detached shell lives 10 minutes. On Linux under systemd the daemon may die with T3's service. That is out of scope for a macOS PoC.
+
+### 6. Bundle and host page, served by T3
+
+T3 serves `/api/warp/bundle/*` and the host page itself, from a configured bundle folder and `panelwarp/media/t3-host.html`. Proxying the daemon's static server would not work: T3's HTTP client asks the daemon for gzip at most and decodes what it gets, and DeviceHubProxy's pattern drops `content-encoding`, so the 50 MB wasm would go out uncompressed.
+
+- Effect's `HttpStaticServer` already handles the wasm MIME type, ETag and 304. A small branch serves the `.br` copy with `Content-Encoding: br` when the browser accepts brotli, and `X-Decoded-Length` from the raw file's size. T3's compression middleware skips any response that already has a `Content-Encoding`, and compresses the rest (brotli first, then gzip), wasm included.
+- The bundle is built from `warp/` with the `release-wasm` profile and `remote_tty`, then `wasm-opt -Os --strip-debug --strip-producers`, then brotli copies of the wasm and fallback fonts. About 50 MB of wasm before brotli. The raw files stay next to the `.br` copies. `panelwarp/scripts/package.sh` deletes the raw wasm, so the build step here does not reuse it as is.
+- The host page keeps its Cache Storage copy, so a second load reads no wasm from the network.
+- The page and bundle load even after the daemon has exited for being idle. Nothing large is committed or copied into T3's web build.
+
+### 7. T3's host page
+
+A new `panelwarp/media/t3-host.html`. It keeps host.html's generic part (loader, wasm fetch and cache, `startWarp`, the session getters, focus, `warp-send-key`, `warp-storage-update`) and changes the rest:
+
+- It never calls `localStorage.clear()`. host.html does that on every settings snapshot, which on T3's origin would wipe T3's own state. T3's page replaces only the `warp:*` keys.
+- It drops the VS Code workarounds: the clipboard and `window.open` overrides, the Cmd+V intercept, the `Notification` override, and the AI, agents, confirm and file hooks only the extension answers. Some of those wait up to 60 s for an answer that would never come. Same-origin clipboard and links work natively.
+- **What Warp needs before it starts.** Warp reads `shell=` from the URL to pick its bootstrap, and the first pane must open in the thread's folder.
+  - The shell kind and path: T3 writes them into the page when it serves it, from the environment's `$SHELL`. This works from step 2 on.
+  - The cwd: the parent sends `warp-thread` as soon as the iframe asks, since it already has the thread.
+  - The settings: the snapshot from decision 10. Only these can arrive late. Until the settings sync exists, T3 answers with empty settings, so no open waits on the 5 s timeout.
+- It builds `#pty_url=` from `location`: `wss:` on https, the `/api/warp/pty` path, the shell, and `default_cwd`.
+- **Keepalive.** Cloudflare closes connections idle for about 100 s, and an idle shell sends nothing. Effect's socket cannot send ping frames. The built `warp.js` calls `new WebSocket(...)` by its global name each time and sets handlers as properties, so the page installs a subclass (`class extends WebSocket`) on `window` before `init()`. It tracks the last message in either direction and sends `{}` on any open socket idle for 20 s. The daemon already ignores it. Needs no Warp or proxy change. Chrome slows timers in a background tab to about once a minute, still under 100 s, and a frozen tab sends nothing, which the sleep measurement covers.
+- **Browser defaults.** Warp handles some chords itself but leaves the browser's default action on (`is_browser_shortcut` in `warp/crates/warpui/src/platform/wasm/mod.rs`). In T3 the default for Cmd+[ and Cmd+] is history back and forward, which can switch threads. The page calls `preventDefault` on the ones Warp binds by default: Cmd+[, Cmd+], Cmd+0 to 9, Cmd+-, Cmd+= and Cmd+Shift+= or +. Cmd+L (bound only in Warp's code editor) and Cmd+R (not bound) keep the browser's action, and a reload is survivable with the saved layout. A custom Warp binding on another browser chord is a known limit.
+- It checks `event.origin` on every message and posts with T3's exact origin.
+- `warp-thread {cwd}` rewrites `default_cwd` inside the hash with `history.replaceState`. Warp rereads the hash for every new pane and every reconnect. Later, for cross-origin clients, `warp-ticket {url}` swaps in a fresh ticket the same way.
+
+### 8. Threads in the PoC
+
+One shared Warp workspace per T3 tab. When the active thread changes, T3 posts `warp-thread` with `worktreePath ?? workspaceRoot`, so new Warp tabs start there. Splits keep their pane's directory and restored tabs keep theirs.
+
+Every thread sees every Warp tab. Tab sets per thread are design D in per-thread-tabs.md. That research now puts it at 350 to 500 Rust lines, because the undo-close stack is a global singleton, more tab-indexed state needs clearing on a switch, and parked sets are never saved. It is the first candidate after the evaluation.
+
+### 9. Keys and focus
+
+- A focused iframe gets every key, so all of T3's window-level shortcuts stop while Warp has focus.
+- T3 sends the host page a list of chords to route back, built with `effectiveShortcutsForCommand` for a short curated set: right panel toggle and maximize, sidebar toggle, workspace focus next and previous, and reopen closed view. host.html already routes chords (`warp-routed-key`). The parent re-dispatches each as a synthetic `keydown`, and no T3 handler checks `isTrusted`.
+- Warp keeps every chord it binds itself (Cmd+K, Cmd+T, Cmd+W, Cmd+D, Cmd+P, Cmd+[ and ], Cmd+Shift+[ and ]). The list sent to the page drops any chord Warp uses.
+- A normal Chrome tab never delivers Cmd+T, Cmd+W or Cmd+N to a page, and may keep Cmd+Shift+[ and ] for its own tab switching (checked in step 4). Testing uses an app window or T3's desktop app, where they reach Warp.
+- Opening the surface focuses the iframe, and the host page focuses Warp's canvas on window focus.
+
+### 10. Settings and keybindings
+
+Warp reads and writes its settings in localStorage, and the T3 server keeps a copy. The server copy is what the next startup loads, on any browser or device. localStorage is the copy Warp works from while it runs.
+
+**Where the copy lives.** `<stateDir>/warp/storage.json` on the environment that serves the T3 page: `{ version, revision, entries }`, where `entries` holds the raw localStorage strings exactly as Warp writes them. That covers Warp's private settings and keybindings too, which settings.toml cannot hold. Writes are atomic and serialized, and each bumps `revision`. The server accepts only `warp:` keys, so no client can plant `t3code:*` keys that every browser would then write into T3's own state. One copy per T3 install, which is one user on that machine.
+
+**`~/.warp` is never written.** Desktop Warp keeps settings.toml in memory and rewrites the whole file on its next change, so a write from T3 could be lost or could overwrite the user's own edit. A rewrite from Node also drops comments. The web-only history limits (128 and 512 MB) would cap desktop history, where the default is no limit. And for a remote environment, that machine's `~/.warp` is not the user's desktop config anyway. panelwarp never wrote it either. A one-way "Import from ~/.warp" comes later, reusing panelwarp's conversion and skipping the web-only keys.
+
+**Startup.** T3's page opens the settings subscription while the wasm downloads. Its first message is the copy, which goes to the iframe as the snapshot. The host page replaces the `warp:*` keys with it, so a stale browser loses to the server, then starts Warp. If the copy has not arrived after 5 s, Warp starts from the cached keys, and the copy is applied as an update when it arrives. The shell and cwd never wait on this (decision 7).
+
+**Changes.** Warp's writes reach the parent 200 ms later as `warp-storage-changes`, as host.html does today. T3 sends them to the server, which applies them key by key, last write wins, and publishes. Each Warp runtime remembers the values it last loaded, and its own writes update that record too, so its changes do not come back from the server as a reload. When a published value differs from the record, the host page writes it silently and calls `warpPanelReloadSettings()`. Comparing with localStorage instead would miss a second tab in the same browser, which shares localStorage and so already holds the new value. Pushes that change nothing for this runtime are skipped, because each reload re-reads every setting. Keybindings are one stored value, so two simultaneous keybinding edits keep the last one.
+
+**Wire.** Two WebSocket RPCs in `packages/contracts/src/rpc.ts`: update (a map of key to new value or null) and a subscription that sends the copy and then updates. A `WarpStorage` service in `apps/server/src/warpStorage.ts`, modelled on `environmentTheme.ts`, with handlers in `ws.ts`. The subscription needs `orchestration:read` in `RpcAuthorization.ts`. The update needs `settings:write` and is listed only in `CLIENT_GUARDED_RPC_SCOPES`, which `RPC_REQUIRED_SCOPES` already spreads, with its permission tests. Both get `RpcInstrumentation.ts` entries. A session without `settings:write` still runs Warp, and its changes stay in that browser. Client commands in `packages/client-runtime/src/state/server.ts`. It stays out of `ServerSettings`, which every client, mobile included, receives on every settings change. The subscription is open only while Warp or its settings page is mounted.
+
+**Settings page.** A "Warp" page in T3's settings, read-only for the PoC:
+
+- Settings as JSON: each set value decoded and nested by its settings.toml path, using a copy of `panelwarp/media/settings-map.json`. Values the map does not cover go in a collapsed "Other stored values" block under their storage keys.
+- Keybindings as YAML, as stored, or "No custom keybindings".
+- Which environment holds the copy and when it last changed.
+- It reads the server subscription, so it works with Warp closed and on any device.
+
+Files: a route `apps/web/src/routes/_chat.settings.warp.tsx`, `components/settings/WarpSettings.tsx` with `SettingsPageContainer`, `SettingsSection` and `<pre>` blocks, the page path, label and nav group in `components/settings/settingsSearch.ts`, and an icon in `SettingsSidebarNav.tsx`, whose map is exhaustive. `routeTree.gen.ts` regenerates.
+
+Later: editing through the same update RPC, the import from `~/.warp`, and deciding what the VS Code panel settings (`host.keys_to_host`, `host.memory_warning_gb`, history sync) mean in T3 or hiding them. Turning AI private routing off must keep a confirm step.
+
+### 11. Saved layout, so a reload keeps its shells
+
+A page reload starts a new Warp runtime. Its panes adopt their running shells only if it restores the same pane ids, which come from the saved layout. Without it, the tabs come back empty and the old shells die 10 minutes later.
+
+- Warp saves the layout every 2 s when it changes (`warp-save-session`) and reads it once at startup (`warpPanelSession`).
+- The host page itself calls `GET` and `PUT /api/warp/layout/<tabId>`, cookie-authenticated like the other Warp routes, and Warp starts only after the `GET`. A missing layout, or a server without the route yet, means a fresh start. No parent plumbing and no contract change. T3's server keeps one JSON file per tab id in `<stateDir>/warp/layouts/` and prunes files untouched for 30 days.
+- **Tab id.** The host page keeps it in `sessionStorage`, which survives a reload and differs between tabs. A laptop tab and a remote browser on the same environment, the normal stage 2 case, then never share pane ids.
+- **Duplicated tabs.** A duplicated browser tab copies `sessionStorage`. The host page holds a Web Lock named `warp-tab:<id>` for its whole life. A reload or "Reload Warp" gets the lock, because the old document released it, so it waits up to about 1 s. A duplicate cannot get it while the original lives, so it takes a new id and starts fresh.
+- **New tabs** start fresh. The server cannot tell whether an idle tab is still open, since a tab saves only on change, so it never hands a layout to another tab on its own. A "Restore Warp tabs from <time>" entry in the surface menu lists saved layouts, without the ones held by tabs in this browser (`navigator.locks.query()`). Chrome likely brings back a tab's `sessionStorage` when a closed tab or session is restored, which would cover most cases without the menu.
+- Saved blocks, the history shown in restored tabs, come after the PoC.
+
+### 12. Hidden Warp and its frames
+
+Warp draws only when something changes, so an idle hidden Warp costs nothing. A shell flooding in a hidden iframe is another matter: Warp does not watch its own visibility, the measurements found the same 91% main-thread load whether its pane showed or not, and Chrome is known to throttle hidden cross-origin frames, which this is not. This is measured right after step 2. If hidden frames keep drawing, the fix is a small host hook that stops Warp's frame loop while the iframe is hidden.
+
+### 13. Not in the PoC
+
+T3's "hit every surface" list, entry by entry:
+
+- **Entry points.** The launcher and the "+" menu only. A command palette entry and a keybinding come later.
+- **Clients.** Web only. The desktop app's CSP already allows a same-scheme iframe and wasm, so it likely works, checked once after stage 1. Mobile has no right panel surfaces. The hosted app (app.t3.codes) reaches environments cross-origin, which the protocol leaves room for: `postMessage` with origin checks, and a ticket the page can refresh in the hash.
+- **Agents.** No MCP tools for Warp.
+- **Connection modes.** Local and the tunnel, with the page served by the environment. Threads on other environments are gated off (decision 1).
+- **Docs.** No user docs until it ships.
+- Also later: theme sync (T3 exposes `useTheme` and `terminalThemeFromApp`), saved blocks, command history, AI and agent hooks, notifications.
+
+## Stage 1: local
+
+Prerequisites, which need the user's OK because they install tools:
+
+- `vp` (Vite+), from `curl -fsSL https://vite.plus | bash`. It also provides T3's pinned Node 26.12.1 and pnpm 12.14.0. Node here is 22.
+- `vp i` in `t3code/`, and `npm install` in `panelwarp/`.
+- Dev state goes to `~/.t3/dev`, seeded read-only from the real database. Never point a server at `~/.t3/userdata`, and never set `VITE_HTTP_URL` or `VITE_WS_URL`.
+
+Steps, each committed when its check passes:
+
+1. **Server routes.** `WarpHost`, `/api/warp/pty`, the bundle and host page routes, the filtered env, the auth and invalidation race. Tests, following T3's rules: the auth guard, query stripping, and the proxy's pull rule, with fakes and no wall clock. **Check:** a Node client opens `/api/warp/pty`, runs `yes` without reading, and T3's memory stays flat while the shell pauses. Restarting the dev server leaves the shell running and a reconnect gets it back.
+2. **Warp changes and host page.** The `{ assetBase, storagePrefix }` global, a release bundle, `t3-host.html`. **Check:** the page loads alone at `/api/warp/` on the dev origin, reaches a prompt, and its first frame and prompt times are close to the standalone page's. Only `warp:` keys appear in localStorage.
+3. **Embedding check.** A throwaway iframe of `/api/warp/` dropped into the dev T3 page, not committed. **Check and record:** typing in T3's composer and switching threads while Warp floods, and main-thread and GPU time while the flooding iframe is hidden (decision 12). If either is bad, stop and rethink before building the surface.
+4. **Surface.** The kind, the gate, the slot, the frame host, W in both lists, thread cwd, focus, key routing, "Reload Warp", the empty snapshot answer. **Check:** items 1 to 6 and 8 of the stage 1 list below.
+5. **Saved layout.** Before settings, because every full reload while building leaves shells orphaned for 10 minutes. **Check:** items 7 and 9 below, two tabs keep separate layouts, a duplicated tab starts fresh, and "Restore Warp tabs" brings back a closed tab's shells within 10 minutes.
+6. **Settings.** The server copy, the two RPCs, startup and change sync, the read-only page. Tests: WarpStorage persistence and key validation, and the permission tests for the guarded RPC. **Check:** the settings items below, and T3's own `t3code:*` keys are untouched.
+
+Stage 1 is done when, in an app window on this machine:
+
+1. W opens Warp in the thread's directory, typing works, and Ctrl-C stops `yes` at once.
+2. On a thread from another environment, the Warp row is disabled with its reason.
+3. Switching surfaces, closing and reopening the panel, maximize, narrow-window sheet and drag resize never reload Warp or flash it over the chat.
+4. Switching threads keeps Warp's tabs, and a new tab starts in the new thread's directory.
+5. Settings and Usage hide it. Popups draw above it, and clicking into Warp closes an open T3 menu.
+6. Routed chords reach T3, Warp keeps its own, and Cmd+[ in Warp does not navigate T3.
+7. "Reload Warp" brings Warp back with its shells.
+8. Restarting T3's dev server leaves the shells running, and the panes reconnect.
+9. A page reload brings back the tabs with their shells still running.
+10. The Warp settings page shows Warp's settings as JSON and its keybindings as YAML, with Warp closed. A setting changed inside Warp shows there within a second, and a second tab in the same browser and a second browser both pick it up.
+
+Measurements, with `bench/` pointed at the T3 page where it can be:
+
+- Load to a usable prompt, cold and warm, against the standalone page.
+- Flood rate through the proxy, and T3's server memory during a flood.
+- Key to frame in Warp while a hidden Warp tab floods.
+- T3's own responsiveness while Warp floods: typing in the composer and switching threads.
+- Main-thread time while the iframe is hidden and its shell floods.
+- Renderer memory with Warp open, against T3 alone.
+
+## Stage 2: over T3 Connect
+
+1. Build the web app (`vp run build`) and keep running the dev server on its own home, `~/.t3/dev`. Requests through the tunnel carry a non-loopback Host, and the dev server serves those from `apps/web/dist` (`apps/server/src/http.ts`). A server started without a dev URL or a home would use `~/.t3/userdata`, the live install, and fight the installed T3 for its port and its Connect link.
+2. `cp .env.example .env` in `t3code/` for the public relay values (Clerk publishable key, CLI OAuth client id, relay URL), as T3's Connect setup doc says. The server reads them at runtime and the web build embeds them, and no version gate was found. `t3code/.env` is gitignored.
+3. **Link from the dev page**, in Settings, Sharing & access, which can only reach the dev server. Do not use `t3 connect` from a shell: it manages "the T3 server on this machine", which without an explicit home is the live install. If the CLI is needed after all, name the exact command with the dev home and confirm which server answers before going ahead. The link adds a machine to the user's account, which allows three without a T3 Chat plan.
+4. Pair a browser on `https://<tunnel host>/pair#token=...` with a pairing link from the same page, so the page, `/ws` and `/api/warp/*` are all on the tunnel origin with cookie auth. The exact pairing UI is confirmed when we get there.
+5. If linking a source build fails, use Tailscale Serve or an SSH forward. Both reach the same origin and routes.
+
+Stage 2 is done when the stage 1 list passes through the tunnel, except that Ctrl-C has a measured delay instead of "at once", and an idle pane survives 10 minutes.
+
+Measurements:
+
+- First load and cached load through the tunnel.
+- Ctrl-C delay during a flood. Node's `writableLength` sees only its own queue, and the loopback socket, cloudflared and Cloudflare's edge can hold megabytes past the 1 MiB mark. If the delay is bad, the fix is an acknowledgement window like T3's terminal has (`apps/server/src/terminal/OutputProtocol.ts`).
+- Whether T3's `/ws` survives a Warp flood. The client drops it after 15 s without a frame.
+- A flood in a hidden tab: how far the program slows, since the daemon pauses the shell at the network's pace.
+- Compression on against off for the Warp sockets.
+- Bytes sent while Warp tabs sit hidden.
+- Laptop sleep: what comes back after 5 minutes and after 15. Past 10 minutes the daemon has dropped the detached shells.
+- Key to frame over the tunnel against T3's own terminal.
+
+## Evaluate
+
+Write the stage 1 and 2 numbers into this repo's docs. Then decide among:
+
+- Per-thread tab sets (design D).
+- The middle step from the server-state discussion: a headless Warp model in the sidecar for panes nobody is watching, so hidden output stops crossing the network, floods never slow the program, and a long sleep keeps its blocks.
+- An acknowledgement window on the PTY stream, if Ctrl-C over the tunnel is slow.
+- Lowering the cost of the iframe sharing T3's main thread, if that measurement is bad.
+
+## Risks
+
+- **Main thread.** A same-origin iframe cannot get its own process on a single tunnel hostname. If Warp floods make T3's UI stutter, the fix is in Warp's work per frame, not the embedding. Step 3 finds out early.
+- **Tunnel buffering.** Backpressure stops at Node's socket queue, so Ctrl-C and T3's own socket can suffer during a flood over the tunnel.
+- **Keepalive through Cloudflare.** The page's `{}` every 20 s is not verified until stage 2.
+- **Browser-reserved chords.** Only an app window or the desktop app gives Warp Cmd+T and Cmd+W.
+- **Shell lifetime.** Detached shells die after 10 minutes without a page.
+- **Same-origin trust.** Warp's code can call any T3 API as the user. Acceptable for a PoC on the user's own machines, and worth revisiting before anyone else uses it.
+- **Stage 2 linking.** Linking a source-built server to the official relay is untested, with Tailscale as the fallback.
+- **AGPL.** Serving modified Warp to other people over a network triggers its section 13. Personal use is fine.
