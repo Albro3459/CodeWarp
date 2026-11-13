@@ -586,6 +586,7 @@ impl From<&Block> for BlockType {
                     let id = block.id().clone();
                     BlockType::User(UserBlockCompleted::new(
                         index,
+                        id.clone(),
                         lazy_block_field!(id, |block| Arc::new(SerializedBlock::from(block))),
                         lazy_block_field!(id, Block::command_to_string),
                         lazy_block_field!(id, Block::compute_command_with_obfuscated_secrets),
@@ -951,7 +952,7 @@ impl Block {
             honor_ps1,
             perform_reset_grid_checks,
         );
-        let rprompt_grid = BlockGrid::new(
+        let mut rprompt_grid = BlockGrid::new(
             sizes.size,
             // Even though prompt is most likely only 1-2 lines, we allow for the bigger
             // max_scroll_limit, to account for resizing the window/pane.
@@ -960,6 +961,8 @@ impl Block {
             should_scan_for_secrets,
             PerformResetGridChecks::No,
         );
+        // The right prompt is written again into the finished grid each time the shell reprints it
+        rprompt_grid.keep_rows_when_finished();
         let output_grid = BlockGrid::new(
             sizes.size,
             sizes.max_block_scroll_limit,
@@ -2893,9 +2896,10 @@ impl Block {
 
     pub fn estimated_heap_usage_bytes(&self) -> usize {
         // For now, we're only factoring in heap allocations in grids, and not
-        // in other fields.
+        // in other fields. The grids themselves are inline in the block and
+        // counted with it.
         self.all_grids_iter()
-            .map(|grid| grid.estimated_memory_usage_bytes())
+            .map(|grid| grid.estimated_heap_usage_bytes())
             .sum()
     }
 
@@ -2929,6 +2933,14 @@ impl Block {
     pub fn flat_storage_bytes(&self) -> usize {
         self.all_grids_iter()
             .map(|grid| grid.flat_storage_bytes())
+            .sum()
+    }
+
+    /// What the grids' flat storage allocates. The structs themselves are
+    /// inline in the block, which [`Self::estimated_memory_usage_bytes`] counts.
+    pub fn flat_storage_heap_bytes(&self) -> usize {
+        self.all_grids_iter()
+            .map(|grid| grid.flat_storage_heap_bytes())
             .sum()
     }
 

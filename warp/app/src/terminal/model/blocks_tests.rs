@@ -1,16 +1,22 @@
 use float_cmp::{approx_eq, assert_approx_eq};
+use itertools::Itertools;
 use parking_lot::FairMutex;
 use warp_core::features::FeatureFlag;
+use warp_core::semantic_selection::SemanticSelection;
 use warpui::App;
 use warpui::elements::DEFAULT_UI_LINE_HEIGHT_RATIO;
+use warpui::text::SelectionType;
 use warpui::units::IntoLines;
 
 use super::*;
 use crate::ai::agent::AIAgentActionId;
 use crate::settings::TerminalSpacing;
+use crate::terminal::block_list_viewport::{ScrollLines, ScrollPosition};
 use crate::terminal::event::Event;
 use crate::terminal::model::ansi::Handler;
 use crate::terminal::model::block::AgentInteractionMetadata;
+use crate::terminal::model::index::Side;
+use crate::terminal::model::terminal_model::SelectedBlocks;
 use crate::terminal::model::test_utils::TestBlockListBuilder;
 use crate::terminal::model::{TerminalModel, test_utils};
 use crate::terminal::view::{InlineBannerItem, InlineBannerType};
@@ -2234,6 +2240,243 @@ pub fn test_emits_after_block_completed_event() {
     ));
 }
 
+fn run_in_band_command(block_list: &mut BlockList) {
+    block_list.start_active_block_for_in_band_command();
+    block_list.preexec(PreexecValue {
+        command: "warp_run_generator_command 1234 foo".to_owned(),
+        session_id: None,
+    });
+    command_finished_and_precmd(block_list);
+}
+
+fn assert_block_indices_are_consistent(block_list: &BlockList) {
+    for (index, block) in block_list.blocks().iter().enumerate() {
+        assert_eq!(block.index(), BlockIndex::from(index));
+        assert_eq!(
+            block_list.block_index_for_id(block.id()),
+            Some(BlockIndex::from(index))
+        );
+    }
+}
+
+#[test]
+fn test_finished_in_band_blocks_are_dropped() {
+    let mut block_list =
+        new_bootstrapped_block_list(None, None, ChannelEventListener::new_for_test());
+    insert_block(&mut block_list, "command\n", "output\n");
+    let blocks_before = block_list.blocks().len();
+    let height_before = block_list.block_heights().summary().height;
+
+    // Warp runs these on its own, many per tab switch and per key press.
+    for _ in 0..100 {
+        run_in_band_command(&mut block_list);
+    }
+
+    assert_eq!(block_list.blocks().len(), blocks_before);
+    assert_eq!(block_list.block_heights().summary().height, height_before);
+    assert!(!block_list.active_block().is_in_band_command_block());
+    assert!(!block_list.is_writing_or_executing_in_band_command());
+    assert_block_indices_are_consistent(&block_list);
+
+    // The session keeps working for the user afterwards.
+    let index = insert_block(&mut block_list, "next command\n", "next output\n");
+    assert_eq!(block_list.blocks().len(), blocks_before + 1);
+    assert_eq!(
+        block_list.block_at(index).unwrap().command_to_string(),
+        "next command"
+    );
+    assert_block_indices_are_consistent(&block_list);
+}
+
+#[test]
+fn test_in_band_block_is_dropped_while_a_background_block_is_live() {
+    let mut block_list =
+        new_bootstrapped_block_list(None, None, ChannelEventListener::new_for_test());
+    insert_block(&mut block_list, "command\n", "output\n");
+    input_string(&mut block_list, "background");
+    let blocks_before = block_list.blocks().len();
+
+    run_in_band_command(&mut block_list);
+    run_in_band_command(&mut block_list);
+
+    // The background block is still the one right before the active block.
+    assert_eq!(block_list.blocks().len(), blocks_before);
+    assert!(block_list.background_block_mut().is_some());
+    assert_block_indices_are_consistent(&block_list);
+}
+
+#[test]
+fn test_shown_in_band_blocks_are_kept() {
+    let mut block_list =
+        new_bootstrapped_block_list(None, None, ChannelEventListener::new_for_test());
+    block_list.set_show_in_band_command_blocks(true);
+    let blocks_before = block_list.blocks().len();
+
+    run_in_band_command(&mut block_list);
+
+    assert_eq!(block_list.blocks().len(), blocks_before + 1);
+    assert_block_indices_are_consistent(&block_list);
+}
+
+#[test]
+fn test_dropped_in_band_block_still_supplies_the_previous_exit_code() {
+    let mut block_list =
+        new_bootstrapped_block_list(None, None, ChannelEventListener::new_for_test());
+
+    // A user command that fails.
+    block_list.start_active_block();
+    block_list.preexec(PreexecValue {
+        command: "false".to_owned(),
+        session_id: None,
+    });
+    block_list.complete_active_block_and_advance(ansi::CompletionMetadata {
+        exit_code: 1.into(),
+        next_block_id: BlockId::new(),
+    });
+    block_list.apply_precmd_to_active(PromptMetadata::default());
+    assert_eq!(block_list.previous_command_exit_code(), Some(1.into()));
+
+    // The in-band command after it succeeds. Duplicate completion hooks are detected by
+    // comparing against the exit code of the command that just finished, which is the
+    // in-band one even though its block is gone.
+    run_in_band_command(&mut block_list);
+    assert_eq!(block_list.previous_command_exit_code(), Some(0.into()));
+
+    // The next user command reports its own exit code again.
+    block_list.start_active_block();
+    block_list.preexec(PreexecValue {
+        command: "false".to_owned(),
+        session_id: None,
+    });
+    block_list.complete_active_block_and_advance(ansi::CompletionMetadata {
+        exit_code: 2.into(),
+        next_block_id: BlockId::new(),
+    });
+    assert_eq!(block_list.previous_command_exit_code(), Some(2.into()));
+}
+
+#[test]
+fn test_dropped_in_band_block_id_still_collides() {
+    let mut block_list =
+        new_bootstrapped_block_list(None, None, ChannelEventListener::new_for_test());
+    let in_band_block_id = block_list.active_block_id().clone();
+
+    run_in_band_command(&mut block_list);
+
+    // A late or repeated hook that names the dropped block must not start a new block.
+    assert!(block_list.block_with_id(&in_band_block_id).is_none());
+    assert_eq!(
+        block_list.classify_next_block_id(&in_band_block_id),
+        NextBlockIdDisposition::ExistingCollision
+    );
+}
+
+#[test]
+fn test_dropped_in_band_block_is_forgotten_when_the_active_block_is_replaced() {
+    let (events_tx, events_rx) = async_channel::unbounded();
+    let mut block_list = new_bootstrapped_block_list(
+        None,
+        None,
+        ChannelEventListener::builder_for_test()
+            .with_terminal_events_tx(events_tx)
+            .build(),
+    );
+    insert_block(&mut block_list, "command\n", "output\n");
+
+    // An in-band command that fails, so its exit code can be told apart.
+    block_list.start_active_block_for_in_band_command();
+    block_list.preexec(PreexecValue {
+        command: "warp_run_generator_command 1234 foo".to_owned(),
+        session_id: None,
+    });
+    block_list.complete_active_block_and_advance(ansi::CompletionMetadata {
+        exit_code: 7.into(),
+        next_block_id: BlockId::new(),
+    });
+    block_list.apply_precmd_to_active(PromptMetadata {
+        is_after_in_band_command: true,
+        ..Default::default()
+    });
+    assert_eq!(block_list.previous_command_exit_code(), Some(7.into()));
+
+    // A shell re-init replaces the active block without a command finishing.
+    block_list.reinit_shell();
+    while events_rx.try_recv().is_ok() {}
+
+    assert_eq!(block_list.previous_command_exit_code(), Some(0.into()));
+    block_list.apply_precmd_to_active(PromptMetadata::default());
+    while let Ok(event) = events_rx.try_recv() {
+        if let Event::AfterBlockCompleted(event) = event {
+            assert!(!matches!(event.block_type, BlockType::InBandCommand));
+        }
+    }
+    assert_block_indices_are_consistent(&block_list);
+}
+
+#[test]
+fn test_in_band_block_is_dropped_after_the_screen_was_cleared() {
+    let mut block_list =
+        new_bootstrapped_block_list(None, None, ChannelEventListener::new_for_test());
+    insert_block(&mut block_list, "command\n", "output\n");
+    // Clearing leaves a gap item next to the active block in the height tree.
+    block_list.set_next_gap_height_in_lines(17.0.into_lines());
+    block_list.clear_visible_screen();
+    assert!(block_list.active_gap().is_some());
+    let blocks_before = block_list.blocks().len();
+    let summary_before = block_list.block_heights().summary();
+
+    for _ in 0..3 {
+        run_in_band_command(&mut block_list);
+    }
+
+    let summary_after = block_list.block_heights().summary();
+    assert_eq!(block_list.blocks().len(), blocks_before);
+    assert_eq!(summary_after.block_count, summary_before.block_count);
+    assert_eq!(summary_after.total_count, summary_before.total_count);
+    assert_eq!(summary_after.height, summary_before.height);
+    assert!(block_list.active_gap().is_some());
+    assert_block_indices_are_consistent(&block_list);
+
+    let index = insert_block(&mut block_list, "next command\n", "next output\n");
+    assert_eq!(
+        block_list.block_at(index).unwrap().command_to_string(),
+        "next command"
+    );
+    assert_block_indices_are_consistent(&block_list);
+}
+
+#[test]
+fn test_dropped_in_band_block_reports_completion_at_every_prompt() {
+    let (events_tx, events_rx) = async_channel::unbounded();
+    let mut block_list = new_bootstrapped_block_list(
+        None,
+        None,
+        ChannelEventListener::builder_for_test()
+            .with_terminal_events_tx(events_tx)
+            .build(),
+    );
+    insert_block(&mut block_list, "command\n", "output\n");
+    while events_rx.try_recv().is_ok() {}
+
+    run_in_band_command(&mut block_list);
+    // A second prompt without a command in between, as the shell sends on a redraw.
+    block_list.apply_precmd_to_active(PromptMetadata::default());
+
+    let mut block_types = Vec::new();
+    while let Ok(event) = events_rx.try_recv() {
+        if let Event::AfterBlockCompleted(event) = event {
+            block_types.push(event.block_type);
+        }
+    }
+    // Both prompts report the in-band block, never the user block before it.
+    assert_eq!(block_types.len(), 2);
+    assert!(
+        block_types
+            .iter()
+            .all(|block_type| matches!(block_type, BlockType::InBandCommand))
+    );
+}
+
 #[test]
 fn test_background_blocks_finished() {
     let (events_tx, events_rx) = async_channel::unbounded();
@@ -2302,9 +2545,10 @@ fn test_background_blocks_finished() {
     // There's now a completion event for the first user block, one for the
     // background block, and one for the second user block. Likewise, the block
     // list now contains the bootstrap blocks, the first user block, the background
-    // block, the in-band generator block, the second user block, and the active block.
+    // block, the second user block, and the active block. The in-band generator
+    // block was dropped when it finished.
     assert_eq!(block_completed_events.len(), 3);
-    assert_eq!(block_list.blocks().len(), 8);
+    assert_eq!(block_list.blocks().len(), 7);
 
     match &block_completed_events[1].block_type {
         BlockType::Background(block) => {
@@ -2653,4 +2897,927 @@ fn agent_transcript_navigable_items_include_prompts_and_user_shell_blocks() {
             AgentTranscriptNavigableItem::AiBlock { view_id: prompt_2 },
         ]
     );
+}
+
+/// Runs a command that prints `lines` lines, most of which scroll into flat storage
+fn insert_block_with_output_lines(
+    block_list: &mut BlockList,
+    command: &str,
+    lines: usize,
+) -> BlockId {
+    let output = vec!["0123456"; lines].join("\n");
+    let index = insert_block(block_list, command, &output);
+    block_list.block_at(index).unwrap().id().clone()
+}
+
+/// What the memory budget counts in `block_list` right now
+fn droppable_history_bytes(block_list: &BlockList) -> usize {
+    let active_block_index = block_list.active_block_index();
+    block_list
+        .blocks()
+        .iter()
+        .filter(|block| {
+            block.index() != active_block_index && BlockList::can_drop_for_memory_budget(block)
+        })
+        .map(estimated_history_memory_bytes)
+        .sum()
+}
+
+fn history_bytes_of(block_list: &BlockList, ids: &[BlockId]) -> usize {
+    ids.iter()
+        .map(|id| {
+            let index = block_list.block_index_for_id(id).unwrap();
+            estimated_history_memory_bytes(block_list.block_at(index).unwrap())
+        })
+        .sum()
+}
+
+fn blocks_dropped_events(events_rx: &async_channel::Receiver<Event>) -> Vec<BlocksDroppedEvent> {
+    drain_terminal_events(events_rx)
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::BlocksDropped(event) => Some(event),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Ids map to indices, every block has one height item that matches it, and the helpers that
+/// walk the block list by index and by height still work
+fn assert_block_list_is_consistent(block_list: &mut BlockList) {
+    assert_block_indices_are_consistent(block_list);
+    assert_eq!(
+        block_list.block_id_to_block_index.len(),
+        block_list.blocks().len()
+    );
+
+    let transcript_scope = *block_list.transcript_scope();
+    let mut block_heights = Vec::new();
+    let mut total_height = 0.;
+    for item in block_list.block_heights().cursor::<TotalIndex, ()>() {
+        total_height += item.height().as_f64();
+        if let BlockHeightItem::Block(height) = item {
+            block_heights.push(height.as_f64());
+        }
+    }
+    let summary = block_list.block_heights().summary().clone();
+    assert_eq!(summary.block_count, block_list.blocks().len());
+    assert_eq!(block_heights.len(), block_list.blocks().len());
+    assert_approx_eq!(f64, summary.height.as_f64(), total_height, epsilon = 0.001);
+    for (block, height) in block_list.blocks().iter().zip(block_heights) {
+        assert_approx_eq!(
+            f64,
+            block.height(&transcript_scope).as_f64(),
+            height,
+            epsilon = 0.001
+        );
+    }
+
+    for index in 0..block_list.blocks().len() {
+        let point = WithinBlock::new(Point::new(0, 0), BlockIndex(index), GridType::Output);
+        BlockListPoint::from_within_block_point(&point, block_list);
+    }
+    block_list.first_non_hidden_block_by_index();
+    block_list.last_non_hidden_block_by_index();
+    let active_block_index = block_list.active_block_index();
+    block_list.seek_up_to_next_grid(active_block_index, GridType::PromptAndCommand, 0, false);
+
+    // A selection over the whole block list renders
+    block_list.start_selection(
+        BlockListPoint::new(0., 0),
+        SelectionType::Simple,
+        Side::Left,
+    );
+    block_list.update_selection(BlockListPoint::new(summary.height, 0), Side::Right);
+    let semantic_selection = SemanticSelection::mock(false, "");
+    assert!(
+        block_list
+            .renderable_selection(&semantic_selection, false)
+            .is_some()
+    );
+    block_list.clear_selection();
+}
+
+#[test]
+fn test_history_memory_budget_keeps_every_block_when_unlimited_or_under_budget() {
+    let mut block_list =
+        new_bootstrapped_block_list(None, None, ChannelEventListener::new_for_test());
+    let mut ids = Vec::new();
+    for i in 0..5 {
+        ids.push(insert_block_with_output_lines(
+            &mut block_list,
+            &format!("command {i}"),
+            100,
+        ));
+    }
+    let blocks_before = block_list.blocks().len();
+
+    // No limit is the default
+    assert_eq!(block_list.max_history_memory_bytes, 0);
+    block_list.update_max_history_memory(0);
+    insert_block_with_output_lines(&mut block_list, "unlimited", 100);
+    assert_eq!(block_list.blocks().len(), blocks_before + 1);
+    assert!(block_list.history_block_memory_bytes.is_empty());
+
+    // Exactly at the budget is still under it
+    let budget = droppable_history_bytes(&block_list);
+    block_list.set_max_history_memory_bytes(budget);
+    assert_eq!(block_list.blocks().len(), blocks_before + 1);
+
+    block_list.set_max_history_memory_bytes(budget * 3);
+    insert_block_with_output_lines(&mut block_list, "under budget", 100);
+    assert_eq!(block_list.blocks().len(), blocks_before + 2);
+    for id in &ids {
+        assert!(block_list.block_index_for_id(id).is_some());
+    }
+
+    // The setting is in megabytes
+    block_list.update_max_history_memory(1);
+    assert_eq!(block_list.max_history_memory_bytes, 1024 * 1024);
+}
+
+#[test]
+fn test_history_memory_budget_drops_the_oldest_blocks_down_to_the_target() {
+    let (events_tx, events_rx) = async_channel::unbounded();
+    let mut block_list = new_bootstrapped_block_list(
+        None,
+        None,
+        ChannelEventListener::builder_for_test()
+            .with_terminal_events_tx(events_tx)
+            .build(),
+    );
+    let mut ids = Vec::new();
+    for i in 0..8 {
+        ids.push(insert_block_with_output_lines(
+            &mut block_list,
+            &format!("command {i}"),
+            200,
+        ));
+    }
+    drain_terminal_events(&events_rx);
+    let indices_before = ids
+        .iter()
+        .map(|id| block_list.block_index_for_id(id).unwrap())
+        .collect_vec();
+    let sizes = ids
+        .iter()
+        .map(|id| history_bytes_of(&block_list, std::slice::from_ref(id)))
+        .collect_vec();
+    let height_before = block_list.block_heights().summary().height;
+
+    // One byte over the budget drops down to 90% of it, not just under it
+    let budget = droppable_history_bytes(&block_list) - 1;
+    let target = budget / 100 * HISTORY_MEMORY_TARGET_PERCENT;
+    block_list.set_max_history_memory_bytes(budget);
+
+    let dropped = ids
+        .iter()
+        .take_while(|id| block_list.block_index_for_id(id).is_none())
+        .count();
+    assert!(dropped >= 1);
+    assert!(dropped < ids.len());
+    // Only a prefix of the oldest blocks went
+    for id in &ids[dropped..] {
+        assert!(block_list.block_index_for_id(id).is_some());
+    }
+    let remaining = droppable_history_bytes(&block_list);
+    assert!(remaining <= target);
+    // It stopped as soon as it reached the target
+    assert!(remaining + sizes[dropped - 1] > target);
+
+    let events = blocks_dropped_events(&events_rx);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].indices, indices_before[..dropped].to_vec());
+    assert_approx_eq!(
+        f64,
+        (height_before - block_list.block_heights().summary().height).as_f64(),
+        events[0].height.as_f64(),
+        epsilon = 0.001
+    );
+    // The view moves its state by the same rule
+    assert_eq!(
+        events[0].index_after_drop(indices_before[dropped]),
+        block_list.block_index_for_id(&ids[dropped])
+    );
+    assert_eq!(events[0].index_after_drop(indices_before[0]), None);
+
+    // The next few commands do not drop again
+    insert_block_with_output_lines(&mut block_list, "next", 1);
+    assert!(blocks_dropped_events(&events_rx).is_empty());
+    assert_block_list_is_consistent(&mut block_list);
+}
+
+#[test]
+fn test_history_memory_budget_keeps_the_active_block_and_a_live_background_block() {
+    let mut block_list =
+        new_bootstrapped_block_list(None, None, ChannelEventListener::new_for_test());
+    let mut ids = Vec::new();
+    for i in 0..4 {
+        ids.push(insert_block_with_output_lines(
+            &mut block_list,
+            &format!("command {i}"),
+            100,
+        ));
+    }
+    // Output with no command running goes to a background block that stays open
+    input_string(&mut block_list, "background");
+    let background_index = block_list.background_block_mut().unwrap().index();
+    let background_id = block_list.block_at(background_index).unwrap().id().clone();
+    let active_id = block_list.active_block_id().clone();
+
+    block_list.set_max_history_memory_bytes(1);
+
+    assert!(block_list.block_index_for_id(&active_id).is_some());
+    let background_index = block_list.block_index_for_id(&background_id).unwrap();
+    assert!(!block_list.block_at(background_index).unwrap().finished());
+    assert!(block_list.background_block_mut().is_some());
+    // The newest finished block is kept even when it alone is over the budget
+    for id in &ids[..3] {
+        assert!(block_list.block_index_for_id(id).is_none());
+    }
+    assert!(block_list.block_index_for_id(&ids[3]).is_some());
+    assert_block_list_is_consistent(&mut block_list);
+}
+
+#[test]
+fn test_history_memory_budget_keeps_a_running_command() {
+    let mut block_list =
+        new_bootstrapped_block_list(None, None, ChannelEventListener::new_for_test());
+    let mut ids = Vec::new();
+    for i in 0..4 {
+        ids.push(insert_block_with_output_lines(
+            &mut block_list,
+            &format!("command {i}"),
+            100,
+        ));
+    }
+
+    // A long-running command that is still printing when the limit is lowered
+    block_list.start_active_block();
+    input_string(&mut block_list, "tail -f log");
+    block_list.preexec(Default::default());
+    for _ in 0..50 {
+        input_string(&mut block_list, "0123456");
+        block_list.carriage_return();
+        block_list.linefeed();
+    }
+    block_list.on_finish_byte_processing(&ansi::ProcessorInput::new(&[]));
+    let running_id = block_list.active_block_id().clone();
+
+    block_list.set_max_history_memory_bytes(1);
+
+    assert_eq!(block_list.active_block_id(), &running_id);
+    assert!(!block_list.active_block().finished());
+    assert!(block_list.block_index_for_id(&ids[0]).is_none());
+    assert!(block_list.block_index_for_id(&ids[3]).is_some());
+    assert_block_list_is_consistent(&mut block_list);
+
+    // The command finishes into the right block afterwards
+    command_finished_and_precmd(&mut block_list);
+    let running_index = block_list.block_index_for_id(&running_id).unwrap();
+    assert!(block_list.block_at(running_index).unwrap().finished());
+    assert_block_list_is_consistent(&mut block_list);
+}
+
+#[test]
+fn test_history_memory_budget_keeps_blocks_that_other_features_hold() {
+    let mut block_list =
+        new_bootstrapped_block_list(None, None, ChannelEventListener::new_for_test());
+    let bootstrap_ids = block_list.blocks()[..2]
+        .iter()
+        .map(|block| block.id().clone())
+        .collect_vec();
+    let conversation_id = AIConversationId::new();
+
+    let plain_old = insert_block_with_output_lines(&mut block_list, "plain old", 100);
+
+    let requested = insert_block_with_output_lines(&mut block_list, "requested", 100);
+    {
+        let index = block_list.block_index_for_id(&requested).unwrap();
+        let block = &mut block_list.blocks_mut()[index.0];
+        block.set_conversation_id(conversation_id);
+        block.set_agent_interaction_mode(AgentInteractionMetadata::new_hidden(
+            "action".to_owned().into(),
+            conversation_id,
+        ));
+    }
+
+    let agent_view = insert_block_with_output_lines(&mut block_list, "agent view", 100);
+    {
+        let index = block_list.block_index_for_id(&agent_view).unwrap();
+        block_list.blocks_mut()[index.0].set_conversation_id(conversation_id);
+    }
+
+    let pending_context = insert_block_with_output_lines(&mut block_list, "pending context", 100);
+    {
+        let index = block_list.block_index_for_id(&pending_context).unwrap();
+        block_list.blocks_mut()[index.0].add_pending_conversation_id(conversation_id);
+    }
+
+    // The block mutations above skip the height tree
+    block_list.update_blocks_and_sumtree(None, None, |_| {}, |_| {});
+
+    let plain_middle = insert_block_with_output_lines(&mut block_list, "plain middle", 100);
+    let plain_newest = insert_block_with_output_lines(&mut block_list, "plain newest", 100);
+
+    block_list.set_max_history_memory_bytes(1);
+
+    assert!(block_list.block_index_for_id(&plain_old).is_none());
+    assert!(block_list.block_index_for_id(&plain_middle).is_none());
+    for id in bootstrap_ids
+        .iter()
+        .chain([&requested, &agent_view, &pending_context, &plain_newest])
+    {
+        assert!(block_list.block_index_for_id(id).is_some());
+    }
+    assert_block_list_is_consistent(&mut block_list);
+}
+
+#[test]
+fn test_history_memory_budget_leaves_rich_content_and_banners_in_place() {
+    let mut block_list =
+        new_bootstrapped_block_list(None, None, ChannelEventListener::new_for_test());
+    let old = insert_block_with_output_lines(&mut block_list, "old", 100);
+    let view_id = EntityId::new();
+    block_list.append_rich_content(RichContentItem::new_for_test(None, view_id, None), false);
+    let newer = insert_block_with_output_lines(&mut block_list, "newer", 100);
+    let newest = insert_block_with_output_lines(&mut block_list, "newest", 100);
+    let total_count_before = block_list.block_heights().summary().total_count;
+
+    block_list.set_max_history_memory_bytes(1);
+
+    assert!(block_list.block_index_for_id(&old).is_none());
+    assert!(block_list.block_index_for_id(&newer).is_none());
+    assert!(block_list.block_index_for_id(&newest).is_some());
+    assert_eq!(
+        block_list.block_heights().summary().total_count,
+        total_count_before - 2
+    );
+    assert!(
+        block_list
+            .removable_blocklist_item_positions
+            .contains_key(&RemovableBlocklistItem::RichContent(view_id))
+    );
+    assert_block_list_is_consistent(&mut block_list);
+}
+
+#[test]
+fn test_lowering_the_history_memory_limit_drops_blocks_right_away() {
+    let (events_tx, events_rx) = async_channel::unbounded();
+    let mut block_list = new_bootstrapped_block_list(
+        None,
+        None,
+        ChannelEventListener::builder_for_test()
+            .with_terminal_events_tx(events_tx)
+            .build(),
+    );
+    let mut ids = Vec::new();
+    for i in 0..6 {
+        ids.push(insert_block_with_output_lines(
+            &mut block_list,
+            &format!("command {i}"),
+            100,
+        ));
+    }
+    let budget = droppable_history_bytes(&block_list);
+    block_list.set_max_history_memory_bytes(budget);
+    // A selection that would point at the wrong rows once blocks move is cleared
+    block_list.start_selection(
+        BlockListPoint::new(0., 0),
+        SelectionType::Simple,
+        Side::Left,
+    );
+    drain_terminal_events(&events_rx);
+    let blocks_before = block_list.blocks().len();
+
+    // No command runs, the lower limit applies on its own
+    block_list.set_max_history_memory_bytes(budget / 2);
+
+    assert!(block_list.blocks().len() < blocks_before);
+    assert!(block_list.block_index_for_id(&ids[0]).is_none());
+    assert!(droppable_history_bytes(&block_list) <= budget / 2);
+    assert!(block_list.selection().is_none());
+    assert_eq!(blocks_dropped_events(&events_rx).len(), 1);
+    assert_block_list_is_consistent(&mut block_list);
+
+    // Turning the limit off keeps what is left
+    let blocks_after = block_list.blocks().len();
+    block_list.update_max_history_memory(0);
+    insert_block_with_output_lines(&mut block_list, "more", 100);
+    assert_eq!(block_list.blocks().len(), blocks_after + 1);
+    assert!(blocks_dropped_events(&events_rx).is_empty());
+}
+
+#[test]
+fn test_history_memory_is_measured_once_per_block() {
+    let mut block_list =
+        new_bootstrapped_block_list(None, None, ChannelEventListener::new_for_test());
+    block_list.set_max_history_memory_bytes(usize::MAX);
+    let id = insert_block_with_output_lines(&mut block_list, "command", 100);
+    let measured = block_list.history_block_memory_bytes[&id];
+    assert_eq!(
+        measured,
+        history_bytes_of(&block_list, std::slice::from_ref(&id))
+    );
+    // Long output lives in flat storage, which the plain estimate leaves out
+    let index = block_list.block_index_for_id(&id).unwrap();
+    assert!(
+        measured
+            > block_list
+                .block_at(index)
+                .unwrap()
+                .estimated_memory_usage_bytes()
+    );
+
+    // A cached value is reused, not measured again
+    block_list.history_block_memory_bytes.insert(id.clone(), 7);
+    insert_block_with_output_lines(&mut block_list, "next", 1);
+    assert_eq!(block_list.history_block_memory_bytes[&id], 7);
+
+    // Blocks removed some other way are forgotten
+    block_list.clear_screen(ClearMode::ResetAndClear);
+    insert_block_with_output_lines(&mut block_list, "after clear", 1);
+    assert!(!block_list.history_block_memory_bytes.contains_key(&id));
+}
+
+fn history_memory_measured(events_rx: &async_channel::Receiver<Event>) -> Vec<usize> {
+    drain_terminal_events(events_rx)
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::HistoryMemoryMeasured(bytes) => Some(bytes),
+            _ => None,
+        })
+        .collect()
+}
+
+fn block_list_with_events() -> (BlockList, async_channel::Receiver<Event>) {
+    let (events_tx, events_rx) = async_channel::unbounded();
+    let block_list = new_bootstrapped_block_list(
+        None,
+        None,
+        ChannelEventListener::builder_for_test()
+            .with_terminal_events_tx(events_tx)
+            .build(),
+    );
+    (block_list, events_rx)
+}
+
+#[test]
+fn test_history_memory_level_lets_the_panes_holding_the_most_give_up_first() {
+    const MB: usize = BYTES_PER_MEGABYTE;
+    assert_eq!(history_memory_level([MB, 20 * MB], 0), None);
+    // Exactly at the limit is still within it
+    assert_eq!(
+        history_memory_level([3 * MB, 3 * MB, 4 * MB], 10),
+        Some(usize::MAX)
+    );
+    assert_eq!(history_memory_level([], 10), Some(usize::MAX));
+    // One pane goes down to 90% of the limit
+    assert_eq!(history_memory_level([20 * MB], 10), Some(9_437_130));
+    // The two small panes stay whole and the two large ones split what is left
+    assert_eq!(
+        history_memory_level([20 * MB, MB, 10 * MB, 2 * MB], 10),
+        Some(3_145_701)
+    );
+    assert_eq!(history_memory_level([4 * MB; 3], 10), Some(3_145_710));
+    assert_eq!(history_memory_level([MB, 30 * MB], 10), Some(8_388_554));
+}
+
+#[test]
+fn test_history_memory_level_drops_a_pane_over_it_down_to_it() {
+    let (mut block_list, events_rx) = block_list_with_events();
+    let mut ids = Vec::new();
+    for i in 0..8 {
+        ids.push(insert_block_with_output_lines(
+            &mut block_list,
+            &format!("command {i}"),
+            200,
+        ));
+    }
+    // Without a limit on all panes the pane reports nothing
+    assert!(history_memory_measured(&events_rx).is_empty());
+    let total = droppable_history_bytes(&block_list);
+    let sizes = ids
+        .iter()
+        .map(|id| history_bytes_of(&block_list, std::slice::from_ref(id)))
+        .collect_vec();
+
+    // A pane at or under its level keeps everything
+    block_list.update_history_memory_level(Some(usize::MAX));
+    block_list.update_history_memory_level(Some(total));
+    for id in &ids {
+        assert!(block_list.block_index_for_id(id).is_some());
+    }
+    assert_eq!(history_memory_measured(&events_rx), vec![total, total]);
+
+    // Over it, the oldest go until the pane is at the level, not 90% of it
+    let level = total / 2;
+    block_list.update_history_memory_level(Some(level));
+    let dropped = ids
+        .iter()
+        .take_while(|id| block_list.block_index_for_id(id).is_none())
+        .count();
+    assert!(dropped >= 1);
+    for id in &ids[dropped..] {
+        assert!(block_list.block_index_for_id(id).is_some());
+    }
+    let remaining = droppable_history_bytes(&block_list);
+    assert!(remaining <= level);
+    assert!(remaining + sizes[dropped - 1] > level);
+    assert_eq!(history_memory_measured(&events_rx), vec![remaining]);
+    assert_block_list_is_consistent(&mut block_list);
+
+    // The newest finished block stays whatever the level
+    block_list.update_history_memory_level(Some(0));
+    for id in &ids[..ids.len() - 1] {
+        assert!(block_list.block_index_for_id(id).is_none());
+    }
+    assert!(block_list.block_index_for_id(ids.last().unwrap()).is_some());
+    assert_eq!(
+        history_memory_measured(&events_rx),
+        vec![sizes[ids.len() - 1]]
+    );
+
+    // A level that goes back up has nothing to drop, so the pane does not measure again
+    block_list.update_history_memory_level(Some(usize::MAX));
+    assert!(history_memory_measured(&events_rx).is_empty());
+
+    // Clearing the pane tells the other panes its history is gone
+    block_list.clear_screen(ClearMode::ResetAndClear);
+    assert_eq!(history_memory_measured(&events_rx), vec![0]);
+}
+
+#[test]
+fn test_history_memory_pane_budget_applies_when_it_is_below_the_level() {
+    let (mut block_list, events_rx) = block_list_with_events();
+    let mut ids = Vec::new();
+    for i in 0..8 {
+        ids.push(insert_block_with_output_lines(
+            &mut block_list,
+            &format!("command {i}"),
+            200,
+        ));
+    }
+    let total = droppable_history_bytes(&block_list);
+    let sizes = ids
+        .iter()
+        .map(|id| history_bytes_of(&block_list, std::slice::from_ref(id)))
+        .collect_vec();
+
+    // The level leaves the pane alone, its own budget still drops it to 90% of the budget
+    block_list.update_history_memory_level(Some(total));
+    let budget = total - 1;
+    let target = budget / 100 * HISTORY_MEMORY_TARGET_PERCENT;
+    block_list.set_max_history_memory_bytes(budget);
+    let dropped = ids
+        .iter()
+        .take_while(|id| block_list.block_index_for_id(id).is_none())
+        .count();
+    let remaining = droppable_history_bytes(&block_list);
+    assert!(remaining <= target);
+    assert!(remaining + sizes[dropped - 1] > target);
+    assert_eq!(history_memory_measured(&events_rx).last(), Some(&remaining));
+
+    // A level below that wins
+    block_list.update_history_memory_level(Some(remaining / 2));
+    assert!(droppable_history_bytes(&block_list) <= remaining / 2);
+}
+
+#[test]
+fn test_idle_pane_shrinks_when_another_pane_grows() {
+    use crate::terminal::history_memory_ledger::HistoryMemoryLedger;
+    use crate::terminal::settings::TerminalSettings;
+    use crate::test_util::settings::initialize_settings_for_tests;
+    use settings::Setting as _;
+    use warpui::SingletonEntity as _;
+
+    fn level_bytes(app: &App) -> Option<usize> {
+        HistoryMemoryLedger::handle(app).read(app, |ledger, _| ledger.level_bytes())
+    }
+
+    // The first half of what a terminal view does: pass the pane's history on to the ledger
+    fn report(app: &mut App, pane: EntityId, events_rx: &async_channel::Receiver<Event>) {
+        for bytes in history_memory_measured(events_rx) {
+            HistoryMemoryLedger::handle(app).update(app, |ledger, ctx| {
+                ledger.update_pane(pane, bytes, ctx);
+            });
+        }
+    }
+
+    App::test((), |mut app| async move {
+        initialize_settings_for_tests(&mut app);
+        TerminalSettings::handle(&app).update(&mut app, |settings, ctx| {
+            let _ = settings.maximum_total_history_memory_mb.set_value(1, ctx);
+        });
+        let limit = BYTES_PER_MEGABYTE;
+        let target = limit / 100 * HISTORY_MEMORY_TARGET_PERCENT;
+        let (idle_pane, busy_pane) = (EntityId::new(), EntityId::new());
+        let (mut idle, idle_rx) = block_list_with_events();
+        let (mut busy, busy_rx) = block_list_with_events();
+        idle.update_history_memory_level(level_bytes(&app));
+        busy.update_history_memory_level(level_bytes(&app));
+
+        let mut idle_ids = Vec::new();
+        while droppable_history_bytes(&idle) < limit * 6 / 10 {
+            let command = format!("idle {}", idle_ids.len());
+            idle_ids.push(insert_block_with_output_lines(&mut idle, &command, 200));
+        }
+        report(&mut app, idle_pane, &idle_rx);
+        assert_eq!(level_bytes(&app), Some(usize::MAX));
+
+        // The busy pane runs commands until the two together are over the limit
+        let mut commands = 0;
+        while level_bytes(&app) == Some(usize::MAX) {
+            insert_block_with_output_lines(&mut busy, &format!("busy {commands}"), 200);
+            report(&mut app, busy_pane, &busy_rx);
+            commands += 1;
+        }
+        let idle_bytes = droppable_history_bytes(&idle);
+        let busy_bytes = droppable_history_bytes(&busy);
+        assert!(idle_bytes + busy_bytes > limit);
+        let level = level_bytes(&app).unwrap();
+        assert!(level < idle_bytes);
+        assert_eq!(idle_bytes.min(level) + busy_bytes.min(level), target);
+
+        // The idle pane runs nothing and still gives up its oldest blocks
+        idle.update_history_memory_level(Some(level));
+        busy.update_history_memory_level(Some(level));
+        assert!(droppable_history_bytes(&idle) <= level);
+        assert!(idle.block_index_for_id(&idle_ids[0]).is_none());
+        assert!(idle.block_index_for_id(idle_ids.last().unwrap()).is_some());
+        assert!(droppable_history_bytes(&idle) + droppable_history_bytes(&busy) <= target);
+        assert_block_list_is_consistent(&mut idle);
+
+        // Once both report, they are within the limit and the level is lifted
+        report(&mut app, idle_pane, &idle_rx);
+        report(&mut app, busy_pane, &busy_rx);
+        assert_eq!(level_bytes(&app), Some(usize::MAX));
+    });
+}
+
+#[test]
+fn test_block_selection_follows_blocks_dropped_before_it() {
+    let event = BlocksDroppedEvent {
+        indices: vec![BlockIndex(1), BlockIndex(3)],
+        height: Lines::zero(),
+    };
+    assert_eq!(event.index_after_drop(BlockIndex(0)), Some(BlockIndex(0)));
+    assert_eq!(event.index_after_drop(BlockIndex(1)), None);
+    assert_eq!(event.index_after_drop(BlockIndex(2)), Some(BlockIndex(1)));
+    assert_eq!(event.index_after_drop(BlockIndex(5)), Some(BlockIndex(3)));
+
+    let mut selected = SelectedBlocks::default();
+    selected.reset_to_single(BlockIndex(2));
+    selected.range_select(BlockIndex(5));
+    assert!(selected.remap_indices(|index| event.index_after_drop(index)));
+    assert_eq!(
+        selected.block_indices().sorted().collect_vec(),
+        vec![BlockIndex(1), BlockIndex(2), BlockIndex(3)]
+    );
+
+    // A range that ends on a dropped block is left for the caller to clear
+    selected.reset_to_single(BlockIndex(3));
+    assert!(!selected.remap_indices(|index| event.index_after_drop(index)));
+    assert!(selected.is_selected(BlockIndex(3)));
+}
+
+#[test]
+fn test_scroll_position_keeps_its_lines_after_old_blocks_are_dropped() {
+    let height = 10.0.into_lines();
+    let fixed = |scroll_lines| ScrollPosition::FixedAtPosition { scroll_lines };
+
+    assert_eq!(
+        fixed(ScrollLines::ScrollTop(25.0.into_lines())).after_oldest_lines_removed(height, false),
+        fixed(ScrollLines::ScrollTop(15.0.into_lines()))
+    );
+    // Scrolled into the dropped blocks, it lands at the top
+    assert_eq!(
+        fixed(ScrollLines::ScrollTop(4.0.into_lines())).after_oldest_lines_removed(height, false),
+        fixed(ScrollLines::ScrollTop(Lines::zero()))
+    );
+    // In an inverted block list the oldest blocks are at the bottom
+    assert_eq!(
+        fixed(ScrollLines::ScrollBottom(25.0.into_lines()))
+            .after_oldest_lines_removed(height, true),
+        fixed(ScrollLines::ScrollBottom(15.0.into_lines()))
+    );
+    assert_eq!(
+        fixed(ScrollLines::ScrollTop(25.0.into_lines())).after_oldest_lines_removed(height, true),
+        fixed(ScrollLines::ScrollTop(25.0.into_lines()))
+    );
+    assert_eq!(
+        ScrollPosition::FollowsBottomOfMostRecentBlock.after_oldest_lines_removed(height, false),
+        ScrollPosition::FollowsBottomOfMostRecentBlock
+    );
+}
+
+#[test]
+fn test_history_memory_budget_drops_blocks_after_the_screen_was_cleared() {
+    let mut block_list =
+        new_bootstrapped_block_list(None, None, ChannelEventListener::new_for_test());
+    let mut ids = Vec::new();
+    for i in 0..6 {
+        ids.push(insert_block_with_output_lines(
+            &mut block_list,
+            &format!("command {i}"),
+            200,
+        ));
+    }
+    // Clearing leaves a gap item next to the active block in the height tree
+    block_list.set_next_gap_height_in_lines(17.0.into_lines());
+    block_list.clear_visible_screen();
+    assert!(block_list.active_gap().is_some());
+
+    let budget = droppable_history_bytes(&block_list) / 2;
+    block_list.set_max_history_memory_bytes(budget);
+
+    assert!(block_list.block_index_for_id(&ids[0]).is_none());
+    assert!(block_list.block_index_for_id(ids.last().unwrap()).is_some());
+    assert!(droppable_history_bytes(&block_list) <= budget);
+    assert!(block_list.active_gap().is_some());
+    assert_block_list_is_consistent(&mut block_list);
+
+    // The pane keeps working afterwards
+    let id = insert_block_with_output_lines(&mut block_list, "next command", 5);
+    assert!(block_list.block_index_for_id(&id).is_some());
+    assert_block_list_is_consistent(&mut block_list);
+}
+
+#[test]
+fn test_completed_block_is_found_by_id_after_older_blocks_are_dropped() {
+    let (events_tx, events_rx) = async_channel::unbounded();
+    let mut block_list = new_bootstrapped_block_list(
+        None,
+        None,
+        ChannelEventListener::builder_for_test()
+            .with_terminal_events_tx(events_tx)
+            .build(),
+    );
+    for i in 0..6 {
+        insert_block_with_output_lines(&mut block_list, &format!("command {i}"), 200);
+    }
+    drain_terminal_events(&events_rx);
+    // The next command to finish puts the pane over its budget
+    block_list.max_history_memory_bytes = droppable_history_bytes(&block_list) + 1;
+
+    // The index this returns is from before the drop, so the block is found by position
+    let output = vec!["0123456"; 200].join("\n");
+    insert_block(&mut block_list, "newest command", &output);
+    let newest = block_list.blocks()[block_list.blocks().len() - 2]
+        .id()
+        .clone();
+
+    // Its completed event was sent in the same prompt as the drop, before the drop
+    let mut completed = None;
+    let mut dropped = 0;
+    while let Ok(event) = events_rx.try_recv() {
+        match event {
+            Event::AfterBlockCompleted(event) => {
+                if let BlockType::User(block) = event.block_type {
+                    completed = Some(block);
+                }
+            }
+            Event::BlocksDropped(event) => dropped += event.indices.len(),
+            _ => {}
+        }
+    }
+    let completed = completed.expect("the newest block reported its completion");
+    assert!(dropped >= 1);
+
+    // The index in the event is where the block was. Its id still finds it
+    assert_eq!(completed.id, newest);
+    assert_ne!(block_list.block_index_for_id(&newest), Some(completed.index));
+    assert_eq!(
+        block_list
+            .block_with_id(&completed.id)
+            .unwrap()
+            .command_to_string(),
+        "newest command"
+    );
+    assert_eq!(completed.command.get(&block_list).as_str(), "newest command");
+}
+
+/// Runs `ls` after a two line prompt. Its output has `lines` lines that start with a red word,
+/// then one line that wraps.
+fn insert_coloured_block(block_list: &mut BlockList, lines: usize) -> BlockIndex {
+    block_list.prompt_only_precmd(PromptMetadata {
+        ps1: Some(hex::encode("~/src\nuser% ")),
+        honor_ps1: Some(true),
+        ..Default::default()
+    });
+    block_list.prompt_marker(ansi::PromptMarker::StartPrompt {
+        kind: ansi::PromptKind::Initial,
+    });
+    input_string(block_list, "~/src");
+    block_list.carriage_return();
+    block_list.linefeed();
+    input_string(block_list, "user% ");
+    block_list.prompt_marker(ansi::PromptMarker::EndPrompt);
+
+    block_list.start_active_block();
+    let block_index = block_list.active_block_index();
+    input_string(block_list, "ls");
+    block_list.preexec(Default::default());
+
+    let red = ansi::Attr::Foreground(ansi::Color::Named(ansi::NamedColor::Red));
+    for i in 0..lines {
+        block_list.terminal_attribute(red);
+        input_string(block_list, "red");
+        block_list.terminal_attribute(ansi::Attr::Reset);
+        input_string(block_list, &format!(" {i}"));
+        block_list.carriage_return();
+        block_list.linefeed();
+    }
+    input_string(block_list, "a line that wraps");
+    block_list.carriage_return();
+    block_list.linefeed();
+    command_finished_and_precmd(block_list);
+
+    block_index
+}
+
+#[test]
+fn test_block_in_flat_storage_saves_and_restores_the_same() {
+    use warp_terminal::model::grid::Dimensions as _;
+
+    // What a block saves, the output of the block restored from it, what that one saves, and how
+    // many output rows both keep in grid storage
+    let save_and_restore = || {
+        let mut block_list =
+            new_bootstrapped_block_list(None, Some(true), ChannelEventListener::new_for_test());
+        let index = insert_coloured_block(&mut block_list, 5);
+        let block = block_list.block_at(index).unwrap();
+        let saved = SerializedBlock::from(block);
+
+        let items: [SerializedBlockListItem; 1] = [saved.clone().into()];
+        let restored_list = TestBlockListBuilder::new()
+            .with_restored_blocks(&items)
+            .build();
+        let restored = &restored_list.blocks()[0];
+        (
+            saved,
+            restored.output_grid().contents_to_string(true, None),
+            SerializedBlock::from(restored),
+            [block, restored].map(|block| block.output_grid().grid_storage().total_rows()),
+        )
+    };
+
+    let (saved, restored_output, resaved, rows) = save_and_restore();
+    assert!(String::from_utf8_lossy(&saved.stylized_output).contains("\x1b[31mred"));
+    assert!(rows[0] > 1 && rows[1] > 1);
+
+    let _flag = FeatureFlag::MaximizeFlatStorage.override_enabled(true);
+    let (saved_flat, restored_output_flat, resaved_flat, rows_flat) = save_and_restore();
+    assert_eq!(rows_flat, [1, 1]);
+    assert_eq!(saved_flat.stylized_command, saved.stylized_command);
+    assert_eq!(saved_flat.stylized_output, saved.stylized_output);
+    assert_eq!(saved_flat.ps1, saved.ps1);
+    assert_eq!(restored_output_flat, restored_output);
+    assert_eq!(resaved_flat.stylized_command, resaved.stylized_command);
+    assert_eq!(resaved_flat.stylized_output, resaved.stylized_output);
+}
+
+#[test]
+fn test_history_estimate_of_blocks_in_flat_storage() {
+    // A one line command and a ten line one, 180 columns wide. Returns what the history budget
+    // counts for each and how many rows they keep in grid storage
+    let measure = || {
+        let mut block_sizes = test_utils::block_size();
+        block_sizes.size = crate::terminal::SizeInfo::new_without_font_metrics(40, 180);
+        let mut block_list = new_bootstrapped_block_list(
+            Some(block_sizes),
+            None,
+            ChannelEventListener::new_for_test(),
+        );
+        [1, 10].map(|lines| {
+            let output = "0123456\n".repeat(lines);
+            let index = insert_block(&mut block_list, "echo", &output);
+            let block = block_list.block_at(index).unwrap();
+            (
+                history_bytes_of(&block_list, std::slice::from_ref(block.id())),
+                block.grid_storage_lines(),
+                block.flat_storage_heap_bytes(),
+            )
+        })
+    };
+
+    let [
+        (one_line, one_line_rows, one_line_flat_bytes),
+        (ten_lines, ten_lines_rows, _),
+    ] = measure();
+    assert!(one_line_rows > 4);
+    assert!(ten_lines_rows > 10);
+    // Empty flat storage allocates nothing, and its struct is counted with the block
+    assert_eq!(one_line_flat_bytes, 0);
+
+    let _flag = FeatureFlag::MaximizeFlatStorage.override_enabled(true);
+    let [
+        (one_line_flat, one_line_rows_flat, _),
+        (ten_lines_flat, ten_lines_rows_flat, _),
+    ] = measure();
+    // One row for each of the four grids
+    assert_eq!(one_line_rows_flat, 4);
+    assert_eq!(ten_lines_rows_flat, 4);
+    assert!(one_line_flat < one_line);
+    assert!(ten_lines_flat < ten_lines / 2);
 }

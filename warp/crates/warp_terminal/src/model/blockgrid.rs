@@ -245,8 +245,11 @@ impl BlockGrid {
     /// content should be truncated away once the program is finished -- hence, pre-finish content
     /// but no post-finish content.
     pub fn has_received_content(&self) -> bool {
-        !(self.grid_storage().max_cursor_point.row.0 == 0
-            && self.grid_storage().max_cursor_point.col == 0)
+        // Rows in flat storage count too: a finished grid can keep all but
+        // its cursor row there
+        self.grid_handler.history_size() > 0
+            || !(self.grid_storage().max_cursor_point.row.0 == 0
+                && self.grid_storage().max_cursor_point.col == 0)
     }
 
     /// Determine whether the grid will have content once it's been finished.
@@ -310,6 +313,12 @@ impl BlockGrid {
 
     pub fn enable_full_grid_clear_behavior(&mut self) {
         self.grid_handler.enable_full_grid_clear_behavior();
+    }
+
+    /// Keeps the rows of this grid in grid storage when it finishes, for a
+    /// grid that is reset and written again after it finishes
+    pub fn keep_rows_when_finished(&mut self) {
+        self.grid_handler.keep_rows_when_finished();
     }
 
     /// Returns a freshly-computed value of rightmost_nonempty_cell if this grid isn't
@@ -694,6 +703,13 @@ impl BlockGrid {
         self.grid_handler()
             .flat_storage
             .estimated_memory_usage_bytes()
+    }
+
+    /// What flat storage allocates, without the struct inline in the grid
+    pub fn flat_storage_heap_bytes(&self) -> usize {
+        self.grid_handler()
+            .flat_storage
+            .estimated_heap_usage_bytes()
     }
 
     pub fn disable_reset_grid_checks(&mut self) {

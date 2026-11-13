@@ -9,7 +9,7 @@ use warp_core::features::FeatureFlag;
 
 use super::*;
 use crate::terminal::model::ansi::{Attr, Handler};
-use crate::terminal::model::cell::Flags;
+use crate::terminal::model::cell::{Cell, Flags};
 use crate::terminal::model::header_grid::PromptEndPoint;
 use crate::terminal::model::session::SessionInfo;
 use crate::terminal::model::test_utils::{
@@ -564,6 +564,26 @@ fn test_background_block() {
         block.height(&crate::terminal::model::block::TranscriptScope::Terminal),
         4.2
     );
+}
+
+#[test]
+fn test_fresh_block_grids_hold_no_cells() {
+    let size = SizeInfo::new_without_font_metrics(38, 180);
+    let mut block = TestBlockBuilder::new().with_size_info(size).build();
+    let row_bytes = 180 * std::mem::size_of::<Cell>();
+
+    // Four grids the size of the screen, none of them written to yet.
+    assert!(block.grid_storage_bytes() < 2 * row_bytes);
+
+    // The carriage return the shell writes at idle does not allocate anything.
+    block.start_background(None);
+    let started = block.grid_storage_bytes();
+    block.carriage_return();
+    assert_eq!(block.grid_storage_bytes(), started);
+
+    block.input('x');
+    assert_eq!(block.grid_storage_bytes(), started + row_bytes);
+    assert_eq!(block.output_grid.contents_to_string(true, None), "x\r\n");
 }
 
 #[test]
@@ -1641,7 +1661,70 @@ fn test_mark_end_of_prompt_with_some_rows_in_flat_storage() {
         panic!("Expected to have a well-defined prompt end point; got: {prompt_end_point:?}");
     };
     assert_eq!(point, Point::new(0, 39));
-    assert!(block.header_grid.prompt_and_command_grid().grid_storage()[point].is_end_of_prompt());
+    // Read through the handler, which finds the row in either storage
+    let row = block
+        .header_grid
+        .prompt_and_command_grid()
+        .grid_handler()
+        .row(point.row)
+        .expect("the prompt row should exist");
+    assert!(row[point.col].is_end_of_prompt());
+}
+
+#[test]
+fn test_reprinted_prompt_in_flat_storage() {
+    use warp_terminal::model::grid::Dimensions as _;
+
+    // Three lines with an empty one between them, and text written on the first line from the
+    // last. zsh prints the prompt again after the terminal is resized, into the same block and
+    // its finished prompt grid, which needs its height to move the cursor up
+    let ps1 = "~/src\r\n\r\nuser% \x1b7\x1b[2A\x1b[20Gright\x1b8";
+    let print_prompt = |block: &mut Block| {
+        block.prompt_marker(ansi::PromptMarker::StartPrompt {
+            kind: ansi::PromptKind::Initial,
+        });
+        Processor::new().parse_bytes(block, ps1.as_bytes(), &mut std::io::sink());
+        block.prompt_marker(ansi::PromptMarker::EndPrompt);
+    };
+    let prompt_state = |block: &Block| {
+        (
+            block.prompt_contents_to_string(true),
+            block.prompt_number_of_rows(),
+            block.header_grid.prompt_end_point(),
+            block
+                .prompt_and_command_grid()
+                .contents_to_string(true, None),
+        )
+    };
+    let print_twice = || {
+        let mut block = TestBlockBuilder::new()
+            .with_honor_ps1(true)
+            .with_size_info(SizeInfo::new_without_font_metrics(10, 40))
+            .build();
+        block.prompt_only_precmd(PromptMetadata {
+            ps1: Some(hex::encode(ps1)),
+            honor_ps1: Some(true),
+            ..Default::default()
+        });
+        print_prompt(&mut block);
+        let first = prompt_state(&block);
+        let rows = block.prompt_grid().grid_storage().total_rows();
+        block.resize(SizeInfo::new_without_font_metrics(10, 30));
+        print_prompt(&mut block);
+        (first, prompt_state(&block), rows)
+    };
+
+    let (first, second, rows) = print_twice();
+    assert_eq!(first.1, 3);
+    assert!(second.0.contains("right"));
+    assert!(rows > 1);
+
+    // The prompt grid keeps its rows
+    let _flag = FeatureFlag::MaximizeFlatStorage.override_enabled(true);
+    let (first_flat, second_flat, rows_flat) = print_twice();
+    assert_eq!(rows_flat, rows);
+    assert_eq!(first_flat, first);
+    assert_eq!(second_flat, second);
 }
 
 #[test]

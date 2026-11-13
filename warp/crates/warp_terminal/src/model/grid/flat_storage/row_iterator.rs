@@ -131,11 +131,14 @@ impl Iterator for RowIterator<'_> {
             }
 
             // If the grapheme takes up two cells, mark the following cell as
-            // a spacer.
+            // a spacer. It was written with the same style as the character.
             if cell_width == 2 {
                 row[idx].flags.insert(Flags::WIDE_CHAR);
-                row[idx + 1].flags.insert(Flags::WIDE_CHAR_SPACER);
-                row[idx + 1].set_hyperlink_id(hyperlink_id);
+                let spacer = &mut row[idx + 1];
+                spacer.fg = fg;
+                spacer.bg = bg;
+                spacer.flags = flags | Flags::WIDE_CHAR_SPACER;
+                spacer.set_hyperlink_id(hyperlink_id);
             }
 
             current_offset += grapheme.len();
@@ -150,10 +153,25 @@ impl Iterator for RowIterator<'_> {
             row.last_mut().unwrap().flags_mut().insert(Flags::WRAPLINE);
         }
         if entry.ends_with_leading_wide_char_spacer {
-            row.last_mut()
-                .unwrap()
-                .flags_mut()
-                .insert(Flags::LEADING_WIDE_CHAR_SPACER);
+            let spacer = row.last_mut().unwrap();
+            spacer.flags_mut().insert(Flags::LEADING_WIDE_CHAR_SPACER);
+            // It was written with the style of the wide character that starts
+            // the next row, and the renderer draws its background
+            if let Some(next_row) = self.storage.index.content_range_for_row(self.row_index + 1) {
+                let start = next_row.start;
+                spacer.fg = self
+                    .storage
+                    .fg_color_map
+                    .iter_from(start)
+                    .next()
+                    .unwrap_or(spacer.fg);
+                if let Some(BgAndStyle { bg, flags }) =
+                    self.storage.bg_and_style_map.iter_from(start).next()
+                {
+                    spacer.bg = bg;
+                    spacer.flags.insert(flags);
+                }
+            }
         }
 
         self.row_index += 1;

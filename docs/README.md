@@ -2,10 +2,13 @@
 
 Research from Nov 9–10, 2026. The T3 integration and server-owned Warp model are not built. Source inspection supports the proposed boundaries, but no T3 browser CPU, GPU, memory, or usable-prompt benchmark has been run.
 
+The standalone page host was measured in Chrome on Nov 11, 2026. See [measurements.md](measurements.md). Where the notes below guess at cost, the measurements take priority.
+
 The original integration notes target T3 Code 0.1.7. The terminal follow-up checks [T3 commit `73fb49d`](https://github.com/pingdotgg/t3code/tree/73fb49d0b3a61bff74aebc362fc6c17d6c0d39be), including its singleton Ghostty runtime and server output protocol. Older `/Users/abrodsky/...` paths in the detailed notes identify the original research machine. Current Warp source was inspected at `/Users/alexbrodsky/GitHub/warp`, based on upstream `c75f182` with local embedded-build changes, so it is not a clean upstream source snapshot.
 
 Read these together:
 
+- [First measurements in a browser page](measurements.md)
 - [Performance evidence and profiling priorities](/Users/alexbrodsky/GitHub/panelwarp/docs/t3-code-warp/performance.md)
 - [Server-owned state and the Ghostty comparison](/Users/alexbrodsky/GitHub/panelwarp/docs/t3-code-warp/server-state.md)
 - [Thread ownership and implementation candidates](/Users/alexbrodsky/GitHub/panelwarp/docs/t3-code-warp/per-thread-tabs.md)

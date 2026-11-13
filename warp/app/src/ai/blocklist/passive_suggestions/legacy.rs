@@ -239,7 +239,7 @@ impl PassiveSuggestionsModel {
                 .terminal_model
                 .lock()
                 .block_list()
-                .block_at(block_completed.index)
+                .block_with_id(&block_completed.id)
                 .is_some_and(|block| block.is_oz_environment_startup_command());
         if is_oz_environment_startup_command {
             return;

@@ -17,8 +17,8 @@ use crate::server::telemetry::ImageProtocol;
 use crate::terminal::ClipboardType;
 use crate::terminal::event::{
     AfterBlockCompletedEvent, BlockCompletedEvent, BlockMetadataReceivedEvent,
-    BlockWorkingDirectoryUpdatedEvent, Event, ExecutedExecutorCommandEvent, InitSubshellEvent,
-    SourcedRcFileInSubshellEvent, TerminalMode,
+    BlockWorkingDirectoryUpdatedEvent, BlocksDroppedEvent, Event, ExecutedExecutorCommandEvent,
+    InitSubshellEvent, SourcedRcFileInSubshellEvent, TerminalMode,
 };
 use crate::terminal::model::session::Sessions;
 use crate::terminal::shell::ShellType;
@@ -228,6 +228,8 @@ impl ModelEventDispatcher {
                 ModelEvent::BlockWorkingDirectoryUpdated(block_working_directory_updated_event)
             }
             Event::BackgroundBlockStarted => ModelEvent::BackgroundBlockStarted,
+            Event::BlocksDropped(event) => ModelEvent::BlocksDropped(event),
+            Event::HistoryMemoryMeasured(bytes) => ModelEvent::HistoryMemoryMeasured(bytes),
             Event::ClipboardStore(clipboard_type, text) => {
                 ModelEvent::ClipboardStore(clipboard_type, text)
             }
@@ -399,6 +401,10 @@ pub enum ModelEvent {
     BlockWorkingDirectoryUpdated(BlockWorkingDirectoryUpdatedEvent),
     /// Sent after a background block is started and added to the block list.
     BackgroundBlockStarted,
+    /// Sent after the oldest blocks were dropped to keep the pane within its memory budget
+    BlocksDropped(BlocksDroppedEvent),
+    /// The bytes the pane's finished blocks are estimated to hold
+    HistoryMemoryMeasured(usize),
     ClipboardStore(ClipboardType, String),
     ClipboardLoad(
         ClipboardType,

@@ -352,3 +352,118 @@ fn test_blank_cells_before_hyperlink_are_not_clickable() {
     assert_eq!(flat[2].c, 'a');
     assert_eq!(flat[2].hyperlink_id(), Some(id));
 }
+
+#[test]
+fn test_popping_every_row_frees_the_content() {
+    let num_cols = 5;
+    let rows = "hello\nworld\n".to_rows(num_cols);
+    let mut storage = FlatStorage::new(num_cols, None, None);
+    storage.push_rows(&rows);
+    assert!(storage.content.get_heap_size() > 0);
+
+    // A resize of a grid that keeps no rows here pops every row it pushed
+    let popped = storage.pop_rows(rows.len());
+    assert_rows_equal(&popped, &rows);
+    assert_eq!(storage.total_rows(), 0);
+    assert_eq!(storage.content.get_heap_size(), 0);
+
+    // The content is allocated again on the next push
+    storage.push_rows(&rows);
+    let flat_rows = storage
+        .rows_from(0)
+        .map(|row| row.as_ref().clone())
+        .collect_vec();
+    assert_rows_equal(&flat_rows, &rows);
+}
+
+#[test]
+fn test_popping_every_row_after_truncate_front_keeps_offsets() {
+    let num_cols = 5;
+    let mut storage = FlatStorage::new(num_cols, None, None);
+    storage.push_rows(&"first\nsecond\nthird\n".to_rows(num_cols));
+    storage.truncate_rows_front(1);
+
+    // The remaining rows start past offset zero, so the content stays
+    let rows = storage.pop_rows(storage.total_rows());
+    assert_eq!(storage.total_rows(), 0);
+    storage.push_rows(&rows);
+    let flat_rows = storage
+        .rows_from(0)
+        .map(|row| row.as_ref().clone())
+        .collect_vec();
+    assert_rows_equal(&flat_rows, &rows);
+}
+
+#[test]
+fn test_push_keeps_colored_cells_past_occ() {
+    // A line feed while a background color is set resets the new row to that
+    // color and leaves `occ` at 0
+    let num_cols = 4;
+    let blue = ansi::Color::Named(ansi::NamedColor::Blue);
+    let mut row = Row::new(num_cols);
+    row.reset(&Cell::from(blue));
+    assert_eq!(row.occ, 0);
+
+    let mut storage = FlatStorage::new(num_cols, None, None);
+    storage.push_rows([&row]);
+    let flat = storage
+        .rows_from(0)
+        .next()
+        .expect("should materialize the pushed row");
+    for col in 0..num_cols {
+        assert_eq!(flat[col].bg, blue, "col {col}");
+    }
+}
+
+#[test]
+fn test_spacers_keep_the_style_of_their_wide_char() {
+    let num_cols = 3;
+    let red = ansi::Color::Named(ansi::NamedColor::Red);
+    let blue = ansi::Color::Named(ansi::NamedColor::Blue);
+    let styled = |c: char, flags: Flags| {
+        let mut cell = Cell::from(blue);
+        cell.c = c;
+        cell.fg = red;
+        cell.flags = flags;
+        cell
+    };
+
+    // "a世" with the wide char fitting, then "世" that wraps and leaves a
+    // leading spacer at the end of the row before it
+    let first = Row::from_vec(
+        vec![
+            styled('a', Flags::empty()),
+            styled('世', Flags::WIDE_CHAR),
+            styled('\0', Flags::WIDE_CHAR_SPACER),
+        ],
+        3,
+    );
+    let second = Row::from_vec(
+        vec![
+            styled('b', Flags::empty()),
+            styled('c', Flags::empty()),
+            styled('\0', Flags::LEADING_WIDE_CHAR_SPACER | Flags::WRAPLINE),
+        ],
+        3,
+    );
+    let third = Row::from_vec(
+        vec![
+            styled('世', Flags::WIDE_CHAR),
+            styled('\0', Flags::WIDE_CHAR_SPACER),
+            Cell::default(),
+        ],
+        2,
+    );
+
+    let mut storage = FlatStorage::new(num_cols, None, None);
+    storage.push_rows([&first, &second, &third]);
+    let rows = storage
+        .rows_from(0)
+        .map(|row| row.as_ref().clone())
+        .collect_vec();
+    for (row, col) in [(0, 2), (1, 2), (2, 1)] {
+        let spacer = &rows[row][col];
+        assert_eq!((spacer.fg, spacer.bg), (red, blue), "({row}, {col})");
+    }
+    assert!(rows[1][2].flags.contains(Flags::LEADING_WIDE_CHAR_SPACER));
+}

@@ -138,7 +138,12 @@ impl State {
             dirty_cells_range: Default::default(),
             pane_size: size_info.pane_size_px(),
             keyboard_mode: KeyboardModes::NO_MODE,
-            keyboard_mode_stack: BoundedVecDeque::new(super::KEYBOARD_MODE_STACK_MAX_DEPTH),
+            // Few programs push a keyboard mode, and every grid of every block has a stack,
+            // so its space is only allocated once something is pushed
+            keyboard_mode_stack: BoundedVecDeque::with_capacity(
+                0,
+                super::KEYBOARD_MODE_STACK_MAX_DEPTH,
+            ),
         }
     }
 }
@@ -494,8 +499,14 @@ impl ansi::Handler for GridHandler {
             let c = self.grid.cursor().charsets[self.ansi_handler_state.active_charset].map('\t');
             let cell = self.grid.cursor_cell();
             // Overwrite empty cells or ones containing whitespace with the
-            // current charset's tab character.
-            if cell.c == cell::DEFAULT_CHAR || cell.c == ' ' {
+            // current charset's tab character. The spacer of a wide char is
+            // empty but part of it, and a tab in it hides the rest of the row
+            // when the row is copied as text.
+            if (cell.c == cell::DEFAULT_CHAR || cell.c == ' ')
+                && !cell
+                    .flags
+                    .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+            {
                 cell.c = c;
             }
 
@@ -658,10 +669,7 @@ impl ansi::Handler for GridHandler {
             self.reset_wide_char_at_end_boundary(cursor_point.row, end, bg);
         }
 
-        let row = &mut self.grid[cursor_point.row];
-        for cell in &mut row[start..end] {
-            *cell = bg.into();
-        }
+        self.grid[cursor_point.row].clear(start..end, bg);
     }
 
     fn delete_chars(&mut self, count: usize) {
@@ -767,21 +775,15 @@ impl ansi::Handler for GridHandler {
 
         match mode {
             ansi::LineClearMode::Right => {
-                for cell in &mut row[point.col..] {
-                    *cell = bg.into();
-                }
+                row.clear(point.col.., bg);
                 end_point.col = usize::MAX;
             }
             ansi::LineClearMode::Left => {
-                for cell in &mut row[..=point.col] {
-                    *cell = bg.into();
-                }
+                row.clear(..=point.col, bg);
                 start_point.col = usize::MIN;
             }
             ansi::LineClearMode::All => {
-                for cell in &mut row[..] {
-                    *cell = bg.into();
-                }
+                row.clear(.., bg);
                 end_point.col = usize::MAX;
                 end_point.col = usize::MAX;
             }
@@ -813,9 +815,7 @@ impl ansi::Handler for GridHandler {
                 // If clearing more than one line.
                 if cursor.row > VisibleRow(1) {
                     // Fully clear all lines before the current line.
-                    self.grid
-                        .region_mut(..cursor.row)
-                        .each(|cell| *cell = bg.into());
+                    self.grid.region_mut(..cursor.row).clear(bg);
                 }
 
                 // Clear up to the current column in the current line.
@@ -826,9 +826,7 @@ impl ansi::Handler for GridHandler {
                 if end < self.columns() {
                     self.reset_wide_char_at_end_boundary(cursor_point.row, end, bg);
                 }
-                for cell in &mut self.grid[cursor_point.row][..end] {
-                    *cell = bg.into();
-                }
+                self.grid[cursor_point.row].clear(..end, bg);
             }
             ansi::ClearMode::Below => {
                 let cursor = self.grid.cursor().point;
@@ -836,19 +834,15 @@ impl ansi::Handler for GridHandler {
                 // Reset any wide char pair that straddles the start of the
                 // cleared region on the cursor row.
                 self.reset_wide_char_at_start_boundary(cursor_point.row, cursor.col, bg);
-                for cell in &mut self.grid[cursor_point.row][cursor.col..] {
-                    *cell = bg.into();
-                }
+                self.grid[cursor_point.row].clear(cursor.col.., bg);
 
                 if cursor.row.0 < num_lines - 1 {
-                    self.grid
-                        .region_mut((cursor.row + 1)..)
-                        .each(|cell| *cell = bg.into());
+                    self.grid.region_mut((cursor.row + 1)..).clear(bg);
                 }
             }
             ansi::ClearMode::All => {
                 if self.ansi_handler_state.is_alt_screen {
-                    self.grid.region_mut(..).each(|cell| *cell = bg.into());
+                    self.grid.region_mut(..).clear(bg);
                 } else {
                     if self.full_grid_clear_behavior == FullGridClearBehavior::Clear {
                         self.clear_visible_rows_in_place(bg);
@@ -899,8 +893,22 @@ impl ansi::Handler for GridHandler {
     /// Reset all important fields in the term struct.
     #[inline]
     fn reset_state(&mut self) {
+        // A finished grid that keeps its rows in flat storage gets back the
+        // height it would have had with them in grid storage, so what is
+        // written next can move the cursor up as far as before
+        let height = (self.flat_storage.rows_over_max() + 1).min(self.total_rows());
+
         self.grid.reset();
         self.flat_storage.clear();
+
+        // The grid is written again, so it resizes like any other until it
+        // finishes again
+        if self.rows_in_flat_storage {
+            self.rows_in_flat_storage = false;
+            self.flat_storage.set_rows_over_max(0);
+            let columns = self.columns();
+            self.grid.set_stored_rows(Vec::new(), height, columns);
+        }
 
         self.clear_secrets();
 
@@ -1554,7 +1562,8 @@ impl GridHandler {
     /// WIDE_CHAR) and WIDE_CHAR (resets the following spacer).
     fn reset_wide_char_at_start_boundary(&mut self, row: usize, col: usize, bg: Color) {
         let num_cols = self.columns();
-        let grid_row = &mut self.grid[row][..];
+        // Index cell by cell so a check on a blank row does not allocate its cells
+        let grid_row = &mut self.grid[row];
 
         if grid_row[col].flags.contains(Flags::WIDE_CHAR_SPACER) && col > 0 {
             // Reset the spacer and its WIDE_CHAR partner.
@@ -1574,7 +1583,7 @@ impl GridHandler {
     /// Only handles WIDE_CHAR_SPACER, because a WIDE_CHAR at `col` means the
     /// entire pair is outside the range and should be left intact.
     fn reset_wide_char_at_end_boundary(&mut self, row: usize, col: usize, bg: Color) {
-        let grid_row = &mut self.grid[row][..];
+        let grid_row = &mut self.grid[row];
 
         if grid_row[col].flags.contains(Flags::WIDE_CHAR_SPACER) && col > 0 {
             // The spacer's WIDE_CHAR partner is inside the operation's range
@@ -1721,7 +1730,7 @@ impl GridHandler {
 
         // Clear grid.
         let bg = self.grid.cursor().template.bg;
-        self.grid.region_mut(..).each(|cell| *cell = bg.into());
+        self.grid.region_mut(..).clear(bg);
     }
 
     fn clear_viewport(&mut self) {
@@ -1755,7 +1764,7 @@ impl GridHandler {
     }
 
     fn clear_visible_rows_in_place(&mut self, bg: Color) {
-        self.grid.region_mut(..).each(|cell| *cell = bg.into());
+        self.grid.region_mut(..).clear(bg);
         let visible_start_row = self.history_size();
         let visible_end_row = visible_start_row + self.visible_rows();
         if visible_start_row < visible_end_row {

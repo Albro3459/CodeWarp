@@ -154,17 +154,20 @@ pub struct Cell {
 impl Default for Cell {
     #[inline]
     fn default() -> Cell {
-        Cell {
-            c: DEFAULT_CHAR,
-            bg: Color::Named(NamedColor::Background),
-            fg: Color::Named(NamedColor::Foreground),
-            flags: Flags::empty(),
-            extra: None,
-        }
+        Cell::DEFAULT
     }
 }
 
 impl Cell {
+    /// The default cell as a constant, so blank rows can lend out references to it
+    pub(crate) const DEFAULT: Cell = Cell {
+        c: DEFAULT_CHAR,
+        bg: Color::Named(NamedColor::Background),
+        fg: Color::Named(NamedColor::Foreground),
+        flags: Flags::empty(),
+        extra: None,
+    };
+
     /// Cell's character followed by all zerowidth characters stored in this cell. This
     /// is only Some if the cell has zerowidth characters.
     #[inline]

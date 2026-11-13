@@ -191,17 +191,21 @@ for mapping in \
     fi
 done
 
+# Panic messages carry the paths of the source files they came from. Without
+# this, the binary names the home folder of whoever built it.
+REMAP_HOME=(--config "target.'cfg(target_family = \"wasm\")'.rustflags=[\"--remap-path-prefix=$HOME=~\"]")
+
 # If we only want to check that compilation will succeed, perform the checks
 # then exit.  We use this script to invoke `cargo check` to ensure that we are
 # using the same feature flags and profile that we would be using in production.
 if [[ "$CHECK_ONLY" == "true" ]]; then
-  ASSET_TARGET_DIR="$ASSET_TARGET_DIR" cargo check --target wasm32-unknown-unknown --profile "$CARGO_PROFILE" --bin "$WARP_BIN" --features "$FEATURES"
+  ASSET_TARGET_DIR="$ASSET_TARGET_DIR" cargo check "${REMAP_HOME[@]}" --target wasm32-unknown-unknown --profile "$CARGO_PROFILE" --bin "$WARP_BIN" --features "$FEATURES"
   exit 0
 fi
 
 # Build the wasm binary.
 echo "Building and bundling Warp for channel $RELEASE_CHANNEL"
-ASSET_TARGET_DIR="$ASSET_TARGET_DIR" cargo build --target wasm32-unknown-unknown --profile "$CARGO_PROFILE" --bin "$WARP_BIN" --features "$FEATURES"
+ASSET_TARGET_DIR="$ASSET_TARGET_DIR" cargo build "${REMAP_HOME[@]}" --target wasm32-unknown-unknown --profile "$CARGO_PROFILE" --bin "$WARP_BIN" --features "$FEATURES"
 
 # Generate linked JS and wasm files that can be run in the browser.
 echo "Running wasm-bindgen on $CARGO_TARGET_OUTPUT_DIR/$WARP_BIN.wasm"

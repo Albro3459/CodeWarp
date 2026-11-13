@@ -39,7 +39,9 @@ use crate::ai::blocklist::{AIBlock, SerializedBlockListItem};
 use crate::terminal::block_filter::BlockFilterQuery;
 use crate::terminal::block_list_element::GridType;
 use crate::terminal::event::Event::{AfterBlockCompleted, TerminalClear};
-use crate::terminal::event::{AfterBlockCompletedEvent, BlockType, Event as TerminalEvent};
+use crate::terminal::event::{
+    AfterBlockCompletedEvent, BlockType, BlocksDroppedEvent, Event as TerminalEvent,
+};
 use crate::terminal::event_listener::ChannelEventListener;
 use crate::terminal::model::ansi;
 use crate::terminal::model::ansi::{
@@ -67,6 +69,70 @@ pub(in crate::terminal) const INLINE_BANNER_HEIGHT: f64 = 2.5;
 pub(super) enum ActiveBlockCompletion {
     AlreadyFinished,
     NewlyFinished,
+}
+
+const BYTES_PER_MEGABYTE: usize = 1024 * 1024;
+
+/// How far below its memory budget a pane goes once it drops blocks
+const HISTORY_MEMORY_TARGET_PERCENT: usize = 90;
+
+/// What a block holds besides its grids: strings, per-command state, what the view keeps for it
+/// and allocator overhead. Measured in the browser, where a one line command takes about 19 KB
+/// once its finished rows are in flat storage, and the block with its grids accounts for about
+/// half of that
+const HISTORY_BLOCK_OVERHEAD_BYTES: usize = 10 * 1024;
+
+/// Estimates what a finished block holds. [`Block::estimated_memory_usage_bytes`] only counts
+/// grid storage, while a long block keeps nearly all of its rows in flat storage. Measuring flat
+/// storage walks its rows
+fn estimated_history_memory_bytes(block: &Block) -> usize {
+    block.estimated_memory_usage_bytes()
+        + block.flat_storage_heap_bytes()
+        + HISTORY_BLOCK_OVERHEAD_BYTES
+}
+
+/// The level that brings the history of all panes, `pane_bytes`, under a limit on all of them
+/// together: each pane above it drops its oldest blocks down to it, so the panes holding the
+/// most give up first. It is set so the panes together end up at
+/// [`HISTORY_MEMORY_TARGET_PERCENT`] of the limit. `None` when the limit is 0, and `usize::MAX`
+/// while the panes are within it. A pane keeps its newest block even when that alone is over
+/// the level, and the other panes do not make up for it
+pub fn history_memory_level(
+    pane_bytes: impl IntoIterator<Item = usize>,
+    limit_megabytes: usize,
+) -> Option<usize> {
+    if limit_megabytes == 0 {
+        return None;
+    }
+    let limit_bytes = limit_megabytes.saturating_mul(BYTES_PER_MEGABYTE);
+    let mut pane_bytes = pane_bytes.into_iter().collect::<Vec<_>>();
+    let total_bytes = pane_bytes
+        .iter()
+        .fold(0usize, |total, bytes| total.saturating_add(*bytes));
+    if total_bytes <= limit_bytes {
+        return Some(usize::MAX);
+    }
+
+    pane_bytes.sort_unstable();
+    let mut remaining_bytes = limit_bytes / 100 * HISTORY_MEMORY_TARGET_PERCENT;
+    for (i, bytes) in pane_bytes.iter().enumerate() {
+        let panes_left = pane_bytes.len() - i;
+        if bytes.saturating_mul(panes_left) > remaining_bytes {
+            return Some(remaining_bytes / panes_left);
+        }
+        remaining_bytes -= bytes;
+    }
+    Some(usize::MAX)
+}
+
+/// What is kept of a hidden in-band block that was dropped as soon as it finished
+struct DiscardedInBandBlock {
+    /// A late or repeated hook can still name the dropped block
+    id: BlockId,
+    /// The block that took its place. The rest only applies while that block is active.
+    replaced_by: BlockId,
+    exit_code: ExitCode,
+    after_block_completed: AfterBlockCompletedEvent,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -290,6 +356,17 @@ pub struct BlockList {
     /// The max scroll limit for each block.
     max_grid_size_limit: usize,
 
+    /// How much memory the finished blocks of this pane may hold before the oldest are dropped,
+    /// in bytes. 0 means no limit
+    max_history_memory_bytes: usize,
+    /// The estimated size of each finished block that may be dropped. Measuring a block walks
+    /// its rows, so each one is measured once
+    history_block_memory_bytes: FxHashMap<BlockId, usize>,
+    /// This pane's share of the limit on the history of all panes together, see
+    /// [`history_memory_level`]. `None` when that limit is off, and then the pane does not report
+    /// its history either
+    history_memory_level_bytes: Option<usize>,
+
     /// The event proxy that proxies terminal events (such as wakeups) to the view.
     event_proxy: ChannelEventListener,
 
@@ -338,6 +415,10 @@ pub struct BlockList {
     /// Whether the next prompt must avoid repeating deferred completion work for an already-finished
     /// active block that recovery advanced past.
     skip_next_after_block_completed_event: bool,
+
+    /// What later hooks still need from the hidden in-band block that was dropped when the last
+    /// command finished. `None` if that command's block was kept.
+    discarded_in_band_block: Option<DiscardedInBandBlock>,
 
     /// The number of in-band commands that are "in-flight", where "in-flight" is defined as
     /// written to the PTY without yet a completed block.
@@ -684,6 +765,9 @@ impl BlockList {
             size: sizes.size,
             next_gap_height_in_lines: None,
             max_grid_size_limit: sizes.max_block_scroll_limit,
+            max_history_memory_bytes: 0,
+            history_block_memory_bytes: FxHashMap::default(),
+            history_memory_level_bytes: None,
             event_proxy: event_proxy.clone(),
             selection: None,
             rich_content_selections: Vec::new(),
@@ -700,6 +784,7 @@ impl BlockList {
             restored_session_ts: None,
             latest_block_finished_time: None,
             skip_next_after_block_completed_event: false,
+            discarded_in_band_block: None,
             early_output: EarlyOutput::new(event_proxy),
             in_flight_in_band_command_count: 0,
             last_populated_precmd_payload: None,
@@ -913,7 +998,12 @@ impl BlockList {
     pub(super) fn classify_next_block_id(&self, next_block_id: &BlockId) -> NextBlockIdDisposition {
         if self.active_block_id() == next_block_id {
             NextBlockIdDisposition::ActiveDuplicate
-        } else if self.block_index_for_id(next_block_id).is_some() {
+        } else if self.block_index_for_id(next_block_id).is_some()
+            || self
+                .discarded_in_band_block
+                .as_ref()
+                .is_some_and(|discarded| &discarded.id == next_block_id)
+        {
             NextBlockIdDisposition::ExistingCollision
         } else {
             NextBlockIdDisposition::Novel
@@ -922,6 +1012,9 @@ impl BlockList {
 
     /// Returns the exit code of the completed command immediately preceding the active block.
     pub(super) fn previous_command_exit_code(&self) -> Option<ExitCode> {
+        if let Some(discarded) = self.in_band_block_discarded_before_active() {
+            return Some(discarded.exit_code);
+        }
         [2usize, 3usize]
             .into_iter()
             .flat_map(|offset| self.blocks.len().checked_sub(offset))
@@ -1629,6 +1722,119 @@ impl BlockList {
             }
         }
         self.remove_command_blocks_at_indices(indices_to_remove);
+    }
+
+    /// Sets how much memory this pane's finished blocks may hold and drops the oldest ones if
+    /// they are over it now. 0 means no limit
+    pub fn update_max_history_memory(&mut self, megabytes: usize) {
+        self.set_max_history_memory_bytes(megabytes.saturating_mul(BYTES_PER_MEGABYTE));
+    }
+
+    fn set_max_history_memory_bytes(&mut self, bytes: usize) {
+        self.max_history_memory_bytes = bytes;
+        self.drop_oldest_blocks_over_memory_budget();
+    }
+
+    /// Sets this pane's share of the limit on all panes together and drops the oldest blocks
+    /// over it now
+    pub fn update_history_memory_level(&mut self, level_bytes: Option<usize>) {
+        let previous = std::mem::replace(&mut self.history_memory_level_bytes, level_bytes);
+        // Every pane hears of every change. One that did not go down has nothing to drop here
+        if previous.is_some_and(|previous| level_bytes.is_some_and(|level| level >= previous)) {
+            return;
+        }
+        self.drop_oldest_blocks_over_memory_budget();
+    }
+
+    /// Whether the memory budget may drop this finished block. Blocks that other features look
+    /// up again are kept: the shell's bootstrap blocks, commands an agent requested, blocks
+    /// created inside an agent conversation, and blocks waiting to be sent to an agent as
+    /// context. A pane made of those alone has no cap
+    fn can_drop_for_memory_budget(block: &Block) -> bool {
+        if !block.finished()
+            || matches!(
+                block.bootstrap_stage(),
+                BootstrapStage::WarpInput | BootstrapStage::ScriptExecution
+            )
+            || block.requested_command_action_id().is_some()
+        {
+            return false;
+        }
+        match block.agent_view_visibility() {
+            AgentViewVisibility::Terminal {
+                pending_conversation_ids,
+                ..
+            } => pending_conversation_ids.is_empty(),
+            AgentViewVisibility::Agent { .. } => false,
+        }
+    }
+
+    /// Drops the oldest finished blocks while they are estimated to hold more memory than the
+    /// budget. A drop goes down to [`HISTORY_MEMORY_TARGET_PERCENT`] of the budget so the next
+    /// few commands do not drop again, or down to the pane's level if that is lower. The newest
+    /// of them is always kept, since it is usually the output the user is reading. Sends what
+    /// is left when the limit on all panes is on
+    fn drop_oldest_blocks_over_memory_budget(&mut self) {
+        if self.max_history_memory_bytes == 0 && self.history_memory_level_bytes.is_none() {
+            self.history_block_memory_bytes = FxHashMap::default();
+            return;
+        }
+        // Restored blocks wait until the shell is up, so bootstrap never sees its blocks move
+        if !self.bootstrap_stage.is_done() {
+            return;
+        }
+
+        let active_block_index = self.active_block_index();
+        // Rebuilt on every pass so blocks removed by other paths do not stay counted
+        let mut measured = std::mem::take(&mut self.history_block_memory_bytes);
+        let mut droppable = Vec::new();
+        let mut total_bytes = 0usize;
+        for (i, block) in self.blocks.iter().enumerate() {
+            let index = BlockIndex(i);
+            if index == active_block_index || !Self::can_drop_for_memory_budget(block) {
+                continue;
+            }
+            let bytes = measured
+                .remove(block.id())
+                .unwrap_or_else(|| estimated_history_memory_bytes(block));
+            self.history_block_memory_bytes
+                .insert(block.id().clone(), bytes);
+            total_bytes += bytes;
+            droppable.push((index, bytes));
+        }
+        let mut target_bytes = self.history_memory_level_bytes.unwrap_or(usize::MAX);
+        if self.max_history_memory_bytes != 0 && total_bytes > self.max_history_memory_bytes {
+            target_bytes = target_bytes
+                .min(self.max_history_memory_bytes / 100 * HISTORY_MEMORY_TARGET_PERCENT);
+        }
+        if total_bytes > target_bytes {
+            droppable.pop();
+            let mut indices_to_remove = Vec::new();
+            for (index, bytes) in droppable {
+                if total_bytes <= target_bytes {
+                    break;
+                }
+                total_bytes -= bytes;
+                self.history_block_memory_bytes
+                    .remove(self.blocks[index.0].id());
+                indices_to_remove.push(index);
+            }
+            if !indices_to_remove.is_empty() {
+                let height_before = self.block_heights.summary().height;
+                self.remove_command_blocks_at_indices(indices_to_remove.clone());
+                let height = height_before - self.block_heights.summary().height;
+                self.event_proxy
+                    .send_app_event(TerminalEvent::BlocksDropped(BlocksDroppedEvent {
+                        indices: indices_to_remove,
+                        height,
+                    }));
+            }
+        }
+
+        if self.history_memory_level_bytes.is_some() {
+            self.event_proxy
+                .send_app_event(TerminalEvent::HistoryMemoryMeasured(total_bytes));
+        }
     }
 
     /// Gets the active background block, if one exists.
@@ -3297,6 +3503,12 @@ impl BlockList {
             self.in_flight_in_band_command_count =
                 self.in_flight_in_band_command_count.saturating_sub(1);
         }
+        // A hidden in-band block is never shown again once it finishes. Warp runs these on its
+        // own all the time, so keeping them grows the block list without bound.
+        let discard_finished_block = self.active_block().is_for_in_band_command
+            && !self.show_in_band_command_blocks
+            && self.bootstrap_stage.is_done();
+        let finished_block_index = self.active_block_index();
         let next_bootstrap_stage = if !self.bootstrap_stage.is_done() {
             self.bootstrap_stage.next_stage()
         } else {
@@ -3324,6 +3536,10 @@ impl BlockList {
             None, /* prompt_metadata */
             None, /* restored_block_was_local */
         );
+        self.discarded_in_band_block = None;
+        if discard_finished_block {
+            self.discard_finished_in_band_block(finished_block_index);
+        }
         if next_bootstrap_stage == BootstrapStage::ScriptExecution {
             self.start_active_block();
             self.update_active_block_height();
@@ -3341,6 +3557,36 @@ impl BlockList {
         } else {
             ActiveBlockCompletion::NewlyFinished
         }
+    }
+
+    /// Drops the finished in-band block at `index`, which sits right before the new active block.
+    /// The exit code and the completed event the next prompt reports are kept, since both are
+    /// otherwise read from the block.
+    fn discard_finished_in_band_block(&mut self, index: BlockIndex) {
+        let Some(block) = self.remove_block_at_index(index) else {
+            return;
+        };
+        self.discarded_in_band_block = Some(DiscardedInBandBlock {
+            id: block.id().clone(),
+            replaced_by: self.active_block_id().clone(),
+            exit_code: block.exit_code(),
+            after_block_completed: AfterBlockCompletedEvent {
+                command_finished_to_precmd_delay: None,
+                block_type: (&block).into(),
+                num_secrets_obfuscated: block.num_secrets_obfuscated(),
+                cloud_workflow_id: block.cloud_workflow_state(),
+                cloud_env_var_collection_id: block.cloud_env_var_collection_state(),
+            },
+        });
+    }
+
+    /// The dropped in-band block, if it was the last command to finish before the active block.
+    /// Other paths can swap the active block without a command finishing (a shell re-init, a
+    /// restored block, a clear), and the dropped block says nothing about those.
+    fn in_band_block_discarded_before_active(&self) -> Option<&DiscardedInBandBlock> {
+        self.discarded_in_band_block
+            .as_ref()
+            .filter(|discarded| &discarded.replaced_by == self.active_block_id())
     }
 
     /// Applies normal prompt metadata to the active block and finalizes the previous block's
@@ -3387,11 +3633,21 @@ impl BlockList {
             .find(|block| !block.is_background());
         if self.skip_next_after_block_completed_event {
             self.skip_next_after_block_completed_event = false;
+        } else if let Some(discarded) = self.in_band_block_discarded_before_active() {
+            self.event_proxy
+                .send_app_event(AfterBlockCompleted(AfterBlockCompletedEvent {
+                    command_finished_to_precmd_delay: block_finished_to_precmd_delay,
+                    ..discarded.after_block_completed.clone()
+                }));
         } else if let Some(previous_block) = previous_block {
             self.send_after_block_completed_event(previous_block, block_finished_to_precmd_delay);
         } else {
             self.event_proxy
                 .send_app_event(TerminalEvent::BootstrapPrecmdDone);
+        }
+        // A hidden in-band command leaves no block behind, and Warp runs many of them
+        if self.in_band_block_discarded_before_active().is_none() {
+            self.drop_oldest_blocks_over_memory_budget();
         }
     }
 
@@ -3948,6 +4204,10 @@ impl ansi::Handler for BlockList {
 
                 // Remove the active gap since it was removed from the block heights sum tree.
                 self.active_gap.take();
+
+                // The other panes should stop giving up blocks for history this one no
+                // longer holds
+                self.drop_oldest_blocks_over_memory_budget();
             }
             ClearMode::All => {
                 // TODO(alokedesai): Investigate how we can call `clear_visible_screen` here to have

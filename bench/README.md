@@ -1,0 +1,74 @@
+# bench
+
+Measures Warp running in a browser page: load time, memory per tab and per block of output, how the page keeps up with fast output, and what tab events cost. Results from the first pass are in [docs/measurements.md](../docs/measurements.md).
+
+It drives the standalone page host (`panelwarp/server.js` plus `panelwarp/media/host.html`), not T3 Code. Nothing in `warp/` or `panelwarp/` is changed. A probe script is injected into the page before it loads.
+
+## What it needs
+
+- macOS. `footprint.py` reads process memory through `libproc`
+- Node 22, Python 3, Google Chrome
+- `npm install` in `panelwarp/`
+- `playwright-core`, either installed where Node can find it or the copy that ships with `br0wser`
+- A Warp wasm bundle built with `remote_tty`, the folder that holds `wasm/warp.js`
+
+## Running
+
+```sh
+export WARP_BUNDLE=<bundle dir>
+node bench/run.mjs <scenario>
+```
+
+The first run starts a separate Chrome with its own profile and leaves it open for later runs. It starts in the background, and each page opens in a window of its own behind the other windows on screen, so a run does not take the keyboard from whoever is at the machine. Keys go to the page over the debugging port, not through the system. The windows can be covered but must not be minimised, and it should be the only thing using that Chrome. Each run starts its own PTY host on fixed ports and stops it at the end.
+
+The machine has to stay awake. A run that sits for minutes without output on an idle machine is usually the machine napping, and it carries on when the machine wakes.
+
+Shells start with an empty zsh config, so prompt times do not depend on the machine's setup and bench commands stay out of the real shell history. Only the `load` scenario also runs with the real config.
+
+Warp on the web keeps its settings in the page's localStorage. A scenario can set some before the page loads, and every run first removes the ones a scenario may set, so nothing carries over.
+
+Raw results are written as JSON outside the repo, to `$BENCH_OUT_DIR` or the system temp folder. Screenshots go there too. They show the machine's user and host name, so keep them out of commits.
+
+| Variable | Default |
+| --- | --- |
+| `WARP_BUNDLE` | none, or pass the bundle dir as the second argument |
+| `BENCH_OUT_DIR` | `<tmp>/warp-bench` |
+| `BENCH_CHROME` | Google Chrome in `/Applications` |
+| `BENCH_CHROME_PORT` | `9241` |
+| `BENCH_PROFILE_DIR` | `~/.br0wser/profiles/warpbench` |
+| `BENCH_PTY_PORT`, `BENCH_STATIC_PORT` | `3041`, `8091` |
+| `BENCH_SERVER` | `panelwarp/server.js`. Point it at another copy to compare two versions of the PTY host |
+
+## Scenarios
+
+| Scenario | Reports |
+| --- | --- |
+| `smoke` | Checks that hooks, typing, a new tab and a split work |
+| `load` | Time from navigation to each load phase and to the first usable prompt, cold and warm |
+| `tabs` | Memory and idle CPU for 1 to 20 idle tabs, after closing them, and after opening them again |
+| `splits` | Memory for 1 to 6 panes in one tab |
+| `idle` | CPU of an idle page with 1 tab and with 20 |
+| `scrollback` | Memory kept per large block of plain and coloured output, and whether clearing frees it |
+| `ansi` | Memory kept per block of coloured output, from a fresh page |
+| `blocks` | Memory kept per short command |
+| `flood` | Fast and steady output, in the visible tab and in a hidden one |
+| `sustained` | A longer flood, to see how far the page falls behind and what the PTY host buffers |
+| `busy` | Typing latency in the visible tab while hidden tabs print |
+| `switch` | Time to switch between tabs that hold output |
+| `newtab` | Where the time goes when a tab is opened with up to 30 tabs open |
+| `fanout` | What every other shell is sent when a tab is opened, switched to or closed |
+| `churn` | Memory before and after 400 switches between 10 idle tabs |
+| `budget` | Memory over 70 full plain blocks and 30 coloured ones in one pane, to see the history budget hold |
+| `short` | Memory over 1,200 one line commands in a pane with an 8 MB history budget, to see short blocks counted at what they hold |
+| `pages` | Memory while four tabs take turns printing 72 full blocks under a 64 MB limit on all history |
+| `check` | Pass or fail checks for the fixes that came out of the measurements. Exits non-zero if one regresses |
+
+## How things are measured
+
+- **Usable prompt.** The first `Precmd` hook after `Bootstrapped` on the pane's WebSocket, plus two animation frames. The shell prints an earlier prompt before Warp's bootstrap has run, and that one does not count
+- **Wasm memory.** The size of the instance's linear memory. It only grows. Space freed inside it is reused but never returned, so a series has to run until the growth per step settles
+- **Process memory.** `phys_footprint`, the number Activity Monitor shows. The page's renderer is the Chrome renderer that used the most CPU while the page loaded
+- **Key to frame.** From a `keydown` to the second animation frame after it. It can be up to one refresh interval too long
+- **Flood timing.** `flood.py` records when its writes started and ended. The page is done when the command's `Precmd` hook has arrived and the main thread has gone quiet
+
+The probe adds a frame clock that costs about 2.5% of a core. The `idle` scenario turns it off. The other CPU figures include it.

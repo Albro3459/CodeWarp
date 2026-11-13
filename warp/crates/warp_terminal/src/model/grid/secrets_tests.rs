@@ -387,3 +387,100 @@ fn test_bytes_processed_for_secrets_after_turning_redaction_on_then_off() {
     grid_handler.on_finish_byte_processing(&ansi::ProcessorInput::new(&[]));
     assert!(!grid_handler.all_bytes_scanned_for_secrets());
 }
+
+#[test]
+fn test_secret_in_finished_grid_in_flat_storage() {
+    crate::model::secrets::set_user_and_enterprise_secret_regexes(
+        [&Regex::new("ABCD").expect("Should be able to construct regex")],
+        std::iter::empty(), // No enterprise secrets
+    );
+    let _flag = warp_core::features::FeatureFlag::MaximizeFlatStorage.override_enabled(true);
+
+    let mut blockgrid = empty_blockgrid(10, 5, 100, ObfuscateSecrets::Yes);
+    blockgrid.start();
+    ansi::Processor::new().parse_bytes(&mut blockgrid, b"xx\r\nABCDE\r\n", &mut std::io::sink());
+    blockgrid.finish();
+
+    let grid_handler = blockgrid.grid_handler_mut();
+    assert_eq!(grid_handler.visible_rows(), 1);
+    assert_eq!(grid_handler.history_size(), 2);
+    assert_eq!(
+        secret_ranges(grid_handler),
+        vec![Point::new(1, 0)..=Point::new(1, 3)]
+    );
+    assert!(
+        grid_handler
+            .secret_at_original_point(Point::new(1, 2))
+            .is_some()
+    );
+
+    // A narrower grid wraps the secret, and still keeps its rows in flat storage
+    grid_handler.resize(SizeInfo::new_without_font_metrics(10, 2));
+    assert_eq!(grid_handler.visible_rows(), 1);
+    assert_eq!(
+        secret_ranges(grid_handler),
+        vec![Point::new(1, 0)..=Point::new(2, 1)]
+    );
+    assert!(
+        !grid_handler
+            .bounds_to_string(
+                Point::new(1, 0),
+                Point::new(3, 1),
+                false,
+                RespectObfuscatedSecrets::Yes,
+                true,
+                RespectDisplayedOutput::No,
+            )
+            .contains("ABCD")
+    );
+}
+
+#[test]
+fn test_finished_grid_at_scroll_limit_in_flat_storage() {
+    crate::model::secrets::set_user_and_enterprise_secret_regexes(
+        [&Regex::new("ABCD").expect("Should be able to construct regex")],
+        std::iter::empty(), // No enterprise secrets
+    );
+
+    // 20 lines in a 6 row grid that keeps 10 rows of scrollback. Moving the
+    // visible rows to flat storage must not drop more of them, or the secret
+    // ranges point at the wrong rows. Then a resize to fewer rows drops the
+    // rows a shorter visible region would.
+    let finish_and_shrink = || {
+        let mut blockgrid = empty_blockgrid(6, 20, 10, ObfuscateSecrets::Yes);
+        blockgrid.start();
+        let output: String = (0..20)
+            .map(|i| {
+                if i == 17 {
+                    "key ABCD\r\n".to_owned()
+                } else {
+                    format!("line {i}\r\n")
+                }
+            })
+            .collect();
+        ansi::Processor::new().parse_bytes(&mut blockgrid, output.as_bytes(), &mut std::io::sink());
+        blockgrid.finish();
+        let finished = (
+            blockgrid.grid_handler().total_rows(),
+            blockgrid.grid_handler().num_lines_truncated(),
+            secret_ranges(blockgrid.grid_handler()),
+            blockgrid.contents_to_string(false, None),
+        );
+        blockgrid.resize(SizeInfo::new_without_font_metrics(3, 20));
+        let shrunk = (
+            blockgrid.grid_handler().total_rows(),
+            blockgrid.grid_handler().num_lines_truncated(),
+            secret_ranges(blockgrid.grid_handler()),
+            blockgrid.contents_to_string(false, None),
+        );
+        (finished, shrunk)
+    };
+
+    let expected = finish_and_shrink();
+    assert_eq!(expected.0.0, 16);
+    assert!(expected.0.3.contains("key ****"));
+    assert!(expected.1.3.contains("key ****"));
+
+    let _flag = warp_core::features::FeatureFlag::MaximizeFlatStorage.override_enabled(true);
+    assert_eq!(finish_and_shrink(), expected);
+}

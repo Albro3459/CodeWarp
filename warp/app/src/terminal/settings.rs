@@ -129,6 +129,16 @@ impl AltScreenPaddingMode {
     }
 }
 
+/// A browser page cannot grow past 4 GB and never gives memory back, so history there is capped
+/// by default. Elsewhere it is unlimited, as before
+pub const DEFAULT_MAXIMUM_HISTORY_MEMORY_MB: usize =
+    if cfg!(target_family = "wasm") { 128 } else { 0 };
+
+/// One browser page holds the terminals of many threads, so the history of all panes together is
+/// capped there too
+pub const DEFAULT_MAXIMUM_TOTAL_HISTORY_MEMORY_MB: usize =
+    if cfg!(target_family = "wasm") { 512 } else { 0 };
+
 define_settings_group!(TerminalSettings, settings: [
     use_audible_bell: UseAudibleBell {
         type: bool,
@@ -159,6 +169,28 @@ define_settings_group!(TerminalSettings, settings: [
         private: false,
         toml_path: "terminal.maximum_grid_size",
         description: "The maximum number of rows in the terminal grid.",
+    },
+    maximum_history_memory_mb: MaximumHistoryMemoryMb {
+        type: usize,
+        default: DEFAULT_MAXIMUM_HISTORY_MEMORY_MB,
+        supported_platforms: SupportedPlatforms::ALL,
+        // The default differs by platform, so a synced value from one would override the other
+        sync_to_cloud: SyncToCloud::Never,
+        surface: settings::SettingSurfaces::GUI,
+        private: false,
+        toml_path: "terminal.maximum_history_memory_mb",
+        description: "The memory in megabytes that the finished blocks of one pane may hold before the oldest are dropped. 0 means no limit.",
+    },
+    maximum_total_history_memory_mb: MaximumTotalHistoryMemoryMb {
+        type: usize,
+        default: DEFAULT_MAXIMUM_TOTAL_HISTORY_MEMORY_MB,
+        supported_platforms: SupportedPlatforms::ALL,
+        // The default differs by platform, so a synced value from one would override the other
+        sync_to_cloud: SyncToCloud::Never,
+        surface: settings::SettingSurfaces::GUI,
+        private: false,
+        toml_path: "terminal.maximum_total_history_memory_mb",
+        description: "The memory in megabytes that the finished blocks of all panes together may hold before the panes holding the most drop their oldest. 0 means no limit.",
     },
     alt_screen_padding: AltScreenPadding {
         type: AltScreenPaddingMode,

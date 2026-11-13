@@ -7,7 +7,8 @@ Warp as a surface in T3 Code. This repo holds the three codebases the work chang
 | `t3code/` | T3 Code | `pingdotgg/t3code`, tag `v0.1.9` (`24e7747`) | MIT |
 | `warp/` | Warp, the terminal app that builds to wasm | `warpdotdev/warp` at `c75f182`, with the 67 panelwarp patches applied on top as commits | AGPL-3.0, some crates MIT |
 | `panelwarp/` | PTY host, page host and VS Code extension | `Albro3459/panelwarp`, branch `dev` (`1c57c6a`) | AGPL-3.0 |
-| `docs/` | Research from Nov 9 to 10, 2026. Nothing is built yet | | |
+| `bench/` | Harness that measures Warp in a browser page | | |
+| `docs/` | Research from Nov 9 to 10, 2026, the first measurements and what the fixes changed. The T3 integration is not built yet | | |
 
 Each folder keeps its own licence file. This project is not affiliated with Warp or T3.
 
@@ -71,6 +72,14 @@ git fetch --depth 1 upstream-warp <commit>:refs/upstream/warp/base
 git subtree merge --prefix=warp --squash refs/upstream/warp/base
 ```
 
+When a Warp pull changes the pin in `warp/rust-toolchain.toml`, install that toolchain and make it the default. rustup does not download a missing toolchain on its own here, so the build fails until this is done:
+
+```sh
+cd warp
+rustup toolchain install
+rustup default <new version>
+```
+
 panelwarp, after new commits on `dev`:
 
 ```sh
@@ -100,7 +109,37 @@ Make the fix in `Albro3459/panelwarp` and pull it in here. A fix that started he
 git subtree push --prefix=panelwarp upstream-panelwarp <branch>
 ```
 
+## Building and testing
+
+The wasm bundle the page loads, from `warp/`. `wasm-fast` takes about a minute after the first build, `release-wasm` about ten:
+
+```sh
+cd warp
+./script/wasm/bundle --no-split --channel oss --profile wasm-fast --features remote_tty
+```
+
+The bundle lands in `warp/target/wasm32-unknown-unknown/<profile>/bundle`. It needs Homebrew's `llvm`, `wasm-bindgen` 0.2.117 and the toolchain pinned in `warp/rust-toolchain.toml`. A `release-wasm` bundle keeps its debug info and is about 450 MB. `wasm-opt` from Homebrew's `binaryen` drops it and optimises the rest, down to 50 MB with fast output 4 to 9% quicker:
+
+```sh
+cd target/wasm32-unknown-unknown/release-wasm/bundle/wasm
+wasm-opt -Os --strip-debug --strip-producers warp_bg.wasm -o warp_bg.wasm
+```
+
+Tests:
+
+```sh
+cd warp
+cargo test -p warp --lib -- terminal::model terminal::settings terminal::history_memory_ledger context_chips::prompt workflows
+cargo test -p warp_terminal --lib -- --test-threads=1
+cd ../panelwarp && npm install && npm test
+WARP_BUNDLE=<bundle dir> node ../bench/run.mjs check
+```
+
+- Warp's own CI runs each test in its own process. Under plain `cargo test` the `warp_terminal` secrets tests fail unless run on one thread, and 7 tests in `terminal::view` fail when the whole module runs together. Both are the same without the changes in this repo
+- The native test build needs Xcode's Metal toolchain: `xcodebuild -downloadComponent MetalToolchain`
+- `bench/run.mjs check` drives the real page in Chrome. See [bench/README.md](bench/README.md)
+
 ## Notes
 
 - Warp tracks four files with Git LFS (`crates/input_classifier/models/onnx/`). They are imported as the small pointer files git stores. The wasm builds so far worked with the pointers
-- `panelwarp/scripts/build-warp.sh` and `package.sh` regenerate the patch files from a separate Warp clone. They do not fit this layout. Build from `warp/` once the T3 build script exists
+- `panelwarp/scripts/build-warp.sh` and `package.sh` regenerate the patch files from a separate Warp clone. They do not fit this layout. Build from `warp/` as shown above

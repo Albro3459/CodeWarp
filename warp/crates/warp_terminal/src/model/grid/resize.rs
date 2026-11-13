@@ -7,7 +7,7 @@ use warp_errors::report_error;
 use super::{FullGridClearBehavior, GridHandler};
 use crate::SizeInfo;
 use crate::model::grid::cell::{self, LineLength as _};
-use crate::model::grid::{Cursor, Dimensions as _};
+use crate::model::grid::{CellType, Cursor, Dimensions as _};
 use crate::model::{Point, VisiblePoint, VisibleRow};
 
 impl GridHandler {
@@ -20,15 +20,27 @@ impl GridHandler {
         let old_rows = self.visible_rows();
 
         let num_cols = size.columns();
-        let num_rows = size.rows();
-
-        if old_cols == num_cols && old_rows == num_rows {
-            log::debug!("Term::resize dimensions unchanged");
-            return;
-        }
+        let mut num_rows = size.rows();
 
         if num_rows == 0 {
             log::debug!("Ignoring resize down to zero visible lines");
+            return;
+        }
+
+        // A finished grid keeps its rows where `finish` put them, in flat
+        // storage, with one visible row. Flat storage holds the rows a visible
+        // region of the new height would hold on top of the scroll limit, so
+        // the grid drops the same rows it would drop with them in grid storage.
+        if self.rows_in_flat_storage {
+            let rows_over_max = num_rows - 1;
+            num_rows = 1;
+            if old_cols == num_cols && old_rows == 1 {
+                self.resize_height_of_rows_in_flat_storage(rows_over_max);
+                return;
+            }
+            self.flat_storage.set_rows_over_max(rows_over_max);
+        } else if old_cols == num_cols && old_rows == num_rows {
+            log::debug!("Term::resize dimensions unchanged");
             return;
         }
 
@@ -41,6 +53,11 @@ impl GridHandler {
 
         // Resize the internal storage structures.
         self.resize_storage(num_rows, num_cols);
+        // A finished grid ends at its cursor, as `finish` left it. Tracked on
+        // its own through a reflow, the max cursor can end up a row off.
+        if self.rows_in_flat_storage {
+            self.grid.max_cursor_point = self.grid.cursor.point;
+        }
 
         // Reset scrolling region.
         self.ansi_handler_state.scroll_region = VisibleRow(0)..VisibleRow(self.visible_rows());
@@ -51,6 +68,29 @@ impl GridHandler {
         }
 
         // Re-apply the grid filter, if one exists.
+        self.refilter_lines();
+    }
+
+    /// Resizes a finished grid with its rows in flat storage to a new height.
+    /// Nothing reflows, so it only drops the rows a shorter visible region
+    /// would push past the scroll limit.
+    fn resize_height_of_rows_in_flat_storage(&mut self, rows_over_max: usize) {
+        if self.flat_storage.rows_over_max() == rows_over_max {
+            log::debug!("Term::resize dimensions unchanged");
+            return;
+        }
+
+        let num_lines_truncated = self.num_lines_truncated();
+        self.flat_storage.set_rows_over_max(rows_over_max);
+        self.flat_storage.apply_max_rows();
+        if self.num_lines_truncated() == num_lines_truncated {
+            return;
+        }
+
+        // Rows went off the top, so secrets and filtered lines are found again
+        if !self.secrets.is_empty() {
+            self.scan_for_secrets_after_resize();
+        }
         self.refilter_lines();
     }
 
@@ -144,7 +184,14 @@ impl GridHandler {
             .total_rows()
             .saturating_sub(cursor.row() + 1);
         let shrink_amount = self.visible_rows().saturating_sub(num_rows);
-        let rows_to_drop = shrink_amount.min(rows_after_cursor);
+        // A grid whose rows are in flat storage keeps only its cursor row, as
+        // `finish` left it. Blank cells after the cursor can reflow onto a row
+        // below it, and that row would be the one kept.
+        let rows_to_drop = if self.rows_in_flat_storage {
+            rows_after_cursor
+        } else {
+            shrink_amount.min(rows_after_cursor)
+        };
         let rows_to_pop = visible_rows + rows_to_drop;
 
         // Pop the rows from the bottom of flat storage, and drop some of them
@@ -190,7 +237,10 @@ enum InitialCursorState {
     /// 2. When the cursor is over an empty cell, we describe it as being after
     ///    the preceding cell.  This allows us to set `input_needs_wrap`
     ///    properly when doing the final conversion back to a cursor.
-    AtCellAfterPoint(Point),
+    ///
+    /// The flag says the point is a wide char whose spacer the cursor
+    /// followed, so the cell after it is two cells on.
+    AtCellAfterPoint(Point, bool),
 }
 
 impl InitialCursorState {
@@ -265,6 +315,26 @@ impl InitialCursorState {
             point = point.wrapping_sub(grid.columns(), 1);
         }
 
+        // The cell before a cursor that follows a wide char is the wide char's
+        // spacer, which holds no content of its own. Track the cursor from the
+        // wide char, or it comes back one cell to the left. A leading spacer
+        // before the cursor holds nothing either, and its wide char is on the
+        // next row, so the cursor follows the cell before the spacer.
+        let mut after_wide_char = false;
+        if cell_after_point
+            && point.col > 0
+            && grid.cell_type(point) == Some(CellType::LeadingWideCharSpacer)
+        {
+            point.col -= 1;
+        }
+        if cell_after_point
+            && point.col > 0
+            && grid.cell_type(point) == Some(CellType::WideCharSpacer)
+        {
+            point.col -= 1;
+            after_wide_char = true;
+        }
+
         // Mark the location of the cursor within the grid, to ensure that
         // the cell under the cursor exists post-resize.
         if let Some(super::StorageRow::GridStorage(row_idx)) = grid.storage_row(point.row) {
@@ -274,7 +344,7 @@ impl InitialCursorState {
         }
 
         if cell_after_point {
-            Self::AtCellAfterPoint(point)
+            Self::AtCellAfterPoint(point, after_wide_char)
         } else {
             Self::AtPoint(point)
         }
@@ -289,12 +359,12 @@ impl InitialCursorState {
                     .expect("should have a content offset for point");
                 CursorContentOffset::AtPoint(content_offset)
             }
-            Self::AtCellAfterPoint(point) => {
+            Self::AtCellAfterPoint(point, after_wide_char) => {
                 let content_offset = grid
                     .flat_storage
                     .content_offset_at_point(point)
                     .expect("should have a content offset for point");
-                CursorContentOffset::AtCellAfterPoint(content_offset)
+                CursorContentOffset::AtCellAfterPoint(content_offset, after_wide_char)
             }
         }
     }
@@ -305,8 +375,8 @@ enum CursorContentOffset {
     AtPoint(ByteOffset),
     /// Cursor is at cell _after_ the location with the given byte offset in
     /// flat storage.  This helps ensure we properly handle `input_needs_wrap`
-    /// cases.
-    AtCellAfterPoint(ByteOffset),
+    /// cases.  The flag is the one from [`InitialCursorState`].
+    AtCellAfterPoint(ByteOffset, bool),
 }
 
 impl CursorContentOffset {
@@ -317,17 +387,23 @@ impl CursorContentOffset {
                     .content_offset_to_point(byte_offset)
                     .expect("content offset should be valid"),
             ),
-            Self::AtCellAfterPoint(byte_offset) => {
+            Self::AtCellAfterPoint(byte_offset, after_wide_char) => {
                 let mut point = grid
                     .flat_storage
                     .content_offset_to_point(byte_offset)
                     .expect("content offset should be valid");
+                // The cell after a wide char is two cells on. A cursor that
+                // rested on the wide char's own spacer is one cell on.
+                let width = if after_wide_char { 2 } else { 1 };
+                let last_col = point.col + width - 1;
                 // All data is in flat storage at the moment, so we need to
                 // explicitly ask it about row wrapping.
                 let input_needs_wrap =
-                    point.col == new_cols - 1 && !grid.flat_storage.row_wraps(point.row);
-                if !input_needs_wrap {
-                    point = point.wrapping_add(new_cols, 1);
+                    last_col == new_cols - 1 && !grid.flat_storage.row_wraps(point.row);
+                if input_needs_wrap {
+                    point.col = last_col;
+                } else {
+                    point = point.wrapping_add(new_cols, width);
                 }
                 FinalCursorState::AtCellAfterPoint {
                     point,

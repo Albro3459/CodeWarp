@@ -44,6 +44,7 @@ use crate::model::grid::HyperlinkId;
 use crate::model::{Point, ansi};
 
 const DEFAULT_FG_COLOR: ansi::Color = ansi::Color::Named(ansi::NamedColor::Foreground);
+const DEFAULT_BG_COLOR: ansi::Color = ansi::Color::Named(ansi::NamedColor::Background);
 
 /// A grid storage implementation that stores content in a flat buffer.
 #[derive(Debug, Clone, GetSize)]
@@ -77,6 +78,10 @@ pub struct FlatStorage {
     /// The maximum number of rows that can be stored.
     max_rows: Option<usize>,
 
+    /// Rows a finished grid keeps here on top of `max_rows`. They are the
+    /// rows its visible region would hold if they stayed in grid storage.
+    rows_over_max: usize,
+
     /// The number of rows that were truncated due to the `max_rows` limit.
     num_truncated_rows: u64,
 }
@@ -97,6 +102,7 @@ impl FlatStorage {
             hyperlink_id_map: AttributeMap::new(None),
             end_of_prompt_marker: None,
             max_rows,
+            rows_over_max: 0,
             num_truncated_rows: 0,
         }
     }
@@ -123,11 +129,10 @@ impl FlatStorage {
     /// `push_rows_without_truncation` to ensure that we end up in a state
     /// where the maximum row limit is applied.
     pub fn apply_max_rows(&mut self) {
-        if let Some(num_excess_rows) = self
-            .index
-            .len()
-            .checked_sub(self.max_rows.unwrap_or(usize::MAX))
-        {
+        let max_rows = self.max_rows.map_or(usize::MAX, |max_rows| {
+            max_rows.saturating_add(self.rows_over_max)
+        });
+        if let Some(num_excess_rows) = self.index.len().checked_sub(max_rows) {
             self.truncate_rows_front(num_excess_rows);
         }
     }
@@ -138,10 +143,17 @@ impl FlatStorage {
     pub fn pop_rows(&mut self, count: usize) -> Vec<Row> {
         let start_row = self.total_rows().saturating_sub(count);
 
-        // Materialize the rows that we're popping off.
+        // Materialize the rows that we're popping off.  Empty rows come back
+        // blank, so they hold no cells until something is written to them.
         let rows = self
             .rows_from(start_row)
-            .map(Rc::unwrap_or_clone)
+            .map(|row| {
+                if row.len() > 0 && row[..].iter().all(|cell| *cell == cell::Cell::DEFAULT) {
+                    Row::new(row.len())
+                } else {
+                    Rc::unwrap_or_clone(row)
+                }
+            })
             .collect_vec();
 
         // Truncate internal data structures to exclude the rows we're
@@ -213,7 +225,13 @@ impl FlatStorage {
             // We track index manually here instead of creating an iterator and
             // using enumerate as this is slightly more performant.
             let mut idx: isize = -1;
-            for cell in row.dirty_cells() {
+            // The cells past `occ` are all alike. A row reset while a background
+            // color was set has them in that color, so they are kept too.
+            let cells = match row.last() {
+                Some(last) if row.occ < row.len() && last.bg != DEFAULT_BG_COLOR => &row[..],
+                _ => row.dirty_cells(),
+            };
+            for cell in cells {
                 idx += 1;
 
                 // Skip over cells that don't contain any actual content.
@@ -224,6 +242,11 @@ impl FlatStorage {
                         .flags()
                         .intersects(cell::Flags::LEADING_WIDE_CHAR_SPACER)
                     {
+                        self.push_blank_cells_before_leading_spacer(
+                            &mut entry_builder,
+                            last_cell,
+                            idx,
+                        );
                         entry_builder.add_leading_wide_char_spacer();
                     }
                     last_cell = idx;
@@ -288,6 +311,28 @@ impl FlatStorage {
         }
     }
 
+    /// Pushes the blank cells between the last cell pushed and a leading wide
+    /// char spacer. They are part of the row, as they are before any written
+    /// cell. A tab leaves them. Dropped, the row gets shorter and reflows the
+    /// next row's wide char up into them.
+    ///
+    /// Kept out of line so the loop over cells stays small. Inlined, the
+    /// release build ran that loop slower on plain output, which has no wide
+    /// chars.
+    #[cold]
+    #[inline(never)]
+    fn push_blank_cells_before_leading_spacer(
+        &mut self,
+        entry_builder: &mut index::EntryBuilder,
+        last_cell: isize,
+        idx: isize,
+    ) {
+        for _ in last_cell..(idx - 1) {
+            entry_builder.process_grapheme_info_unchecked(Grapheme::EMPTY_CELL.sizing_info());
+            self.content.push_grapheme(&Grapheme::EMPTY_CELL);
+        }
+    }
+
     /// Clears out the contents of flat storage.
     pub fn clear(&mut self) {
         // Drop all rows from the index.
@@ -315,6 +360,17 @@ impl FlatStorage {
         self.max_rows
     }
 
+    /// Returns how many rows can be stored on top of the maximum.
+    pub fn rows_over_max(&self) -> usize {
+        self.rows_over_max
+    }
+
+    /// Lets storage hold `rows` more than the maximum. It takes effect the next
+    /// time the maximum is applied.
+    pub fn set_rows_over_max(&mut self, rows: usize) {
+        self.rows_over_max = rows;
+    }
+
     /// Sets the maximum number of rows that can be stored.
     #[cfg(any(test, feature = "test-util"))]
     pub fn set_max_rows(&mut self, max_rows: Option<usize>) {
@@ -340,6 +396,12 @@ impl FlatStorage {
     /// Returns an estimate of the structure's total memory usage, in bytes.
     pub fn estimated_memory_usage_bytes(&self) -> usize {
         self.get_size()
+    }
+
+    /// Returns an estimate of the memory the structure allocates, in bytes,
+    /// leaving out the struct itself.
+    pub fn estimated_heap_usage_bytes(&self) -> usize {
+        self.get_heap_size()
     }
 
     /// Returns the content [`ByteOffset`] for the given point.
@@ -386,6 +448,17 @@ struct EndOfPromptMarker {
     offset: ByteOffset,
     /// Whether or not the prompt has an extra newline after its content.
     has_extra_trailing_newline: bool,
+}
+
+/// The memory a `BTreeMap` takes for `entries` entries of `entry_size` bytes
+/// each that were inserted in ascending key order, which is how the content
+/// fills its chunk map. A node has room for 11 entries and is allocated whole. One
+/// that overflows on an append keeps 6 of them, so the nodes end up a little
+/// over half full.
+fn size_in_appended_btree(entries: usize, entry_size: usize) -> usize {
+    const NODE_CAPACITY: usize = 11;
+    const ENTRIES_KEPT_ON_SPLIT: usize = 6;
+    entries.div_ceil(ENTRIES_KEPT_ON_SPLIT) * NODE_CAPACITY * entry_size
 }
 
 /// [`GetSize`] is entirely stack-allocated, so the default impl is

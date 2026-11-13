@@ -471,6 +471,15 @@ pub struct GridHandler {
     /// This allows find to be updated less frequently than byte processing while still
     /// knowing exactly which rows have changed.
     find_dirty_rows_range: Option<RangeInclusive<usize>>,
+
+    /// Whether this grid keeps its rows in grid storage when it is finished,
+    /// even where finished grids move them to flat storage. Set for grids that
+    /// are reset and written again after they finish.
+    keeps_rows_when_finished: bool,
+
+    /// Whether `finish` left this grid with its rows in flat storage and one
+    /// visible row. A reset clears it, as the grid is written again.
+    rows_in_flat_storage: bool,
 }
 
 impl GridHandler {
@@ -523,6 +532,8 @@ impl GridHandler {
             track_content_length: false,
             full_grid_clear_behavior: FullGridClearBehavior::Scroll,
             find_dirty_rows_range: None,
+            keeps_rows_when_finished: false,
+            rows_in_flat_storage: false,
         }
     }
 
@@ -571,6 +582,18 @@ impl GridHandler {
             // back to the full max_cursor_point-based height.
             self.bottommost_visible_content_row = self.bottommost_visible_content_row_backward();
         }
+    }
+
+    /// Keeps the rows of this grid in grid storage when it finishes. A grid
+    /// that is reset and written again needs its height to move the cursor
+    /// up, and a few rows save nothing.
+    pub fn keep_rows_when_finished(&mut self) {
+        self.keeps_rows_when_finished = true;
+    }
+
+    /// Whether finishing this grid moves its rows to flat storage
+    fn moves_rows_to_flat_storage(&self) -> bool {
+        FeatureFlag::MaximizeFlatStorage.is_enabled() && !self.keeps_rows_when_finished
     }
 
     pub fn enable_full_grid_clear_behavior(&mut self) {
@@ -661,6 +684,9 @@ impl GridHandler {
             track_content_length: false,
             full_grid_clear_behavior: FullGridClearBehavior::Scroll,
             find_dirty_rows_range: None,
+            keeps_rows_when_finished: self.keeps_rows_when_finished,
+            // The rows of a split grid are all in grid storage
+            rows_in_flat_storage: false,
         };
 
         // Scan the full grid for secrets.  This is less performant than
@@ -978,25 +1004,26 @@ impl GridHandler {
         Some(self.hyperlink_registry.get(id)?.uri.as_str())
     }
 
-    /// Converts a cell to a string, with ansi escape sequences
-    fn cell_to_string(cell: &Cell) -> String {
-        let cell_content = cell.content_for_display();
+    /// The flags that [`Self::cell_style_sequence`] writes.
+    const STYLE_FLAGS: Flags = Flags::BOLD
+        .union(Flags::DIM)
+        .union(Flags::ITALIC)
+        .union(Flags::UNDERLINE)
+        .union(Flags::STRIKEOUT)
+        .union(Flags::INVERSE)
+        .union(Flags::HIDDEN)
+        .union(Flags::DOUBLE_UNDERLINE);
 
-        let style_checker = Flags::BOLD
-            | Flags::DIM
-            | Flags::ITALIC
-            | Flags::UNDERLINE
-            | Flags::STRIKEOUT
-            | Flags::INVERSE
-            | Flags::HIDDEN
-            | Flags::DOUBLE_UNDERLINE;
-        let contains_style = cell.flags.intersects(style_checker);
+    /// Returns the escape sequence that sets a cell's colors and style, or
+    /// `None` for a cell that has neither.
+    fn cell_style_sequence(cell: &Cell) -> Option<String> {
+        let contains_style = cell.flags.intersects(Self::STYLE_FLAGS);
 
         let color_sequence = match (cell.fg, cell.bg) {
             (Color::Named(NamedColor::Foreground), Color::Named(NamedColor::Background))
                 if !contains_style =>
             {
-                return cell_content.to_string();
+                return None;
             }
             (Color::Named(NamedColor::Foreground), Color::Named(NamedColor::Background)) => None,
             (Color::Named(NamedColor::Foreground), _) => {
@@ -1048,21 +1075,17 @@ impl GridHandler {
             None
         };
 
-        match (color_sequence, style_sequence) {
+        Some(match (color_sequence, style_sequence) {
             (Some(color_sequence), Some(style_sequence)) => {
-                format!(
-                    "{CSI_START}{color_sequence};{style_sequence}m{cell_content}{SGR_RESET_ATTRIBUTES}"
-                )
+                format!("{CSI_START}{color_sequence};{style_sequence}m")
             }
             (color_sequence, style_sequence) => {
                 let color_sequence = color_sequence.unwrap_or_default();
                 let style_sequence = style_sequence.unwrap_or_default();
 
-                format!(
-                    "{CSI_START}{color_sequence}{style_sequence}m{cell_content}{SGR_RESET_ATTRIBUTES}",
-                )
+                format!("{CSI_START}{color_sequence}{style_sequence}m")
             }
-        }
+        })
     }
 
     /// Convert a single line in the grid to a String.
@@ -1094,6 +1117,10 @@ impl GridHandler {
         }
 
         let mut tab_mode = false;
+        // The colors and style of the run of cells being written, while it has an
+        // escape sequence open.  Cells that look the same share one sequence, where
+        // one per cell made a colored line about 17 times its size.
+        let mut open_style = None;
         let should_show_secrets = force_secrets_obfuscated
             || (respect_obfuscated_secrets == RespectObfuscatedSecrets::Yes
                 && self.get_secret_obfuscation().is_visually_obfuscated());
@@ -1131,6 +1158,9 @@ impl GridHandler {
                         .secret_by_handle(handle)
                         .is_some_and(Secret::is_obfuscated)
                 {
+                    if open_style.take().is_some() {
+                        text.push_str(SGR_RESET_ATTRIBUTES);
+                    }
                     text.push('*');
                     obfuscated_char = true;
                 }
@@ -1138,12 +1168,23 @@ impl GridHandler {
                 // If it's not obfuscated, push cell's primary character.
                 if !obfuscated_char {
                     if include_esc_sequences {
-                        text.push_str(&Self::cell_to_string(cell));
-                    } else {
-                        text.push_char_or_str(cell.content_for_display());
+                        let style = (cell.fg, cell.bg, cell.flags & Self::STYLE_FLAGS);
+                        if open_style != Some(style) {
+                            if open_style.take().is_some() {
+                                text.push_str(SGR_RESET_ATTRIBUTES);
+                            }
+                            if let Some(style_sequence) = Self::cell_style_sequence(cell) {
+                                text.push_str(&style_sequence);
+                                open_style = Some(style);
+                            }
+                        }
                     }
+                    text.push_char_or_str(cell.content_for_display());
                 }
             }
+        }
+        if open_style.is_some() {
+            text.push_str(SGR_RESET_ATTRIBUTES);
         }
 
         if cols.end >= self.columns() - 1
@@ -1170,7 +1211,9 @@ impl GridHandler {
                 .get(row_length - 1)
                 .is_some_and(|cell| cell.flags.contains(Flags::LEADING_WIDE_CHAR_SPACER))
             && include_wrapped_wide
-            && let Some(row) = self.row(row - 1)
+            // The wide char starts the next row. Alacritty, where this comes
+            // from, counted rows up from the bottom.
+            && let Some(row) = self.row(row + 1)
             && let Some(cell) = row.get(0)
         {
             text.push(cell.c);
@@ -1791,7 +1834,7 @@ impl GridHandler {
     /// inclusive.
     #[inline]
     pub fn row_has_trailing_whitespace(&self, row: usize, col: usize) -> bool {
-        if row >= self.grid.total_rows() {
+        if row >= self.total_rows() {
             return false;
         }
 
@@ -1841,6 +1884,9 @@ impl GridHandler {
         // Clear out all content in the grid following the cursor.
         self.truncate_to_cursor_rows();
         self.reset_trailing_cells_in_cursor_row();
+        // The grid can be shorter now. Output written to it later scrolls at
+        // its new bottom row.
+        self.ansi_handler_state.scroll_region = VisibleRow(0)..VisibleRow(self.visible_rows());
 
         // Set the max cursor to equal the cursor, as we've dropped all content
         // after the cursor.
@@ -1853,10 +1899,50 @@ impl GridHandler {
         self.on_finish_byte_processing(&ansi::ProcessorInput::new(&[]));
 
         // If we're using flat storage, push as many rows as possible into
-        // flat storage to minimize memory consumption.
-        if FeatureFlag::MaximizeFlatStorage.is_enabled() {
-            self.resize_storage(1, self.columns());
+        // flat storage to minimize memory consumption. A grid of one row has
+        // nothing to move, and going through flat storage would allocate it.
+        if self.moves_rows_to_flat_storage() {
+            if self.visible_rows() > 1 {
+                self.move_rows_above_cursor_to_flat_storage();
+            }
+            // With one visible row, a saved cursor on another row would be put
+            // on that row by the next resize and its cell kept as content
+            self.grid.saved_cursor = self.grid.cursor.clone();
+            self.rows_in_flat_storage = true;
         }
+    }
+
+    /// Moves the rows above the cursor row to flat storage, so the cursor row
+    /// is the one visible row left. Nothing reflows, so this moves the rows as
+    /// they are instead of going through a resize, which would recompute the
+    /// cursors from content offsets.
+    fn move_rows_above_cursor_to_flat_storage(&mut self) {
+        let rows_to_move = self.visible_rows() - 1;
+        let cursor_row = self.grid.cursor.point.row;
+        if cursor_row.0 != rows_to_move {
+            safe_assert_eq!(
+                cursor_row.0,
+                rows_to_move,
+                "a finished grid should end at its cursor row"
+            );
+            return;
+        }
+
+        for row_idx in 0..rows_to_move {
+            self.flat_storage
+                .push_rows_without_truncation([&self.grid[VisibleRow(row_idx)]]);
+        }
+        // Flat storage holds these rows on top of the scroll limit, so the
+        // grid keeps as many rows as it would with them in grid storage
+        self.flat_storage.set_rows_over_max(rows_to_move);
+
+        let row = mem::take(&mut self.grid[cursor_row]);
+        let columns = self.columns();
+        self.grid.set_stored_rows(vec![row], 1, columns);
+
+        self.grid.cursor.point.row = VisibleRow(0);
+        self.grid.max_cursor_point = self.grid.cursor.point;
+        self.ansi_handler_state.scroll_region = VisibleRow(0)..VisibleRow(1);
     }
 
     /// Returns the total number of rows that _precede_ the row containing the
@@ -1932,21 +2018,50 @@ impl GridHandler {
     /// Resets all cells after the cursor in the cursor row to the default cell.
     fn reset_trailing_cells_in_cursor_row(&mut self) {
         let cursor_point = self.grid.cursor.point;
+        let input_needs_wrap = self.grid.cursor.input_needs_wrap;
         let row = &mut self.grid[cursor_point.row];
-        for col in (cursor_point.col + 1)..row.occ {
-            row[col] = Cell::default();
+        let cursor_cell = &row[cursor_point.col];
+        // A wide character under the cursor keeps its spacer. Without it the
+        // row is one cell wider in flat storage than in the grid. A cursor cell
+        // that holds nothing is cleared too, as it can have the background of
+        // a line feed. With a wrap pending, the cursor is on the last character.
+        let first_col = if cursor_cell.flags.contains(Flags::WIDE_CHAR) {
+            cursor_point.col + 2
+        } else if !input_needs_wrap
+            && cursor_cell.c == DEFAULT_CHAR
+            && !cursor_cell
+                .flags
+                .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+        {
+            cursor_point.col
+        } else {
+            cursor_point.col + 1
+        };
+        // Clear to the end of the row, not to `occ`: the cells past it keep the
+        // background a line feed gave them. Left colored, they reflow onto a row
+        // after the cursor on a later resize.
+        let len = row.len();
+        row.clear(
+            first_col.min(len)..len,
+            Color::Named(NamedColor::Background),
+        );
+        // A cursor moved up into a wrapped line leaves its row wrapping into the
+        // rows that were just dropped. Left set, a reflow treats the row as full
+        // and carries its blank cells along with the cursor.
+        if row
+            .last()
+            .is_some_and(|cell| cell.flags.contains(Flags::WRAPLINE))
+        {
+            row[len - 1].flags.remove(Flags::WRAPLINE);
         }
-        row.occ = cursor_point.col;
+        // The cells kept before `first_col` stay dirty, the cursor's included
+        row.occ = first_col.min(len);
     }
 
     /// Find next matching bracket.
     pub fn bracket_search(&self, point: Point) -> Option<Point> {
         let point = self.maybe_translate_point_from_displayed_to_original(point);
-        let start_char = self
-            .grid
-            .get(point.row)
-            .and_then(|row| row.get(point.col))?
-            .c;
+        let start_char = self.row(point.row)?.get(point.col)?.c;
 
         // Find the matching bracket we're looking for
         let (forward, end_char) = BRACKET_PAIRS.iter().find_map(|(open, close)| {
@@ -2363,7 +2478,7 @@ impl GridHandler {
     /// Reset keyboard mode state to defaults.
     pub fn reset_keyboard_mode_state(&mut self) {
         self.ansi_handler_state.keyboard_mode_stack =
-            BoundedVecDeque::new(KEYBOARD_MODE_STACK_MAX_DEPTH);
+            BoundedVecDeque::with_capacity(0, KEYBOARD_MODE_STACK_MAX_DEPTH);
         self.set_keyboard_mode(KeyboardModes::NO_MODE, KeyboardModesApplyBehavior::Replace);
     }
 

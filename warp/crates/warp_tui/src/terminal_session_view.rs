@@ -2144,6 +2144,7 @@ impl TuiTerminalSessionView {
             ModelEvent::BlockMetadataReceived(_)
             | ModelEvent::BlockWorkingDirectoryUpdated(_)
             | ModelEvent::TerminalClear
+            | ModelEvent::BlocksDropped(_)
             | ModelEvent::PromptUpdated
             | ModelEvent::Handler(_)
             | ModelEvent::FinishUpdate(_) => ctx.notify(),

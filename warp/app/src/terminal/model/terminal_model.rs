@@ -879,6 +879,20 @@ impl SelectedBlocks {
             .collect::<Vec<_>>();
     }
 
+    /// Moves every range to the new indices of its ends. Blocks removed from the middle of a range
+    /// simply leave it. Returns `false`, leaving the selection as it was, if an end was removed
+    pub fn remap_indices(&mut self, new_index: impl Fn(BlockIndex) -> Option<BlockIndex>) -> bool {
+        let mut ranges = Vec::with_capacity(self.ranges.len());
+        for range in &self.ranges {
+            let (Some(pivot), Some(tail)) = (new_index(range.pivot), new_index(range.tail)) else {
+                return false;
+            };
+            ranges.push(SelectedBlockRange { pivot, tail });
+        }
+        self.ranges = ranges;
+        true
+    }
+
     /// Returns true iff block_index is selected
     pub fn is_selected(&self, block_index: BlockIndex) -> bool {
         self.ranges
@@ -1492,6 +1506,15 @@ impl TerminalModel {
 
     pub fn update_max_grid_size(&mut self, new_size: usize) {
         self.block_list_mut().update_max_grid_size(new_size);
+    }
+
+    pub fn update_max_history_memory(&mut self, megabytes: usize) {
+        self.block_list_mut().update_max_history_memory(megabytes);
+    }
+
+    pub fn update_history_memory_level(&mut self, level_bytes: Option<usize>) {
+        self.block_list_mut()
+            .update_history_memory_level(level_bytes);
     }
 
     #[cfg(any(test, feature = "integration_tests"))]
@@ -2183,7 +2206,7 @@ impl TerminalModel {
             self.alt_screen
                 .grid_storage_mut()
                 .region_mut(..)
-                .each(|cell| *cell = bg.into());
+                .clear(bg);
             self.alt_screen.grid_handler_mut().clear_secrets();
         }
 

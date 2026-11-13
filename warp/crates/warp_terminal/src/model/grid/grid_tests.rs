@@ -1,8 +1,10 @@
+use std::mem;
 use std::num::NonZeroUsize;
 
 use super::GridStorage;
 use crate::SizeInfo;
 use crate::model::ansi::{self, Handler as _};
+use crate::model::cell::Cell;
 use crate::model::grid::Dimensions;
 use crate::model::grid::grid_handler::GridHandler;
 use crate::model::index::{Point, VisiblePoint, VisibleRow};
@@ -950,4 +952,62 @@ pub fn test_cursor_cell_out_of_bounds() {
 
     let cell = grid.cursor_cell();
     assert_eq!(cell.c, 'c');
+}
+
+/// Indices of the rows that have their cells allocated
+fn allocated_rows(grid: &GridStorage) -> Vec<usize> {
+    (0..grid.total_rows())
+        .filter(|&row| grid[row].estimated_heap_usage_bytes() > 0)
+        .collect()
+}
+
+#[test]
+fn test_fresh_grid_holds_no_cells() {
+    let grid = GridStorage::new(38, 180, 0, ObfuscateSecrets::No);
+
+    assert!(allocated_rows(&grid).is_empty());
+    assert!(grid.estimated_heap_usage_bytes() < 180 * mem::size_of::<Cell>());
+    assert_eq!(grid[37][179], Cell::default());
+}
+
+#[test]
+fn test_scrolling_keeps_blank_rows_blank() {
+    let mut grid = GridStorage::new(5, 10, 0, ObfuscateSecrets::No);
+    grid[4][0].c = 'a';
+    let heap = grid.estimated_heap_usage_bytes();
+
+    grid.scroll_up(&(VisibleRow(0)..VisibleRow(5)), 2);
+    assert_eq!(grid[2][0].c, 'a');
+    assert_eq!(allocated_rows(&grid), vec![2]);
+    assert_eq!(grid.estimated_heap_usage_bytes(), heap);
+
+    grid.scroll_down(&(VisibleRow(0)..VisibleRow(5)), 1);
+    assert_eq!(grid[3][0].c, 'a');
+    assert_eq!(allocated_rows(&grid), vec![3]);
+    assert_eq!(grid.estimated_heap_usage_bytes(), heap);
+    for row in [0, 1, 2, 4] {
+        assert_eq!(grid[row].len(), 10);
+        assert!(grid[row][..].iter().all(|cell| *cell == Cell::default()));
+    }
+}
+
+#[test]
+fn test_resize_keeps_blank_rows_blank() {
+    let mut grid = GridStorage::new(4, 6, 0, ObfuscateSecrets::No);
+    grid[0][0].c = 'a';
+    grid[0][2].c = 'b';
+
+    for (lines, columns) in [(4, 12), (4, 3), (7, 3), (2, 5)] {
+        grid.resize(true, lines, columns, false);
+
+        assert_eq!(grid.total_rows(), lines);
+        let allocated = allocated_rows(&grid);
+        assert_eq!(allocated.len(), 1, "after resizing to {lines}x{columns}");
+        let content_row = allocated[0];
+        assert_eq!(grid[content_row][0].c, 'a');
+        assert_eq!(grid[content_row][2].c, 'b');
+        for row in 0..grid.total_rows() {
+            assert_eq!(grid[row].len(), columns);
+        }
+    }
 }

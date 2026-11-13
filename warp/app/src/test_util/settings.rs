@@ -111,6 +111,7 @@ pub fn initialize_settings_for_tests_with_mode(
     SshSettings::register(app);
     TabSettings::register(app);
     TerminalSettings::register(app);
+    app.add_singleton_model(crate::terminal::history_memory_ledger::HistoryMemoryLedger::new);
     PaneSettings::register(app);
     ThemeSettings::register(app);
     TuiVoiceSettings::register(app);

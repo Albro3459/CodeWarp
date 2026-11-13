@@ -1,0 +1,303 @@
+// Runs in the page before its own scripts. Records load phases, WebSocket traffic, the shell
+// hooks Warp reads, long tasks and frame times on window.__bench. Hook values are never kept,
+// only their names and arrival times
+(() => {
+  if (window.__bench || window.parent !== window) return;
+  const now = () => performance.now();
+  const bench = { marks: {}, sockets: [], memory: null, longTasks: [], longFrames: [], frameTimes: [], keyTimes: [] };
+  window.__bench = bench;
+  const mark = (name) => {
+    bench.marks[name] ??= now();
+  };
+  const waiters = new Set();
+  const runWaiters = () => {
+    for (const waiter of waiters) if (waiter()) waiters.delete(waiter);
+  };
+
+  // wasm compile and instantiate. The instance's memory is how much linear memory Warp holds
+  const compileStreaming = WebAssembly.compileStreaming;
+  WebAssembly.compileStreaming = function (source) {
+    mark('compileStart');
+    return compileStreaming.call(this, source).then((module) => {
+      mark('compileEnd');
+      return module;
+    });
+  };
+  const instantiate = WebAssembly.instantiate;
+  WebAssembly.instantiate = function (...args) {
+    mark('instantiateStart');
+    return instantiate.apply(this, args).then((result) => {
+      mark('instantiateEnd');
+      const instance = result instanceof WebAssembly.Instance ? result : result.instance;
+      if (instance?.exports?.memory) bench.memory = instance.exports.memory;
+      return result;
+    });
+  };
+
+  const cacheMatch = Cache.prototype.match;
+  Cache.prototype.match = function (...args) {
+    mark('cacheMatchStart');
+    return cacheMatch.apply(this, args).then((response) => {
+      mark(response ? 'cacheHit' : 'cacheMiss');
+      return response;
+    });
+  };
+
+  // The loading overlay's status text and the canvas tell which phase the page host is in
+  const observer = new MutationObserver(() => {
+    const status = document.querySelector('#loading .status')?.textContent ?? '';
+    if (status.startsWith('Downloading')) mark('downloadProgress');
+    if (status.startsWith('Compiling')) mark('downloaded');
+    if (status.startsWith('Starting your shell')) mark('initialized');
+    if (document.querySelector('canvas') && !bench.marks.canvas) {
+      mark('canvas');
+      requestAnimationFrame(() => requestAnimationFrame(() => mark('canvasFrame')));
+    }
+    if (document.querySelector('#loading.done')) {
+      mark('overlayHiding');
+      observer.disconnect();
+    }
+  });
+  observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+
+  // Hooks are `ESC P $ d <hex JSON> ESC \` or `ESC ] 9278 ; d ; <hex JSON> BEL`
+  const OSC = [0x5d, 0x39, 0x32, 0x37, 0x38, 0x3b, 0x64, 0x3b];
+  const MAX_HOOK_BYTES = 4 * 1024 * 1024;
+  function hookStart(data, esc) {
+    if (data[esc + 1] === 0x50 && data[esc + 2] === 0x24 && data[esc + 3] === 0x64) return { skip: 4, end: 'dcs' };
+    if (OSC.every((byte, i) => data[esc + 1 + i] === byte)) return { skip: 9, end: 'osc' };
+    return null;
+  }
+  function hookEnd(data, from, kind) {
+    for (let i = from; i < data.length; i++) {
+      if (kind === 'osc' && data[i] === 0x07) return { at: i, length: 1 };
+      if (kind === 'dcs' && data[i] === 0x1b && data[i + 1] === 0x5c) return { at: i, length: 2 };
+    }
+    return null;
+  }
+  function parseHook(hex) {
+    let json = '';
+    for (let i = 0; i + 1 < hex.length; i += 2) {
+      json += String.fromCharCode(parseInt(String.fromCharCode(hex[i], hex[i + 1]), 16));
+    }
+    const name = /"hook"\s*:\s*"(\w+)"/.exec(json)?.[1];
+    if (!name) return null;
+    const inBand =
+      /"is_after_in_band_command"\s*:\s*true/.test(json) ||
+      /"command"\s*:\s*"\s*warp_run_generator_command/.test(json);
+    return { name, inBand };
+  }
+  function scan(socket, bytes, t) {
+    let data = bytes;
+    if (socket.carry) {
+      data = new Uint8Array(socket.carry.length + bytes.length);
+      data.set(socket.carry);
+      data.set(bytes, socket.carry.length);
+      socket.carry = null;
+    }
+    let pos = 0;
+    for (;;) {
+      const esc = data.indexOf(0x1b, pos);
+      if (esc < 0) return;
+      if (esc + 9 >= data.length) {
+        socket.carry = data.slice(esc);
+        return;
+      }
+      const start = hookStart(data, esc);
+      if (!start) {
+        pos = esc + 1;
+        continue;
+      }
+      const end = hookEnd(data, esc + start.skip, start.end);
+      if (!end) {
+        if (data.length - esc > MAX_HOOK_BYTES) {
+          pos = esc + 1;
+          continue;
+        }
+        socket.carry = data.slice(esc);
+        return;
+      }
+      const hook = parseHook(data.subarray(esc + start.skip, end.at));
+      if (hook) socket.hooks.push({ ...hook, t });
+      pos = end.at + end.length;
+    }
+  }
+
+  const NativeWebSocket = window.WebSocket;
+  window.WebSocket = class extends NativeWebSocket {
+    constructor(url, protocols) {
+      super(url, protocols);
+      const socket = {
+        path: new URL(url).pathname,
+        created: now(),
+        open: null,
+        firstMessage: null,
+        lastMessage: null,
+        closed: null,
+        rxBytes: 0,
+        rxMessages: 0,
+        txBytes: 0,
+        control: [],
+        hooks: [],
+        carry: null,
+      };
+      this.__bench = socket;
+      bench.sockets.push(socket);
+      this.addEventListener('open', () => {
+        socket.open = now();
+      });
+      this.addEventListener('close', () => {
+        socket.closed = now();
+      });
+      this.addEventListener('message', (event) => {
+        const t = now();
+        socket.firstMessage ??= t;
+        socket.lastMessage = t;
+        socket.rxMessages++;
+        const { data } = event;
+        if (typeof data === 'string') {
+          socket.control.push({ t, kind: data.slice(0, 12).replace(/[^a-z_]/gi, '') });
+        } else if (data instanceof ArrayBuffer) {
+          socket.rxBytes += data.byteLength;
+          scan(socket, new Uint8Array(data), t);
+        } else {
+          socket.rxBytes += data.size;
+          data.arrayBuffer().then((buffer) => {
+            scan(socket, new Uint8Array(buffer), t);
+            runWaiters();
+          });
+        }
+        runWaiters();
+      });
+      runWaiters();
+    }
+    send(data) {
+      this.__bench.txBytes += typeof data === 'string' ? data.length : (data.byteLength ?? data.size ?? 0);
+      return super.send(data);
+    }
+  };
+
+  try {
+    new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) bench.longTasks.push({ start: entry.startTime, duration: entry.duration });
+    }).observe({ type: 'longtask', buffered: true });
+    new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        bench.longFrames.push({ start: entry.startTime, duration: entry.duration, blocking: entry.blockingDuration });
+      }
+    }).observe({ type: 'long-animation-frame', buffered: true });
+  } catch {}
+
+  // The frame clock costs a little CPU itself, so idle CPU is measured with it off
+  let frameLoop = true;
+  const tick = (t) => {
+    bench.frameTimes.push(t);
+    if (frameLoop) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+  bench.setFrameLoop = (on) => {
+    if (on && !frameLoop) requestAnimationFrame(tick);
+    frameLoop = on;
+  };
+
+  window.addEventListener('keydown', () => bench.keyTimes.push(now()), true);
+
+  /** For each key pressed after `since`, the time until the frame built in response was done:
+   * the second frame callback after the key, so it is at most one refresh interval too long */
+  bench.keyToFrame = (since = 0) =>
+    bench.keyTimes
+      .filter((key) => key >= since)
+      .map((key) => {
+        const first = bench.frameTimes.findIndex((t) => t > key);
+        const done = bench.frameTimes[first + 1];
+        return first < 0 || done === undefined ? null : done - key;
+      })
+      .filter((ms) => ms !== null);
+
+  /** When the main thread last went busy after `since`: the end of the last long task or of
+   * the last frame gap over 50 ms */
+  bench.busyEnd = (since = 0) => {
+    let end = since;
+    for (const task of bench.longTasks) if (task.start >= since) end = Math.max(end, task.start + task.duration);
+    for (let i = 1; i < bench.frameTimes.length; i++) {
+      const t = bench.frameTimes[i];
+      if (t >= since && t - bench.frameTimes[i - 1] > 50) end = Math.max(end, t);
+    }
+    return end;
+  };
+
+  const afterFrames = (value) =>
+    new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve({ ...value, frame: now() }))),
+    );
+
+  /** Resolves with the first hook named `name` on socket `index` that arrived after `after`,
+   * two frames later so the frame that drew it has been built */
+  bench.waitHook = (index, name, after = 0, timeout = 120000) =>
+    new Promise((resolve, reject) => {
+      const check = () => {
+        const hook = bench.sockets[index]?.hooks.find((h) => h.name === name && !h.inBand && h.t > after);
+        if (!hook) return false;
+        clearTimeout(timer);
+        afterFrames(hook).then(resolve);
+        return true;
+      };
+      const timer = setTimeout(() => {
+        waiters.delete(check);
+        reject(new Error(`no ${name} hook on socket ${index} after ${timeout} ms`));
+      }, timeout);
+      if (!check()) waiters.add(check);
+    });
+
+  const percentile = (sorted, p) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))] ?? null;
+
+  bench.snapshot = (since = 0) => {
+    const tasks = bench.longTasks.filter((task) => task.start >= since);
+    const frames = bench.longFrames.filter((frame) => frame.start >= since);
+    const times = bench.frameTimes.filter((t) => t >= since);
+    const gaps = times.slice(1).map((t, i) => t - times[i]).sort((a, b) => a - b);
+    const sum = (list, key) => list.reduce((total, item) => total + item[key], 0);
+    return {
+      now: now(),
+      timeOrigin: performance.timeOrigin,
+      marks: { ...bench.marks },
+      wasmBytes: bench.memory?.buffer.byteLength ?? null,
+      jsHeap: performance.memory
+        ? { used: performance.memory.usedJSHeapSize, total: performance.memory.totalJSHeapSize }
+        : null,
+      sockets: bench.sockets.map(({ carry, ...socket }) => ({ ...socket, hooks: [...socket.hooks] })),
+      longTasks: {
+        count: tasks.length,
+        total: sum(tasks, 'duration'),
+        max: Math.max(0, ...tasks.map((task) => task.duration)),
+      },
+      longFrames: {
+        count: frames.length,
+        total: sum(frames, 'duration'),
+        blocking: sum(frames, 'blocking'),
+        max: Math.max(0, ...frames.map((frame) => frame.duration)),
+      },
+      frames: {
+        count: times.length,
+        median: percentile(gaps, 0.5),
+        p95: percentile(gaps, 0.95),
+        p99: percentile(gaps, 0.99),
+        max: gaps[gaps.length - 1] ?? null,
+        over50: gaps.filter((gap) => gap > 50).length,
+        over100: gaps.filter((gap) => gap > 100).length,
+      },
+      resources: performance
+        .getEntriesByType('resource')
+        .filter((entry) => /warp(_bg\.wasm|\.js)$/.test(entry.name))
+        .map((entry) => ({
+          name: entry.name.split('/').pop(),
+          start: entry.startTime,
+          responseStart: entry.responseStart,
+          responseEnd: entry.responseEnd,
+          transferSize: entry.transferSize,
+          decodedBodySize: entry.decodedBodySize,
+        })),
+      screen: { dpr: devicePixelRatio, width: innerWidth, height: innerHeight },
+    };
+  };
+})();

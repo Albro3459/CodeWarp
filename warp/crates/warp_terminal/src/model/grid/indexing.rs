@@ -2,6 +2,7 @@ use std::ops::{Index, IndexMut, Range, RangeFrom, RangeFull, RangeTo};
 
 use super::GridStorage;
 use super::grid_handler::GridHandler;
+use crate::model::ansi::Color;
 use crate::model::grid::Dimensions as _;
 use crate::model::grid::cell::Cell;
 use crate::model::grid::row::Row;
@@ -121,6 +122,13 @@ impl RegionMut<'_> {
             for item in row {
                 func(item)
             }
+        }
+    }
+
+    /// Set every cell in this region to an empty cell with the background `bg`
+    pub fn clear(self, bg: Color) {
+        for row in self {
+            row.clear(.., bg);
         }
     }
 }
