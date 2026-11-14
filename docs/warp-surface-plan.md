@@ -1,6 +1,6 @@
 # Warp surface in T3 Code: PoC plan
 
-Plan from Nov 13, 2026, for branch `warp-surface`. Nothing here is built yet. It draws on the research in [measurements.md](measurements.md), [t3code-surfaces.md](t3code-surfaces.md), [panelwarp-host-contract.md](panelwarp-host-contract.md), [per-thread-tabs.md](per-thread-tabs.md) and [server-state.md](server-state.md). Those were checked again against the T3 Code v0.1.9 source in `t3code/` and the current `panelwarp/` and `warp/`, and an independent review checked this plan's main claims against the code, including the vendored Effect source in `t3code/.repos/effect`.
+Plan from Nov 13, 2026, for branch `warp-surface`. Stage 1 was built on Nov 14; see "Stage 1 results" for what changed from this plan. It draws on the research in [measurements.md](measurements.md), [t3code-surfaces.md](t3code-surfaces.md), [panelwarp-host-contract.md](panelwarp-host-contract.md), [per-thread-tabs.md](per-thread-tabs.md) and [server-state.md](server-state.md). Those were checked again against the T3 Code v0.1.9 source in `t3code/` and the current `panelwarp/` and `warp/`, and an independent review checked this plan's main claims against the code, including the vendored Effect source in `t3code/.repos/effect`.
 
 ## Goal
 
@@ -226,11 +226,25 @@ Stage 1 work (about 20 files and 250 to 400 lines of small gates):
 - **No sign-in request (step 2).** A fresh wasm start begins in `WebImport` and asks Warp's server for the user by session cookie (`warp/app/src/auth/web_handoff.rs`, `auth/auth_manager.rs`). The workspace is built only after that fails (`warp/app/src/root_view.rs`). Under `terminal_only` the root view builds the workspace directly, the way its logged-in branch does, without emitting `SkippedLogin` while it is still being built (its other listeners are AI and onboarding). No browser running T3's Warp contacts Warp's servers, and the telemetry loops never start. The stored-token path stays untouched, though in T3 nothing ever stores a Warp user. This request sits in every load number, so it goes in with the feature's skeleton in step 2, before the step 3 measurement.
 - **AI off.** AI is already off at runtime here: `is_any_ai_enabled` is false and the Agent view reports itself unavailable. The three host AI checks in `warp/app/src/settings/ai.rs` return false too: `#` command search, Next Command (which today fires a host request after every failed command) and prompt suggestions. The AI settings page and the input menu's AI item go, and hidden settings pages fall back to Appearance instead of the AI page (`warp/app/src/settings_view/mod.rs`).
 - **No side panels.** T3 has its own git diff and file surfaces, so Warp in T3 has no left or right panel. Under `terminal_only`, `HeaderToolbarItemKind::is_supported` is false for every header item: the tabs panel, Agents, agent management, code review and the notifications mailbox (`workspace/header_toolbar_item.rs`). The left panel holds only the agent conversations panel under `remote_tty` (`workspace/view/left_panel.rs`), which polls the host every 4 s. Its toggles and the "Open Left Panel" binding are gated, so it never opens and its fallback to that panel never runs. Vertical tabs, on by default under `remote_tty` (`workspace/tab_settings.rs`), draw the tab list as a left panel, so `terminal_only` defaults to the horizontal tab bar and hides that setting. That also fits T3's narrow panel. The right panel holds only code review, which needs `local_fs` and so is already absent on the web. Its toggle binding is gated too. The prompt's git chips stay, since they are part of the prompt.
-- **Agents off.** The CLI agent footer, notifications and env injection are off. The bootstrap exports `TERM_PROGRAM` itself, so dropping the injected variables loses nothing.
+- **Agents off.** The CLI agent footer, notifications and env injection are off. Corrected in step 7: the bootstraps export `TERM_PROGRAM` only inside the SSH wrapper, and local shells get it from the injected variables (`cli_agent_env_vars` in `terminal/remote_tty/event_loop.rs`), so `terminal_only` keeps `TERM_PROGRAM` and drops only `WARP_CLIENT_VERSION` and the CLI agent protocol variable, which only agent plugins read.
 - **Warpify kept.** The subshell Warpify prompt is drawn inside the agent footer (`terminal/view/use_agent_footer/warpify_footer.rs`), which `should_render_use_agent_footer` shows for an active Warpify before any AI check. The footer stays, with its "Use agent" button hidden, and the CLI agent footer is turned off in the branch after that early return, not by skipping the footer view. SSH Warpify uses the bootstrap's ssh wrapper and depends on none of this.
 - **Flags.** A `terminal_only` list in `warp/app/src/features.rs` turns off only flags that are themselves entry points: global search, palette file search, create project, Get Started, the tab bar avatar (the plain settings gear takes its place), MCP server and agent tips. The agent mode and agent view flags stay on. Turning them off would not remove agents. It would move 51 and 220 checks, many in terminal input, blocks and the workspace, onto the branches Warp ran before the Agent view shipped, which no current Warp build runs. The default build's inline history menu even declares `agent_view` as a dependency (`app/Cargo.toml`). With AI off, the agent branches already do nothing, so turning the flags off would save little and put the terminal on untested code. The project explorer and global search are already left out on wasm by `local_fs`.
 - **Agent allowlist.** The agent command allowlist and denylist compile to 0.85 MB of regexes at startup (measured), and the execution profiles model reads them straight from the `cloud_object_models` crate. That crate gets its own `terminal_only` feature, which the app's turns on, and its existing test-only branch that leaves the lists empty becomes `any(test, feature = "terminal_only")`. Only agents read the lists.
 - **Dead UI.** The block menu's "Share...", the reauth banner, "Save as workflow" and upgrade prompts are hidden. The file tree and global search views are no longer built and dropped on every tab switch. AI, project explorer and global search bindings join the hidden embedded bindings.
+
+**As built in step 7.** Every gate above landed, plus what the reviews found missing:
+- the changelog check and the free-model list fetch
+- the settings sidebar's "Open settings file", which opened a code editor tab because T3's host page doesn't take it
+- the resource center binding, which appears once the tab bar avatar is off
+- the tab bar's toolbar editor
+- the palette toggles of the AI, agent, code review and Drive settings pages, which have no names, so the hidden-bindings list couldn't catch them
+- Keyboard shortcuts rows for code review, the code editor, notebooks, the file tree and diffs, hidden by name prefix
+
+Vertical tabs go in the `terminal_only` flag list rather than changing the setting's default, so a stored `appearance.vertical_tabs.enabled = true` can't remove the tab list.
+
+The settings sidebar is Appearance, Features, Keyboard shortcuts, Warpify, Privacy and About. Warpify is offered for a bare shell name (`bash`, not `bash --norc`), as upstream does. External File Search, which inserts paths, launch configurations and the Vim keybindings prompt stay.
+
+The wasm went from 52.91 to 52.66 MB (0.26 MB less) and from 11.72 to 11.66 MB with brotli, well under the 1 MB guessed below: most gated code is still reachable from paths that stay. In the targeted native tests, `remote_tty` and `terminal_only` fail the same 18 tests, which expect AI on, and the default build fails 3 teams-page tests. None of these failures come from step 7. The terminal test helper now registers `HostAiSettings` under `remote_tty`.
 
 Any wasm this saves comes from the constant gates, measured in step 7. It should take about 1 MB off a fresh page, may take up to 200 ms off load if the sign-in request sits in the startup path (unverified), and stops the host requests and polling. Idle tab memory and flood rates should not move.
 
@@ -318,6 +332,90 @@ Nov 13, 2026, `node bench/embed.mjs` on the machine in [measurements.md](measure
 - Typing in the composer stays at one or two frames while Warp floods. A thread switch already holds one frame of about 160 ms without Warp. The visible iframe adds about 20 ms to the median switch, idle or flooding.
 - Hidden the way decision 2 hides it, Warp keeps drawing: the iframe still gets 120 animation frames a second and issues as many WebGL draws as when shown. Only the GPU process rests, because the frame is not composited. The main thread is as busy as with Warp shown, 97% during a flood, and back to idle once output stops.
 - The renderer reached 944 MB during the hidden flood against 664 MB visible, and settled at 604 MB.
+
+### Stage 1 results
+
+Nov 14, 2026, same machine as step 3 (Apple M4 Pro, Chrome 157). Final bundle: `release-wasm` with `remote_tty,terminal_only`, 52.66 MB of wasm, 11.66 MB with brotli. Dev T3 runs on `~/.t3/dev`, with the PTY daemon started with an empty zsh config. The commands are in `bench/README.md`.
+
+**Done-when list**
+
+| # | Result | How it was checked |
+| --- | --- | --- |
+| 1 | Pass | `surface.mjs surface`. W in the launcher opens Warp, and `pwd` in its shell matches the thread's folder. Ctrl-C after 1.5 s of `yes` reaches the next prompt in 0.5–0.7 s through Warp, which first draws what it already has. A Node client draining 5.1 MB gets it in 44 ms (`pty.mjs flood`) |
+| 2 | Unit test only | `warpSurface.logic.test.ts`. The dev database links no second environment, so the row is on the by-hand list |
+| 3 | Pass | `surface`. Switching surfaces, closing and reopening the panel, maximize, the narrow-window sheet (z 47) and drag resize all keep the same iframe and page. With panel animations at 250 ms, Warp never drew outside the panel in 1,410–1,445 frames |
+| 4 | Pass | `surface`. A thread switch keeps both shells, and a new tab's shell starts in the new thread's folder |
+| 5 | Pass | `surface`. Settings and Usage hide Warp, the "+" menu draws above it, and a real click into Warp closes the menu (decision 9's focus fix) |
+| 6 | Pass | `surface`. Cmd+Alt+B reaches T3 and closes the panel, and Cmd+T opens a Warp tab. Cmd+[ in Warp doesn't navigate, while a control press with T3 focused does. Cmd+T and Cmd+W in an app window are on the by-hand list |
+| 7 | Pass | `surface.mjs layout`. Reload Warp takes over 2 of 2 shells |
+| 8 | Pass | `surface.mjs restart`, with a server-only restart. The shell lives, and the pane reconnects to the same pid. A restart of all of `vp run dev` also restarts Vite, whose client reloads the page, and item 9 covers that |
+| 9 | Pass | `layout`. A page reload takes over 2 of 2 shells, and the focused pane has the same pid. A second browser tab and a duplicated tab start fresh, and "Restore Warp tabs" brings back a closed tab's shell |
+| 10 | Pass | `surface.mjs settings`. A zoom change made with Cmd+= in Warp reaches settings.toml in about 200 ms. Another tab and another browser re-read it without a reload, and the tab that made it doesn't. A keybinding written as Warp writes it reaches keybindings.yaml and the other browser. An edit on disk reaches running Warps, and a fresh browser gets the files before Warp starts. A keybinding changed on Warp's own shortcuts page is on the by-hand list |
+| 11 | Pass, except ssh and `claude` | `terminal.mjs`: a literal `#`, no host call after a failed command, Shift-Enter, Tab completion, autosuggestions, Ctrl-R, and nothing off the dev origin. Its screenshots, looked at: palette searches for agent, code, notebook, file, drive and AI; the settings sidebar (Appearance, Features, Keyboard shortcuts, Warpify, Privacy, About) and its searches; Warpify in a bash subshell with no "Use agent"; a block menu with no Share or AI; a horizontal tab bar with the gear and no panel buttons. Warpify over ssh and `claude` in a pane are on the by-hand list |
+
+**Measurements**
+
+Load to a usable prompt, median (range) over 5 cold and 12 warm loads:
+
+| | T3's page | Standalone page | Step 2 on T3's page |
+| --- | --- | --- | --- |
+| Prompt, cold | 885 ms (873–899) | 816 ms (804–827) | 915 ms |
+| Prompt, warm | 779 ms (768–789) | 795 ms (773–806) | 800 ms |
+| First frame, warm | 290 ms | 301 ms | 302 ms |
+
+Cold loads on T3 download the brotli copy, which the browser decodes, while the standalone page reads the raw file from loopback. Warm loads are within 20 ms of each other.
+
+The step 7 bundle against step 2's, on T3's page:
+
+| | Step 2 | Step 7 |
+| --- | --- | --- |
+| wasm, raw / brotli | 52.91 / 11.72 MB | 52.66 / 11.66 MB |
+| A fresh page's wasm memory | 26.6 MB | 24.8 MB |
+| An idle tab | 1.56 MB | 1.48 MB |
+| Tab switch, median / 95th | 13.6 / 25 ms | 13.0 / 17.4 ms |
+| wasm after 400 switches | 40.4 MB, flat | 38.8 MB, flat |
+| `run.mjs check` | 15 of 15 | 15 of 15 |
+
+Floods through T3's proxy, step 7 bundle, visible tab:
+- Throughput is 31 MB/s for plain text, 44 MB/s for ANSI colour and 49 MB/s for progress bars, with Warp 0.2–0.4 s behind the program.
+- T3's server memory stays at its baseline, 292–298 MB, through every flood. The daemon peaks at 62–94 MB.
+- With nobody reading (`pty.mjs flood`), T3 and the daemon grow 0 MB over 12 s, and `yes` uses no CPU.
+
+Key to frame in Warp, median / 95th / max (`run.mjs busy`): 12.1 / 16.3 / 17.9 ms while a hidden Warp tab floods, against 11.7 / 16.2 / 17.6 ms idle.
+
+T3's own responsiveness and the hidden iframe, from `embed.mjs` on the final bundle:
+
+| T3's page | Typing, key to frame | Thread switch, median / max |
+| --- | --- | --- |
+| No Warp | 20 / 23 / 61 ms | 180 / 194 ms |
+| Warp flooding, visible | 8 / 18 / 33 ms | 177 / 227 ms |
+| Warp flooding, hidden with frames held | 8 / 12 / 32 ms | 176 / 215 ms |
+
+| Warp's iframe, hidden with frames held | Main thread | WebGL draws per s |
+| --- | --- | --- |
+| Idle | 0.9% | 0 |
+| 50 KB/s | 2.4% | 0 |
+| Full-speed flood | 96.9% | 0 |
+
+Renderer memory:
+- T3 alone: 539 MB.
+- With Warp open and idle: 652 MB, so Warp adds 113 MB.
+- During a hidden flood: up to 967 MB, settling at 618 MB once it stops.
+
+**What changed from the plan, and why**
+- **Decision 10, settings:** revised at the user's direction before step 6. Editing stays in Warp, and T3 has no settings page. settings.toml and keybindings.yaml on the server hold the settings, through panelwarp's VS Code-free store. The host page syncs them over its own socket, and T3 has no RPCs or contract change.
+- **Decision 12, hidden Warp:** the hook is the host page holding animation frames while the parent says the frame is hidden. It needs no Rust change. A full-speed flood still keeps the main thread busy parsing, which only pausing the socket reads would cut.
+- **Decision 9, keys:** Cmd+B and Cmd+Shift+T stay with Warp, and keys without Cmd or Alt stay with the shell. The host page focuses Warp's canvas on a mouse press, because Warp cancels `pointerdown`.
+- **Decision 2, Reload Warp:** it sits in the Warp tab's right-click menu. panelwarp's daemon now waits up to 1.5 s for a pane's old socket, so a reload always gets the running shell.
+- **Decision 11, saved layout:** the restore entries set the host page's tab id and reload the frame. On plain HTTP the page runs without Web Locks. A layout live in another browser can still be restored, which is a stage 2 limit.
+- **Decision 13, terminal only:** `TERM_PROGRAM` stays for local shells. Vertical tabs are off through the flag list. The wasm shrank by 0.26 MB, not the 1 MB guessed.
+- **Decision 5, PTY host:** the compression switch moves to stage 2 (found in step 1's review).
+- **Done-when item 8:** in dev it needs a server-only restart, as noted in the table.
+
+**Open after stage 1**
+- T3's 5 browser test files didn't run, because Playwright's Chromium 1248 isn't installed (`pnpm exec playwright install` needs the user's approval). Every other check in `check:changed` passes.
+- The by-hand list in `bench/README.md`.
+- A full-speed flood in a hidden Warp keeps T3's main thread 97% busy. T3 stays responsive through it, as the tables show. This is a candidate for the evaluation.
 
 ## Stage 2: over T3 Connect
 
