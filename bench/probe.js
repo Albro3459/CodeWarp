@@ -132,6 +132,8 @@
   window.WebSocket = class extends NativeWebSocket {
     constructor(url, protocols) {
       super(url, protocols);
+      // T3's host page also holds a socket for Warp's settings, which isn't a pane's
+      if (new URL(url, location.href).pathname === '/api/warp/settings') return;
       const socket = {
         path: new URL(url).pathname,
         created: now(),
@@ -177,7 +179,7 @@
       runWaiters();
     }
     send(data) {
-      this.__bench.txBytes += typeof data === 'string' ? data.length : (data.byteLength ?? data.size ?? 0);
+      if (this.__bench) this.__bench.txBytes += typeof data === 'string' ? data.length : (data.byteLength ?? data.size ?? 0);
       return super.send(data);
     }
   };

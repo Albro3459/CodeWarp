@@ -17,7 +17,17 @@ import {
   snapshot,
   waitPrompt,
 } from './lib.mjs';
-import { T3_ORIGIN, attachWarpFrame, checkT3, openT3, t3Cookie, t3ServerPid } from './t3.mjs';
+import {
+  T3_ORIGIN,
+  T3_STATE_DIR,
+  attachWarpFrame,
+  checkT3,
+  closeOtherBrowser,
+  openOtherBrowser,
+  openT3,
+  t3Cookie,
+  t3ServerPid,
+} from './t3.mjs';
 
 const checks = [];
 function expect(name, ok, detail) {
@@ -254,15 +264,36 @@ const alive = (pid) => {
   }
 };
 
-/** Opens Warp on the first thread of a fresh T3 page and waits for its prompt */
-async function openWarpPage(chrome) {
-  const t3 = await openT3(chrome, '/');
+/** Opens Warp on the first thread of a fresh T3 page (or of `page`) and waits for its prompt */
+async function openWarpPage(chrome, { page, init } = {}) {
+  const t3 = await openT3(chrome, '/', { page, init });
   await gotoThread(t3, 0);
   await showWarp(t3);
   const warp = await attachWarpFrame(t3);
   await frameLocator(t3).focus();
   return { t3, warp };
 }
+
+/** Counts the times Warp's frame re-reads its settings (warpPanelReloadSettings) */
+const countReloads = (warp) =>
+  warp.frame.evaluate(() => {
+    const reload = window.warpPanelReloadSettings;
+    window.__reloads = 0;
+    window.warpPanelReloadSettings = (...args) => {
+      window.__reloads++;
+      return reload?.(...args);
+    };
+  });
+const reloadsOf = (warp) => warp.frame.evaluate(() => window.__reloads);
+const storedIn = (warp, key) => warp.frame.evaluate((key) => localStorage.getItem(key), key);
+/** A stored setting's value: localStorage holds the JSON text of its JSON value */
+const settingValue = (raw) => {
+  try {
+    return JSON.parse(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+};
 
 /** Records, every frame of T3's page, any part of the visible iframe outside the right panel: Warp
  * drawn over the chat */
@@ -454,6 +485,28 @@ const scenarios = {
     return { tabId, otherId, dupId, first, second, otherPid };
   },
 
+  /** Step 6, item 10: a setting or keybinding changed in Warp lands in T3's settings files within a
+   * second, another tab in the same browser and another browser pick it up without a reload, an
+   * edit to settings.toml reaches running Warps, a fresh browser starts from the files, and the
+   * host page writes only `warp:` keys. Moves the settings files aside for the run, which resets
+   * every Warp open on that T3, and puts them back after. With none there before, the run's files
+   * stay */
+  async settings({ chrome }) {
+    const dir = path.join(T3_STATE_DIR, 'warp/settings');
+    // Moved aside for the run, so the first page seeds new files, and put back after. The store
+    // watches only these names
+    const files = ['settings.toml', 'keybindings.yaml', 'entries.json'].map((name) => path.join(dir, name));
+    for (const file of files) if (fs.existsSync(file)) fs.renameSync(file, `${file}.bench-saved`);
+    const opened = { pages: [], browsers: [] };
+    try {
+      return await settingsChecks(chrome, dir, opened);
+    } finally {
+      for (const page of opened.pages) await page.close().catch(() => {});
+      for (const browser of opened.browsers) await closeOtherBrowser(chrome, browser);
+      for (const file of files) if (fs.existsSync(`${file}.bench-saved`)) fs.renameSync(`${file}.bench-saved`, file);
+    }
+  },
+
   /** Step 4, item 8: a shell in the surface keeps running while T3's server restarts, and its pane
    * reconnects to it. Prints when to restart the server, then waits for it. Restart only the server
    * (`touch t3code/apps/server/src/bin.ts`, which node --watch picks up): a restart of all of
@@ -516,6 +569,124 @@ const scenarios = {
     return { pid, after };
   },
 };
+
+/** The settings scenario's checks. Pages and browsers it opens go in `opened`, for cleanup */
+async function settingsChecks(chrome, dir, opened) {
+  const settingsFile = path.join(dir, 'settings.toml');
+  const keybindingsFile = path.join(dir, 'keybindings.yaml');
+  const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '');
+  // Every localStorage key Warp's frame writes, from its first document on
+  const recordKeys = () => {
+    if (window.parent === window) return;
+    const keys = new Set();
+    window.__storageKeys = keys;
+    const { setItem, removeItem, clear } = Storage.prototype;
+    Storage.prototype.setItem = function (key, value) {
+      if (this === localStorage) keys.add(String(key));
+      return setItem.call(this, key, value);
+    };
+    Storage.prototype.removeItem = function (key) {
+      if (this === localStorage) keys.add(String(key));
+      return removeItem.call(this, key);
+    };
+    Storage.prototype.clear = function () {
+      if (this === localStorage) keys.add('(clear)');
+      return clear.call(this);
+    };
+  };
+  const a = await openWarpPage(chrome, { init: recordKeys });
+  opened.pages.push(a.t3.page);
+  // The first browser seeds the files when there are none
+  const seeded = await within(5000, () => fs.existsSync(settingsFile) && fs.existsSync(path.join(dir, 'entries.json')));
+  expect('the first browser seeds the settings files', seeded !== null, seeded === null ? 'no files' : `in ${dir} after ${seeded} ms`);
+
+  const b = await openWarpPage(chrome);
+  opened.pages.push(b.t3.page);
+  const otherBrowser = await openOtherBrowser(chrome);
+  opened.browsers.push(otherBrowser);
+  const c = await openWarpPage(chrome, { page: otherBrowser.page });
+  await sleep(1500);
+  for (const page of [a, b, c]) await countReloads(page.warp);
+
+  // A setting changed in Warp: zoom in with Cmd+=
+  const zoomBefore = await storedIn(a.warp, 'warp:ZoomLevel');
+  await frameLocator(a.t3).focus();
+  await assertWarpFocused(a.t3);
+  await a.t3.page.keyboard.press('Meta+Equal');
+  const zoomed = await within(3000, async () => (await storedIn(a.warp, 'warp:ZoomLevel')) !== zoomBefore);
+  const zoom = await storedIn(a.warp, 'warp:ZoomLevel');
+  const zoomValue = settingValue(zoom);
+  const inFile = await within(3000, () => read(settingsFile).includes(`zoom_level = ${zoomValue}`));
+  expect('a setting changed in Warp lands in settings.toml within a second', zoomed !== null && inFile !== null && inFile < 1000,
+    `zoom ${zoomBefore} -> ${zoom}, in settings.toml after ${inFile} ms`);
+  const sameBrowser = await within(3000, async () => (await reloadsOf(b.warp)) > 0);
+  const otherPicked = await within(3000, async () => (await storedIn(c.warp, 'warp:ZoomLevel')) === zoom && (await reloadsOf(c.warp)) > 0);
+  expect('another tab in the same browser picks it up without a reload', sameBrowser !== null, sameBrowser === null ? 'never re-read' : `re-read after ${sameBrowser} ms`);
+  expect('another browser picks it up without a reload', otherPicked !== null, otherPicked === null ? `its zoom is ${await storedIn(c.warp, 'warp:ZoomLevel')}` : `stored and re-read after ${otherPicked} ms`);
+  const zoomReloadsInA = await reloadsOf(a.warp);
+  expect('Warp\'s own change does not come back to it', zoomReloadsInA === 0, `${zoomReloadsInA} re-reads in the tab that made it`);
+
+  // A keybinding written the way Warp writes it: keybindings.yaml's text as a JSON string
+  const binding = '"workspace:toggle_command_palette": cmd-shift-p\n';
+  const otherReloads = await reloadsOf(c.warp);
+  await a.warp.frame.evaluate((text) => localStorage.setItem('warp:CustomKeybindings', JSON.stringify(text)), binding);
+  const bindingInFile = await within(3000, () => read(keybindingsFile).includes(binding.trim()));
+  const bindingInOther = await within(
+    3000,
+    async () => (await storedIn(c.warp, 'warp:CustomKeybindings')) === JSON.stringify(binding) && (await reloadsOf(c.warp)) > otherReloads,
+  );
+  expect('a keybinding change lands in keybindings.yaml and reaches another browser', bindingInFile !== null && bindingInOther !== null,
+    `in keybindings.yaml after ${bindingInFile} ms, in the other browser after ${bindingInOther} ms`);
+
+  // An edit to settings.toml on disk reaches every running Warp
+  const reloadsBefore = await reloadsOf(a.warp);
+  const edited = zoomValue === 150 ? 140 : 150;
+  fs.writeFileSync(settingsFile, read(settingsFile).replace(/^zoom_level = .*$/m, `zoom_level = ${edited}`));
+  const fromDisk = await within(3000, async () => {
+    const value = await storedIn(a.warp, 'warp:ZoomLevel');
+    return settingValue(value) === edited && (await reloadsOf(a.warp)) > reloadsBefore;
+  });
+  const fromDiskOther = await within(3000, async () => {
+    const value = await storedIn(c.warp, 'warp:ZoomLevel');
+    return settingValue(value) === edited;
+  });
+  expect('an edit to settings.toml reaches running Warps', fromDisk !== null && fromDiskOther !== null,
+    `this tab after ${fromDisk} ms, the other browser after ${fromDiskOther} ms`);
+
+  // A fresh browser starts from the files: they are in its storage, and the server's copy came
+  // before Warp started
+  const freshBrowser = await openOtherBrowser(chrome);
+  opened.browsers.push(freshBrowser);
+  const recordLoaded = () => {
+    if (window.parent !== window) return;
+    window.addEventListener('message', (e) => {
+      if (e.data?.type === 'warp-loaded') window.__warpLoaded = e.data;
+    });
+  };
+  const fresh = await openWarpPage(chrome, { page: freshBrowser.page, init: recordLoaded });
+  const freshZoom = await storedIn(fresh.warp, 'warp:ZoomLevel');
+  const freshBinding = await storedIn(fresh.warp, 'warp:CustomKeybindings');
+  await within(10000, () => fresh.t3.page.evaluate(() => Boolean(window.__warpLoaded)));
+  const timing = await fresh.t3.page.evaluate(() => window.__warpLoaded?.timing ?? {});
+  const started = timing.starting ?? null;
+  const fromFiles = timing.settingsLoaded !== undefined && started !== null && timing.settingsLoaded <= started;
+  expect('a fresh browser starts from the files',
+    settingValue(freshZoom) === edited && freshBinding === JSON.stringify(binding) && fromFiles,
+    `zoom ${freshZoom}, keybindings ${freshBinding === JSON.stringify(binding) ? 'from the file' : freshBinding}, the server's copy at ${timing.settingsLoaded} ms, Warp started at ${started} ms`);
+
+  const written = await a.warp.frame.evaluate(() => [...(window.__storageKeys ?? [])]);
+  const foreign = written.filter((key) => !key.startsWith('warp:'));
+  expect('the host page writes only warp: keys', written.length > 0 && foreign.length === 0, foreign.join(', ') || `${written.length} keys, all warp:`);
+
+  // Put the zoom and keybindings back through Warp's own pages, so the files follow
+  await a.warp.frame.evaluate(([zoom]) => {
+    if (zoom === null) localStorage.removeItem('warp:ZoomLevel');
+    else localStorage.setItem('warp:ZoomLevel', zoom);
+    localStorage.removeItem('warp:CustomKeybindings');
+  }, [zoomBefore]);
+  await sleep(1000);
+  return { zoomBefore, zoom, edited, inFile, sameBrowser, otherPicked, started };
+}
 
 /** The surface scenario's checks, which run with panel animations on */
 async function surfaceChecks(chrome) {

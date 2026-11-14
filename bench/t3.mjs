@@ -57,6 +57,25 @@ export async function checkT3(chrome) {
   if (!response.ok) throw new Error(`HEAD /api/warp/ answered ${response.status}`);
 }
 
+/** Opens a blank page in a browser context of its own, which stands in for another browser: its
+ * own localStorage, with the bench Chrome's T3 cookie copied in. Playwright files the page under
+ * the default context. Close it with closeOtherBrowser */
+export async function openOtherBrowser(chrome) {
+  const { browserContextId } = await chrome.system.send('Target.createBrowserContext', { disposeOnDetach: true });
+  const cookies = (await chrome.browser.contexts()[0].cookies(T3_ORIGIN)).map(
+    ({ name, value, domain, path, expires, httpOnly, secure, sameSite }) => ({ name, value, domain, path, expires, httpOnly, secure, sameSite }),
+  );
+  await chrome.system.send('Storage.setCookies', { cookies, browserContextId });
+  const opened = chrome.browser.contexts()[0].waitForEvent('page');
+  await chrome.system.send('Target.createTarget', { url: 'about:blank', newWindow: true, background: true, browserContextId });
+  return { page: await opened, browserContextId };
+}
+
+export async function closeOtherBrowser(chrome, { page, browserContextId }) {
+  await page.close().catch(() => {});
+  await chrome.system.send('Target.disposeBrowserContext', { browserContextId }).catch(() => {});
+}
+
 /** URL of the Warp PTY route on the dev origin, as the host page builds it */
 export function ptyUrl(params) {
   const url = new URL('/api/warp/pty', T3_ORIGIN.replace(/^http/, 'ws'));
@@ -64,12 +83,14 @@ export function ptyUrl(params) {
   return url.toString();
 }
 
-/** Opens the dev page at `route` in a background window of its own. The probe runs only in
- * Warp's frame (and in a frame's first, empty document, see probe.js), so T3's own sockets and
- * frames stay out of its records */
-export async function openT3(chrome, route = '/') {
+/** Opens the dev page at `route` in a background window of its own, or in `page`, with the
+ * extra init script `init` if given. The probe
+ * runs only in Warp's frame (and in a frame's first, empty document, see probe.js), so T3's own
+ * sockets and frames stay out of its records */
+export async function openT3(chrome, route = '/', { page: given, init } = {}) {
   const context = chrome.browser.contexts()[0];
-  const page = await openBackgroundPage(chrome, context);
+  const page = given ?? (await openBackgroundPage(chrome, context));
+  if (init) await page.addInitScript(init);
   const cdp = await context.newCDPSession(page);
   await page.addInitScript({
     content: `if (location.pathname.startsWith('/api/warp/') || (window.parent !== window && location.href === 'about:blank')) {${PROBE}\n}`,
