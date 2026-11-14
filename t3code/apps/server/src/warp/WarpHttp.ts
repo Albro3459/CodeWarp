@@ -51,6 +51,8 @@ const hostPageHandler = Effect.gen(function* () {
     contentType: "text/html; charset=utf-8",
     headers: {
       "content-security-policy": "frame-ancestors 'self'",
+      // A site that opened the page in a popup could otherwise change its #pty_url= hash
+      "cross-origin-opener-policy": "same-origin",
       "cache-control": "no-cache",
     },
   });

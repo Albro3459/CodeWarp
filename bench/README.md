@@ -2,7 +2,7 @@
 
 Measures Warp running in a browser page: load time, memory per tab and per block of output, how the page keeps up with fast output, and what tab events cost. Results from the first pass are in [docs/measurements.md](../docs/measurements.md).
 
-It drives the standalone page host (`panelwarp/server.js` plus `panelwarp/media/host.html`), not T3 Code. Nothing in `warp/` or `panelwarp/` is changed. A probe script is injected into the page before it loads.
+It drives the standalone page host (`panelwarp/server.js` plus `panelwarp/media/host.html`), or with `BENCH_TARGET=t3` T3 Code's host page on the dev server (see [Warp in T3 Code](#warp-in-t3-code)). Nothing in `warp/` or `panelwarp/` is changed. A probe script is injected into the page before it loads.
 
 ## What it needs
 
@@ -38,6 +38,10 @@ Raw results are written as JSON outside the repo, to `$BENCH_OUT_DIR` or the sys
 | `BENCH_PROFILE_DIR` | `~/.br0wser/profiles/warpbench` |
 | `BENCH_PTY_PORT`, `BENCH_STATIC_PORT` | `3041`, `8091` |
 | `BENCH_SERVER` | `panelwarp/server.js`. Point it at another copy to compare two versions of the PTY host |
+| `BENCH_TARGET` | unset. `t3` runs the scenarios against T3's host page |
+| `BENCH_T3_ORIGIN` | `http://localhost:5733`, the dev page's origin from the `[dev-runner]` line |
+| `BENCH_T3_STATE_DIR` | `~/.t3/dev`, the dev server's state folder |
+| `BENCH_T3_PAIRING_URL` | none. Needed once, to give the bench Chrome a session on the dev origin |
 
 ## Scenarios
 
@@ -72,3 +76,17 @@ Raw results are written as JSON outside the repo, to `$BENCH_OUT_DIR` or the sys
 - **Flood timing.** `flood.py` records when its writes started and ended. The page is done when the command's `Precmd` hook has arrived and the main thread has gone quiet
 
 The probe adds a frame clock that costs about 2.5% of a core. The `idle` scenario turns it off. The other CPU figures include it.
+
+## Warp in T3 Code
+
+These scripts check the Warp surface in the T3 Code dev server ([docs/warp-surface-plan.md](../docs/warp-surface-plan.md)). Start the dev server with `T3CODE_WARP_BUNDLE_DIR` (a folder built with `panelwarp/scripts/build-warp.sh --t3`) and `T3CODE_PANELWARP_DIR` set. The first run needs `BENCH_T3_PAIRING_URL`, a pairing link from the dev page's Settings, after which the bench Chrome keeps the cookie. The link and the cookie are never printed or saved.
+
+| Script | Checks |
+| --- | --- |
+| `node bench/pty.mjs flood` | The PTY route from Node: no session gets 401, compression is off, T3's memory stays flat while a client ignores a `yes` flood, the shell pauses, and ctrl-c gets through |
+| `node bench/pty.mjs restart` | Holds a shell while the dev server is restarted by hand, then reconnects to the same shell |
+| `node bench/surface.mjs page` | The host page alone at `/api/warp/` reaches a prompt, writes only `warp:` keys, and sends nothing off the dev origin for 65 s |
+| `node bench/embed.mjs` | A throwaway iframe on the dev page: T3's typing and thread switching with Warp idle and flooding, and what a flooding iframe costs while hidden |
+| `BENCH_TARGET=t3 node bench/run.mjs <scenario>` | The scenarios above, against T3's host page |
+
+On T3 the PTY host is panelwarp's daemon, which T3 starts on first use and which outlives dev server restarts. Its shells get the environment it started with, so compare with the standalone page only from a daemon started by a dev server with `ZDOTDIR` pointing at an empty config. Shells of closed pages stay with it for 10 minutes.

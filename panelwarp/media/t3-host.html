@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Warp</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+    canvas { display: block; width: 100vw; height: 100vh; outline: none; }
+
+    #loading {
+      position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 18px; background: #0b0b0c;
+      color: #c8c8cc; font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      transition: opacity 0.35s ease;
+    }
+    #loading.done { opacity: 0; pointer-events: none; }
+    #loading.done * { animation: none; }
+    #loading .mark { width: 44px; height: 44px; color: #4aa3df; animation: pulse 1.6s ease-in-out infinite; }
+    #loading .title { font-size: 15px; font-weight: 600; color: #ececf0; letter-spacing: 0.2px; }
+    #loading .bar { width: min(320px, 70vw); height: 4px; border-radius: 2px; background: #1f1f23; overflow: hidden; }
+    #loading .fill {
+      height: 100%; width: 0%; border-radius: 2px; transition: width 0.15s linear;
+      background: linear-gradient(90deg, #2f80c4, #4aa3df, #7cc4f2);
+    }
+    #loading .bar.indeterminate .fill {
+      width: 35%; animation: slide 1.2s ease-in-out infinite;
+    }
+    #loading .status { font-variant-numeric: tabular-nums; color: #8c8c94; min-height: 1.4em; }
+    @keyframes pulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+    @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+    @media (prefers-reduced-motion: reduce) {
+      #loading, #loading .fill { transition: none; }
+      #loading .mark, #loading .bar.indeterminate .fill { animation: none; }
+    }
+  </style>
+</head>
+<body>
+  <div id="loading" role="status" aria-live="polite">
+    <svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"
+         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <rect x="2.5" y="4" width="19" height="16" rx="3"></rect>
+      <path d="M7 9.5l3 2.5-3 2.5"></path><path d="M12.5 15h4.5"></path>
+    </svg>
+    <div class="title">Starting Warp</div>
+    <div class="bar"><div class="fill"></div></div>
+    <div class="status">Loading...</div>
+  </div>
+  <!-- T3 fills this in when it serves the page, from the environment's $SHELL -->
+  <script type="application/json" id="warp-t3-config">__WARP_T3_CONFIG__</script>
+  <script type="module">
+    // T3's host page for Warp, served at /api/warp/ on T3's own origin (docs/warp-surface-plan.md,
+    // decision 7). It shares localStorage with T3, so it only ever touches keys under `warp:`
+    const BUNDLE = '/api/warp/bundle';
+    const STORAGE_PREFIX = 'warp:';
+    const PTY_PREFIX = '#pty_url=';
+    const KEEPALIVE_MS = 20000;
+    const embedded = window.parent !== window;
+    const toParent = (msg) => window.parent.postMessage(msg, location.origin);
+    const fromParent = (e) => e.source === window.parent && e.origin === location.origin;
+
+    // Read by our Warp build: asset URLs go under BUNDLE and its localStorage keys get the prefix
+    window.warpPanelHost = { assetBase: BUNDLE, storagePrefix: STORAGE_PREFIX };
+    // Imported here rather than statically, so a failed load (an expired session, a bundle being
+    // rebuilt) shows an error instead of a page stuck loading
+    const warpJs = import(`${BUNDLE}/assets/client/wasm/warp.js`);
+    warpJs.catch(() => {}); // Reported by loadWarp
+
+    let config;
+    try {
+      config = JSON.parse(document.getElementById('warp-t3-config').textContent);
+    } catch {
+      // Opened as a raw file, without T3 filling in the config
+      config = { shell: 'zsh', shellPath: '/bin/zsh' };
+    }
+
+    // Warp reads the PTY endpoint from the raw hash (remote_tty/event_loop.rs) for its first pane,
+    // every new pane and every reconnect, and picks its shell bootstrap from `shell=`. The cookie
+    // authenticates the socket, so no token goes in it
+    const ptyUrl = new URL('/api/warp/pty', location.href);
+    ptyUrl.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    ptyUrl.searchParams.set('shell', config.shell);
+    ptyUrl.searchParams.set('shell_path', config.shellPath);
+    let ptyHash = PTY_PREFIX + ptyUrl.href;
+    history.replaceState(history.state, '', ptyHash);
+
+    function setPtyParam(name, value) {
+      const url = new URL(ptyHash.slice(PTY_PREFIX.length));
+      if (value) url.searchParams.set(name, value);
+      else url.searchParams.delete(name);
+      ptyHash = PTY_PREFIX + url.href;
+      history.replaceState(history.state, '', ptyHash);
+    }
+    // A page that opened this one in a popup can still change its hash, and so point Warp's next
+    // pane at its own socket. replaceState never fires hashchange, so only such a change does
+    window.addEventListener('hashchange', () => history.replaceState(history.state, '', ptyHash));
+
+    // Proxies like Cloudflare close a connection after about 100 s without traffic, and an idle
+    // shell sends nothing. Warp's built warp.js constructs `WebSocket` by its global name and sets
+    // handlers as properties, so this subclass sees every PTY socket. The PTY host ignores `{}`
+    const NativeWebSocket = window.WebSocket;
+    const lastTraffic = new Map();
+    window.WebSocket = class extends NativeWebSocket {
+      constructor(url, protocols) {
+        super(url, protocols);
+        // `{}` means nothing only to the PTY host
+        if (new URL(url, location.href).pathname !== '/api/warp/pty') return;
+        lastTraffic.set(this, performance.now());
+        this.addEventListener('message', () => lastTraffic.set(this, performance.now()));
+        this.addEventListener('close', () => lastTraffic.delete(this));
+      }
+      send(data) {
+        // A send after the socket closed must not track it again
+        if (lastTraffic.has(this)) lastTraffic.set(this, performance.now());
+        return super.send(data);
+      }
+    };
+    setInterval(() => {
+      const now = performance.now();
+      for (const [socket, last] of lastTraffic) {
+        if (socket.readyState === NativeWebSocket.OPEN && now - last >= KEEPALIVE_MS) socket.send('{}');
+      }
+    }, KEEPALIVE_MS / 4);
+
+    const loading = {
+      root: document.getElementById('loading'),
+      bar: document.querySelector('#loading .bar'),
+      fill: document.querySelector('#loading .fill'),
+      status: document.querySelector('#loading .status'),
+      set(text, fraction) {
+        this.status.textContent = text;
+        this.bar.classList.toggle('indeterminate', fraction == null);
+        if (fraction != null) this.fill.style.width = `${Math.round(fraction * 100)}%`;
+      },
+      // Hide once Warp has attached its canvas and painted a frame, then drop the overlay so its
+      // animations stop for good
+      finishWhenRendered() {
+        const check = () => {
+          if (!document.querySelector('canvas')) {
+            setTimeout(check, 100);
+            return;
+          }
+          requestAnimationFrame(() =>
+            setTimeout(() => {
+              this.root.classList.add('done');
+              setTimeout(() => this.root.remove(), 400);
+            }, 250),
+          );
+          if (embedded) {
+            toParent({
+              type: 'warp-loaded',
+              timing: loadTiming(),
+              liveSettings: typeof window.warpPanelReloadSettings === 'function',
+            });
+          }
+        };
+        check();
+      },
+    };
+
+    // Start loading the ~50 MB wasm right away, while the parent sends the thread and settings.
+    // The page keeps it in Cache Storage, keyed by the server's ETag, so later loads read it from
+    // disk. Compiling from a Response streams it and lets the browser reuse its compiled code; a
+    // clone of a fresh download drives the progress bar
+    const WASM_URL = `${BUNDLE}/assets/client/wasm/warp_bg.wasm`;
+    const WASM_CACHE = 'warp-wasm';
+    // Milliseconds since navigation at each load phase, sent to the parent with warp-loaded
+    const phases = {};
+    const phase = (name) => (phases[name] ??= Math.round(performance.now()));
+    let wasmSource = 'network';
+    function loadTiming() {
+      phase('rendered');
+      return { ...phases, wasm: wasmSource };
+    }
+    async function cachedWasm() {
+      try {
+        const [etag, cache] = await Promise.all([
+          fetch(WASM_URL, { method: 'HEAD', cache: 'no-store' }).then((r) => r.headers.get('ETag')),
+          caches.open(WASM_CACHE),
+        ]);
+        const cached = await cache.match(WASM_URL);
+        if (etag && cached?.headers.get('ETag') === etag) return { cached };
+        return { cache, etag };
+      } catch {
+        return {}; // No Cache Storage here; download as usual
+      }
+    }
+    const wasmModule = (async () => {
+      const mb = (bytes) => (bytes / 1e6).toFixed(0);
+      const { cached, cache, etag } = await cachedWasm();
+      phase('cacheChecked');
+      let response = cached;
+      if (cached) {
+        wasmSource = 'cache';
+      } else {
+        response = await fetch(WASM_URL, { cache: 'no-store' });
+        if (cache && etag && response.ok && response.headers.get('ETag') === etag) {
+          // Replace older versions; written in the background while Warp starts
+          const copy = response.clone();
+          cache.keys().then((keys) => Promise.all(keys.map((key) => cache.delete(key))))
+            .then(() => cache.put(WASM_URL, copy))
+            .catch(() => {});
+        }
+        // A precompressed wasm arrives brotli-encoded; progress counts the decoded bytes
+        const total =
+          Number(response.headers.get('X-Decoded-Length') || response.headers.get('Content-Length')) || 0;
+        if (response.body && total) {
+          (async () => {
+            const reader = response.clone().body.getReader();
+            let received = 0;
+            for (;;) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              received += value.length;
+              loading.set(`Downloading Warp · ${mb(received)} / ${mb(total)} MB`, received / total);
+            }
+            phase('downloaded');
+            loading.set('Compiling Warp...', null);
+          })().catch(() => {});
+        }
+      }
+      try {
+        return await WebAssembly.compileStreaming(response);
+      } catch {
+        // E.g. a missing application/wasm content type; compile from the bytes instead
+        return WebAssembly.compile(await (await fetch(WASM_URL)).arrayBuffer());
+      }
+    })();
+    wasmModule.catch(() => {}); // Reported by loadWarp
+
+    // Warp reads its settings once init() starts. Until then a snapshot can still replace them
+    let settingsRead = false;
+    async function loadWarp() {
+      const [{ default: init }, module] = await Promise.all([warpJs, wasmModule]);
+      phase('compiled');
+      settingsRead = true;
+      try {
+        await init({ module_or_path: module });
+      } catch (error) {
+        // winit's web event loop starts by throwing this on purpose; Warp is running
+        if (!String(error?.message ?? error).includes('Using exceptions for control flow')) throw error;
+      }
+      phase('initialized');
+      loading.set('Starting your shell...', 1);
+      loading.finishWhenRendered();
+    }
+
+    // The terminal bell (app/src/terminal/audible_bell/web.rs): a short, quiet beep
+    let bellAudio;
+    window.warpPanelBell = () => {
+      bellAudio ??= new AudioContext();
+      const oscillator = bellAudio.createOscillator();
+      const gain = bellAudio.createGain();
+      const now = bellAudio.currentTime;
+      oscillator.frequency.value = 880;
+      gain.gain.setValueAtTime(0.08, now);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.15);
+      oscillator.connect(gain).connect(bellAudio.destination);
+      oscillator.start(now);
+      oscillator.stop(now + 0.15);
+    };
+
+    // Chords the parent wants back (VS Code-style specs, e.g. "cmd+shift+p"), sent with
+    // warp-routed-keys
+    let routedKeys = [];
+
+    function parseSpec(spec) {
+      const parts = spec.toLowerCase().split('+');
+      const key = parts.pop();
+      return {
+        spec,
+        key,
+        cmd: parts.includes('cmd'),
+        ctrl: parts.includes('ctrl'),
+        alt: parts.includes('alt'),
+        shift: parts.includes('shift'),
+      };
+    }
+
+    // e.key is affected by shift/alt on some layouts, so letters and digits compare on e.code
+    function eventKey(e) {
+      if (/^Key[A-Z]$/.test(e.code)) return e.code.slice(3).toLowerCase();
+      if (/^Digit[0-9]$/.test(e.code)) return e.code.slice(5);
+      if (e.code === 'Backquote') return '`';
+      return e.key.toLowerCase();
+    }
+
+    function matchRouted(e) {
+      const key = eventKey(e);
+      return routedKeys.find(
+        (k) =>
+          k.key === key &&
+          k.cmd === e.metaKey &&
+          k.ctrl === e.ctrlKey &&
+          k.alt === e.altKey &&
+          k.shift === e.shiftKey,
+      );
+    }
+
+    // Warp binds these but leaves the browser's action on (is_browser_shortcut in
+    // crates/warpui/src/platform/wasm/mod.rs). In T3, Cmd+[ and Cmd+] go back and forward, which
+    // can switch threads. Compared on e.key, as Warp does
+    function isWarpBrowserChord(e) {
+      if (!e.metaKey || e.ctrlKey || e.altKey) return false;
+      if (e.shiftKey) return e.key === '+' || e.key === '=';
+      return /^[0-9[\]=+-]$/.test(e.key);
+    }
+
+    let swallowKeyup = null;
+    window.addEventListener(
+      'keydown',
+      (e) => {
+        // Synthetic keystrokes from warp-send-key are for Warp itself, never re-routed
+        if (!e.isTrusted) return;
+        // Chrome on macOS sends no keyup for a key pressed with Cmd held, so a routed key's keyup
+        // may never come
+        swallowKeyup = null;
+        const match = embedded && matchRouted(e);
+        if (match) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          swallowKeyup = e.code;
+          toParent({ type: 'warp-routed-key', spec: match.spec });
+          return;
+        }
+        if (isWarpBrowserChord(e)) e.preventDefault();
+      },
+      true,
+    );
+    window.addEventListener(
+      'keyup',
+      (e) => {
+        if (!e.isTrusted || e.code !== swallowKeyup) return;
+        swallowKeyup = null;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      },
+      true,
+    );
+
+    window.addEventListener('focus', () => document.querySelector('canvas')?.focus());
+
+    // Writes from the parent go through the original methods, so the mirror below never reports
+    // them back
+    const { setItem, removeItem } = Storage.prototype;
+    function warpKeys() {
+      const keys = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (key.startsWith(STORAGE_PREFIX)) keys.push(key);
+      }
+      return keys;
+    }
+    function writeSilently(changes) {
+      for (const [key, value] of Object.entries(changes)) {
+        if (!key.startsWith(STORAGE_PREFIX)) continue;
+        if (value === null) removeItem.call(localStorage, key);
+        else setItem.call(localStorage, key, String(value));
+      }
+    }
+    // A snapshot as changes: its entries, and removal of every other `warp:` key
+    function snapshotChanges(entries) {
+      const changes = {};
+      for (const key of warpKeys()) if (!Object.hasOwn(entries, key)) changes[key] = null;
+      return Object.assign(changes, entries);
+    }
+    // Changes from the server's copy once Warp runs: written silently, then our Warp build re-reads
+    // its settings (app/src/platform/wasm.rs, host_settings)
+    function applyUpdate(changes) {
+      writeSilently(changes);
+      window.warpPanelReloadSettings?.();
+    }
+
+    // Keys Warp has written since it started, which a late snapshot must not overwrite
+    const writtenByWarp = new Set();
+    // Reports Warp's own writes to the parent, batched for 200 ms
+    function mirrorLocalStorage() {
+      const pending = new Map();
+      let flushTimer = null;
+      const flush = () => {
+        clearTimeout(flushTimer);
+        if (!pending.size) return;
+        toParent({ type: 'warp-storage-changes', changes: Object.fromEntries(pending) });
+        pending.clear();
+      };
+      // "Reload Warp" removes the iframe, which would drop a batch still waiting
+      window.addEventListener('pagehide', flush);
+      const queue = (key, value) => {
+        writtenByWarp.add(key);
+        pending.set(key, value);
+        clearTimeout(flushTimer);
+        flushTimer = setTimeout(flush, 200);
+      };
+      const isWarpKey = (storage, key) => storage === localStorage && String(key).startsWith(STORAGE_PREFIX);
+      Storage.prototype.setItem = function (key, value) {
+        setItem.call(this, key, value);
+        if (isWarpKey(this, key)) queue(String(key), String(value));
+      };
+      Storage.prototype.removeItem = function (key) {
+        removeItem.call(this, key);
+        if (isWarpKey(this, key)) queue(String(key), null);
+      };
+    }
+
+    let started = false;
+    function startWarp() {
+      if (started) return;
+      started = true;
+      phase('settingsReceived');
+      // T3's bundle is built with terminal_only, which never asks for a user (RootView::new)
+      loadWarp().catch((error) => {
+        loading.set(`Warp failed to start: ${error?.message || error}`, null);
+        loading.bar.classList.remove('indeterminate');
+      });
+    }
+
+    if (embedded) {
+      mirrorLocalStorage();
+      // Warp starts once it has the thread's folder and the settings, or after 5 s with what it
+      // has: the cached settings, and no folder if the thread never came. A snapshot whose entries
+      // are null means the server has no copy, so the cached settings stay
+      let hasThread = false;
+      let hasSnapshot = false;
+      window.addEventListener('message', (e) => {
+        if (!fromParent(e)) return;
+        const msg = e.data || {};
+        const canvas = document.querySelector('canvas');
+        if (msg.type === 'warp-thread') {
+          // Used by later panes and reconnects; panes already open keep their folder
+          setPtyParam('default_cwd', msg.cwd || null);
+          hasThread = true;
+          if (hasSnapshot) startWarp();
+        } else if (msg.type === 'warp-storage-snapshot') {
+          if (settingsRead) {
+            // A late copy only adds its values, and Warp's own writes since it started win
+            const entries = Object.entries(msg.entries || {}).filter(([key]) => !writtenByWarp.has(key));
+            if (entries.length) applyUpdate(Object.fromEntries(entries));
+            return;
+          }
+          if (msg.entries) writeSilently(snapshotChanges(msg.entries));
+          hasSnapshot = true;
+          if (hasThread) startWarp();
+        } else if (msg.type === 'warp-storage-update') {
+          applyUpdate(msg.changes || {});
+        } else if (msg.type === 'warp-focus') {
+          canvas?.focus();
+        } else if (msg.type === 'warp-routed-keys') {
+          routedKeys = msg.keys.map(parseSpec);
+        } else if (msg.type === 'warp-send-key' && canvas) {
+          canvas.focus();
+          // Warp tracks modifiers from their own key events, so press them around the key. Each
+          // event's modifier flags must match what's held at that moment: a Meta keyup still
+          // flagged metaKey leaves Warp thinking Cmd is down, and it drops the next real key
+          const modifiers = [
+            msg.cmd && { key: 'Meta', code: 'MetaLeft', flag: 'metaKey' },
+            msg.ctrl && { key: 'Control', code: 'ControlLeft', flag: 'ctrlKey' },
+            msg.alt && { key: 'Alt', code: 'AltLeft', flag: 'altKey' },
+            msg.shift && { key: 'Shift', code: 'ShiftLeft', flag: 'shiftKey' },
+          ].filter(Boolean);
+          const held = { metaKey: false, ctrlKey: false, altKey: false, shiftKey: false };
+          const send = (type, key, code) =>
+            canvas.dispatchEvent(
+              new KeyboardEvent(type, { key, code, ...held, bubbles: true, cancelable: true }),
+            );
+          for (const modifier of modifiers) {
+            held[modifier.flag] = true;
+            send('keydown', modifier.key, modifier.code);
+          }
+          send('keydown', msg.key, msg.code);
+          send('keyup', msg.key, msg.code);
+          for (const modifier of modifiers.reverse()) {
+            held[modifier.flag] = false;
+            send('keyup', modifier.key, modifier.code);
+          }
+        }
+      });
+      // The only message the parent can count on being heard: it answers each one, including after
+      // a reload inside the frame, with warp-thread, warp-routed-keys and warp-storage-snapshot
+      toParent({ type: 'warp-ready' });
+      setTimeout(startWarp, 5000);
+    } else {
+      startWarp();
+    }
+  </script>
+</body>
+</html>

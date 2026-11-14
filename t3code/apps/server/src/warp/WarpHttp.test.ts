@@ -362,6 +362,7 @@ it.layer(
       const page = yield* configured("/api/warp/");
       expect(page.status).toBe(200);
       expect(page.headers.get("content-security-policy")).toBe("frame-ancestors 'self'");
+      expect(page.headers.get("cross-origin-opener-policy")).toBe("same-origin");
       expect(page.headers.get("cache-control")).toBe("no-cache");
       expect(page.headers.get("content-type")).toBe("text/html; charset=utf-8");
     }),

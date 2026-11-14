@@ -9,7 +9,7 @@ import { REPO, openBackgroundPage, waitPrompt } from './lib.mjs';
 const PROBE = fs.readFileSync(path.join(REPO, 'bench/probe.js'), 'utf8');
 
 /** The dev page's origin, the Vite port from the `[dev-runner]` line */
-export const T3_ORIGIN = process.env.BENCH_T3_ORIGIN || 'http://localhost:5733';
+export const T3_ORIGIN = new URL(process.env.BENCH_T3_ORIGIN || 'http://localhost:5733').origin;
 /** The dev server's state folder. Never the live install's userdata */
 export const T3_STATE_DIR = process.env.BENCH_T3_STATE_DIR || path.join(os.homedir(), '.t3/dev');
 if (path.basename(T3_STATE_DIR) === 'userdata') throw new Error('BENCH_T3_STATE_DIR must not be a live userdata folder');
@@ -44,6 +44,17 @@ export async function t3Cookie(chrome) {
   }
   if (!cookies.length) throw new Error(`no T3 session in the bench Chrome for ${T3_ORIGIN}. Set BENCH_T3_PAIRING_URL once`);
   return cookies.map((cookie) => `${cookie.name}=${cookie.value}`).join('; ');
+}
+
+/** Fails fast, with what to do, when the bench Chrome has no session the dev server accepts or
+ * the dev server has no Warp bundle. Otherwise each page would wait two minutes for a shell */
+export async function checkT3(chrome) {
+  const response = await fetch(`${T3_ORIGIN}/api/warp/`, { method: 'HEAD', headers: { cookie: await t3Cookie(chrome) } });
+  if (response.status === 401 || response.status === 403) {
+    throw new Error(`the dev server refused the bench session (${response.status}). Pair again with BENCH_T3_PAIRING_URL`);
+  }
+  if (response.status === 503) throw new Error('the dev server has no Warp bundle. Set T3CODE_WARP_BUNDLE_DIR and T3CODE_PANELWARP_DIR');
+  if (!response.ok) throw new Error(`HEAD /api/warp/ answered ${response.status}`);
 }
 
 /** URL of the Warp PTY route on the dev origin, as the host page builds it */
@@ -86,7 +97,7 @@ export async function attachWarpFrame(t3, { timeout = 60000 } = {}) {
   const started = Date.now();
   let frame = null;
   while (!frame) {
-    frame = t3.page.frames().find((f) => new URL(f.url()).pathname.startsWith('/api/warp/'));
+    frame = t3.page.frames().find((f) => f.url().startsWith(`${T3_ORIGIN}/api/warp/`));
     if (!frame && Date.now() - started > timeout) throw new Error('no Warp frame');
     if (!frame) await new Promise((resolve) => setTimeout(resolve, 100));
   }

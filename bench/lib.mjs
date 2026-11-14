@@ -131,13 +131,17 @@ export async function openWarp(chrome, pageUrl, { cold = false, settings = {} } 
   const prefix = isT3 ? 'warp:' : '';
   // Warp on the web keeps each setting in localStorage: its JSON value, stored as a JSON
   // string. The ones a scenario sets are removed first, so a run never starts with what an
-  // earlier one left
+  // earlier one left. A cold run on T3 drops all of Warp's keys, as clearing the standalone
+  // origin does
   await page.addInitScript(
-    ([entries, prefix]) => {
-      for (const key of ['MaximumHistoryMemoryMb', 'MaximumTotalHistoryMemoryMb']) localStorage.removeItem(prefix + key);
+    ([entries, prefix, dropAll]) => {
+      const keys = dropAll ? Object.keys(localStorage).filter((key) => key.startsWith(prefix)) : [];
+      for (const key of [...keys, ...['MaximumHistoryMemoryMb', 'MaximumTotalHistoryMemoryMb'].map((key) => prefix + key)]) {
+        localStorage.removeItem(key);
+      }
       for (const [key, value] of Object.entries(entries)) localStorage.setItem(prefix + key, JSON.stringify(JSON.stringify(value)));
     },
-    [settings, prefix],
+    [settings, prefix, cold && isT3],
   );
   if (cold) {
     await cdp.send('Network.clearBrowserCache');
