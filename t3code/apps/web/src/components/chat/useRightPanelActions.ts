@@ -35,6 +35,7 @@ import { openDeviceSetupDialog } from "./ChatOverlayHosts";
 import { previewEnvironment } from "../../state/preview";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { ChatShortcutCommands } from "./useChatShortcuts";
+import { reloadWarpFrame, requestWarpFocus } from "../warp/warpFrameHost";
 interface RightPanelActionsInput {
   readonly activeThreadRef: ScopedThreadRef | null;
   readonly activeProject: EnvironmentProject | null;
@@ -62,6 +63,7 @@ interface RightPanelActionsInput {
   readonly explicitDiffOpenRef: { current: ScopedThreadRef | null };
   readonly onDiffPanelOpen: (() => void) | undefined;
   readonly closeRightPanelSurface: (surface: RightPanelSurface) => void;
+  readonly warpDisabledReason: string | null;
 }
 
 /**
@@ -95,6 +97,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     activeProjectCwd,
     explicitDiffOpenRef,
     onDiffPanelOpen,
+    warpDisabledReason,
   } = input;
 
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
@@ -161,6 +164,17 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     useRightPanelStore.getState().open(activeThreadRef, "device");
   };
   const addDeviceSurfaceStable = useStableCallback(addDeviceSurface);
+  const addWarpSurface = () => {
+    if (!activeThreadRef || warpDisabledReason !== null) return;
+    requestWarpFocus();
+    useRightPanelStore.getState().open(activeThreadRef, "warp");
+  };
+  const addWarpSurfaceStable = useStableCallback(addWarpSurface);
+  const reloadWarpStable = useStableCallback(() => {
+    // Focus waits for the new frame, so the old one being removed can't take it
+    reloadWarpFrame();
+    requestWarpFocus();
+  });
   const openFileSurface = (relativePath: string) => {
     if (!activeThreadRef || !activeProject) return;
     useRightPanelStore.getState().openFile(activeThreadRef, relativePath);
@@ -213,6 +227,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     if (surface.kind === "terminal") {
       focusTerminal(activeThreadRef, surface.activeTerminalId);
     }
+    if (surface.kind === "warp" && warpDisabledReason === null) requestWarpFocus();
     if (surface.kind === "diff" && !diffOpen) {
       onDiffPanelOpen?.();
     }
@@ -226,6 +241,9 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     }
     useRightPanelStore.getState().toggleVisibility(activeThreadRef);
     focusActivePanelTerminal(activeThreadRef);
+    if (activeRightPanelSurface?.kind === "warp" && warpDisabledReason === null) {
+      requestWarpFocus();
+    }
   };
   const toggleRightPanelStable = useStableCallback(toggleRightPanel);
   const toggleThreadPanel = () => {
@@ -344,6 +362,8 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     shortcuts,
     activateRightPanelSurfaceStable,
     addDeviceSurfaceStable,
+    addWarpSurfaceStable,
+    reloadWarpStable,
     addDiffSurfaceStable,
     addFilesSurfaceStable,
     addPullRequestSurfaceStable,

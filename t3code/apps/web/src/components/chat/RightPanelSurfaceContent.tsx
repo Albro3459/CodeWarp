@@ -33,6 +33,7 @@ const DevicePanel = lazy(() =>
   import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
 );
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
+const WarpSurface = lazy(() => import("../warp/WarpSurface"));
 
 type RightPanelTerminalProps = Omit<
   PersistentThreadTerminalPanelProps,
@@ -79,6 +80,7 @@ export function RightPanelSurfaceContent(props: {
   readonly pullRequest: RightPanelPullRequestProps;
   readonly files: RightPanelFileProps;
   readonly sideChatParentPanel: SideChatParentPanel;
+  readonly warpDisabledReason: string | null;
 }) {
   const { surface, threadRef, visible, onCloseSurface } = props;
   if (surface === null) return null;
@@ -197,6 +199,18 @@ export function RightPanelSurfaceContent(props: {
               props.onCloseSurface(surface);
               useRightPanelStore.getState().show(threadRef);
             }}
+          />
+        </Suspense>
+      );
+    case "warp":
+      // No key: the slot only reports a place for the one iframe every thread shares
+      return (
+        <Suspense fallback={null}>
+          <WarpSurface
+            cwd={props.files.workspaceRoot ?? null}
+            visible={visible}
+            keybindings={props.keybindings}
+            disabledReason={props.warpDisabledReason}
           />
         </Suspense>
       );

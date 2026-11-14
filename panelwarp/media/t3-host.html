@@ -122,6 +122,50 @@
       }
     }, KEEPALIVE_MS / 4);
 
+    // A hidden iframe still gets animation frames, and Warp builds and draws a frame in each one
+    // it asks for (winit's RedrawRequested), so a shell flooding while hidden kept T3's main thread
+    // busy drawing for nobody (docs/warp-surface-plan.md, decision 12). warp.js calls
+    // window.requestAnimationFrame by name, so while the parent says the frame is hidden the
+    // callbacks wait here, and they all run on the first frame after it is shown again. Output is
+    // still parsed while hidden
+    const nativeRequestFrame = window.requestAnimationFrame.bind(window);
+    const nativeCancelFrame = window.cancelAnimationFrame.bind(window);
+    // Held callbacks get negative ids, which never collide with the browser's
+    const heldFrames = new Map();
+    const releasedFrames = new Map();
+    let nextHeldFrame = -1;
+    let framesHeld = false;
+    window.requestAnimationFrame = (callback) => {
+      if (!framesHeld) return nativeRequestFrame(callback);
+      const id = nextHeldFrame--;
+      heldFrames.set(id, callback);
+      return id;
+    };
+    window.cancelAnimationFrame = (id) => {
+      if (heldFrames.delete(id)) return;
+      // A held callback that was released runs under a new id
+      if (releasedFrames.has(id)) {
+        nativeCancelFrame(releasedFrames.get(id));
+        releasedFrames.delete(id);
+        return;
+      }
+      nativeCancelFrame(id);
+    };
+    function holdFrames(held) {
+      framesHeld = held;
+      if (held) return;
+      for (const [id, callback] of heldFrames) {
+        releasedFrames.set(
+          id,
+          nativeRequestFrame((time) => {
+            releasedFrames.delete(id);
+            callback(time);
+          }),
+        );
+      }
+      heldFrames.clear();
+    }
+
     const loading = {
       root: document.getElementById('loading'),
       bar: document.querySelector('#loading .bar'),
@@ -228,12 +272,9 @@
     })();
     wasmModule.catch(() => {}); // Reported by loadWarp
 
-    // Warp reads its settings once init() starts. Until then a snapshot can still replace them
-    let settingsRead = false;
     async function loadWarp() {
       const [{ default: init }, module] = await Promise.all([warpJs, wasmModule]);
       phase('compiled');
-      settingsRead = true;
       try {
         await init({ module_or_path: module });
       } catch (error) {
@@ -339,68 +380,17 @@
     );
 
     window.addEventListener('focus', () => document.querySelector('canvas')?.focus());
-
-    // Writes from the parent go through the original methods, so the mirror below never reports
-    // them back
-    const { setItem, removeItem } = Storage.prototype;
-    function warpKeys() {
-      const keys = [];
-      for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i);
-        if (key.startsWith(STORAGE_PREFIX)) keys.push(key);
-      }
-      return keys;
-    }
-    function writeSilently(changes) {
-      for (const [key, value] of Object.entries(changes)) {
-        if (!key.startsWith(STORAGE_PREFIX)) continue;
-        if (value === null) removeItem.call(localStorage, key);
-        else setItem.call(localStorage, key, String(value));
-      }
-    }
-    // A snapshot as changes: its entries, and removal of every other `warp:` key
-    function snapshotChanges(entries) {
-      const changes = {};
-      for (const key of warpKeys()) if (!Object.hasOwn(entries, key)) changes[key] = null;
-      return Object.assign(changes, entries);
-    }
-    // Changes from the server's copy once Warp runs: written silently, then our Warp build re-reads
-    // its settings (app/src/platform/wasm.rs, host_settings)
-    function applyUpdate(changes) {
-      writeSilently(changes);
-      window.warpPanelReloadSettings?.();
-    }
-
-    // Keys Warp has written since it started, which a late snapshot must not overwrite
-    const writtenByWarp = new Set();
-    // Reports Warp's own writes to the parent, batched for 200 ms
-    function mirrorLocalStorage() {
-      const pending = new Map();
-      let flushTimer = null;
-      const flush = () => {
-        clearTimeout(flushTimer);
-        if (!pending.size) return;
-        toParent({ type: 'warp-storage-changes', changes: Object.fromEntries(pending) });
-        pending.clear();
-      };
-      // "Reload Warp" removes the iframe, which would drop a batch still waiting
-      window.addEventListener('pagehide', flush);
-      const queue = (key, value) => {
-        writtenByWarp.add(key);
-        pending.set(key, value);
-        clearTimeout(flushTimer);
-        flushTimer = setTimeout(flush, 200);
-      };
-      const isWarpKey = (storage, key) => storage === localStorage && String(key).startsWith(STORAGE_PREFIX);
-      Storage.prototype.setItem = function (key, value) {
-        setItem.call(this, key, value);
-        if (isWarpKey(this, key)) queue(String(key), String(value));
-      };
-      Storage.prototype.removeItem = function (key) {
-        removeItem.call(this, key);
-        if (isWarpKey(this, key)) queue(String(key), null);
-      };
-    }
+    // Warp cancels pointerdown, which also cancels the browser's focus change, so a click into the
+    // frame would leave the keyboard with T3. The parent also learns of the click this way: its
+    // window blurs, and it closes its open menus. Touch keeps Warp's own hidden input focused, for
+    // the soft keyboard
+    window.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (e.pointerType === 'mouse') document.querySelector('canvas')?.focus();
+      },
+      true,
+    );
 
     let started = false;
     function startWarp() {
@@ -415,12 +405,8 @@
     }
 
     if (embedded) {
-      mirrorLocalStorage();
-      // Warp starts once it has the thread's folder and the settings, or after 5 s with what it
-      // has: the cached settings, and no folder if the thread never came. A snapshot whose entries
-      // are null means the server has no copy, so the cached settings stay
-      let hasThread = false;
-      let hasSnapshot = false;
+      // Warp starts once it has the thread's folder, or after 5 s without one. The cached settings
+      // stay as they are: the parent sends none (decision 10)
       window.addEventListener('message', (e) => {
         if (!fromParent(e)) return;
         const msg = e.data || {};
@@ -428,20 +414,9 @@
         if (msg.type === 'warp-thread') {
           // Used by later panes and reconnects; panes already open keep their folder
           setPtyParam('default_cwd', msg.cwd || null);
-          hasThread = true;
-          if (hasSnapshot) startWarp();
-        } else if (msg.type === 'warp-storage-snapshot') {
-          if (settingsRead) {
-            // A late copy only adds its values, and Warp's own writes since it started win
-            const entries = Object.entries(msg.entries || {}).filter(([key]) => !writtenByWarp.has(key));
-            if (entries.length) applyUpdate(Object.fromEntries(entries));
-            return;
-          }
-          if (msg.entries) writeSilently(snapshotChanges(msg.entries));
-          hasSnapshot = true;
-          if (hasThread) startWarp();
-        } else if (msg.type === 'warp-storage-update') {
-          applyUpdate(msg.changes || {});
+          startWarp();
+        } else if (msg.type === 'warp-visibility') {
+          holdFrames(msg.hidden === true);
         } else if (msg.type === 'warp-focus') {
           canvas?.focus();
         } else if (msg.type === 'warp-routed-keys') {
@@ -475,7 +450,7 @@
         }
       });
       // The only message the parent can count on being heard: it answers each one, including after
-      // a reload inside the frame, with warp-thread, warp-routed-keys and warp-storage-snapshot
+      // a reload inside the frame, with warp-thread, warp-routed-keys and warp-visibility
       toParent({ type: 'warp-ready' });
       setTimeout(startWarp, 5000);
     } else {
