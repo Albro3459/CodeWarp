@@ -5,6 +5,8 @@
 
 const vscode = require('vscode');
 
+const { decode, encode } = require('./settingsStore');
+
 /** Storage key -> default, matching app/src/settings/host_ai.rs in the Warp fork. */
 const DEFAULTS = {
   HostAiFastModel: 'deepseek/deepseek-v4.1-flash',
@@ -38,10 +40,6 @@ const DEFAULT_KEYS_TO_VSCODE = {
   // Warp would otherwise take Cmd+Q as its own (no-op) quit.
   'cmd+q': 'workbench.action.quit',
 };
-
-// localStorage holds each setting as a JSON string of its JSON-serialized value.
-const decode = (raw) => JSON.parse(JSON.parse(raw));
-const encode = (value) => JSON.stringify(JSON.stringify(value));
 
 class PanelSettings {
   /**
