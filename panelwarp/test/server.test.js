@@ -61,3 +61,56 @@ test("a shell handed over by the previous build's PTY host reaches the page whol
   ]);
   assert.deepEqual(fromPage, [[size, false]]);
 });
+
+// Polls `check` until it holds or `ms` pass
+async function until(check, what, ms = 5000) {
+  const started = Date.now();
+  while (!check()) {
+    if (Date.now() - started > ms) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+async function paneSetup(t) {
+  const logs = [];
+  const server = await startServer({ bundleDir: __dirname, token: 'f'.repeat(64), log: (line) => logs.push(line) });
+  const pages = [];
+  t.after(() => {
+    for (const page of pages) page.terminate();
+    server.close();
+  });
+  const open = async () => {
+    const page = new WebSocket(`${server.ptyBaseUrl}&shell=zsh&pane=abc123`);
+    pages.push(page);
+    await once(page, 'open');
+    return page;
+  };
+  return { server, logs, open };
+}
+
+test("a reloaded page that connects before its old socket closes gets the pane's shell", { timeout: 10000 }, async (t) => {
+  const { server, logs, open } = await paneSetup(t);
+  const old = await open();
+  await until(() => server.stats().sessions === 1, 'the first shell');
+  await open();
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  // No second shell while the old page still has the pane
+  assert.equal(server.stats().sessions, 1);
+  old.close();
+  // The new page found the shell detached. A shell that never ran Warp's bootstrap can't be
+  // adopted, so it's replaced, where a real one would be taken over
+  await until(() => logs.some((line) => line.includes("can't be taken over")), 'the old shell to be found');
+  await until(() => server.stats().attached === 1 && server.stats().sessions === 1, 'the new page to get a shell');
+});
+
+test('another page showing the same pane gets its own shell after a short wait', { timeout: 10000 }, async (t) => {
+  const { server, logs, open } = await paneSetup(t);
+  await open();
+  await until(() => server.stats().sessions === 1, 'the first shell');
+  const started = Date.now();
+  await open();
+  await until(() => server.stats().sessions === 2, 'the second shell');
+  assert.ok(Date.now() - started >= 1000, `second shell after ${Date.now() - started} ms`);
+  assert.equal(server.stats().attached, 2);
+  assert.ok(!logs.some((line) => line.includes("can't be taken over")));
+});

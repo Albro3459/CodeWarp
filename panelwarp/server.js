@@ -58,6 +58,9 @@ const FALLBACK_FONTS_DIR = path.join(__dirname, 'media', 'fallback-fonts');
 // A shell whose page disconnected (sleep, network change) waits this long for it to reattach,
 // buffering up to DETACHED_BUFFER_BYTES of output meanwhile.
 const DETACHED_TIMEOUT_MS = 10 * 60 * 1000;
+// How long a page asking for a pane waits for the page that still has it to let go. A reloaded
+// page (T3's "Reload Warp", a page reload) can connect before its old socket has closed
+const DETACH_WAIT_MS = 1500;
 const DETACHED_BUFFER_BYTES = 2 * 1024 * 1024;
 
 // PTY reads (1 KB at most on macOS) that arrive together go out as one frame, since the page
@@ -384,6 +387,31 @@ async function startServer({
     }
 
     const pane = /^[0-9a-f]{1,64}$/.test(url.searchParams.get('pane') || '') ? url.searchParams.get('pane') : null;
+    const attached = pane && [...sessions.values()].find((s) => s.pane === pane && s.ws);
+    if (attached) {
+      // The page talks right away (its size); kept until the pane's shell is settled
+      const early = [];
+      const keep = (data, isBinary) => early.push([data, isBinary]);
+      ws.on('message', keep);
+      waitForDetach(attached).then(() => {
+        ws.off('message', keep);
+        if (ws.readyState !== WebSocket.OPEN) return;
+        connectPane(ws, url, pane);
+        for (const [data, isBinary] of early) ws.emit('message', data, isBinary);
+      });
+      return;
+    }
+    connectPane(ws, url, pane);
+  });
+
+  async function waitForDetach(session) {
+    const until = Date.now() + DETACH_WAIT_MS;
+    while (session.ws && sessions.has(session.id) && Date.now() < until) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+
+  function connectPane(ws, url, pane) {
     if (pane) {
       // Another page (window) may show the same restored pane; only a detached shell is taken.
       const previous = [...sessions.values()].find((s) => s.pane === pane && !s.ws);
@@ -412,7 +440,7 @@ async function startServer({
       }
     }
     spawnShell(ws, url, pane);
-  });
+  }
 
   function spawnShell(ws, url, pane) {
 
