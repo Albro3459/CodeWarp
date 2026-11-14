@@ -55,6 +55,7 @@
     const STORAGE_PREFIX = 'warp:';
     const PTY_PREFIX = '#pty_url=';
     const KEEPALIVE_MS = 20000;
+    const SETTINGS_PATH = '/api/warp/settings';
     const embedded = window.parent !== window;
     const toParent = (msg) => window.parent.postMessage(msg, location.origin);
     const fromParent = (e) => e.source === window.parent && e.origin === location.origin;
@@ -103,8 +104,8 @@
     window.WebSocket = class extends NativeWebSocket {
       constructor(url, protocols) {
         super(url, protocols);
-        // `{}` means nothing only to the PTY host
-        if (new URL(url, location.href).pathname !== '/api/warp/pty') return;
+        // `{}` means nothing only to the PTY host and the settings route
+        if (!['/api/warp/pty', SETTINGS_PATH].includes(new URL(url, location.href).pathname)) return;
         lastTraffic.set(this, performance.now());
         this.addEventListener('message', () => lastTraffic.set(this, performance.now()));
         this.addEventListener('close', () => lastTraffic.delete(this));
@@ -390,6 +391,7 @@
     async function loadWarp() {
       const [{ default: init }, module, { tabId, json }] = await Promise.all([warpJs, wasmModule, layout]);
       phase('compiled');
+      settingsRead = true;
       // Read once at startup (host_session::load), with no saved blocks yet
       window.warpPanelSession = () => (json === null ? null : `{"session":${json},"blocks":{}}`);
       window.warpPanelSaveSession = saveLayouts(tabId);
@@ -510,11 +512,197 @@
       true,
     );
 
+    // Warp's settings (decision 10). settings.toml and keybindings.yaml on T3's server hold them,
+    // and localStorage is this browser's working copy. The page gets them over its own socket,
+    // which then carries changes both ways: Warp's writes go up, and changes from other tabs,
+    // other browsers and edits to the files come down
+    // Writes from the server go through the original methods, so the mirror never sends them back
+    const { setItem, removeItem } = Storage.prototype;
+    // What this runtime last loaded or wrote for each `warp:` key, so its own changes don't come
+    // back as a reload. localStorage can't tell: another tab in this browser already holds what
+    // the first one wrote
+    const known = new Map();
+    // Warp's writes the server hasn't saved yet: waiting to go, and sent but not yet confirmed
+    // with `saved`. A copy from the server leaves these alone
+    const unsent = new Map();
+    const inFlight = [];
+    // Warp reads its settings once init() starts
+    let settingsRead = false;
+    let settingsSocket = null;
+    // Whether the session may save settings, from the server's copy. null until it comes
+    let canWrite = null;
+    let reconnectMs = 1000;
+    let settingsArrived;
+    const settingsReady = new Promise((resolve) => {
+      settingsArrived = resolve;
+    });
+    // The server's limits (WarpSettingsHttp.ts). A value it would refuse stays in this browser,
+    // since one bad key closes the socket and loses the rest of the batch
+    const MAX_KEYS = 1000;
+    // The server counts the message's UTF-8 bytes; this leaves room for the wrapper
+    const MAX_BATCH_BYTES = 4 * 1024 * 1024 - 1024;
+    const MAX_VALUE_CHARS = 1024 * 1024;
+    const utf8 = new TextEncoder();
+    const KEY = /^warp:[^\u0000-\u001f\u007f-\u009f]{1,256}$/u;
+
+    function warpKeys() {
+      const keys = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (key.startsWith(STORAGE_PREFIX)) keys.push(key);
+      }
+      return keys;
+    }
+    for (const key of warpKeys()) known.set(key, localStorage.getItem(key));
+    // T3 shares the origin's storage quota, so a full one must not stop Warp from starting
+    function writeSilently(changes) {
+      for (const [key, value] of Object.entries(changes)) {
+        if (!key.startsWith(STORAGE_PREFIX)) continue;
+        try {
+          if (value === null) removeItem.call(localStorage, key);
+          else setItem.call(localStorage, key, String(value));
+        } catch {}
+      }
+    }
+    const pendingKeys = () => new Set([...unsent.keys(), ...inFlight.flatMap((batch) => Object.keys(batch))]);
+    function sendUnsent() {
+      if (canWrite !== true || !unsent.size || settingsSocket?.readyState !== WebSocket.OPEN) return;
+      let batch = {};
+      let bytes = 0;
+      const flush = () => {
+        if (!Object.keys(batch).length) return;
+        settingsSocket.send(JSON.stringify({ type: 'save', changes: batch }));
+        inFlight.push(batch);
+        batch = {};
+        bytes = 0;
+      };
+      for (const [key, value] of unsent) {
+        if (!KEY.test(key) || (value !== null && value.length > MAX_VALUE_CHARS)) continue;
+        const size = utf8.encode(JSON.stringify(key) + JSON.stringify(value)).length + 2;
+        if (size > MAX_BATCH_BYTES) continue;
+        if (Object.keys(batch).length >= MAX_KEYS || bytes + size > MAX_BATCH_BYTES) flush();
+        batch[key] = value;
+        bytes += size;
+      }
+      flush();
+      unsent.clear();
+    }
+    // Values from the server that differ from this runtime's, written silently. Once Warp runs,
+    // our Warp build re-reads its settings (app/src/platform/wasm.rs, host_settings). Each reload
+    // re-reads every setting, so a push that changes nothing here is skipped
+    function applyChanges(changes) {
+      const changed = {};
+      for (const [key, value] of Object.entries(changes)) {
+        if (!key.startsWith(STORAGE_PREFIX) || (typeof value !== 'string' && value !== null)) continue;
+        if (known.get(key) === value || (value === null && !known.has(key))) continue;
+        if (value === null) known.delete(key);
+        else known.set(key, value);
+        changed[key] = value;
+      }
+      if (!Object.keys(changed).length) return;
+      writeSilently(changed);
+      if (settingsRead) window.warpPanelReloadSettings?.();
+    }
+    function onSnapshot({ entries, canWrite: writable }) {
+      phase('settingsLoaded');
+      canWrite = writable === true;
+      // A read-only session's changes stay in this browser until the page reloads
+      if (!canWrite) unsent.clear();
+      if (entries === null) {
+        // The server has no files yet, so this browser's keys seed them
+        if (canWrite) for (const key of warpKeys()) unsent.set(key, localStorage.getItem(key));
+      } else if (!settingsRead) {
+        // Before Warp reads them, the server's copy replaces every `warp:` key, so a stale
+        // browser loses to the server
+        const changes = {};
+        for (const key of warpKeys()) if (!Object.hasOwn(entries, key)) changes[key] = null;
+        Object.assign(changes, entries);
+        writeSilently(changes);
+        // A seed from an earlier socket that never got through: another browser seeded first
+        unsent.clear();
+        known.clear();
+        for (const [key, value] of Object.entries(entries)) known.set(key, value);
+      } else {
+        // A copy after Warp started (late, or after a reconnect): what differs, removals included,
+        // except what Warp wrote that the server hasn't saved yet
+        const pending = pendingKeys();
+        const changes = {};
+        for (const key of warpKeys()) if (!Object.hasOwn(entries, key)) changes[key] = null;
+        Object.assign(changes, entries);
+        for (const key of pending) delete changes[key];
+        applyChanges(changes);
+      }
+      sendUnsent();
+      settingsArrived();
+    }
+    function connectSettings() {
+      const url = new URL(SETTINGS_PATH, location.href);
+      url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const socket = new WebSocket(url);
+      settingsSocket = socket;
+      socket.onmessage = (e) => {
+        let msg;
+        try {
+          msg = JSON.parse(e.data);
+        } catch {
+          return;
+        }
+        if (msg?.type === 'snapshot') {
+          reconnectMs = 1000;
+          onSnapshot(msg);
+        } else if (msg?.type === 'changes' && msg.changes) {
+          // This page's own write of a key it hasn't seen `saved` for lands on the server last
+          const pending = pendingKeys();
+          applyChanges(Object.fromEntries(Object.entries(msg.changes).filter(([key]) => !pending.has(key))));
+        } else if (msg?.type === 'saved') {
+          inFlight.shift();
+        }
+      };
+      socket.onclose = (e) => {
+        if (settingsSocket === socket) settingsSocket = null;
+        // Sent changes the server never confirmed go again, newest last, unless Warp has written
+        // them since
+        const rewritten = new Set(unsent.keys());
+        for (const batch of inFlight.splice(0)) {
+          for (const [key, value] of Object.entries(batch)) if (!rewritten.has(key)) unsent.set(key, value);
+        }
+        // A server without the route, or one restarting: Warp starts from the cached keys, and the
+        // page keeps trying, so the next copy catches it up. One that refused a save (1008) isn't
+        // retried quickly
+        settingsArrived();
+        if (e.code === 1008) reconnectMs = 30000;
+        setTimeout(connectSettings, reconnectMs);
+        reconnectMs = Math.min(reconnectMs * 2, 30000);
+      };
+    }
+    connectSettings();
+
+    // Sends Warp's own writes to the server, batched for 200 ms
+    let flushTimer = null;
+    const queue = (key, value) => {
+      known.set(key, value);
+      if (canWrite === false) return;
+      unsent.set(key, value);
+      clearTimeout(flushTimer);
+      flushTimer = setTimeout(sendUnsent, 200);
+    };
+    const isWarpKey = (storage, key) => storage === localStorage && String(key).startsWith(STORAGE_PREFIX);
+    Storage.prototype.setItem = function (key, value) {
+      setItem.call(this, key, value);
+      if (isWarpKey(this, key)) queue(String(key), String(value));
+    };
+    Storage.prototype.removeItem = function (key) {
+      removeItem.call(this, key);
+      if (isWarpKey(this, key)) queue(String(key), null);
+    };
+    // "Reload Warp" removes the iframe, which would drop a batch still waiting
+    window.addEventListener('pagehide', sendUnsent);
+
     let started = false;
     function startWarp() {
       if (started) return;
       started = true;
-      phase('settingsReceived');
+      phase('starting');
       // T3's bundle is built with terminal_only, which never asks for a user (RootView::new)
       loadWarp().catch((error) => {
         loading.set(`Warp failed to start: ${error?.message || error}`, null);
@@ -522,9 +710,15 @@
       });
     }
 
+    // Warp starts once it has the settings and, embedded, the thread's folder. After 5 s it starts
+    // with what it has: the cached settings, and no folder if the thread never came
+    let hasThread = !embedded;
+    settingsReady.then(() => {
+      if (hasThread) startWarp();
+    });
+    setTimeout(startWarp, 5000);
+
     if (embedded) {
-      // Warp starts once it has the thread's folder, or after 5 s without one. The cached settings
-      // stay as they are: the parent sends none (decision 10)
       window.addEventListener('message', (e) => {
         if (!fromParent(e)) return;
         const msg = e.data || {};
@@ -532,7 +726,8 @@
         if (msg.type === 'warp-thread') {
           // Used by later panes and reconnects; panes already open keep their folder
           setPtyParam('default_cwd', msg.cwd || null);
-          startWarp();
+          hasThread = true;
+          settingsReady.then(startWarp);
         } else if (msg.type === 'warp-visibility') {
           holdFrames(msg.hidden === true);
         } else if (msg.type === 'warp-focus') {
@@ -570,9 +765,6 @@
       // The only message the parent can count on being heard: it answers each one, including after
       // a reload inside the frame, with warp-thread, warp-routed-keys and warp-visibility
       toParent({ type: 'warp-ready' });
-      setTimeout(startWarp, 5000);
-    } else {
-      startWarp();
     }
   </script>
 </body>
