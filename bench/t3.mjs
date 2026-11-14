@@ -93,10 +93,10 @@ export async function openT3(chrome, route = '/') {
   return { page, cdp, chrome, rendererPid };
 }
 
-/** Waits for Warp's iframe in a T3 page (the first frame under `url`) and its first usable
- * prompt. Returns an object shaped like openWarp's, so lib.mjs's helpers drive the frame: they
+/** Waits for Warp's iframe in a T3 page (the first frame under `url`) and, unless `prompt` is
+ * false, its first usable prompt. Returns an object shaped like openWarp's, so lib.mjs's helpers drive the frame: they
  * evaluate in the frame and type with the page's keyboard, which goes to whatever has focus */
-export async function attachWarpFrame(t3, { timeout = 60000, url = `${T3_ORIGIN}/api/warp/` } = {}) {
+export async function attachWarpFrame(t3, { timeout = 60000, url = `${T3_ORIGIN}/api/warp/`, prompt = true } = {}) {
   const started = Date.now();
   let frame = null;
   while (!frame) {
@@ -113,6 +113,7 @@ export async function attachWarpFrame(t3, { timeout = 60000, url = `${T3_ORIGIN}
     close: () => t3.page.close(),
   };
   const warp = { page: facade, frame, cdp: t3.cdp, chrome: t3.chrome, rendererPid: t3.rendererPid, sockets: 0 };
-  warp.prompt = await waitPrompt(warp);
+  // A restored Warp takes over running shells, whose prompts came long before
+  if (prompt) warp.prompt = await waitPrompt(warp);
   return warp;
 }

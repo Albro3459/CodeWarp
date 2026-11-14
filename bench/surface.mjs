@@ -186,6 +186,84 @@ async function warpTabMenu(t3, id) {
   await sleep(600);
 }
 
+/** Waits for `check` to hold, up to `ms`, and returns the time it took or null */
+async function within(ms, check) {
+  const started = Date.now();
+  while (Date.now() - started < ms) {
+    if (await check()) return Date.now() - started;
+    await sleep(25);
+  }
+  return null;
+}
+
+/** Types a command into whichever Warp pane has the focus and waits for its block to finish.
+ * Returns the socket the command ran on */
+async function runInFocusedPane(t3, warp, command) {
+  await assertWarpFocused(t3);
+  const typed = await pageNow(warp);
+  await t3.page.keyboard.type(command);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    await sleep(300);
+    await assertWarpFocused(t3);
+    await t3.page.keyboard.press('Enter');
+    const socket = await warp.frame.evaluate(async (typed) => {
+      const started = performance.now();
+      while (performance.now() - started < 3000) {
+        const i = window.__bench.sockets.findIndex((s) => s.hooks.some((h) => h.name === 'Preexec' && !h.inBand && h.t > typed));
+        if (i >= 0) return i;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      return -1;
+    }, typed);
+    if (socket >= 0) {
+      await warp.frame.evaluate(([i, t]) => window.__bench.waitHook(i, 'Precmd', t, 60000), [socket, typed]);
+      return socket;
+    }
+  }
+  throw new Error(`Warp did not run: ${command}`);
+}
+
+/** The pid of the shell in the focused Warp pane */
+async function focusedShellPid(t3, warp, name) {
+  await runInFocusedPane(t3, warp, `echo $$ > ${OUT_DIR}/${name}`);
+  return Number(shellOutput(name));
+}
+
+const tabIdOf = (warp) => warp.frame.evaluate(() => sessionStorage.getItem('warp:tab-id'));
+
+/** Waits until `count` of the frame's PTY sockets were handed a running shell (the daemon's
+ * `adopt`), and returns how many were */
+async function waitAdopted(warp, count, ms = 30000) {
+  return warp.frame.evaluate(
+    async ([count, ms]) => {
+      const adopted = () => window.__bench.sockets.filter((s) => s.control.some((c) => c.kind.startsWith('adopt'))).length;
+      const started = performance.now();
+      while (adopted() < count && performance.now() - started < ms) await new Promise((resolve) => setTimeout(resolve, 100));
+      return adopted();
+    },
+    [count, ms],
+  );
+}
+
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** Opens Warp on the first thread of a fresh T3 page and waits for its prompt */
+async function openWarpPage(chrome) {
+  const t3 = await openT3(chrome, '/');
+  await gotoThread(t3, 0);
+  await showWarp(t3);
+  const warp = await attachWarpFrame(t3);
+  await frameLocator(t3).focus();
+  return { t3, warp };
+}
+
 /** Records, every frame of T3's page, any part of the visible iframe outside the right panel: Warp
  * drawn over the chat */
 const watchFlashes = (t3) =>
@@ -225,7 +303,9 @@ const scenarios = {
     page.on('request', (request) => requests.push(request.url()));
     page.on('websocket', (socket) => requests.push(socket.url()));
     page.on('response', (response) => {
-      if (response.status() >= 400) failures.push(`${response.status()} ${response.url()}`);
+      // A tab with no saved layout yet gets a 404 for it
+      const noLayout = response.status() === 404 && response.url().startsWith(`${T3_ORIGIN}/api/warp/layout/`);
+      if (response.status() >= 400 && !noLayout) failures.push(`${response.status()} ${response.url()}`);
     });
     // A static file on the origin, so the storage is read before any page script runs. Warp's
     // keys go first, so Warp writes its startup keys again where the check sees them
@@ -272,6 +352,106 @@ const scenarios = {
     } finally {
       await restoreClientSettings(chrome, oldSettings);
     }
+  },
+
+  /** Step 5: items 7 and 9 (Reload Warp and a page reload bring back the tabs with their shells),
+   * two browser tabs keep separate layouts, a duplicated tab starts fresh, and "Restore Warp tabs"
+   * brings back a closed tab's shells */
+  async layout({ chrome }) {
+    const { t3, warp } = await openWarpPage(chrome);
+    const { page } = t3;
+    // Two Warp tabs, each with its shell's pid
+    const first = await focusedShellPid(t3, warp, 'layout-1.txt');
+    await openWarpTab(t3, warp);
+    const second = await focusedShellPid(t3, warp, 'layout-2.txt');
+    const tabId = await tabIdOf(warp);
+    // Warp saves its layout every 2 s when it changes
+    await sleep(3000);
+    const cookie = await t3Cookie(chrome);
+    const saved = await fetch(`${T3_ORIGIN}/api/warp/layout/${tabId}`, { headers: { cookie } });
+    const savedTabs = saved.ok ? (await saved.json()).windows.reduce((n, w) => n + w.tabs.length, 0) : 0;
+    expect('the layout is saved under the browser tab\'s id', savedTabs === 2, `${saved.status}, ${savedTabs} tabs saved for ${tabId}`);
+
+    // 9. A page reload brings back the tabs with their shells still running. The second tab is
+    // the active one
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.locator('[data-testid=warp-slot]').waitFor({ timeout: 30000 }).catch(() => {});
+    let restored = await attachWarpFrame(t3, { prompt: false });
+    await frameLocator(t3).focus();
+    let adopted = await waitAdopted(restored, 2);
+    let now = await focusedShellPid(t3, restored, 'layout-3.txt');
+    expect('a page reload brings back the tabs with their shells', adopted === 2 && now === second && (await tabIdOf(restored)) === tabId,
+      `${adopted} of 2 shells taken over, focused pane's shell ${now} (was ${first} and ${second})`);
+
+    // 7. "Reload Warp" brings Warp back with its shells
+    const beforeReload = restored.frame;
+    await warpTabMenu(t3, 'reload-warp');
+    await within(10000, () => beforeReload.isDetached());
+    restored = await attachWarpFrame(t3, { prompt: false });
+    adopted = await waitAdopted(restored, 2);
+    now = await focusedShellPid(t3, restored, 'layout-4.txt');
+    expect('Reload Warp brings Warp back with its shells', adopted === 2 && now === second,
+      `${adopted} of 2 shells taken over, focused pane's shell ${now}`);
+
+    // Another browser tab gets its own layout and a fresh Warp
+    const other = await openWarpPage(chrome);
+    const otherId = await tabIdOf(other.warp);
+    const otherPid = await focusedShellPid(other.t3, other.warp, 'layout-5.txt');
+    const otherAdopted = await waitAdopted(other.warp, 1, 2000);
+    expect('two browser tabs keep separate layouts', otherId !== tabId && otherAdopted === 0 && ![first, second].includes(otherPid),
+      `ids ${tabId} and ${otherId}, the second tab took over ${otherAdopted} shells`);
+
+    // A duplicated tab copies sessionStorage, but the original holds its id's lock
+    const [duplicate] = await Promise.all([
+      chrome.browser.contexts()[0].waitForEvent('page'),
+      page.evaluate(() => window.open(location.href)),
+    ]);
+    // It starts with the original's id, which its Warp then can't lock
+    await duplicate.waitForLoadState('domcontentloaded');
+    const copiedId = await duplicate.evaluate(() => sessionStorage.getItem('warp:tab-id'));
+    const dup = { page: duplicate, cdp: await chrome.browser.contexts()[0].newCDPSession(duplicate), chrome, rendererPid: t3.rendererPid };
+    await duplicate.locator('[data-testid=warp-slot]').waitFor({ timeout: 30000 }).catch(() => {});
+    if (!(await duplicate.locator('[data-testid=warp-slot]').isVisible())) await showWarp(dup);
+    let dupFrame = null;
+    await within(30000, () => {
+      dupFrame = duplicate.frames().find((f) => f.url().startsWith(`${T3_ORIGIN}/api/warp/`)) ?? null;
+      return dupFrame !== null;
+    });
+    if (!dupFrame) throw new Error('no Warp frame in the duplicated tab');
+    await dupFrame.waitForFunction(() => sessionStorage.getItem('warp:tab-id') && document.querySelector('canvas'), null, { timeout: 30000 });
+    const dupId = await dupFrame.evaluate(() => sessionStorage.getItem('warp:tab-id'));
+    expect('a duplicated tab starts fresh under its own id', copiedId === tabId && dupId !== tabId && dupId !== otherId,
+      `copied ${copiedId === tabId ? 'the original\'s id' : copiedId}, original ${tabId}, duplicate now ${dupId}`);
+    await duplicate.close();
+
+    // "Restore Warp tabs" in the first tab brings back the closed tab's shell
+    await sleep(3000);
+    await other.t3.page.close();
+    await sleep(1500);
+    await warpTab(t3).click({ button: 'right' });
+    const restoreItem = page.locator(`[data-testid="context-menu-item-restore-warp:${otherId}"]`);
+    // The menu opens once the saved layouts are fetched
+    const listed = await restoreItem.waitFor({ state: 'visible', timeout: 5000 }).then(() => true, () => false);
+    const heldListed = await page.locator(`[data-testid="context-menu-item-restore-warp:${tabId}"]`).count();
+    const beforeRestore = restored.frame;
+    if (listed) await restoreItem.click();
+    else await page.keyboard.press('Escape');
+    let back = null;
+    if (listed) {
+      await within(10000, () => beforeRestore.isDetached());
+      back = await attachWarpFrame(t3, { prompt: false });
+      await waitAdopted(back, 1);
+      now = await focusedShellPid(t3, back, 'layout-6.txt');
+    }
+    // The layout the tab left stays saved
+    await sleep(1000);
+    const savedIds = await (await fetch(`${T3_ORIGIN}/api/warp/layout/`, { headers: { cookie } })).json().then((list) => list.map((l) => l.tabId));
+    expect('Restore Warp tabs brings back a closed tab\'s shell', listed && heldListed === 0 && now === otherPid && alive(otherPid) && savedIds.includes(tabId),
+      listed
+        ? `restored shell ${now}, the closed tab's was ${otherPid}; this tab's own layout ${heldListed ? 'was' : 'was not'} listed, and ${savedIds.includes(tabId) ? 'is still saved' : 'is gone'}`
+        : 'the closed tab was not listed');
+    await page.close();
+    return { tabId, otherId, dupId, first, second, otherPid };
   },
 
   /** Step 4, item 8: a shell in the surface keeps running while T3's server restarts, and its pane
@@ -535,13 +715,16 @@ async function surfaceChecks(chrome) {
   await page.keyboard.press('Meta+w');
   await sleep(500);
 
-  // "Reload Warp" replaces the frame with a new page and focuses it. Its shells come back in step 5
+  // "Reload Warp" replaces the frame with a new page, which takes over the shells, and focuses it
+  const oldFrame = warp.frame;
   await warpTabMenu(t3, 'reload-warp');
-  const reloaded = await attachWarpFrame(t3);
+  await within(10000, () => oldFrame.isDetached());
+  const reloaded = await attachWarpFrame(t3, { prompt: false });
+  const adopted = await waitAdopted(reloaded, 1);
   await sleep(500);
   const afterReload = await frameState(t3);
-  expect('Reload Warp brings up a new Warp page with the focus', !afterReload.marked && afterReload.focused && reloaded.prompt.frame > 0,
-    `new frame ${!afterReload.marked}, focused ${afterReload.focused}, prompt after ${round(reloaded.prompt.frame)} ms`);
+  expect('Reload Warp brings up a new Warp page with the focus', !afterReload.marked && afterReload.focused && adopted > 0,
+    `new frame ${!afterReload.marked}, focused ${afterReload.focused}, ${adopted} shells taken over`);
   await page.close();
   return { via, ctrlC, flashes, animations };
 }
