@@ -108,7 +108,7 @@ export async function connectChrome() {
 
 /** Opens a blank page in a window of its own, behind the app the user is in. A tab in a shared
  * window would be hidden, and a hidden tab stops drawing frames */
-async function openBackgroundPage(chrome, context) {
+export async function openBackgroundPage(chrome, context) {
   const opened = context.waitForEvent('page');
   await chrome.system.send('Target.createTarget', { url: 'about:blank', newWindow: true, background: true });
   return opened;
@@ -126,16 +126,26 @@ export async function openWarp(chrome, pageUrl, { cold = false, settings = {} } 
   const page = await openBackgroundPage(chrome, context);
   const cdp = await context.newCDPSession(page);
   await page.addInitScript({ path: path.join(HERE, 'probe.js') });
+  // T3's host page keeps Warp's keys under a prefix, next to T3's own state and session
+  const isT3 = new URL(pageUrl).pathname.startsWith('/api/warp/');
+  const prefix = isT3 ? 'warp:' : '';
   // Warp on the web keeps each setting in localStorage: its JSON value, stored as a JSON
   // string. The ones a scenario sets are removed first, so a run never starts with what an
   // earlier one left
-  await page.addInitScript((entries) => {
-    for (const key of ['MaximumHistoryMemoryMb', 'MaximumTotalHistoryMemoryMb']) localStorage.removeItem(key);
-    for (const [key, value] of Object.entries(entries)) localStorage.setItem(key, JSON.stringify(JSON.stringify(value)));
-  }, settings);
+  await page.addInitScript(
+    ([entries, prefix]) => {
+      for (const key of ['MaximumHistoryMemoryMb', 'MaximumTotalHistoryMemoryMb']) localStorage.removeItem(prefix + key);
+      for (const [key, value] of Object.entries(entries)) localStorage.setItem(prefix + key, JSON.stringify(JSON.stringify(value)));
+    },
+    [settings, prefix],
+  );
   if (cold) {
     await cdp.send('Network.clearBrowserCache');
-    await cdp.send('Storage.clearDataForOrigin', { origin: new URL(pageUrl).origin, storageTypes: 'all' });
+    // On T3's origin only the wasm copy goes, so the session cookie and T3's state stay
+    await cdp.send('Storage.clearDataForOrigin', {
+      origin: new URL(pageUrl).origin,
+      storageTypes: isT3 ? 'cache_storage' : 'all',
+    });
   }
   await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
   const { windowId } = await chrome.system.send('Browser.getWindowForTarget', {
@@ -210,7 +220,8 @@ export async function newPane(warp, keys = 'Meta+t') {
   };
 }
 
-async function usage(pids) {
+/** Memory and CPU time by pid, from footprint.py */
+export async function usage(pids) {
   if (!pids.length) return {};
   const { stdout } = await run('python3', [path.join(HERE, 'footprint.py'), ...pids.map(String)]);
   return JSON.parse(stdout);

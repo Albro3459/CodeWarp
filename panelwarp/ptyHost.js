@@ -81,10 +81,12 @@ function openLog(file) {
 }
 
 /**
- * @param {{storageDir: string, bundleDir: string, staticPort?: number, log: (msg: string) => void}} options
+ * `env` replaces process.env as the base of the PTY host's environment, which its shells inherit.
+ * @param {{storageDir: string, bundleDir: string, staticPort?: number, log: (msg: string) => void,
+ *          env?: NodeJS.ProcessEnv}} options
  * @returns {Promise<{pid: number, pageUrl: string, staticOrigin: string, ptyBaseUrl: string}>}
  */
-async function ensurePtyHost({ storageDir, bundleDir, staticPort = 0, log }) {
+async function ensurePtyHost({ storageDir, bundleDir, staticPort = 0, log, env = process.env }) {
   fs.mkdirSync(storageDir, { recursive: true });
   const stateFile = path.join(storageDir, STATE_FILE);
   const key = buildKey(bundleDir);
@@ -107,7 +109,7 @@ async function ensurePtyHost({ storageDir, bundleDir, staticPort = 0, log }) {
     stdio: ['ignore', out, out],
     cwd: os.homedir(),
     env: {
-      ...process.env,
+      ...env,
       ELECTRON_RUN_AS_NODE: '1',
       WARP_PANEL_STATE: stateFile,
       WARP_PANEL_BUNDLE_DIR: bundleDir,

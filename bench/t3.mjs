@@ -1,0 +1,104 @@
+// Shared pieces for the scripts that drive Warp inside the T3 Code dev server: its origin, a
+// browser session in the bench Chrome, and the T3 server's process
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import { REPO, openBackgroundPage, waitPrompt } from './lib.mjs';
+
+const PROBE = fs.readFileSync(path.join(REPO, 'bench/probe.js'), 'utf8');
+
+/** The dev page's origin, the Vite port from the `[dev-runner]` line */
+export const T3_ORIGIN = process.env.BENCH_T3_ORIGIN || 'http://localhost:5733';
+/** The dev server's state folder. Never the live install's userdata */
+export const T3_STATE_DIR = process.env.BENCH_T3_STATE_DIR || path.join(os.homedir(), '.t3/dev');
+if (path.basename(T3_STATE_DIR) === 'userdata') throw new Error('BENCH_T3_STATE_DIR must not be a live userdata folder');
+
+/** panelwarp's copy of `ws`, so the bench needs no install of its own */
+export const WebSocket = createRequire(path.join(REPO, 'panelwarp/package.json'))('ws');
+
+/** The T3 server's pid, from the runtime file it writes at startup. `node --watch` restarts it
+ * under a new pid, so read it again after a restart */
+export function t3ServerPid() {
+  return JSON.parse(fs.readFileSync(path.join(T3_STATE_DIR, 'server-runtime.json'), 'utf8')).pid;
+}
+
+/** The PTY daemon's pid. Its state file also holds the daemon token, which is never read here */
+export function daemonPid() {
+  return JSON.parse(fs.readFileSync(path.join(T3_STATE_DIR, 'warp/daemon/pty-host.json'), 'utf8')).pid;
+}
+
+/** Cookie header for the dev server, from the bench Chrome's session. The first run pairs the
+ * bench Chrome with BENCH_T3_PAIRING_URL: a pairing link from the dev page's Settings, which
+ * carries standard scopes, or the startup pairing URL the dev server prints, which carries admin
+ * ones. Neither is ever printed or saved */
+export async function t3Cookie(chrome) {
+  const context = chrome.browser.contexts()[0];
+  let cookies = await context.cookies(T3_ORIGIN);
+  if (!cookies.length && process.env.BENCH_T3_PAIRING_URL) {
+    const page = await openBackgroundPage(chrome, context);
+    await page.goto(process.env.BENCH_T3_PAIRING_URL);
+    await page.waitForURL((url) => !url.pathname.startsWith('/pair'), { timeout: 30000 });
+    await page.close();
+    cookies = await context.cookies(T3_ORIGIN);
+  }
+  if (!cookies.length) throw new Error(`no T3 session in the bench Chrome for ${T3_ORIGIN}. Set BENCH_T3_PAIRING_URL once`);
+  return cookies.map((cookie) => `${cookie.name}=${cookie.value}`).join('; ');
+}
+
+/** URL of the Warp PTY route on the dev origin, as the host page builds it */
+export function ptyUrl(params) {
+  const url = new URL('/api/warp/pty', T3_ORIGIN.replace(/^http/, 'ws'));
+  for (const [name, value] of Object.entries(params)) url.searchParams.set(name, String(value));
+  return url.toString();
+}
+
+/** Opens the dev page at `route` in a background window of its own. The probe runs only in
+ * Warp's frame, so T3's own sockets and frames stay out of its records */
+export async function openT3(chrome, route = '/') {
+  const context = chrome.browser.contexts()[0];
+  const page = await openBackgroundPage(chrome, context);
+  const cdp = await context.newCDPSession(page);
+  await page.addInitScript({ content: `if (location.pathname.startsWith('/api/warp/')) {${PROBE}\n}` });
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  const { windowId } = await chrome.system.send('Browser.getWindowForTarget', {
+    targetId: (await cdp.send('Target.getTargetInfo')).targetInfo.targetId,
+  });
+  await chrome.system.send('Browser.setWindowBounds', { windowId, bounds: { width: 1440, height: 900 } });
+  const rendererCpu = async () => {
+    const { processInfo } = await chrome.system.send('SystemInfo.getProcessInfo');
+    return new Map(processInfo.filter((p) => p.type === 'renderer').map((p) => [p.id, p.cpuTime]));
+  };
+  const cpuBefore = await rendererCpu();
+  await page.goto(new URL(route, T3_ORIGIN).toString(), { waitUntil: 'domcontentloaded' });
+  await page.locator('[data-testid=composer-editor], [data-testid=sidebar-row-card]').first().waitFor({ timeout: 60000 });
+  // The page's renderer is the one that did the work of loading it, as in openWarp
+  const cpuAfter = await rendererCpu();
+  const worked = (pid) => cpuAfter.get(pid) - (cpuBefore.get(pid) ?? 0);
+  const rendererPid = [...cpuAfter.keys()].sort((a, b) => worked(b) - worked(a))[0];
+  return { page, cdp, chrome, rendererPid };
+}
+
+/** Waits for Warp's iframe in a T3 page and its first usable prompt. Returns an object shaped
+ * like openWarp's, so lib.mjs's helpers drive the frame: they evaluate in the frame and type
+ * with the page's keyboard, which goes to whatever has focus */
+export async function attachWarpFrame(t3, { timeout = 60000 } = {}) {
+  const started = Date.now();
+  let frame = null;
+  while (!frame) {
+    frame = t3.page.frames().find((f) => new URL(f.url()).pathname.startsWith('/api/warp/'));
+    if (!frame && Date.now() - started > timeout) throw new Error('no Warp frame');
+    if (!frame) await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  await frame.waitForFunction(() => window.__bench, null, { timeout });
+  const facade = {
+    evaluate: (fn, arg) => frame.evaluate(fn, arg),
+    keyboard: t3.page.keyboard,
+    mouse: t3.page.mouse,
+    screenshot: (options) => t3.page.screenshot(options),
+    close: () => t3.page.close(),
+  };
+  const warp = { page: facade, frame, cdp: t3.cdp, chrome: t3.chrome, rendererPid: t3.rendererPid, sockets: 0 };
+  warp.prompt = await waitPrompt(warp);
+  return warp;
+}
