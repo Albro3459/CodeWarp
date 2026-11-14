@@ -271,6 +271,28 @@ Measurements, with `bench/` pointed at the T3 page where it can be:
 - Main-thread time while the iframe is hidden and its shell floods.
 - Renderer memory with Warp open, against T3 alone.
 
+### Step 3 results
+
+Nov 13, 2026, `node bench/embed.mjs` on the machine in [measurements.md](measurements.md) (Apple M4 Pro, Chrome 157), with the step 2 bundle in a 640 px iframe on the dev T3 page. Two runs agreed within 20 ms; these are the second, which also counted WebGL draws.
+
+| T3's page | Key to frame, median / 95th / max | Thread switch, median / max |
+| --- | --- | --- |
+| No Warp | 16 / 23 / 54 ms | 148 / 192 ms |
+| Warp idle, visible | 15 / 23 / 44 ms | 174 / 193 ms |
+| Warp flooding, visible | 9 / 18 / 36 ms | 178 / 221 ms |
+| Warp flooding, hidden | 8 / 13 / 40 ms | 184 / 215 ms |
+
+| Warp's iframe | Main thread busy | Renderer CPU | GPU process CPU | WebGL draws per s |
+| --- | --- | --- | --- | --- |
+| Idle, visible / hidden | 5% / 4% | 14% / 7% | 6% / 4% | 0 / 0 |
+| Flooding, visible / hidden | 97% / 97% | 108% / 103% | 9% / 4% | 1,289 / 1,382 |
+| 50 KB/s, visible / hidden | 13% / 13% | 21% / 16% | 14% / 7% | 561 / 566 |
+| Hidden, after the flood | 4% | 7% | 4% | 70 |
+
+- Typing in the composer stays at one or two frames while Warp floods. A thread switch already holds one frame of about 160 ms without Warp. The visible iframe adds about 20 ms to the median switch, idle or flooding.
+- Hidden the way decision 2 hides it, Warp keeps drawing: the iframe still gets 120 animation frames a second and issues as many WebGL draws as when shown. Only the GPU process rests, because the frame is not composited. The main thread is as busy as with Warp shown, 97% during a flood, and back to idle once output stops.
+- The renderer reached 944 MB during the hidden flood against 664 MB visible, and settled at 604 MB.
+
 ## Stage 2: over T3 Connect
 
 1. Build the web app (`vp run build`) and keep running the dev server on its own home, `~/.t3/dev`. Requests through the tunnel carry a non-loopback Host, and the dev server serves those from `apps/web/dist` (`apps/server/src/http.ts`). A server started without a dev URL or a home would use `~/.t3/userdata`, the live install, and fight the installed T3 for its port and its Connect link.
