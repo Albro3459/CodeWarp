@@ -133,6 +133,12 @@ export async function openWarp(chrome, pageUrl, { cold = false, settings = {} } 
   // string. The ones a scenario sets are removed first, so a run never starts with what an
   // earlier one left. A cold run on T3 drops all of Warp's keys, as clearing the standalone
   // origin does
+  // On T3 the server's copy replaces Warp's keys before Warp reads them, so the history limits
+  // go there too: the scenario's, or none
+  if (isT3) {
+    const { setT3Settings } = await import('./t3.mjs');
+    await setT3Settings(chrome, { MaximumHistoryMemoryMb: null, MaximumTotalHistoryMemoryMb: null, ...settings });
+  }
   await page.addInitScript(
     ([entries, prefix, dropAll]) => {
       const keys = dropAll ? Object.keys(localStorage).filter((key) => key.startsWith(prefix)) : [];

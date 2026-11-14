@@ -90,7 +90,20 @@ These scripts check the Warp surface in the T3 Code dev server ([docs/warp-surfa
 | `node bench/surface.mjs layout` | Step 5: the layout is saved under the browser tab's id, a page reload and Reload Warp take over the shells, a second tab gets its own layout, a duplicated tab starts fresh, and "Restore Warp tabs" brings back a closed tab's shell |
 | `node bench/surface.mjs settings` | Step 6: the first browser seeds T3's settings files, a zoom change made in Warp reaches settings.toml, another tab and another browser (a separate browser context) re-read it, keybindings, an edit on disk reaches running Warps, a fresh browser starts from the files. Moves the settings files aside for the run, which resets every open Warp on that T3 |
 | `node bench/surface.mjs restart` | Holds a shell in the surface while T3's server restarts (`touch t3code/apps/server/src/bin.ts`), then checks the pane reconnects to the same shell |
+| `node bench/terminal.mjs [screenshot dir]` | Step 7, done-when item 11: `#` types a literal `#`, a failed command makes no host call, Shift-Enter, Tab completion, history autosuggestions, Ctrl-R, nothing off the dev origin. Saves screenshots of what only shows on Warp's canvas (the palette and settings searches, the settings sidebar, the Warpify footer, the block menu) to the folder, which must stay out of the repo |
 | `node bench/embed.mjs` | A throwaway iframe on the dev page: T3's typing and thread switching with Warp idle and flooding, and what a flooding iframe costs while hidden, with and without the host page holding its frames. It closes the Warp surface on the first two threads first |
 | `BENCH_TARGET=t3 node bench/run.mjs <scenario>` | The scenarios above, against T3's host page |
 
 On T3 the PTY host is panelwarp's daemon, which T3 starts on first use and which outlives dev server restarts. Its shells get the environment it started with, so compare with the standalone page only from a daemon started by a dev server with `ZDOTDIR` pointing at an empty config. Shells of closed pages stay with it for 10 minutes.
+
+### By hand
+
+What the scripts can't check, for a person in T3's dev page:
+
+- A thread on another environment shows the Warp row disabled with "Warp runs on the machine serving this page." The dev database links no second environment, so only the unit test covers it.
+- In an app window or T3's desktop app, Cmd+T, Cmd+W and Cmd+Shift+[ and ] reach Warp. A normal Chrome tab keeps them for itself.
+- `ssh` to a host offers Warpify, and the remote prompt gets Warp's blocks.
+- Running `claude` in a pane shows no agent footer.
+- A keybinding changed on Warp's Keyboard shortcuts page lands in T3's `keybindings.yaml`. The settings scenario writes the stored value the way Warp does, not through that page.
+- Warp's Keyboard shortcuts page lists no code review, code editor, notebook or agent rows. `terminal.mjs` screenshots the settings search, which covers most of it.
+- "Restore Warp tabs" and "Reload Warp" in T3's desktop app, whose native menus the bench can't open.

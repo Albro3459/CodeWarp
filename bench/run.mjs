@@ -22,9 +22,10 @@ import {
   snapshot,
   startServer,
   table,
+  usage,
   watchPeaks,
 } from './lib.mjs';
-import { T3_ORIGIN, checkT3, daemonPid } from './t3.mjs';
+import { T3_ORIGIN, checkT3, daemonPid, setT3Settings, t3ServerPid } from './t3.mjs';
 
 const FLOOD = path.join(REPO, 'bench/flood.py');
 const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
@@ -67,6 +68,12 @@ async function flood(warp, server, socket, { lines, mode = 'plain', rateKb = 0, 
   const done = `flood-${process.pid}-${++floodId}.json`;
   const before = await sample(warp, server.pid, 'before');
   const stopPeaks = watchPeaks(warp, server.pid);
+  // On T3 the server columns are the PTY daemon's, and T3's own server proxies every frame
+  const t3Pid = T3 ? t3ServerPid() : null;
+  const t3MB = async () => (t3Pid ? ((await usage([t3Pid]))[t3Pid]?.footprint ?? 0) / MB : 0);
+  const t3Before = await t3MB();
+  let t3Peak = t3Before;
+  const t3Watch = t3Pid && setInterval(async () => (t3Peak = Math.max(t3Peak, await t3MB())), 300);
   const since = await pageNow(warp);
   const rate = rateKb ? ` --rate-kb ${rateKb}` : '';
   const command = `${hide ? 'sleep 2; ' : ''}python3 $F --lines ${lines} --mode ${mode}${rate} --done $D/${done}`;
@@ -87,6 +94,7 @@ async function flood(warp, server, socket, { lines, mode = 'plain', rateKb = 0, 
   const tasksAfter = await taskSeconds();
   await sleep(1500);
   const peaks = await stopPeaks();
+  if (t3Watch) clearInterval(t3Watch);
   const [page, busyEnd, after] = [
     await snapshot(warp, since),
     await warp.page.evaluate((t) => window.__bench.busyEnd(t), since),
@@ -123,6 +131,7 @@ async function flood(warp, server, socket, { lines, mode = 'plain', rateKb = 0, 
     rendererGrowMB: after.rendererMB - before.rendererMB,
     rendererPeakMB: peaks.rendererMB,
     serverPeakMB: peaks.serverMB,
+    ...(t3Pid ? { t3ServerMB: t3Before, t3ServerPeakMB: t3Peak } : {}),
     rendererCpuPct: ((after.rendererCpu - before.rendererCpu) / seconds) * 100,
     gpuCpuPct: ((after.gpuCpu - before.gpuCpu) / seconds) * 100,
     serverCpuPct: ((after.serverCpu - before.serverCpu) / seconds) * 100,
@@ -837,6 +846,8 @@ try {
   console.error(error);
 } finally {
   for (const page of stalePages()) await page.close().catch(() => {});
+  // A scenario's history limits would otherwise stay in T3's settings files
+  if (T3) await setT3Settings(chrome, { MaximumHistoryMemoryMb: null, MaximumTotalHistoryMemoryMb: null }).catch(() => {});
   await chrome.browser.close().catch(() => {});
 }
 process.exit(failed ? 1 : 0);

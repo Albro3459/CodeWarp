@@ -76,6 +76,33 @@ export async function closeOtherBrowser(chrome, { page, browserContextId }) {
   await chrome.system.send('Target.disposeBrowserContext', { browserContextId }).catch(() => {});
 }
 
+/** Saves Warp settings (bare keys to values, null to reset) in T3's server copy, which every host
+ * page starts from, so a scenario's settings can't be replaced by it. Resolves once saved */
+export async function setT3Settings(chrome, values) {
+  const url = new URL('/api/warp/settings', T3_ORIGIN.replace(/^http/, 'ws'));
+  const ws = new WebSocket(url, { headers: { cookie: await t3Cookie(chrome), origin: T3_ORIGIN } });
+  const changes = Object.fromEntries(
+    Object.entries(values).map(([key, value]) => [`warp:${key}`, value === null ? null : JSON.stringify(JSON.stringify(value))]),
+  );
+  try {
+    await new Promise((resolve, reject) => {
+      ws.on('error', reject);
+      ws.on('close', (code) => reject(new Error(`settings socket closed with ${code}`)));
+      ws.on('message', (data) => {
+        const msg = JSON.parse(data.toString());
+        if (msg.type === 'snapshot') {
+          if (!msg.canWrite) reject(new Error('the bench session cannot save settings'));
+          ws.send(JSON.stringify({ type: 'save', changes }));
+        } else if (msg.type === 'saved') {
+          resolve();
+        }
+      });
+    });
+  } finally {
+    ws.close();
+  }
+}
+
 /** URL of the Warp PTY route on the dev origin, as the host page builds it */
 export function ptyUrl(params) {
   const url = new URL('/api/warp/pty', T3_ORIGIN.replace(/^http/, 'ws'));

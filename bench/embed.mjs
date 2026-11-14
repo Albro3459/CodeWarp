@@ -8,7 +8,7 @@
 // on the sidebar's first two threads, so T3 loads without Warp of its own
 import os from 'node:os';
 import path from 'node:path';
-import { MB, OUT_DIR, REPO, connectChrome, processes, round, runCommand, save, sleep, table } from './lib.mjs';
+import { MB, OUT_DIR, REPO, connectChrome, processes, round, runCommand, save, sleep, table, usage } from './lib.mjs';
 import { T3_ORIGIN, attachWarpFrame, checkT3, daemonPid, openT3 } from './t3.mjs';
 
 const FLOOD = path.join(REPO, 'bench/flood.py');
@@ -232,6 +232,8 @@ try {
   if (await t3.page.locator('[data-testid=warp-frame]').count()) throw new Error('T3 loaded with its own Warp frame');
   await installT3Probe(t3);
   await sleep(3000);
+  // The renderer with T3 alone, against Warp open further down (rendererMB)
+  const aloneMB = (await usage([t3.rendererPid]))[t3.rendererPid]?.footprint / MB;
   const rows = [];
   const measure = async (label) => {
     const typing = await typeInComposer(t3);
@@ -302,7 +304,8 @@ try {
   const longTasks = await t3.page.evaluate(() => window.__t3bench.longTasks);
   console.log(`long tasks in T3's page: ${longTasks.length}, longest ${round(Math.max(0, ...longTasks.map((t) => t.ms)))} ms`);
   console.log(`first Warp draw after showing it mid-flood: ${round(redrawMs)} ms`);
-  save('embed', { scenario: 'embed', chrome: chrome.version, rows, costs, longTasks, redrawMs });
+  console.log(`renderer with T3 alone: ${round(aloneMB)} MB`);
+  save('embed', { scenario: 'embed', chrome: chrome.version, rows, costs, longTasks, redrawMs, aloneMB });
   await t3.page.close();
 } catch (error) {
   failed = true;
