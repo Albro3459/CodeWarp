@@ -95,6 +95,8 @@ import * as DesktopBrowserChannel from "./preview/DesktopBrowserChannel.ts";
 import * as ServerBrowserStream from "./preview/ServerBrowserStream.ts";
 import * as WarpHost from "./warp/WarpHost.ts";
 import * as WarpHttp from "./warp/WarpHttp.ts";
+import * as WarpLayout from "./warp/WarpLayout.ts";
+import * as WarpLayoutHttp from "./warp/WarpLayoutHttp.ts";
 import * as PreviewBrowser from "./preview/PreviewBrowser.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import * as GitManager from "./git/GitManager.ts";
@@ -801,6 +803,7 @@ const layerMakeRoutes = Layer.mergeAll(
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,
     WarpHttp.layer.pipe(Layer.provide(WarpHost.layer)),
+    WarpLayoutHttp.layer.pipe(Layer.provide(WarpLayout.layer)),
     ServerHttp.layerStaticAndDevRoute,
     Ws.layer,
     speechStreamRouteLayer,

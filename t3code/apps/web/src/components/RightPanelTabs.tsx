@@ -105,6 +105,7 @@ import { resolvePullRequestState } from "./pullRequest/pullRequestPresentation";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
+import type { SavedWarpLayout } from "./warp/warpFrameHost";
 
 export interface RightPanelTabsProps {
   mode: PreviewPanelMode;
@@ -147,6 +148,8 @@ export interface RightPanelTabsProps {
   /** Absent where Warp is not offered. */
   onAddWarp?: (() => void) | undefined;
   onReloadWarp?: (() => void) | undefined;
+  onListWarpLayouts?: (() => Promise<readonly SavedWarpLayout[]>) | undefined;
+  onRestoreWarp?: ((tabId: string) => void) | undefined;
   browserAvailable: boolean;
   terminalAvailable: boolean;
   diffAvailable: boolean;
@@ -218,10 +221,17 @@ type TabContextMenuAction =
   | "copy-path"
   | "toggle-mute"
   | "reload-warp"
+  | `restore-warp:${string}`
   | "close"
   | "close-others"
   | "close-to-right"
   | "close-all";
+
+// Seconds, so two layouts saved in the same minute can be told apart
+const SAVED_LAYOUT_TIME = new Intl.DateTimeFormat(undefined, {
+  dateStyle: "medium",
+  timeStyle: "medium",
+});
 
 const TAB_SCROLL_EDGE_TOLERANCE = 1;
 const TAB_DRAG_MODIFIERS = [restrictToHorizontalAxis, restrictToFirstScrollableAncestor];
@@ -1231,6 +1241,14 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
     if (surface.kind === "warp" && props.onReloadWarp) {
       items.push({ id: "reload-warp", label: "Reload Warp" });
     }
+    if (surface.kind === "warp" && props.onListWarpLayouts && props.onRestoreWarp) {
+      for (const layout of await props.onListWarpLayouts()) {
+        items.push({
+          id: `restore-warp:${layout.tabId}`,
+          label: `Restore Warp tabs from ${SAVED_LAYOUT_TIME.format(layout.updatedAt)}`,
+        });
+      }
+    }
     const menuPreviewTabId = previewTabIdOf(surface, props.previewSessions);
     const menuOverlay = menuPreviewTabId ? (props.desktopByTabId[menuPreviewTabId] ?? null) : null;
     const menuMuted = menuOverlay?.audioMuted ?? false;
@@ -1263,6 +1281,10 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
     );
 
     const action = await api.contextMenu.show(items, { x: event.clientX, y: event.clientY });
+    if (action?.startsWith("restore-warp:")) {
+      props.onRestoreWarp?.(action.slice("restore-warp:".length));
+      return;
+    }
     switch (action) {
       case "rename":
         setRenamingDevice(surface.id);

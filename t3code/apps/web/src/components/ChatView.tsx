@@ -39,6 +39,7 @@ import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnviron
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
 import { RightPanelSurfaceContent } from "./chat/RightPanelSurfaceContent";
+import { listSavedWarpLayouts } from "./warp/warpFrameHost";
 import { warpDisabledReason } from "./warp/warpSurface.logic";
 import { usePendingThreadRequests } from "./chat/usePendingThreadRequests";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
@@ -2342,6 +2343,7 @@ export default function ChatView(props: ChatViewProps) {
     addDeviceSurfaceStable,
     addWarpSurfaceStable,
     reloadWarpStable,
+    restoreWarpStable,
     addDiffSurfaceStable,
     addFilesSurfaceStable,
     addPullRequestSurfaceStable,
@@ -3986,6 +3988,8 @@ export default function ChatView(props: ChatViewProps) {
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
           onAddWarp={addWarpSurfaceStable}
           onReloadWarp={reloadWarpStable}
+          onListWarpLayouts={listSavedWarpLayouts}
+          onRestoreWarp={restoreWarpStable}
           browserAvailable={canOperatePreview && browserAvailable}
           terminalAvailable={activeProject !== null && canOperateTerminal}
           diffAvailable={isServerThread && isGitRepo}

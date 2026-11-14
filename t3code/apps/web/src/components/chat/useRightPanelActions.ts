@@ -35,7 +35,7 @@ import { openDeviceSetupDialog } from "./ChatOverlayHosts";
 import { previewEnvironment } from "../../state/preview";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { ChatShortcutCommands } from "./useChatShortcuts";
-import { reloadWarpFrame, requestWarpFocus } from "../warp/warpFrameHost";
+import { reloadWarpFrame, requestWarpFocus, restoreWarpLayout } from "../warp/warpFrameHost";
 interface RightPanelActionsInput {
   readonly activeThreadRef: ScopedThreadRef | null;
   readonly activeProject: EnvironmentProject | null;
@@ -173,6 +173,10 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   const reloadWarpStable = useStableCallback(() => {
     // Focus waits for the new frame, so the old one being removed can't take it
     reloadWarpFrame();
+    requestWarpFocus();
+  });
+  const restoreWarpStable = useStableCallback((tabId: string) => {
+    restoreWarpLayout(tabId);
     requestWarpFocus();
   });
   const openFileSurface = (relativePath: string) => {
@@ -364,6 +368,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     addDeviceSurfaceStable,
     addWarpSurfaceStable,
     reloadWarpStable,
+    restoreWarpStable,
     addDiffSurfaceStable,
     addFilesSurfaceStable,
     addPullRequestSurfaceStable,

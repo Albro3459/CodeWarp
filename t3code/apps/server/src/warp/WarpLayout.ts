@@ -1,0 +1,168 @@
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
+import * as Random from "effect/Random";
+import * as Schema from "effect/Schema";
+
+import * as ServerConfig from "../config.ts";
+
+// Lowercase only: on a case-insensitive disk, ids differing in case would share a file
+const TAB_ID_PATTERN = /^[a-z0-9_-]{8,64}$/;
+const LAYOUT_FILE_PATTERN = /^([a-z0-9_-]{8,64})\.json$/;
+const PRUNE_AFTER_MS = 30 * 24 * 60 * 60 * 1000;
+const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+
+export class WarpLayoutInvalidError extends Schema.TaggedError<WarpLayoutInvalidError>()(
+  "WarpLayoutInvalidError",
+  {},
+) {
+  override get message(): string {
+    return "The Warp layout or its tab id is invalid.";
+  }
+}
+
+export type SavedLayout = { readonly tabId: string; readonly updatedAt: number };
+
+export class WarpLayout extends Context.Service<
+  WarpLayout,
+  {
+    readonly get: (
+      tabId: string,
+    ) => Effect.Effect<string | undefined, WarpLayoutInvalidError | PlatformError.PlatformError>;
+    readonly put: (
+      tabId: string,
+      json: string,
+    ) => Effect.Effect<void, WarpLayoutInvalidError | PlatformError.PlatformError>;
+    /** Newest first */
+    readonly list: Effect.Effect<ReadonlyArray<SavedLayout>, PlatformError.PlatformError>;
+  }
+>()("t3/warp/WarpLayout") {}
+
+export const make = Effect.gen(function* () {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const { stateDir } = yield* ServerConfig.ServerConfig;
+  const layoutsDir = path.join(stateDir, "warp", "layouts");
+
+  const checkTabId = (tabId: string) =>
+    TAB_ID_PATTERN.test(tabId) ? Effect.void : Effect.fail(new WarpLayoutInvalidError());
+
+  // lstat, so a symlink in place of the folder or a file is never followed out of it
+  const entryType = (entryPath: string) =>
+    fileSystem.lstat(entryPath).pipe(
+      Effect.asSome,
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeed(Option.none<FileSystem.File.Info>()),
+      ),
+    );
+  const hasFolder = entryType(layoutsDir).pipe(
+    Effect.map((info) => Option.isSome(info) && info.value.type === "Directory"),
+  );
+
+  const files = Effect.gen(function* () {
+    if (!(yield* hasFolder)) return [];
+    const entries = yield* fileSystem.readDirectoryEntries(layoutsDir);
+    return yield* Effect.forEach(
+      entries.filter((entry) => entry.type === "File"),
+      (entry) =>
+        entryType(path.join(layoutsDir, entry.name)).pipe(
+          Effect.map((info) =>
+            Option.isSome(info) && info.value.type === "File"
+              ? [
+                  {
+                    name: entry.name,
+                    mtimeMs: Option.match(info.value.mtime, {
+                      onNone: () => 0,
+                      onSome: (mtime) => mtime.getTime(),
+                    }),
+                  },
+                ]
+              : [],
+          ),
+        ),
+      { concurrency: 16 },
+    ).pipe(Effect.map((found) => found.flat()));
+  });
+
+  // Covers temp files a crashed write left behind
+  const prune = Effect.fn("WarpLayout.prune")(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    const kept = [];
+    for (const file of yield* files) {
+      if (now - file.mtimeMs <= PRUNE_AFTER_MS) {
+        kept.push(file);
+        continue;
+      }
+      // A save may have replaced it since the listing
+      const filePath = path.join(layoutsDir, file.name);
+      const info = yield* entryType(filePath);
+      const mtimeMs = Option.isSome(info)
+        ? Option.match(info.value.mtime, { onNone: () => 0, onSome: (mtime) => mtime.getTime() })
+        : 0;
+      if (now - mtimeMs > PRUNE_AFTER_MS) yield* fileSystem.remove(filePath, { force: true });
+    }
+    return kept;
+  });
+
+  let isPrunedSinceStart = false;
+  const pruneOnce = Effect.suspend(() => {
+    if (isPrunedSinceStart) return Effect.void;
+    isPrunedSinceStart = true;
+    return prune();
+  });
+
+  const get = Effect.fn("WarpLayout.get")(function* (tabId: string) {
+    yield* checkTabId(tabId);
+    yield* pruneOnce;
+    if (!(yield* hasFolder)) return undefined;
+    const filePath = path.join(layoutsDir, `${tabId}.json`);
+    const info = yield* entryType(filePath);
+    if (Option.isNone(info) || info.value.type !== "File") return undefined;
+    return yield* fileSystem.readFileString(filePath);
+  });
+
+  const put = Effect.fn("WarpLayout.put")(function* (tabId: string, json: string) {
+    yield* checkTabId(tabId);
+    yield* decodeJson(json).pipe(Effect.mapError(() => new WarpLayoutInvalidError()));
+    yield* pruneOnce;
+    yield* fileSystem.makeDirectory(layoutsDir, { recursive: true });
+    if (!(yield* hasFolder)) {
+      return yield* PlatformError.systemError({
+        _tag: "BadResource",
+        module: "WarpLayout",
+        method: "put",
+        description: "The layouts folder is a symlink",
+        pathOrDescriptor: layoutsDir,
+      });
+    }
+    const filePath = path.join(layoutsDir, `${tabId}.json`);
+    const tempPath = `${filePath}.${(yield* Random.nextInt).toString(36)}.tmp`;
+    // The rename replaces a symlink at filePath instead of writing through it
+    yield* fileSystem.writeFileString(tempPath, json).pipe(
+      Effect.andThen(fileSystem.rename(tempPath, filePath)),
+      Effect.onError(() => fileSystem.remove(tempPath, { force: true }).pipe(Effect.ignore)),
+    );
+  });
+
+  const list = prune().pipe(
+    Effect.map((kept) =>
+      kept
+        .flatMap((file) => {
+          const match = LAYOUT_FILE_PATTERN.exec(file.name);
+          return match ? [{ tabId: match[1]!, updatedAt: file.mtimeMs }] : [];
+        })
+        .toSorted((a, b) => b.updatedAt - a.updatedAt),
+    ),
+    Effect.withSpan("WarpLayout.list"),
+  );
+
+  return WarpLayout.of({ get, put, list });
+});
+
+export const layer = Layer.effect(WarpLayout, make);

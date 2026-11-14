@@ -272,9 +272,127 @@
     })();
     wasmModule.catch(() => {}); // Reported by loadWarp
 
+    // Saved layout (decision 11). Warp reads its tabs once at startup, and its panes adopt their
+    // running shells only under the same pane ids, so a reload keeps its shells only if it gets
+    // back the layout this page last saved. Each browser tab keeps its layout under an id in
+    // sessionStorage, which survives a reload and differs between tabs
+    const TAB_ID_KEY = 'warp:tab-id';
+    const TAB_ID = /^[a-z0-9_-]{8,64}$/;
+    const LAYOUT_URL = '/api/warp/layout/';
+    // Resolves to a function that lets the id's lock go, or null if another page holds it. The page
+    // otherwise keeps the lock for its whole life. Web Locks exist only on https and localhost.
+    // Without them a reload still keeps its shells, but a duplicated tab shares the original's id
+    function lockTab(id, waitMs) {
+      if (!navigator.locks) return Promise.resolve(() => {});
+      return new Promise((resolve) => {
+        const options = waitMs ? { signal: AbortSignal.timeout(waitMs) } : { ifAvailable: true };
+        navigator.locks
+          .request(`warp-tab:${id}`, options, (lock) => {
+            if (!lock) resolve(null);
+            else return new Promise((release) => resolve(release));
+          })
+          .catch(() => resolve(null));
+      });
+    }
+    // crypto.randomUUID needs https or localhost too
+    const newTabId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+    async function takeTabId(id) {
+      await lockTab(id);
+      sessionStorage.setItem(TAB_ID_KEY, id);
+      return id;
+    }
+    // A reload, or "Reload Warp", waits for the lock its old document lets go of. A duplicated tab
+    // copies sessionStorage but can't get the lock while the original lives, so it starts fresh
+    // under a new id
+    async function claimTabId() {
+      const saved = sessionStorage.getItem(TAB_ID_KEY);
+      const release = saved && TAB_ID.test(saved) ? await lockTab(saved, 1500) : null;
+      if (release) return { tabId: saved, release };
+      return { tabId: await takeTabId(newTabId()), release: null };
+    }
+    // The saved layout's JSON, null when there is none, or undefined when it can't be read
+    async function fetchLayout(tabId) {
+      try {
+        const response = await fetch(LAYOUT_URL + tabId, { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+        if (response.ok) return await response.text();
+        return response.status === 404 ? null : undefined;
+      } catch {
+        return undefined;
+      }
+    }
+    // Fetched while the wasm downloads. No layout means a fresh start. One that can't be read
+    // (the server restarting, a tunnel error) is tried again, then left for "Restore Warp tabs"
+    // under its id while this page starts fresh under a new one: Warp's first save would
+    // otherwise replace it
+    const layout = (async () => {
+      let { tabId, release } = await claimTabId();
+      let json = await fetchLayout(tabId);
+      if (json === undefined) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        json = await fetchLayout(tabId);
+      }
+      if (json === undefined) {
+        // Its lock goes too, so this tab's "Restore Warp tabs" lists it
+        release?.();
+        tabId = await takeTabId(newTabId());
+        json = null;
+      }
+      phase('layoutLoaded');
+      return { tabId, json };
+    })();
+
+    // Warp sends the layout when it changes, at most every 2 s (host_session in
+    // app/src/platform/wasm.rs), and never sends it again unchanged, so a failed save is retried
+    // here until it lands. One PUT at a time, and only the newest waiting layout is sent
+    function saveLayouts(tabId) {
+      const url = LAYOUT_URL + tabId;
+      const headers = { 'content-type': 'application/json' };
+      let waiting = null;
+      let sending = false;
+      let retryTimer = null;
+      let retryMs = 2000;
+      const send = async () => {
+        if (sending || retryTimer || waiting === null) return;
+        sending = true;
+        const body = waiting;
+        waiting = null;
+        // keepalive lets a PUT finish after the page goes away, for bodies up to 64 KiB
+        const response = await fetch(url, {
+          method: 'PUT',
+          headers,
+          body,
+          keepalive: new Blob([body]).size <= 60000,
+          signal: AbortSignal.timeout(15000),
+        }).catch(() => null);
+        sending = false;
+        // A server restarting, an expired session, a tunnel error. Other errors won't get better
+        if (!response || response.status >= 500 || [401, 408, 429].includes(response.status)) {
+          waiting ??= body;
+          retryTimer = setTimeout(() => {
+            retryTimer = null;
+            send();
+          }, retryMs);
+          retryMs = Math.min(retryMs * 2, 30000);
+          return;
+        }
+        retryMs = 2000;
+        send();
+      };
+      window.addEventListener('pagehide', () => {
+        if (waiting !== null) fetch(url, { method: 'PUT', headers, body: waiting, keepalive: true }).catch(() => {});
+      });
+      return (json) => {
+        waiting = String(json);
+        send();
+      };
+    }
+
     async function loadWarp() {
-      const [{ default: init }, module] = await Promise.all([warpJs, wasmModule]);
+      const [{ default: init }, module, { tabId, json }] = await Promise.all([warpJs, wasmModule, layout]);
       phase('compiled');
+      // Read once at startup (host_session::load), with no saved blocks yet
+      window.warpPanelSession = () => (json === null ? null : `{"session":${json},"blocks":{}}`);
+      window.warpPanelSaveSession = saveLayouts(tabId);
       try {
         await init({ module_or_path: module });
       } catch (error) {

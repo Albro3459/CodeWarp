@@ -212,6 +212,42 @@ export function reloadWarpFrame() {
   ensureWarpFrame();
 }
 
+export interface SavedWarpLayout {
+  readonly tabId: string;
+  readonly updatedAt: number;
+}
+
+/**
+ * Warp layouts other browser tabs saved, newest first. Tabs open in this browser hold their
+ * layout's lock (the host page's `warp-tab:<id>`), so only closed ones are listed. Web Locks
+ * exist only on https and localhost, so elsewhere every layout is listed. The menu waits on this,
+ * so a slow server gets 800 ms.
+ */
+export async function listSavedWarpLayouts(): Promise<readonly SavedWarpLayout[]> {
+  try {
+    const [response, locks] = await Promise.all([
+      fetch("/api/warp/layout/", {
+        credentials: "same-origin",
+        cache: "no-store",
+        signal: AbortSignal.timeout(800),
+      }),
+      navigator.locks?.query() ?? { held: [] },
+    ]);
+    if (!response.ok) return [];
+    const held = new Set((locks.held ?? []).map((lock) => lock.name));
+    const layouts = (await response.json()) as SavedWarpLayout[];
+    return layouts.filter((layout) => !held.has(`warp-tab:${layout.tabId}`)).slice(0, 5);
+  } catch {
+    return [];
+  }
+}
+
+/** Restarts Warp on a saved layout. The host page reads its tab id from sessionStorage. */
+export function restoreWarpLayout(tabId: string) {
+  sessionStorage.setItem("warp:tab-id", tabId);
+  reloadWarpFrame();
+}
+
 export function setWarpThread(cwd: string | null) {
   if (state.cwd === cwd) return;
   state.cwd = cwd;
