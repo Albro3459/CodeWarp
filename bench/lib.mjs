@@ -182,13 +182,16 @@ export const snapshot = (warp, since = 0) => warp.page.evaluate((t) => window.__
 
 /** Types a command into the active pane and waits for its block to finish. Warp can miss an
  * Enter that lands while it is still reacting to the typing, so Enter is pressed again until
- * the command starts */
-export async function runCommand(warp, socket, command, { timeout = 300000, afterStart } = {}) {
+ * the command starts. `guard` runs before the typing and before each Enter, and throws to stop:
+ * in T3 Code a key that lands in T3's composer instead could start an agent turn */
+export async function runCommand(warp, socket, command, { timeout = 300000, afterStart, guard = async () => {} } = {}) {
   const typed = await pageNow(warp);
+  await guard();
   await warp.page.keyboard.type(command);
   let started = null;
   for (let attempt = 0; attempt < 5 && !started; attempt++) {
     await sleep(300);
+    await guard();
     await warp.page.keyboard.press('Enter');
     started = await warp.page
       .evaluate(([i, t]) => window.__bench.waitHook(i, 'Preexec', t, 3000), [socket, typed])

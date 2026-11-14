@@ -1,9 +1,13 @@
 // Runs in the page before its own scripts. Records load phases, WebSocket traffic, the shell
 // hooks Warp reads, long tasks and frame times on window.__bench. Hook values are never kept,
 // only their names and arrival times. In T3 Code it runs in Warp's iframe under /api/warp/, and
-// scripts that drive T3 skip T3's own page (see t3.mjs)
+// scripts that drive T3 skip T3's own page (see t3.mjs). It also runs in an iframe's first,
+// empty document: when T3 touches the frame before it loads, the browser keeps that window for
+// the host page, and init scripts don't run again. Its records then start there, minus the load
+// phases read from the old document
 (() => {
-  if (window.__bench || (window.parent !== window && !location.pathname.startsWith('/api/warp/'))) return;
+  const inFrame = window.parent !== window;
+  if (window.__bench || (inFrame && !location.pathname.startsWith('/api/warp/') && location.href !== 'about:blank')) return;
   const now = () => performance.now();
   const bench = { marks: {}, sockets: [], memory: null, longTasks: [], longFrames: [], frameTimes: [], keyTimes: [] };
   window.__bench = bench;

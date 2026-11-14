@@ -65,12 +65,15 @@ export function ptyUrl(params) {
 }
 
 /** Opens the dev page at `route` in a background window of its own. The probe runs only in
- * Warp's frame, so T3's own sockets and frames stay out of its records */
+ * Warp's frame (and in a frame's first, empty document, see probe.js), so T3's own sockets and
+ * frames stay out of its records */
 export async function openT3(chrome, route = '/') {
   const context = chrome.browser.contexts()[0];
   const page = await openBackgroundPage(chrome, context);
   const cdp = await context.newCDPSession(page);
-  await page.addInitScript({ content: `if (location.pathname.startsWith('/api/warp/')) {${PROBE}\n}` });
+  await page.addInitScript({
+    content: `if (location.pathname.startsWith('/api/warp/') || (window.parent !== window && location.href === 'about:blank')) {${PROBE}\n}`,
+  });
   await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
   const { windowId } = await chrome.system.send('Browser.getWindowForTarget', {
     targetId: (await cdp.send('Target.getTargetInfo')).targetInfo.targetId,
@@ -90,14 +93,14 @@ export async function openT3(chrome, route = '/') {
   return { page, cdp, chrome, rendererPid };
 }
 
-/** Waits for Warp's iframe in a T3 page and its first usable prompt. Returns an object shaped
- * like openWarp's, so lib.mjs's helpers drive the frame: they evaluate in the frame and type
- * with the page's keyboard, which goes to whatever has focus */
-export async function attachWarpFrame(t3, { timeout = 60000 } = {}) {
+/** Waits for Warp's iframe in a T3 page (the first frame under `url`) and its first usable
+ * prompt. Returns an object shaped like openWarp's, so lib.mjs's helpers drive the frame: they
+ * evaluate in the frame and type with the page's keyboard, which goes to whatever has focus */
+export async function attachWarpFrame(t3, { timeout = 60000, url = `${T3_ORIGIN}/api/warp/` } = {}) {
   const started = Date.now();
   let frame = null;
   while (!frame) {
-    frame = t3.page.frames().find((f) => f.url().startsWith(`${T3_ORIGIN}/api/warp/`));
+    frame = t3.page.frames().find((f) => f.url().startsWith(url));
     if (!frame && Date.now() - started > timeout) throw new Error('no Warp frame');
     if (!frame) await new Promise((resolve) => setTimeout(resolve, 100));
   }

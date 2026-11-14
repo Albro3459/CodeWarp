@@ -86,7 +86,9 @@ These scripts check the Warp surface in the T3 Code dev server ([docs/warp-surfa
 | `node bench/pty.mjs flood` | The PTY route from Node: no session gets 401, compression is off, T3's memory stays flat while a client ignores a `yes` flood, the shell pauses, and ctrl-c gets through |
 | `node bench/pty.mjs restart` | Holds a shell while the dev server is restarted by hand, then reconnects to the same shell |
 | `node bench/surface.mjs page` | The host page alone at `/api/warp/` reaches a prompt, writes only `warp:` keys, and sends nothing off the dev origin for 65 s |
-| `node bench/embed.mjs` | A throwaway iframe on the dev page: T3's typing and thread switching with Warp idle and flooding, and what a flooding iframe costs while hidden |
+| `node bench/surface.mjs surface` | Step 4 on the real surface, with T3's panel animations on for the run: W opens Warp in the thread's folder, ctrl-c, routed and Warp-owned chords, menus above Warp, Settings and Usage hide it, surface switches, panel close, maximize, the narrow-window sheet and drag resize never reload Warp or show it outside the panel, thread switches, Reload Warp |
+| `node bench/surface.mjs restart` | Holds a shell in the surface while T3's server restarts (`touch t3code/apps/server/src/bin.ts`), then checks the pane reconnects to the same shell |
+| `node bench/embed.mjs` | A throwaway iframe on the dev page: T3's typing and thread switching with Warp idle and flooding, and what a flooding iframe costs while hidden, with and without the host page holding its frames. It closes the Warp surface on the first two threads first |
 | `BENCH_TARGET=t3 node bench/run.mjs <scenario>` | The scenarios above, against T3's host page |
 
 On T3 the PTY host is panelwarp's daemon, which T3 starts on first use and which outlives dev server restarts. Its shells get the environment it started with, so compare with the standalone page only from a daemon started by a dev server with `ZDOTDIR` pointing at an empty config. Shells of closed pages stay with it for 10 minutes.

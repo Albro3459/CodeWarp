@@ -73,7 +73,7 @@ T3 already ships the pattern for Electron webviews: a slot (`BrowserSurfaceSlot.
 - **Z order.** 30 inline, 47 in sheet mode (the sheet is 46). Dialogs are 50 and menus 130, so popups stay on top.
 - **Hiding.** When the Warp tab is not the active surface, the panel is closed, or `BackgroundThreadContext` is set (Settings, Usage): keep the last size, move it offscreen, `visibility: hidden`, `pointer-events: none`. Never `display: none` or 0 by 0, which would shrink every shell. If the iframe had focus, focus goes back to the panel toggle first.
 - **Menus.** A click inside the iframe does not reach T3's document, so an open T3 menu may stay open. On the parent window's `blur` with the iframe active, close open layers.
-- **Reload Warp.** A wasm panic or out-of-memory in an iframe that never reloads would leave a dead panel. A "Reload Warp" action in the surface's menu removes the iframe, lets its sockets close, then creates a new one. The daemon adopts only detached shells, so the old sockets must be gone first. The saved layout (decision 11) brings back the tabs and their shells. The old page sends its last settings changes on its own socket at `pagehide` (decision 10). The parent answers every `warp-ready` with the thread and the routed keys, since a reload inside the frame sends it again.
+- **Reload Warp.** A wasm panic or out-of-memory in an iframe that never reloads would leave a dead panel. A "Reload Warp" action in the surface's menu removes the iframe, lets its sockets close, then creates a new one. The daemon adopts only detached shells, so the old sockets must be gone first. The saved layout (decision 11) brings back the tabs and their shells. The old page sends its last settings changes on its own socket at `pagehide` (decision 10). The parent answers every `warp-ready` with the thread, the routed keys and whether the frame is hidden, since a reload inside the frame sends it again.
 - **Not configured.** Before creating the iframe, the host sends a `HEAD` to `/api/warp/`. If the server has no Warp bundle or panelwarp folder configured, the slot says so instead of loading.
 
 ### 3. Same origin, under `/api/warp/`
@@ -146,7 +146,9 @@ Every thread sees every Warp tab. Tab sets per thread are design D in per-thread
 
 - A focused iframe gets every key, so all of T3's window-level shortcuts stop while Warp has focus.
 - T3 sends the host page a list of chords to route back, built with `effectiveShortcutsForCommand` for a short curated set: right panel toggle and maximize, sidebar toggle, workspace focus next and previous, and reopen closed view. host.html already routes chords (`warp-routed-key`). The parent re-dispatches each as a synthetic `keydown`, and no T3 handler checks `isTrusted`.
-- Warp keeps every chord it binds itself (Cmd+K, Cmd+T, Cmd+W, Cmd+D, Cmd+P, Cmd+[ and ], Cmd+Shift+[ and ]). The list sent to the page drops any chord Warp uses.
+- Warp keeps every chord it binds itself (Cmd+K, Cmd+T, Cmd+W, Cmd+D, Cmd+P, Cmd+[ and ], Cmd+Shift+[ and ], and, found in step 4's review, Cmd+B to bookmark a block and Cmd+Shift+T to reopen a closed session). The list sent to the page drops any chord Warp uses. So T3's sidebar toggle (Cmd+B) and reopen closed view (Cmd+Shift+T) are not routed.
+- Keys without Cmd or Alt stay in the terminal too (Ctrl counts off a Mac): F6 renames in Midnight Commander, so T3's bare F6 and Shift+F6 focus cycling are not routed, while Cmd+F6 is. On a Mac the default routed list is Cmd+Alt+B (right panel), Cmd+F6 and Cmd+Shift+F6.
+- Warp cancels `pointerdown`, which also cancels the browser's focus change, so a click into the frame left the keyboard with T3 (found in step 4). The host page focuses Warp's canvas on a mouse press, which also blurs the parent window, the signal it uses to close its menus.
 - A normal Chrome tab never delivers Cmd+T, Cmd+W or Cmd+N to a page, and may keep Cmd+Shift+[ and ] for its own tab switching (checked in step 4). Testing uses an app window or T3's desktop app, where they reach Warp.
 - Opening the surface focuses the iframe, and the host page focuses Warp's canvas on window focus.
 
@@ -193,6 +195,21 @@ A page reload starts a new Warp runtime. Its panes adopt their running shells on
 ### 12. Hidden Warp and its frames
 
 Warp draws only when something changes, so an idle hidden Warp costs nothing. A shell flooding in a hidden iframe is another matter: Warp does not watch its own visibility, the measurements found the same 91% main-thread load whether its pane showed or not, and Chrome is known to throttle hidden cross-origin frames, which this is not. This is measured right after step 2. If hidden frames keep drawing, the fix is a small host hook that stops Warp's frame loop while the iframe is hidden.
+
+Step 3 found that a hidden Warp keeps drawing. Warp builds and draws each frame inside a `requestAnimationFrame` callback (winit's `RedrawRequested`, `redraw_window` in `crates/warpui/src/windowing/winit/event_loop/mod.rs`), and the built `warp.js` calls `window.requestAnimationFrame` by name. So the hook needs no Rust change. The parent posts `warp-visibility {hidden}` whenever it hides or shows the frame. While hidden, the host page's `requestAnimationFrame` holds callbacks instead of scheduling them, and it schedules them all when shown, so Warp draws once with its latest state. Output keeps being parsed while hidden, so the shell is never paused by the hook and nothing is lost.
+
+Measured in step 4 with `bench/embed.mjs`, same machine as step 3, two runs:
+
+| Hidden Warp | Main thread, frames run | Main thread, frames held | WebGL draws per s, held |
+| --- | --- | --- | --- |
+| Idle | 3–4% | 0.5% | 0 |
+| 50 KB/s | 10–12% | 2–4% | 0 |
+| Full-speed flood | 97% | 97% | 0 |
+
+- A full-speed flood still keeps the main thread 97% busy, because Warp parses everything the proxy delivers. Only pausing the socket reads while hidden would cut that.
+- T3 stays responsive through it. Typing in the composer takes 8 / 13 / 33 ms from key to frame (median, 95th, max). A thread switch takes 183 / 217 ms, against 151–162 / 182–194 ms with no Warp.
+- Nothing piles up while frames are held. The renderer reached 944–963 MB during the hidden flood, the same as with frames running (956–980 MB), and settled at about 620 MB.
+- Shown again mid-flood, Warp's first draw comes 23 ms later.
 
 ### 13. Terminal only
 
@@ -248,7 +265,7 @@ Steps, each committed when its check passes:
 1. **Server routes.** `WarpHost`, `/api/warp/pty`, the bundle and host page routes, the filtered env, the auth and invalidation race. Tests, following T3's rules: the auth guard, query stripping, and the proxy's pull rule, with fakes and no wall clock. **Check:** a Node client opens `/api/warp/pty`, runs `yes` without reading, and T3's memory stays flat while the shell pauses. Restarting the dev server leaves the shell running and a reconnect gets it back.
 2. **Warp changes and host page.** The `{ assetBase, storagePrefix }` global, the `terminal_only` feature with the sign-in skip (decision 13), a release bundle built with `remote_tty,terminal_only`, `t3-host.html`. **Check:** the page loads alone at `/api/warp/` on the dev origin, reaches a prompt, and its first frame and prompt times are close to the standalone page's. Only `warp:` keys appear in localStorage, and nothing in the network panel goes to Warp's servers.
 3. **Embedding check.** A throwaway iframe of `/api/warp/` dropped into the dev T3 page, not committed. **Check and record:** typing in T3's composer and switching threads while Warp floods, and main-thread and GPU time while the flooding iframe is hidden (decision 12). If either is bad, stop and rethink before building the surface.
-4. **Surface.** The kind, the gate, the slot, the frame host, W in both lists, thread cwd, focus, key routing, "Reload Warp". **Check:** items 1 to 6 and 8 of the stage 1 list below.
+4. **Surface.** The kind, the gate, the slot, the frame host, W in both lists, thread cwd, focus, key routing, "Reload Warp", and the hidden-frame hook from decision 12. **Check:** items 1 to 6 and 8 of the stage 1 list below.
 5. **Saved layout.** Before settings, because every full reload while building leaves shells orphaned for 10 minutes. **Check:** items 7 and 9 below, two tabs keep separate layouts, a duplicated tab starts fresh, and "Restore Warp tabs" brings back a closed tab's shells within 10 minutes.
 6. **Settings.** panelwarp's `settingsStore.js`, the `WarpSettings` service and its socket route, startup and change sync, file watching. Tests: the store's persistence, conversion and watching in panelwarp, and on T3's side `warp:` key validation, auth on the route, and the write scope that takes the place of the guarded RPC's permission tests. **Check:** item 10 below, and T3's own `t3code:*` keys are untouched.
 7. **Terminal only.** The rest of decision 13, and the bundle rebuilt with it. **Check:** wasm check builds with and without the feature, so panelwarp's build is unchanged. Targeted Warp tests for settings, warpify, link detection and keybindings. `bench/run.mjs check`, `smoke`, `load`, `switch` and `churn` and the wasm's size, against the previous bundle. Item 11 below.

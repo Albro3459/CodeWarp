@@ -3,8 +3,21 @@
 //   node bench/surface.mjs <check>
 // The dev server must run with T3CODE_WARP_BUNDLE_DIR and T3CODE_PANELWARP_DIR set, and the bench
 // Chrome must hold a session on BENCH_T3_ORIGIN (see t3.mjs)
-import { connectChrome, openBackgroundPage, round, runCommand, save, sleep, snapshot, waitPrompt } from './lib.mjs';
-import { T3_ORIGIN, checkT3 } from './t3.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  OUT_DIR,
+  connectChrome,
+  openBackgroundPage,
+  pageNow,
+  round,
+  runCommand,
+  save,
+  sleep,
+  snapshot,
+  waitPrompt,
+} from './lib.mjs';
+import { T3_ORIGIN, attachWarpFrame, checkT3, openT3, t3Cookie, t3ServerPid } from './t3.mjs';
 
 const checks = [];
 function expect(name, ok, detail) {
@@ -36,6 +49,169 @@ const recordStorageKeys = () => {
     return removeItem.call(this, key);
   };
 };
+
+/** A file the shell in Warp wrote into the bench's output folder */
+const shellOutput = (name) => fs.readFileSync(path.join(OUT_DIR, name), 'utf8').trim();
+const real = (dir) => (dir && fs.existsSync(dir) ? fs.realpathSync(dir) : dir);
+
+const frameLocator = (t3) => t3.page.locator('[data-testid=warp-frame]');
+
+/** What the Warp iframe looks like from T3's page, and whether the page inside is the same one */
+const frameState = (t3) =>
+  t3.page.evaluate(() => {
+    const frame = document.querySelector('[data-testid=warp-frame]');
+    if (!frame) return null;
+    const style = getComputedStyle(frame);
+    const rect = frame.getBoundingClientRect();
+    let doc = null;
+    try {
+      doc = frame.contentWindow.__benchDoc ?? null;
+    } catch {}
+    return {
+      marked: frame.__benchMark === true,
+      doc,
+      shown: style.visibility === 'visible' && rect.left > -1000,
+      focused: document.activeElement === frame,
+      zIndex: Number(style.zIndex),
+      rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+    };
+  });
+
+/** Never type a command unless Warp has the focus: an Enter in T3's composer would start an agent
+ * turn */
+async function assertWarpFocused(t3) {
+  const state = await frameState(t3);
+  if (!state?.focused) throw new Error('Warp does not have the focus');
+}
+
+/** Folder new Warp panes start in, from the PTY URL in the host page's hash */
+const frameCwd = (warp) =>
+  warp.frame.evaluate(() => new URL(location.hash.slice('#pty_url='.length)).searchParams.get('default_cwd'));
+
+async function gotoThread(t3, index) {
+  const before = t3.page.url();
+  await t3.page.locator('[data-testid=sidebar-row-card]').nth(index).click();
+  await t3.page.waitForURL((url) => url.toString() !== before, { timeout: 10000 }).catch(() => {});
+  await sleep(800);
+}
+
+async function panelOpen(t3) {
+  return (await t3.page.locator('[data-right-panel-toggle]').getAttribute('aria-pressed')) === 'true';
+}
+
+async function setPanelOpen(t3, open) {
+  if ((await panelOpen(t3)) !== open) await t3.page.locator('[data-right-panel-toggle]').click();
+  await sleep(700);
+}
+
+const warpTab = (t3) => t3.page.locator('[data-right-panel-tab-list]').getByText('Warp', { exact: true });
+
+/** Shows Warp in the right panel: its tab, the launcher's W, or the "+" menu, in that order.
+ * Returns which */
+async function showWarp(t3) {
+  await setPanelOpen(t3, true);
+  if (await t3.page.locator('[data-testid=warp-slot]').isVisible()) return 'shown';
+  if (await warpTab(t3).isVisible()) {
+    await warpTab(t3).click();
+    return 'tab';
+  }
+  const launcher = t3.page.locator('[aria-label="Open a surface"]');
+  let via = 'menu';
+  if ((await launcher.isVisible()) && (await launcher.getAttribute('data-surface-launcher-keys')).includes('W')) {
+    await t3.page.keyboard.press('w');
+    via = 'launcher';
+  } else {
+    await t3.page.locator('[aria-label="Add panel surface"]').click();
+    await t3.page.getByRole('menuitem', { name: /Warp/ }).click();
+  }
+  await t3.page.locator('[data-testid=warp-slot]').waitFor({ state: 'visible', timeout: 10000 });
+  return via;
+}
+
+/** Opens a Warp tab with Cmd+T and waits for its prompt. Returns its socket's index in the probe's
+ * records and the time from the press */
+async function openWarpTab(t3, warp) {
+  const from = (await snapshot(warp)).sockets.length;
+  await assertWarpFocused(t3);
+  const pressed = await pageNow(warp);
+  await t3.page.keyboard.press('Meta+t');
+  return warp.frame.evaluate(
+    async ([from, pressed]) => {
+      for (;;) {
+        const socket = window.__bench.sockets.findIndex(
+          (s, i) => i >= from && s.hooks.some((h) => h.name === 'Precmd' && !h.inBand),
+        );
+        if (socket >= 0) {
+          const prompt = window.__bench.sockets[socket].hooks.find((h) => h.name === 'Precmd' && !h.inBand);
+          return { socket, ms: prompt.t - pressed };
+        }
+        if (performance.now() - pressed > 60000) throw new Error('no prompt in a new Warp tab');
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    },
+    [from, pressed],
+  );
+}
+
+/** Sets T3's panel animation duration (0 by default, which turns them off) in the bench Chrome's
+ * client settings, from a static page on the origin so no T3 page writes them meanwhile. Returns
+ * the old settings text, for restoreClientSettings */
+async function setPanelAnimations(chrome, durationMs) {
+  const page = await openBackgroundPage(chrome, chrome.browser.contexts()[0]);
+  await page.goto(`${T3_ORIGIN}/api/warp/bundle/assets/client/wasm/warp.js`);
+  const old = await page.evaluate((durationMs) => {
+    const key = 't3code:client-settings:v1';
+    const old = localStorage.getItem(key);
+    localStorage.setItem(key, JSON.stringify({ ...JSON.parse(old ?? '{}'), panelAnimationDurationMs: durationMs }));
+    return old;
+  }, durationMs);
+  await page.close();
+  return old;
+}
+
+async function restoreClientSettings(chrome, old) {
+  const page = await openBackgroundPage(chrome, chrome.browser.contexts()[0]);
+  await page.goto(`${T3_ORIGIN}/api/warp/bundle/assets/client/wasm/warp.js`);
+  await page.evaluate((old) => {
+    if (old === null) localStorage.removeItem('t3code:client-settings:v1');
+    else localStorage.setItem('t3code:client-settings:v1', old);
+  }, old);
+  await page.close();
+}
+
+/** Right-clicks the Warp tab and picks a menu item, by its id */
+async function warpTabMenu(t3, id) {
+  await warpTab(t3).click({ button: 'right' });
+  await t3.page.locator(`[data-testid=context-menu-item-${id}]`).click();
+  await sleep(600);
+}
+
+/** Records, every frame of T3's page, any part of the visible iframe outside the right panel: Warp
+ * drawn over the chat */
+const watchFlashes = (t3) =>
+  t3.page.evaluate(() => {
+    const record = { frames: 0, flashes: [] };
+    window.__warpFlashes = record;
+    const tick = () => {
+      record.frames++;
+      const frame = document.querySelector('[data-testid=warp-frame]');
+      if (frame && getComputedStyle(frame).visibility === 'visible') {
+        const rect = frame.getBoundingClientRect();
+        const inset = /inset\(([\d.]+)px ([\d.]+)px ([\d.]+)px ([\d.]+)px\)/.exec(frame.style.clipPath);
+        const [top, right, bottom, left] = inset ? inset.slice(1).map(Number) : [0, 0, 0, 0];
+        const shown = { left: rect.left + left, top: rect.top + top, right: rect.right - right, bottom: rect.bottom - bottom };
+        const shell = document.querySelector('[data-preview-panel-mode]')?.getBoundingClientRect();
+        const outside = shell
+          ? Math.max(shell.left - shown.left, shown.right - shell.right, shell.top - shown.top, shown.bottom - shell.bottom)
+          : Infinity;
+        if (shown.right > shown.left && shown.bottom > shown.top && outside > 2) {
+          record.flashes.push({ t: Math.round(performance.now()), outside: Math.round(outside) });
+        }
+      }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
 
 const scenarios = {
   /** Step 2: the host page alone at /api/warp/ reaches a prompt, writes only `warp:` keys, and
@@ -84,7 +260,291 @@ const scenarios = {
     await page.close();
     return { prompt: warp.prompt, marks, requests: requests.length, written };
   },
+
+  /** Step 4: done-when items 1 and 3 to 6, on the real surface in the dev T3 page. Needs two
+   * threads in the sidebar, ideally in different folders, with the first showing the launcher */
+  async surface({ chrome }) {
+    // With panel animations on, the panel clips Warp while it opens, closes and slides in, which
+    // is when Warp could show over the chat
+    const oldSettings = await setPanelAnimations(chrome, 250);
+    try {
+      return await surfaceChecks(chrome);
+    } finally {
+      await restoreClientSettings(chrome, oldSettings);
+    }
+  },
+
+  /** Step 4, item 8: a shell in the surface keeps running while T3's server restarts, and its pane
+   * reconnects to it. Prints when to restart the server, then waits for it. Restart only the server
+   * (`touch t3code/apps/server/src/bin.ts`, which node --watch picks up): a restart of all of
+   * `vp run dev` restarts Vite too, whose client then reloads the page, which is item 9 */
+  async restart({ chrome }) {
+    const t3 = await openT3(chrome, '/');
+    const { page } = t3;
+    await gotoThread(t3, 0);
+    await showWarp(t3);
+    const warp = await attachWarpFrame(t3);
+    await frameLocator(t3).focus();
+    await assertWarpFocused(t3);
+    // The pane's socket: the newest one, which a run before may have reconnected
+    const paneSocket = async () => (await snapshot(warp)).sockets.length - 1;
+    await runCommand(warp, await paneSocket(), `echo $$ > ${OUT_DIR}/surface-shell-1.txt`, { guard: () => assertWarpFocused(t3) });
+    const pid = Number(shellOutput('surface-shell-1.txt'));
+    const serverPid = t3ServerPid();
+    const socketsBefore = (await snapshot(warp)).sockets.length;
+    console.log(`shell ${pid}, T3 server ${serverPid}. Restart T3's server now`);
+    // The server removes its runtime file while it is down
+    const currentServerPid = () => {
+      try {
+        return t3ServerPid();
+      } catch {
+        return null;
+      }
+    };
+    while ([serverPid, null].includes(currentServerPid())) await sleep(500);
+    let alive = true;
+    try {
+      process.kill(pid, 0);
+    } catch {
+      alive = false;
+    }
+    expect('the shell keeps running while T3 restarts', alive, `shell ${pid} ${alive ? 'alive' : 'gone'} after the server moved to ${t3ServerPid()}`);
+    const cookie = await t3Cookie(chrome);
+    for (;;) {
+      const response = await fetch(`${T3_ORIGIN}/api/warp/`, { method: 'HEAD', headers: { cookie } }).catch(() => null);
+      if (response?.ok) break;
+      await sleep(500);
+    }
+    const reconnected = await warp.frame.evaluate(async (from) => {
+      const started = performance.now();
+      while (performance.now() - started < 60000) {
+        const socket = window.__bench.sockets.findIndex((s, i) => i >= from && s.open);
+        if (socket >= 0) return socket;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      return -1;
+    }, socketsBefore);
+    expect('the pane reconnects', reconnected >= 0, reconnected >= 0 ? `socket ${reconnected} open` : 'no new socket in 60 s');
+    if (reconnected < 0) return { pid };
+    await sleep(1000);
+    await frameLocator(t3).focus();
+    await assertWarpFocused(t3);
+    await runCommand(warp, reconnected, `echo $$ > ${OUT_DIR}/surface-shell-2.txt`, { guard: () => assertWarpFocused(t3) });
+    const after = Number(shellOutput('surface-shell-2.txt'));
+    expect('the pane gets the same shell back', after === pid, `shell ${after}, before ${pid}`);
+    await page.close();
+    return { pid, after };
+  },
 };
+
+/** The surface scenario's checks, which run with panel animations on */
+async function surfaceChecks(chrome) {
+  const t3 = await openT3(chrome, '/');
+  const { page } = t3;
+  // The bench Chrome may prefer reduced motion, which turns the panel's animations off
+  await t3.cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+  if ((await page.locator('[data-testid=sidebar-row-card]').count()) < 2) throw new Error('need two threads in the sidebar');
+  await gotoThread(t3, 0);
+
+  // 1. W opens Warp in the thread's folder, typing works, Ctrl-C stops `yes` at once. A run before
+  // left tabs in the panel, which hide the launcher
+  await setPanelOpen(t3, true);
+  if (await warpTab(t3).isVisible()) await warpTabMenu(t3, 'close-all');
+  const via = await showWarp(t3);
+  const warp = await attachWarpFrame(t3);
+  await sleep(500);
+  await page.evaluate(() => {
+    document.querySelector('[data-testid=warp-frame]').__benchMark = true;
+  });
+  await warp.frame.evaluate(() => {
+    window.__benchDoc = Math.random();
+  });
+  const doc = await warp.frame.evaluate(() => window.__benchDoc);
+  const cwd1 = await frameCwd(warp);
+  await assertWarpFocused(t3);
+  await runCommand(warp, 0, `pwd > ${OUT_DIR}/surface-pwd-1.txt`, { guard: () => assertWarpFocused(t3) });
+  expect('W opens Warp in the thread\'s folder', via === 'launcher' && real(shellOutput('surface-pwd-1.txt')) === real(cwd1),
+    `opened with ${via}, shell in ${shellOutput('surface-pwd-1.txt')}, thread folder ${cwd1}`);
+  let stopAt = 0;
+  const yes = await runCommand(warp, 0, 'yes', {
+    guard: () => assertWarpFocused(t3),
+    afterStart: async () => {
+      await sleep(1500);
+      stopAt = await pageNow(warp);
+      await page.keyboard.press('Control+c');
+    },
+  });
+  const ctrlC = yes.finished.t - stopAt;
+  expect('Ctrl-C stops yes at once', ctrlC < 1000, `${round(ctrlC)} ms to the next prompt`);
+
+  // 6. Routed chords reach T3, Warp keeps its own, Cmd+[ in Warp does not navigate T3
+  // Cmd+Alt+B, T3's right panel toggle. Cmd+B (T3's sidebar) stays with Warp, which bookmarks a
+  // block with it
+  await assertWarpFocused(t3);
+  await page.keyboard.press('Meta+Alt+b');
+  await sleep(800);
+  const routedClosed = !(await panelOpen(t3)) && !(await frameState(t3)).shown;
+  await setPanelOpen(t3, true);
+  if (!(await page.locator('[data-testid=warp-slot]').isVisible())) await warpTab(t3).click();
+  await frameLocator(t3).focus();
+  await sleep(300);
+  expect('a routed chord reaches T3 (Cmd+Alt+B closes the panel)', routedClosed, routedClosed ? 'panel closed and Warp hidden' : 'panel stayed open');
+  const urlBefore = page.url();
+  const tab = await openWarpTab(t3, warp);
+  expect('Warp keeps its own chords (Cmd+T opens a Warp tab)', page.url() === urlBefore,
+    `new tab's prompt in ${round(tab.ms)} ms, T3 stayed on its page`);
+  await assertWarpFocused(t3);
+  await page.keyboard.press('Meta+w');
+  await sleep(1000);
+  // Control: with T3's own page focused, Cmd+[ goes back. If it doesn't, keys sent over CDP never
+  // reach Chrome's shortcut and the check below proves nothing
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press('Meta+BracketLeft');
+  await sleep(800);
+  const controlWentBack = page.url() !== urlBefore;
+  if (controlWentBack) {
+    await page.goForward();
+    await page.waitForURL(urlBefore, { timeout: 10000 }).catch(() => {});
+    await sleep(800);
+  }
+  await showWarp(t3);
+  await frameLocator(t3).focus();
+  await assertWarpFocused(t3);
+  await page.keyboard.press('Meta+BracketLeft');
+  await sleep(800);
+  const stayed = page.url() === urlBefore;
+  expect('Cmd+[ in Warp does not navigate T3', stayed && controlWentBack,
+    `${stayed ? 'stayed on the thread' : `moved to ${page.url()}`}; with T3 focused it ${controlWentBack ? 'went back' : 'did not go back either, so check by hand'}`);
+
+  // 5. Popups draw above Warp, clicking into Warp closes an open T3 menu, Settings and Usage hide it
+  await page.locator('[aria-label="Add panel surface"]').click();
+  const menu = page.locator('[data-slot="menu-popup"][data-open]');
+  await menu.waitFor({ timeout: 5000 });
+  const menuBox = await menu.boundingBox();
+  const frameBox = await frameLocator(t3).boundingBox();
+  const onTop = await page.evaluate(([x, y]) => {
+    const el = document.elementFromPoint(x, y);
+    return !!el?.closest('[data-slot="menu-popup"]');
+  }, [menuBox.x + menuBox.width / 2, menuBox.y + menuBox.height / 2]);
+  expect('a T3 menu draws above Warp', onTop, `menu at ${round(menuBox.x)},${round(menuBox.y)}, frame from x ${round(frameBox.x)}`);
+  await page.mouse.click(frameBox.x + frameBox.width / 2, frameBox.y + frameBox.height - 60);
+  await sleep(800);
+  expect('clicking into Warp closes an open T3 menu', (await menu.count()) === 0, (await menu.count()) === 0 ? 'closed' : 'still open');
+  for (const label of ['Settings', 'Usage']) {
+    const back = page.url();
+    await page.locator(`[aria-label="${label}"]`).first().click();
+    await sleep(1200);
+    const hidden = await frameState(t3);
+    await page.goBack();
+    await page.waitForURL(back, { timeout: 10000 }).catch(() => {});
+    await sleep(1200);
+    const shownAgain = await frameState(t3);
+    expect(`${label} hides Warp`, !hidden.shown && shownAgain.shown && shownAgain.doc === doc,
+      `hidden ${!hidden.shown} at ${page.url() === back ? 'back on the thread' : page.url()}, shown again ${shownAgain.shown}`);
+  }
+
+  // 3. Switching surfaces, closing and reopening the panel, maximize, the narrow-window sheet and
+  // drag resize never reload Warp or show it over the chat
+  await watchFlashes(t3);
+  const animations = await page.locator('[data-panel-animations]').first().getAttribute('data-panel-animations');
+  await page.locator('[aria-label="Add panel surface"]').click();
+  await page.getByRole('menuitem', { name: /^Files/ }).click();
+  await sleep(800);
+  const onFiles = await frameState(t3);
+  await warpTab(t3).click();
+  await sleep(800);
+  const backOnWarp = await frameState(t3);
+  expect('switching surfaces hides and shows Warp', !onFiles.shown && backOnWarp.shown && backOnWarp.focused,
+    `on Files shown=${onFiles.shown}, back shown=${backOnWarp.shown} focused=${backOnWarp.focused}`);
+  await warpTabMenu(t3, 'close-others');
+  await setPanelOpen(t3, false);
+  const closed = await frameState(t3);
+  await setPanelOpen(t3, true);
+  if (!(await page.locator('[data-testid=warp-slot]').isVisible())) await warpTab(t3).click();
+  await sleep(500);
+  expect('closing the panel hides Warp, reopening shows it', !closed.shown && (await frameState(t3)).shown, `closed shown=${closed.shown}`);
+  await page.locator('[aria-label="Maximize panel"]').click();
+  await sleep(800);
+  const maximized = await frameState(t3);
+  await page.locator('[aria-label="Restore panel size"]').click();
+  await sleep(800);
+  const restored = await frameState(t3);
+  expect('maximize and restore resize Warp', maximized.shown && maximized.rect.width > restored.rect.width,
+    `${round(maximized.rect.width)} px maximized, ${round(restored.rect.width)} px restored`);
+  const { windowId } = await chrome.system.send('Browser.getWindowForTarget', {
+    targetId: (await t3.cdp.send('Target.getTargetInfo')).targetInfo.targetId,
+  });
+  await chrome.system.send('Browser.setWindowBounds', { windowId, bounds: { width: 820, height: 900 } });
+  await sleep(1500);
+  const mode = await page.locator('[data-preview-panel-mode]').getAttribute('data-preview-panel-mode').catch(() => null);
+  const sheet = await frameState(t3);
+  await chrome.system.send('Browser.setWindowBounds', { windowId, bounds: { width: 1440, height: 900 } });
+  await sleep(1500);
+  expect('the narrow-window sheet shows Warp above the sheet', mode === 'sheet' && sheet.shown && sheet.zIndex === 47,
+    `mode ${mode}, shown ${sheet.shown}, z ${sheet.zIndex}`);
+  if (!(await page.locator('[data-testid=warp-slot]').isVisible())) await showWarp(t3);
+  await sleep(500);
+  const handle = page.locator('[data-preview-panel-mode] > [role="separator"]');
+  const handleBox = await handle.boundingBox();
+  const before = await frameState(t3);
+  const x = handleBox.x + handleBox.width / 2;
+  const y = handleBox.y + handleBox.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  for (let i = 1; i <= 12; i++) {
+    await page.mouse.move(x - i * 10, y);
+    await sleep(30);
+  }
+  const dragging = await frameState(t3);
+  await page.mouse.up();
+  await sleep(800);
+  const dropped = await frameState(t3);
+  expect('drag resize keeps Warp\'s size until the drop',
+    Math.abs(dragging.rect.width - before.rect.width) < 2 && dropped.rect.width > before.rect.width + 60,
+    `${round(before.rect.width)} px before, ${round(dragging.rect.width)} px while dragging, ${round(dropped.rect.width)} px after`);
+  // Put the panel back where it was
+  const back = await handle.boundingBox();
+  await page.mouse.move(back.x + back.width / 2, y);
+  await page.mouse.down();
+  await page.mouse.move(back.x + back.width / 2 + 120, y, { steps: 6 });
+  await page.mouse.up();
+  await sleep(800);
+  const flashes = await page.evaluate(() => window.__warpFlashes);
+  const after3 = await frameState(t3);
+  expect('none of it reloads Warp', after3.marked && after3.doc === doc, after3.doc === doc ? 'same iframe and page' : 'Warp reloaded');
+  expect('Warp never shows outside the panel', flashes.flashes.length === 0,
+    `${flashes.flashes.length} of ${flashes.frames} frames, panel animations ${animations}${flashes.flashes.length ? `, worst ${Math.max(...flashes.flashes.map((f) => f.outside))} px` : ''}`);
+
+  // 4. Switching threads keeps Warp's tabs, and a new tab starts in the new thread's folder
+  const openSockets = async () => (await snapshot(warp)).sockets.filter((s) => s.path === '/api/warp/pty' && s.open && !s.closed).length;
+  const tabsBefore = await openSockets();
+  await gotoThread(t3, 1);
+  await showWarp(t3);
+  await sleep(800);
+  await frameLocator(t3).focus();
+  const onSecond = await frameState(t3);
+  const cwd2 = await frameCwd(warp);
+  expect('switching threads keeps Warp and its tabs', onSecond.marked && onSecond.doc === doc && (await openSockets()) === tabsBefore,
+    `${tabsBefore} shells before, ${await openSockets()} after, same page ${onSecond.doc === doc}`);
+  const second = await openWarpTab(t3, warp);
+  await assertWarpFocused(t3);
+  await runCommand(warp, second.socket, `pwd > ${OUT_DIR}/surface-pwd-2.txt`, { guard: () => assertWarpFocused(t3) });
+  expect('a new Warp tab starts in the new thread\'s folder', real(shellOutput('surface-pwd-2.txt')) === real(cwd2) && cwd2 !== cwd1,
+    `shell in ${shellOutput('surface-pwd-2.txt')}, thread folder ${cwd2}, first thread's ${cwd1}`);
+  await assertWarpFocused(t3);
+  await page.keyboard.press('Meta+w');
+  await sleep(500);
+
+  // "Reload Warp" replaces the frame with a new page and focuses it. Its shells come back in step 5
+  await warpTabMenu(t3, 'reload-warp');
+  const reloaded = await attachWarpFrame(t3);
+  await sleep(500);
+  const afterReload = await frameState(t3);
+  expect('Reload Warp brings up a new Warp page with the focus', !afterReload.marked && afterReload.focused && reloaded.prompt.frame > 0,
+    `new frame ${!afterReload.marked}, focused ${afterReload.focused}, prompt after ${round(reloaded.prompt.frame)} ms`);
+  await page.close();
+  return { via, ctrlC, flashes, animations };
+}
 
 const [name] = process.argv.slice(2);
 if (!scenarios[name]) {
@@ -95,7 +555,8 @@ const chrome = await connectChrome();
 let failed = false;
 try {
   await checkT3(chrome);
-  // Another page on the origin would write T3's own keys during the check
+  // Another page on the origin would write T3's own keys during the page check, or share the
+  // surface's iframe state
   for (const page of chrome.browser.contexts()[0].pages()) if (page.url().startsWith(T3_ORIGIN)) await page.close();
   const result = await scenarios[name]({ chrome });
   save(`surface-${name}`, { scenario: `surface-${name}`, chrome: chrome.version, result, checks });
