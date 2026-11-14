@@ -1931,7 +1931,12 @@ impl RootView {
         } else {
             cfg_if! {
                 if #[cfg(target_family = "wasm")] {
-                    AuthOnboardingState::WebImport(AuthOnboardingTarget::Workspace(workspace_args.into()))
+                    // Terminal-only hosts have no Warp accounts, so don't ask Warp's server for one
+                    if cfg!(feature = "terminal_only") {
+                        AuthOnboardingState::Terminal(workspace_args.create_workspace(ctx))
+                    } else {
+                        AuthOnboardingState::WebImport(AuthOnboardingTarget::Workspace(workspace_args.into()))
+                    }
                 } else {
 
                     if FeatureFlag::ForceLogin.is_enabled() {

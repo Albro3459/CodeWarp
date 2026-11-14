@@ -811,6 +811,8 @@ mcp_debugging_ids = []
 oz_changelog_updates = []
 # Remote-backed tty that connects to a PTY-like interface via a server.
 remote_tty = ["warp_terminal/remote_tty"]
+# Embedded Warp that is only a terminal: no accounts, AI or Warp server requests.
+terminal_only = ["remote_tty"]
 # Clickable file paths in terminal output. Set by build.rs: always on native, and with
 # remote_tty on the web, where the host checks the paths.
 file_links = []

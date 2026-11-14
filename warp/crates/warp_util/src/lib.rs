@@ -14,6 +14,7 @@ pub mod host_id;
 pub mod lazy;
 pub mod local_or_remote_path;
 pub mod on_cancel;
+pub mod panel_host;
 pub mod path;
 pub mod remote_path;
 pub mod standardized_path;

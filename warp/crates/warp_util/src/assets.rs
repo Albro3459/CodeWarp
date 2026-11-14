@@ -45,7 +45,8 @@ pub fn hashed_asset_url(hashed_asset_path: &Path) -> String {
 }
 
 #[cfg(target_family = "wasm")]
-/// Makes a domain-relative url absolute by prepending the current origin.
+/// Makes a domain-relative url absolute by prepending the current origin and the host page's
+/// asset base.
 pub fn make_absolute_url(relative_url: &str) -> String {
     // This should be infallible.
     let origin = gloo::utils::window()
@@ -53,5 +54,5 @@ pub fn make_absolute_url(relative_url: &str) -> String {
         .origin()
         .expect("Can't get window origin.");
 
-    format!("{origin}{relative_url}")
+    crate::panel_host::panel_host().asset_url(&origin, relative_url)
 }
