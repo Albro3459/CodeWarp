@@ -121,12 +121,16 @@ impl View for WarpifyFooterView {
     fn render(&self, _app: &AppContext) -> Box<dyn Element> {
         let terminal_model = self.terminal_model.lock();
 
-        let button_row = Flex::row()
+        let mut button_row = Flex::row()
             .with_spacing(4.)
             .with_main_axis_size(MainAxisSize::Max)
             .with_cross_axis_alignment(CrossAxisAlignment::Center)
-            .with_child(ChildView::new(&self.warpify_button).finish())
-            .with_child(ChildView::new(&self.use_agent_button).finish())
+            .with_child(ChildView::new(&self.warpify_button).finish());
+        // `terminal_only` has no agent
+        if !cfg!(feature = "terminal_only") {
+            button_row.add_child(ChildView::new(&self.use_agent_button).finish());
+        }
+        let button_row = button_row
             .with_child(Expanded::new(1., Empty::new().finish()).finish())
             .with_child(ChildView::new(&self.dismiss_button).finish());
 

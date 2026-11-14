@@ -4306,6 +4306,8 @@ impl PaneGroup {
     }
 
     pub fn set_left_panel_open(&mut self, is_open: bool, ctx: &mut ViewContext<Self>) {
+        // `terminal_only` has no left panel, so restores and toggles leave it closed
+        let is_open = is_open && !cfg!(feature = "terminal_only");
         if self.left_panel_open != is_open {
             self.left_panel_open = is_open;
             ctx.emit(Event::LeftPanelToggled { is_open });

@@ -192,13 +192,16 @@ impl SshWrapperEnv {
 /// they report their status to Warp in structured notifications, which drive the agent
 /// notifications and the unread dot on tabs (local_tty/unix.rs).
 fn cli_agent_env_vars() -> Vec<(&'static str, String)> {
-    let mut vars = vec![
-        ("TERM_PROGRAM", "WarpTerminal".to_owned()),
-        (
-            WARP_CLIENT_VERSION_ENV,
-            ChannelState::app_version().unwrap_or("local").to_owned(),
-        ),
-    ];
+    // Local shells get TERM_PROGRAM only from here: the bootstrap exports it just for SSH
+    let mut vars = vec![("TERM_PROGRAM", "WarpTerminal".to_owned())];
+    // `terminal_only` has no agent notifications
+    if cfg!(feature = "terminal_only") {
+        return vars;
+    }
+    vars.push((
+        WARP_CLIENT_VERSION_ENV,
+        ChannelState::app_version().unwrap_or("local").to_owned(),
+    ));
     if FeatureFlag::HOANotifications.is_enabled() {
         vars.push((
             WARP_CLI_AGENT_PROTOCOL_VERSION_ENV,

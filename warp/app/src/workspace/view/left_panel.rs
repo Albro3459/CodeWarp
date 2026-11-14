@@ -797,6 +797,12 @@ impl LeftPanelView {
 
         self.active_pane_group = Some(pane_group.downgrade());
 
+        // `terminal_only` never opens the left panel, so it skips building the file tree and
+        // global search for every tab
+        if cfg!(feature = "terminal_only") {
+            return;
+        }
+
         if let Some(previous_pane_group_id) = previous_pane_group_id
             && previous_pane_group_id != pane_group_id
         {

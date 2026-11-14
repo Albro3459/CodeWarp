@@ -157,6 +157,14 @@ const SIDEBAR_WIDTH_WITH_FOOTER: f32 = 248.;
 /// Sidebar width in embedded (`remote_tty`) builds.
 const SIDEBAR_WIDTH_EMBEDDED: f32 = 180.;
 
+/// Page that embedded builds open in place of a page missing from the sidebar. `terminal_only`
+/// has no AI page
+const EMBEDDED_FALLBACK_SECTION: SettingsSection = if cfg!(feature = "terminal_only") {
+    SettingsSection::Appearance
+} else {
+    SettingsSection::WarpAgent
+};
+
 /// Returns the sidebar width, widened only when the settings-file footer
 /// is enabled. This keeps the wider layout gated with the footer itself so
 /// Preview/Stable users don't see an unexplained 48px width bump before
@@ -697,13 +705,17 @@ pub fn init_actions_from_parent_view<T: Action + Clone>(
     features_page::init_actions_from_parent_view(app, context, builder);
     warpify_page::init_actions_from_parent_view(app, context, builder);
     privacy_page::init_actions_from_parent_view(app, context, builder);
-    warp_agent_page::init_actions_from_parent_view(app, context, builder);
-    agent_profiles_page::init_actions_from_parent_view(app, context, builder);
-    knowledge_page::init_actions_from_parent_view(app, context, builder);
-    cli_agents_page::init_actions_from_parent_view(app, context, builder);
-    code_indexing_page::init_actions_from_parent_view(app, context, builder);
-    code_editor_review_page::init_actions_from_parent_view(app, context, builder);
-    warp_drive_page::init_actions_from_parent_view(app, context, builder);
+    // `terminal_only` has no AI, agents, code review or Drive, so their toggles stay out of the
+    // command palette
+    if !cfg!(feature = "terminal_only") {
+        warp_agent_page::init_actions_from_parent_view(app, context, builder);
+        agent_profiles_page::init_actions_from_parent_view(app, context, builder);
+        knowledge_page::init_actions_from_parent_view(app, context, builder);
+        cli_agents_page::init_actions_from_parent_view(app, context, builder);
+        code_indexing_page::init_actions_from_parent_view(app, context, builder);
+        code_editor_review_page::init_actions_from_parent_view(app, context, builder);
+        warp_drive_page::init_actions_from_parent_view(app, context, builder);
+    }
 
     if ChannelState::enable_debug_features() || cfg!(windows) {
         ToggleSettingActionPair::add_toggle_setting_action_pairs_as_bindings(
@@ -1479,7 +1491,11 @@ impl SettingsView {
         // Embedded (`remote_tty`) builds have no Warp account, cloud or Warp Agent: the sidebar
         // keeps one plain AI page (with the CLI agent rows) and the local terminal pages.
         if cfg!(feature = "remote_tty") {
-            nav_items = vec![SettingsNavItem::Page(SettingsSection::WarpAgent)];
+            nav_items = if cfg!(feature = "terminal_only") {
+                vec![]
+            } else {
+                vec![SettingsNavItem::Page(SettingsSection::WarpAgent)]
+            };
             nav_items.extend(
                 [
                     SettingsSection::Appearance,
@@ -1507,7 +1523,7 @@ impl SettingsView {
         };
         let initial_page =
             if cfg!(feature = "remote_tty") && !nav_items_contain(&nav_items, initial_page) {
-                SettingsSection::WarpAgent
+                EMBEDDED_FALLBACK_SECTION
             } else {
                 initial_page
             };
@@ -2094,7 +2110,7 @@ impl SettingsView {
         // Embedded builds send links to hidden pages (e.g. the CLI agents page, whose rows live
         // on the AI page there) to the AI page.
         let section = if cfg!(feature = "remote_tty") && !self.is_in_nav(section) {
-            SettingsSection::WarpAgent
+            EMBEDDED_FALLBACK_SECTION
         } else {
             section
         };
@@ -2657,8 +2673,9 @@ impl View for SettingsView {
         // the workspace-level banner was dismissed. Rendered below the
         // scrollable nav list but inside the same sidebar column so it
         // shares the right-border and SIDEBAR_WIDTH constraint.
+        // `terminal_only` has no code editor to open the file in
         let footer_kind = SettingsFooterKind::choose(
-            FeatureFlag::SettingsFile.is_enabled(),
+            FeatureFlag::SettingsFile.is_enabled() && !cfg!(feature = "terminal_only"),
             self.settings_file_error.is_some(),
             self.settings_error_banner_dismissed,
         );

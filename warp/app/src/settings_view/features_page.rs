@@ -368,7 +368,8 @@ pub fn init_actions_from_parent_view<T: Action + Clone>(
             SessionSettings::as_ref(app)
                 .notifications
                 .is_supported_on_current_platform(),
-        ),
+        )
+        .with_enabled(|| !cfg!(feature = "terminal_only")),
     );
     toggle_binding_pairs.push(
         ToggleSettingActionPair::new(
@@ -410,7 +411,9 @@ pub fn init_actions_from_parent_view<T: Action + Clone>(
             context,
             flags::AGENT_IN_APP_NOTIFICATIONS_FLAG,
         )
-        .with_enabled(|| FeatureFlag::HOANotifications.is_enabled()),
+        .with_enabled(|| {
+            FeatureFlag::HOANotifications.is_enabled() && !cfg!(feature = "terminal_only")
+        }),
     );
 
     toggle_binding_pairs.push(
@@ -489,7 +492,8 @@ pub fn init_actions_from_parent_view<T: Action + Clone>(
             CodeSettings::as_ref(app)
                 .code_as_default_editor
                 .is_supported_on_current_platform(),
-        ),
+        )
+        .with_enabled(|| !cfg!(feature = "terminal_only")),
     );
 
     toggle_binding_pairs.push(
@@ -607,7 +611,7 @@ pub fn init_actions_from_parent_view<T: Action + Clone>(
             context,
             flags::SHOW_TERMINAL_INPUT_MESSAGE_LINE_FLAG,
         )
-        .with_enabled(|| FeatureFlag::AgentView.is_enabled()),
+        .with_enabled(|| FeatureFlag::AgentView.is_enabled() && !cfg!(feature = "terminal_only")),
     );
     toggle_binding_pairs.push(
         ToggleSettingActionPair::new(
@@ -622,7 +626,8 @@ pub fn init_actions_from_parent_view<T: Action + Clone>(
             InputSettings::as_ref(app)
                 .at_context_menu_in_terminal_mode
                 .is_supported_on_current_platform(),
-        ),
+        )
+        .with_enabled(|| !cfg!(feature = "terminal_only")),
     );
 
     toggle_binding_pairs.push(ToggleSettingActionPair::new(
@@ -665,7 +670,8 @@ pub fn init_actions_from_parent_view<T: Action + Clone>(
                 InputSettings::as_ref(app)
                     .outline_codebase_symbols_for_at_context_menu
                     .is_supported_on_current_platform(),
-            ),
+            )
+            .with_enabled(|| !cfg!(feature = "terminal_only")),
         );
     }
     toggle_binding_pairs.push(

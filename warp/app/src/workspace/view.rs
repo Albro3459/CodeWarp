@@ -6521,7 +6521,8 @@ impl Workspace {
         position: Vector2F,
         ctx: &mut ViewContext<Self>,
     ) {
-        if !FeatureFlag::ConfigurableToolbar.is_enabled() {
+        // `terminal_only` has no header items to arrange
+        if !FeatureFlag::ConfigurableToolbar.is_enabled() || cfg!(feature = "terminal_only") {
             return;
         }
         let items = vec![
@@ -22557,7 +22558,7 @@ impl Workspace {
             heading: Some(heading),
             description,
             secondary_button,
-            button: Some(WorkspaceBannerButtonDetails {
+            button: (!cfg!(feature = "terminal_only")).then(|| WorkspaceBannerButtonDetails {
                 text: "Open file".to_owned(),
                 action: WorkspaceAction::OpenSettingsFile,
                 variant: BannerButtonVariant::Outlined,
@@ -22577,7 +22578,11 @@ impl Workspace {
     }
 
     fn render_reauth_banner_element(&self) -> Option<WorkspaceBannerFields> {
-        if self.reauth_banner_dismissed || !self.auth_state.needs_reauth() {
+        // `terminal_only` has no Warp login
+        if cfg!(feature = "terminal_only")
+            || self.reauth_banner_dismissed
+            || !self.auth_state.needs_reauth()
+        {
             return None;
         }
 
@@ -24618,7 +24623,8 @@ impl TypedActionView for Workspace {
                 let opened_in_host = crate::platform::wasm::open_settings_file_in_host();
                 #[cfg(not(target_family = "wasm"))]
                 let opened_in_host = false;
-                if !opened_in_host {
+                // `terminal_only` has no code editor tab to fall back to
+                if !opened_in_host && !cfg!(feature = "terminal_only") {
                     let path = crate::settings::user_preferences_toml_file_path();
                     self.add_tab_for_code_file(path, None, ctx);
                 }

@@ -83,7 +83,7 @@ impl CommandBindingDataSource {
             .into_iter()
             .filter_map(|lens| CommandBinding::from_lens(lens, ctx))
             .filter(|binding| binding_filter_fn.as_ref().is_none_or(|f| f(binding)))
-            .filter(|binding| !is_binding_hidden(&binding.name))
+            .filter(|binding| !is_binding_hidden(binding))
             .map(Arc::new)
             .map(|binding| (binding.id, binding))
             .collect();

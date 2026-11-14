@@ -757,7 +757,7 @@ impl SettingsPageMeta for KeybindingsView {
             lenses
                 .into_iter()
                 .map(|lens| CommandBinding::from_editable_lens(lens, ctx))
-                .filter(|binding| !is_binding_hidden(&binding.name))
+                .filter(|binding| !is_binding_hidden(binding))
                 .sorted_by(|a, b| {
                     // Sort by description then name so that we can deduplicate bindings by name.
                     a.description

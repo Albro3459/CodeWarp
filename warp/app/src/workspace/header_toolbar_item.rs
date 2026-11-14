@@ -60,6 +60,10 @@ impl HeaderToolbarItemKind {
     /// (feature flags, compile-time features, AI enabled, auth state).
     /// Does not check user show/hide preferences — use `is_available` for that.
     pub fn is_supported(&self, app: &AppContext) -> bool {
+        // `terminal_only` has no side panels, Agents or notifications
+        if cfg!(feature = "terminal_only") {
+            return false;
+        }
         match self {
             Self::TabsPanel => {
                 FeatureFlag::VerticalTabs.is_enabled()

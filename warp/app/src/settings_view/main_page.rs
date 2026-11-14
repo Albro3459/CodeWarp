@@ -96,7 +96,8 @@ fn maybe_add_settings_sync_toggle_binding<T: Action + Clone>(
                 CloudPreferencesSettings::as_ref(app)
                     .settings_sync_enabled
                     .is_supported_on_current_platform(),
-            ),
+            )
+            .with_enabled(|| !cfg!(feature = "terminal_only")),
         );
     }
 }

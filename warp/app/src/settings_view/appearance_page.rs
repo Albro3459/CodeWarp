@@ -265,32 +265,41 @@ pub fn init_actions_from_parent_view<T: Action + Clone>(
         flags::OPEN_WINDOWS_AT_CUSTOM_SIZE_FLAG,
     ));
 
-    toggle_binding_pairs.push(ToggleSettingActionPair::new(
-        "tools panel visibility across tabs",
-        builder(SettingsAction::AppearancePageToggle(
-            AppearancePageAction::ToggleLeftPanelVisibility,
-        )),
-        context,
-        flags::LEFT_PANEL_VISIBILITY_ACROSS_TABS_FLAG,
-    ));
+    toggle_binding_pairs.push(
+        ToggleSettingActionPair::new(
+            "tools panel visibility across tabs",
+            builder(SettingsAction::AppearancePageToggle(
+                AppearancePageAction::ToggleLeftPanelVisibility,
+            )),
+            context,
+            flags::LEFT_PANEL_VISIBILITY_ACROSS_TABS_FLAG,
+        )
+        .with_enabled(|| !cfg!(feature = "terminal_only")),
+    );
 
-    toggle_binding_pairs.push(ToggleSettingActionPair::new(
-        "agent font matching terminal font",
-        builder(SettingsAction::AppearancePageToggle(
-            AppearancePageAction::ToggleMatchAIToTerminalFontFamily,
-        )),
-        context,
-        flags::MATCH_AI_FONT_TO_TERMINAL_FONT_FLAG,
-    ));
+    toggle_binding_pairs.push(
+        ToggleSettingActionPair::new(
+            "agent font matching terminal font",
+            builder(SettingsAction::AppearancePageToggle(
+                AppearancePageAction::ToggleMatchAIToTerminalFontFamily,
+            )),
+            context,
+            flags::MATCH_AI_FONT_TO_TERMINAL_FONT_FLAG,
+        )
+        .with_enabled(|| !cfg!(feature = "terminal_only")),
+    );
 
-    toggle_binding_pairs.push(ToggleSettingActionPair::new(
-        "notebook font size matching terminal font size",
-        builder(SettingsAction::AppearancePageToggle(
-            AppearancePageAction::ToggleMatchNotebookToMonospaceFontSize,
-        )),
-        context,
-        flags::MATCH_NOTEBOOK_FONT_SIZE_TO_TERMINAL_FONT_SIZE_FLAG,
-    ));
+    toggle_binding_pairs.push(
+        ToggleSettingActionPair::new(
+            "notebook font size matching terminal font size",
+            builder(SettingsAction::AppearancePageToggle(
+                AppearancePageAction::ToggleMatchNotebookToMonospaceFontSize,
+            )),
+            context,
+            flags::MATCH_NOTEBOOK_FONT_SIZE_TO_TERMINAL_FONT_SIZE_FLAG,
+        )
+        .with_enabled(|| !cfg!(feature = "terminal_only")),
+    );
 
     toggle_binding_pairs.push(
         ToggleSettingActionPair::new(
@@ -1399,9 +1408,11 @@ impl AppearanceSettingsPageView {
             window_settings_widgets.push(Box::new(ZoomLevelWidget));
         }
 
+        // `terminal_only` has no tools panel, agent or notebooks
         if window_settings
             .left_panel_visibility_across_tabs
             .is_supported_on_current_platform()
+            && !cfg!(feature = "terminal_only")
         {
             window_settings_widgets.push(Box::new(ToolsPanelStateScopeWidget::default()));
         }
@@ -1464,11 +1475,12 @@ impl AppearanceSettingsPageView {
         categories.push(Category::new("Blocks", block_settings_widgets));
 
         let font_settings = FontSettings::as_ref(ctx);
-        let mut text_settings_widgets: Vec<Box<dyn SettingsWidget<View = Self>>> = vec![
-            Box::new(TerminalFontWidget::default()),
-            Box::new(AIFontWidget::default()),
-            Box::new(NotebookFontSizeWidget::default()),
-        ];
+        let mut text_settings_widgets: Vec<Box<dyn SettingsWidget<View = Self>>> =
+            vec![Box::new(TerminalFontWidget::default())];
+        if !cfg!(feature = "terminal_only") {
+            text_settings_widgets.push(Box::new(AIFontWidget::default()));
+            text_settings_widgets.push(Box::new(NotebookFontSizeWidget::default()));
+        }
         if font_settings
             .use_thin_strokes
             .is_supported_on_current_platform()
