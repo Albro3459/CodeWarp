@@ -18,22 +18,57 @@ The plan's "Stage 1 results" section has the full done-when table and every meas
 | 7, terminal only | `c8cac007` (terminal-only gates), `74b2d0a8` (bench) |
 | Results | `68db0d32` (Stage 1 results in the plan) |
 
+## What it needs
+
+macOS on Apple silicon, like the machine stage 1 was built on. The versions are the ones it was built with.
+
+| Tool | Version | Install |
+| --- | --- | --- |
+| Homebrew | | [brew.sh](https://brew.sh) |
+| fnm and Node | Node 26.12.1, pinned in `t3code/package.json` | `brew install fnm`, then `fnm install 26.12.1` |
+| Vite+ (`vp`, which brings its own pnpm) | 1.6.0 | `curl -fsSL https://vite.plus \| bash` |
+| rustup and Rust | 1.92.0, pinned in `warp/rust-toolchain.toml` | `brew install rustup`, then the commands below |
+| wasm-bindgen | exactly 0.2.117 | `cargo install wasm-bindgen-cli --version 0.2.117 --locked` |
+| LLVM, binaryen (`wasm-opt`) and brotli | | `brew install llvm binaryen brotli` |
+| cargo-nextest | 0.9 | `cargo install cargo-nextest --locked`, for Warp's tests |
+| Google Chrome | | For `bench/` |
+
+Rust, after rustup is on the PATH:
+
+```sh
+rustup default stable
+rustup toolchain install 1.92.0 --profile minimal --component rustfmt,clippy
+rustup target add wasm32-unknown-unknown --toolchain 1.92.0
+```
+
+`~/.zshrc`:
+
+```sh
+export PATH="/opt/homebrew/bin:$PATH"
+export PATH="/opt/homebrew/opt/rustup/bin:$PATH" # Homebrew's rustup is keg-only
+export PATH="$HOME/.cargo/bin:$PATH" # wasm-bindgen and cargo-nextest
+eval "$(fnm env --use-on-cd --shell zsh)" # picks Node 26.12.1 in t3code/ from its package.json
+. "$HOME/.config/vite-plus/env" # the Vite+ installer adds this line
+```
+
+Warp's bundle script finds LLVM's clang at `/opt/homebrew/opt/llvm/bin/clang` by itself. Warp's native tests also need Xcode's Metal toolchain (see the root README).
+
 ## Running it
 
 Agents test against the dev home, `~/.t3/dev`. A run on the real data in `~/.t3/userdata` happens only when the user asks for one, and agents don't use it for testing.
 
-1. `npm install` in `panelwarp/`.
-2. Build the bundle from the repo root. It takes about 10 minutes and needs the tools listed in the root README's "Building and testing", plus `brotli` and `wasm-opt`:
+1. `vp i` in `t3code/`, and `npm install` in `panelwarp/`.
+2. Build the bundle from the repo root. It takes about 10 minutes:
 
    ```sh
-   WARP_SRC="$PWD/warp" WARP_TARGET_DIR="$PWD/warp/target" panelwarp/scripts/build-warp.sh --release --t3 warp/target/t3-bundle/step7
+   WARP_SRC="$PWD/warp" WARP_TARGET_DIR="$PWD/warp/target" panelwarp/scripts/build-warp.sh --release --t3 warp/target/t3-bundle/current
    ```
 
    `--t3` builds with `remote_tty,terminal_only` and writes the brotli copies T3 serves.
 3. Start the dev server from `t3code/`. With no home set, `vp run dev` uses `~/.t3/dev`. Don't set `T3CODE_HOME`, `VITE_HTTP_URL` or `VITE_WS_URL`:
 
    ```sh
-   T3CODE_WARP_BUNDLE_DIR="$PWD/../warp/target/t3-bundle/step7" T3CODE_PANELWARP_DIR="$PWD/../panelwarp" vp run dev
+   T3CODE_WARP_BUNDLE_DIR="$PWD/../warp/target/t3-bundle/current" T3CODE_PANELWARP_DIR="$PWD/../panelwarp" vp run dev
    ```
 
 4. Pair a browser with the pairing URL the server logs at startup. It lasts 24 hours. For a new one, run this from `t3code/apps/server` with the Node version `t3code/package.json` pins (26.12.1):
@@ -46,6 +81,12 @@ Agents test against the dev home, `~/.t3/dev`. A run on the real data in `~/.t3/
 5. Open a thread, open the right panel, and press W.
 
 T3 starts panelwarp's PTY daemon on first use, and the daemon outlives dev server restarts. Its shells get the environment it started with. It exits 5 minutes after its last shell, and keeps a closed page's shells for 10 minutes.
+
+### On real data
+
+The user runs T3 on `~/.t3/userdata` through CodeLaunch. On CodeLaunch's `t3-code-warp` branch, `T3_WARP_REPO` set to this checkout in its `.env` runs T3 from this checkout's source, with Warp on. That needs steps 1 and 2 above, plus `vp run build` in `t3code/` for the web client. Then `./t3-restart.sh` switches over, and emptying `T3_WARP_REPO` and restarting switches back.
+
+This checkout's database schema matches T3 0.1.9 (migrations up to 081). After a merge from upstream T3 that adds migrations, running it on real data upgrades the database, and the installed T3 may not open it after that.
 
 ## Tests
 
