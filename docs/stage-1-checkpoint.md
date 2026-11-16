@@ -57,7 +57,15 @@ Warp's bundle script finds LLVM's clang at `/opt/homebrew/opt/llvm/bin/clang` by
 
 Agents test against the dev home, `~/.t3/dev`. A run on the real data in `~/.t3/userdata` happens only when the user asks for one, and agents don't use it for testing.
 
-1. `vp i` in `t3code/`, and `npm install` in `panelwarp/`.
+1. `vp i` in `t3code/`, and `npm ci` in `panelwarp/`.
+
+   Newer npm skips install scripts that haven't been approved, node-pty's included. Its prebuilt `spawn-helper` then lands without the execute bit, and every Warp shell fails with `posix_spawnp failed`. Check it after each install:
+
+   ```sh
+   ls -l panelwarp/node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper
+   ```
+
+   If it isn't `-rwxr-xr-x`, run `chmod +x` on it, or `npm install-scripts approve node-pty` and install again. The approval is recorded in `panelwarp/package.json`.
 2. Build the bundle from the repo root. It takes about 10 minutes:
 
    ```sh
@@ -84,7 +92,7 @@ T3 starts panelwarp's PTY daemon on first use, and the daemon outlives dev serve
 
 ### On real data
 
-The user runs T3 on `~/.t3/userdata` through CodeLaunch. On CodeLaunch's `t3-code-warp` branch, `T3_WARP_REPO` set to this checkout in its `.env` runs T3 from this checkout's source, with Warp on. That needs steps 1 and 2 above, plus `vp run build` in `t3code/` for the web client. Then `./t3-restart.sh` switches over, and emptying `T3_WARP_REPO` and restarting switches back.
+The user runs T3 on `~/.t3/userdata` through CodeLaunch. On CodeLaunch's `t3-code-warp` branch, `T3_WARP_REPO` set to this checkout in its `.env` runs T3 from this checkout's source, with Warp on. That needs steps 1 and 2 above, plus the web client, built with `vp run --filter @t3tools/web build` in `t3code/`. Plain `vp run build` also builds T3's marketing site, which isn't needed. Then `./t3-restart.sh` switches over, and emptying `T3_WARP_REPO` and restarting switches back.
 
 This checkout's database schema matches T3 0.1.9 (migrations up to 081). After a merge from upstream T3 that adds migrations, running it on real data upgrades the database, and the installed T3 may not open it after that.
 
