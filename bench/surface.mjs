@@ -378,9 +378,10 @@ const recordHookCalls = (warp) =>
     const hook = window.warpPanelShowThread;
     if (typeof hook !== 'function') throw new Error('this Warp bundle has no warpPanelShowThread');
     window.__hookCalls = [];
-    window.warpPanelShowThread = (key) => {
-      window.__hookCalls.push({ key, t: performance.now() });
-      return hook(key);
+    // Blocks come with an unloaded thread's key
+    window.warpPanelShowThread = (key, blocks) => {
+      window.__hookCalls.push({ key, t: performance.now(), blocks: blocks ?? null });
+      return hook(key, blocks);
     };
     window.__waiting = [];
     const root = document.documentElement;
@@ -770,6 +771,24 @@ const scenarios = {
    * on in the sidebar */
   async unloadstate({ chrome }) {
     return unloadStateChecks(chrome);
+  },
+
+  /** Step 5: earlier output comes back with an unloaded thread and after a reload, once, on the
+   * same shell. While an unloaded thread's blocks load, typing reaches no shell, a routed key
+   * still reaches T3 and no modifier sticks. Blocks that take over 3 s are skipped. Prints the
+   * switch time to an unloaded thread with and without blocks. Needs 10 threads Warp runs on */
+  async blocks({ chrome }) {
+    return blocksChecks(chrome);
+  },
+
+  /** Step 5, what `blocks` leaves out: a reload with output in every thread brings each back once,
+   * the current one at startup and the others on show, and a thread with no stored blocks restores
+   * like the rest. Then the blocks GET answers 200 with an HTML page: Warp still starts with the
+   * current thread's tabs, every other thread comes back on show with its shells, and the next
+   * save lists every thread. Moves one thread's stored blocks into BENCH_OUT_DIR. Needs 10 threads
+   * Warp runs on */
+  async blockreload({ chrome }) {
+    return blockReloadChecks(chrome);
   },
 
   /** Step 3, "A dead client's lease ends": a lease that stops answering T3's pings closes after
@@ -2162,9 +2181,12 @@ async function unloadStateChecks(chrome) {
   const names = (some) => some.map((thread) => thread.name).join(', ') || 'none';
   const tabId = await tabIdOf(warp);
 
-  // An idle shell in each thread, ending on A
+  // An idle shell in each thread, ending on A. With BENCH_BLOCK_LINES, each also prints that many
+  // lines first, so restores carry blocks
+  const blockLines = Number(process.env.BENCH_BLOCK_LINES || 0);
   for (const thread of [...threads].reverse()) {
     thread.panes = await showThreadTabs(chrome, t3, warp, thread.row);
+    if (blockLines) await runInFocusedPane(t3, warp, `seq 1 ${blockLines}`);
     thread.pid = (await focusedShell(t3, warp, `unloadstate-${thread.name}.txt`)).pid;
   }
 
@@ -2271,6 +2293,490 @@ async function unloadStateChecks(chrome) {
   }
   await page.close();
   return { tabId, memory, growthPerCycleMb: growth, typedMs, unloadedBeforeReload: beforeReload.map((thread) => thread.name) };
+}
+
+/** Records in Warp's frame, before the host page runs, each blocks request with its response
+ * text, and the session the host page hands Warp at startup. Also restores the probe's watched
+ * texts after a reload. For addInitScript. Like the probe it also runs in the frame's first, empty
+ * document, whose window the host page may keep */
+const recordBlockTraffic = () => {
+  if (window.parent === window || window.__blockFetches) return;
+  if (!location.pathname.startsWith('/api/warp/') && location.href !== 'about:blank') return;
+  window.__benchWatch = JSON.parse(sessionStorage.getItem('bench:watch') ?? '[]');
+  window.__blockFetches = [];
+  window.__blockSaves = [];
+  const nativeFetch = window.fetch;
+  window.fetch = async (input, init) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (!url.includes('/api/warp/blocks')) return nativeFetch(input, init);
+    const record = { url, t: performance.now(), status: null, done: null, text: null };
+    (init?.method === 'POST' ? window.__blockSaves : window.__blockFetches).push(record);
+    try {
+      const response = await nativeFetch(input, init);
+      record.status = response.status;
+      if (init?.method === 'POST') record.done = performance.now();
+      else {
+        response.clone().text().then(
+          (text) => Object.assign(record, { text, done: performance.now() }),
+          (error) => Object.assign(record, { error: String(error), done: performance.now() }),
+        );
+      }
+      return response;
+    } catch (error) {
+      Object.assign(record, { error: String(error), done: performance.now() });
+      throw error;
+    }
+  };
+  let session;
+  Object.defineProperty(window, 'warpPanelSession', {
+    configurable: true,
+    get: () => session,
+    set(read) {
+      session = () => {
+        const text = read();
+        window.__startupSession = { t: performance.now(), text };
+        return text;
+      };
+    },
+  });
+};
+
+/** How many times `text` occurs in `within` */
+const occurrences = (within, text) => (within ? within.split(text).length - 1 : 0);
+
+/** The blocks T3's server holds for `panes`, as JSON text */
+async function storedBlocks(chrome, panes) {
+  const response = await fetch(`${T3_ORIGIN}/api/warp/blocks?panes=${panes.join(',')}`, { headers: { cookie: await t3Cookie(chrome) } });
+  return response.ok ? response.text() : null;
+}
+
+/** The blocks scenario's checks */
+async function blocksChecks(chrome) {
+  const start = await withWaits(chrome);
+  await start.addInitScript(recordBlockTraffic);
+  const t3 = await openT3(chrome, '/', { page: start, init: recordThreadSwitches });
+  const { page } = t3;
+  await assertFrames(page);
+  const openedShelf = await openSettledShelf(page);
+  const { threads, warp } = await visitWarpThreads(t3, (threads) => threads.length >= 10);
+  if (threads.length < 10) throw new Error(`need 10 threads Warp runs on in the sidebar, found ${threads.length}`);
+  threads.forEach((thread, i) => (thread.name = String.fromCharCode(65 + i)));
+  const [a, b, held, late] = threads;
+  const tabId = await tabIdOf(warp);
+  // Output only the shell makes: the command builds it with arithmetic, so its text never matches.
+  // The same length for every thread, as the probe needs
+  const run = crypto.randomBytes(3).toString('hex');
+  const marker = (name) => `blocks-${run}-${name}-42`;
+  const printMarker = (name) => `seq 1 2000; echo blocks-${run}-${name}-$((40+2))`;
+  for (const thread of threads) thread.marker = marker(thread.name);
+  // A's output before the reload, and from a command that ends while A is unloaded
+  const reloadMarker = marker('a');
+  const lateMarker = marker('s');
+  await warp.frame.evaluate((markers) => {
+    window.__benchWatch = markers;
+    sessionStorage.setItem('bench:watch', JSON.stringify(markers));
+  }, [...threads.map((thread) => thread.marker), reloadMarker, lateMarker]);
+  /** Where a thread's marker shows when Warp shows it again after `since`: in the blocks handed to
+   * Warp, and in what its panes' shells replayed */
+  const shownOutput = async (warp, thread, since, { startup = false, text = thread.marker } = {}) => {
+    await within(5000, async () => adoptDelays(await paneSockets(warp, thread.panes)).some((ms) => ms !== null));
+    await sleep(500);
+    const { blocks, sockets } = await warp.frame.evaluate(
+      ([since, key, startup]) => ({
+        blocks: startup ? window.__startupSession?.text : window.__hookCalls.findLast((call) => call.t > since && call.key === key)?.blocks,
+        sockets: window.__bench.sockets.filter((socket) => socket.created > since).map((socket) => ({ pane: socket.pane, watched: { ...socket.watched } })),
+      }),
+      [since, thread.key, startup],
+    );
+    const replayed = sockets
+      .filter((socket) => thread.panes.includes(socket.pane))
+      .reduce((sum, socket) => sum + (socket.watched[text] ?? 0), 0);
+    return { inBlocks: occurrences(blocks, text), replayed };
+  };
+  const once = (shown) => `in the blocks ${shown.inBlocks} times, replayed ${shown.replayed} times`;
+
+  // Output in every thread, ending on A. It's each shell's last command, which is what a replay of
+  // the output since the latest prompt could repeat
+  for (const thread of [...threads].reverse()) {
+    thread.panes = await showThreadTabs(chrome, t3, warp, thread.row);
+    thread.pid = (await focusedShell(t3, warp, `blocks-${thread.name}.txt`)).pid;
+    await runInFocusedPane(t3, warp, printMarker(thread.name));
+  }
+  const savedA = await within(5000, async () => occurrences(await storedBlocks(chrome, a.panes), a.marker) === 1);
+  const saves = await warp.frame.evaluate(() => window.__blockSaves.map(({ status }) => status));
+  expect('finished blocks are saved on T3\'s server', savedA !== null && saves.length >= 20 && saves.every((status) => status === 204),
+    `${saves.length} saves, ${saves.filter((status) => status === 204).length} answered 204. A's output stored ${savedA === null ? 'not within 5 s' : 'once'}`);
+
+  // 1. A unloads after 6 other threads and comes back with its output once, on the same shell
+  for (const thread of threads.slice(1, 7)) await showThreadTabs(chrome, t3, warp, thread.row);
+  let saved = null;
+  await within(8000, async () => {
+    saved = await savedLayout(chrome, tabId);
+    return saved?.groups?.[a.key]?.unloaded === true;
+  });
+  const backAt = await pageNow(warp);
+  await showThreadTabs(chrome, t3, warp, a.row);
+  const backA = await shownOutput(warp, a, backAt);
+  const typedA = await whereTyped(t3, warp, 'blocks-A-back.txt');
+  await t3.page.screenshot({ path: path.join(OUT_DIR, 'blocks-A-back.png') });
+  await sleep(2500);
+  const storedA = occurrences(await storedBlocks(chrome, a.panes), a.marker);
+  expect('an unloaded thread comes back with its earlier output once, on the same shell',
+    saved?.groups?.[a.key]?.unloaded === true && backA.inBlocks === 1 && backA.replayed === 0 && typedA?.pid === a.pid && storedA === 1,
+    `A ${saved?.groups?.[a.key]?.unloaded ? 'unloaded' : 'not unloaded'}. Its output ${once(backA)}, still stored ${storedA} times. Typing ran in ${typedA?.pid ?? 'nothing'} (A's ${a.pid})`);
+
+  // 2. A command that ends while A is unloaded shows once when A comes back, and once again after a
+  // second unload. Nothing is typed in A in between: the daemon keeps the replay from the latest
+  // prompt a page saw, so a new prompt would hide a block that shows twice
+  const finishedFile = path.join(OUT_DIR, `blocks-finished-${run}.txt`);
+  await startInFocusedPane(t3, warp, `sleep 40; echo blocks-${run}-s-$((40+2)); date +%s > ${finishedFile}`);
+  for (const thread of threads.slice(1, 7)) await showThreadTabs(chrome, t3, warp, thread.row);
+  await within(8000, async () => (await savedLayout(chrome, tabId))?.groups?.[a.key]?.unloaded === true);
+  const unloadedBefore = (await savedLayout(chrome, tabId))?.groups?.[a.key]?.unloaded === true && !fs.existsSync(finishedFile);
+  const finished = await within(60000, async () => fs.existsSync(finishedFile));
+  await sleep(1000);
+  const lateBack = [];
+  for (let visit = 1; visit <= 3; visit++) {
+    if (visit > 1) {
+      for (const thread of threads.slice(1, 7)) await showThreadTabs(chrome, t3, warp, thread.row);
+      await within(8000, async () => (await savedLayout(chrome, tabId))?.groups?.[a.key]?.unloaded === true);
+    }
+    const since = await pageNow(warp);
+    await showThreadTabs(chrome, t3, warp, a.row);
+    const shown = await shownOutput(warp, a, since, { text: lateMarker });
+    await t3.page.screenshot({ path: path.join(OUT_DIR, `blocks-A-late-${visit}.png`) });
+    // Up a few blocks, to see every copy Warp draws
+    const box = await frameLocator(t3).boundingBox();
+    await t3.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await t3.page.mouse.wheel(0, -500);
+    await sleep(500);
+    await t3.page.screenshot({ path: path.join(OUT_DIR, `blocks-A-late-${visit}-up.png`) });
+    await t3.page.mouse.wheel(0, 2000);
+    await frameLocator(t3).focus();
+    // Time for Warp to save a block it read from the replay
+    await sleep(3000);
+    lateBack.push({ ...shown, stored: occurrences(await storedBlocks(chrome, a.panes), lateMarker) });
+  }
+  const typedLateA = await whereTyped(t3, warp, 'blocks-A-late.txt');
+  const where = ({ inBlocks, replayed, stored }) => `${inBlocks} in the blocks, ${replayed} replayed, ${stored} stored after`;
+  // Warp draws copies with one block id once, so these count what reaches it rather than what shows
+  expect('a command that ends while its thread is unloaded comes back once on every return',
+    unloadedBefore && finished !== null && lateBack.every((shown) => shown.inBlocks + shown.replayed === 1) && typedLateA?.pid === a.pid,
+    `A ${unloadedBefore ? 'unloaded before the command ended' : 'not unloaded before the command ended'}${finished === null ? ', and the command never ended' : ''}. ${lateBack.map((shown, i) => `Return ${i + 1}: ${where(shown)}`).join('. ')}. Typing ran in ${typedLateA?.pid ?? 'nothing'} (A's ${a.pid})`);
+  expect('the replay of a block that ended unseen is stored once, not again on every return',
+    lateBack.every((shown) => shown.stored === 1),
+    `stored ${lateBack.map((shown) => shown.stored).join(', ')} times after returns ${lateBack.map((_, i) => i + 1).join(', ')}`);
+
+  // 3. A reload brings back A's output at once, and B's when it's shown
+  await runInFocusedPane(t3, warp, printMarker('a'));
+  await within(5000, async () => occurrences(await storedBlocks(chrome, a.panes), reloadMarker) === 1);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.locator('[data-testid=warp-slot]').waitFor({ timeout: 30000 }).catch(() => {});
+  const restored = await attachWarpFrame(t3, { prompt: false });
+  await frameLocator(t3).focus();
+  await waitAdopted(restored, a.panes.length);
+  await recordHookCalls(restored);
+  const startupA = await shownOutput(restored, a, 0, { startup: true, text: reloadMarker });
+  const startup = await restored.frame.evaluate(() => ({
+    fetched: window.__blockFetches[0] ? { t: window.__blockFetches[0].t, done: window.__blockFetches[0].done } : null,
+    session: window.__startupSession?.t ?? null,
+    compiled: window.__bench.marks.compileEnd ?? null,
+  }));
+  const typedReload = await whereTyped(t3, restored, 'blocks-A-reload.txt');
+  expect('a reload brings back the current thread\'s output at once',
+    startupA.inBlocks === 1 && startupA.replayed === 0 && startup.session !== null && startup.fetched?.done < startup.session && typedReload?.pid === a.pid,
+    `A's output ${once(startupA)}. Blocks fetched in ${startup.fetched ? round(startup.fetched.done - startup.fetched.t) : '?'} ms, ${startup.fetched && startup.compiled ? `${round(startup.compiled - startup.fetched.done)} ms before the wasm compiled` : ''}, handed to Warp at startup. Typing ran in ${typedReload?.pid ?? 'nothing'} (A's ${a.pid})`);
+  const showBAt = await pageNow(restored);
+  await showThreadTabs(chrome, t3, restored, b.row);
+  const backB = await shownOutput(restored, b, showBAt);
+  const typedB = await whereTyped(t3, restored, 'blocks-B-reload.txt');
+  expect('after a reload another thread\'s output comes back when it\'s shown',
+    backB.inBlocks === 1 && backB.replayed === 0 && typedB?.pid === b.pid,
+    `B's output ${once(backB)}. Typing ran in ${typedB?.pid ?? 'nothing'} (B's ${b.pid})`);
+
+  // 4. While an unloaded thread's blocks load, typing and clicks reach no shell, Cmd+Alt+B still
+  // reaches T3 and no modifier sticks. Warp takes clicks on its canvas, so a click whose target
+  // is something else never reaches it
+  const pattern = `${T3_ORIGIN}/api/warp/blocks?*`;
+  const delay = (ms) => page.route(pattern, async (route) => {
+    await sleep(ms);
+    await route.continue().catch(() => {});
+  });
+  await delay(2000);
+  await restored.frame.evaluate(() => {
+    window.__pointerTargets = [];
+    window.addEventListener('pointerdown', (e) => window.__pointerTargets.push({ t: performance.now(), target: e.target.tagName }), true);
+  });
+  const clickWarp = async () => {
+    const box = await frameLocator(t3).boundingBox();
+    await t3.page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  };
+  const heldAt = await pageNow(restored);
+  await clickRow(t3, held.row);
+  await within(3000, () => restored.frame.evaluate(([since, key]) => window.__threadMessages.some((m) => m.t > since && m.key === key), [heldAt, held.key]));
+  await frameLocator(t3).focus();
+  await assertWarpFocused(t3);
+  await t3.page.keyboard.type(`echo $$ > ${OUT_DIR}/blocks-held-${run}.txt`);
+  await t3.page.keyboard.press('Enter');
+  await t3.page.keyboard.down('Shift');
+  await t3.page.keyboard.down('Alt');
+  await t3.page.keyboard.press('KeyX');
+  await t3.page.keyboard.up('Alt');
+  await t3.page.keyboard.up('Shift');
+  await clickWarp();
+  await t3.page.keyboard.press('Meta+Alt+b');
+  const typedDone = await pageNow(restored);
+  await sleep(800);
+  const closed = !(await panelOpen(t3)) && !(await frameState(t3)).shown;
+  await within(5000, () => restored.frame.evaluate(([since, key]) => window.__hookCalls.some((call) => call.t > since && call.key === key), [heldAt, held.key]));
+  await page.unroute(pattern);
+  await setPanelOpen(t3, true);
+  if (!(await t3.page.locator('[data-testid=warp-slot]').isVisible())) await warpTab(t3).click();
+  await frameLocator(t3).focus();
+  await sleep(800);
+  const heldKeys = await restored.frame.evaluate(([since, key, done]) => {
+    const hook = window.__hookCalls.find((call) => call.t > since && call.key === key);
+    const ran = window.__bench.sockets.filter((s) => s.hooks.some((h) => h.name === 'Preexec' && !h.inBand && h.t > since));
+    return { hook: hook?.t ?? null, blocks: hook?.blocks ?? null, typedBeforeHook: hook ? done < hook.t : false, ran: ran.length };
+  }, [heldAt, held.key, typedDone]);
+  const heldFile = fs.existsSync(path.join(OUT_DIR, `blocks-held-${run}.txt`));
+  const clickedAt = await pageNow(restored);
+  await clickWarp();
+  const clicks = await restored.frame.evaluate(
+    ([since, done]) => ({
+      held: window.__pointerTargets.filter((click) => click.t > since && click.t < done).map((click) => click.target),
+      after: window.__pointerTargets.filter((click) => click.t > done).map((click) => click.target),
+    }),
+    [heldAt, clickedAt],
+  );
+  await frameLocator(t3).focus();
+  const typedAfter = await whereTyped(t3, restored, 'blocks-held-after.txt');
+  expect('typing while an unloaded thread\'s blocks load reaches no shell, and no modifier sticks',
+    heldKeys.typedBeforeHook && heldKeys.ran === 0 && !heldFile && typedAfter?.pid === held.pid && occurrences(heldKeys.blocks, held.marker) === 1,
+    `typed ${heldKeys.typedBeforeHook ? 'before' : 'after'} Warp was told, ${round(heldKeys.hook - heldAt)} ms after the click. Commands ran in ${heldKeys.ran} shells${heldFile ? ', and the typed one wrote its file' : ''}. Afterwards typing ran in ${typedAfter?.pid ?? 'nothing'} (${held.name}'s ${held.pid}), with its output ${occurrences(heldKeys.blocks, held.marker)} times in the blocks`);
+  expect('clicks while an unloaded thread\'s blocks load don\'t reach Warp',
+    heldKeys.typedBeforeHook && clicks.held.length === 1 && clicks.held[0] !== 'CANVAS' && clicks.after.at(-1) === 'CANVAS',
+    `a click during the load went to ${clicks.held.join(', ') || 'nothing'}, one after it to ${clicks.after.join(', ') || 'nothing'}`);
+  expect('a routed key reaches T3 while blocks load (Cmd+Alt+B closes the panel)', closed && heldKeys.typedBeforeHook,
+    `panel ${closed ? 'closed' : 'stayed open'}, pressed ${heldKeys.typedBeforeHook ? 'before' : 'after'} Warp was told`);
+
+  // 5. Blocks that take over 3 s are skipped, and typing works after
+  await delay(5000);
+  const lateAt = await pageNow(restored);
+  await clickRow(t3, late.row);
+  await within(8000, () => restored.frame.evaluate(([since, key]) => window.__hookCalls.some((call) => call.t > since && call.key === key), [lateAt, late.key]));
+  await frameLocator(t3).focus();
+  const typedLate = await whereTyped(t3, restored, 'blocks-late.txt');
+  await sleep(2500);
+  await page.unroute(pattern);
+  const lateShow = await restored.frame.evaluate(([since, key]) => {
+    const message = window.__threadMessages.find((m) => m.t > since && m.key === key);
+    const calls = window.__hookCalls.filter((call) => call.t > since && call.key === key);
+    return { waited: calls[0] && message ? calls[0].t - message.t : null, blocks: calls.map((call) => call.blocks), calls: calls.length };
+  }, [lateAt, late.key]);
+  expect('blocks that take over 3 s are skipped, and typing works after',
+    lateShow.waited >= 2900 && lateShow.waited < 4000 && lateShow.calls === 1 && lateShow.blocks[0] === null && typedLate?.pid === late.pid,
+    `Warp told ${round(lateShow.waited)} ms after the message, ${lateShow.calls} times, ${lateShow.blocks[0] === null ? 'without blocks' : 'with blocks'}. Typing ran in ${typedLate?.pid ?? 'nothing'} (${late.name}'s ${late.pid})`);
+
+  // 6. Switch time to an unloaded thread, with blocks and with an empty answer. Showing the 10
+  // threads in turn unloads each one before it comes round again
+  const timeSwitches = async (cycles) => {
+    const times = [];
+    for (let cycle = 0; cycle < cycles; cycle++) {
+      for (const thread of [...threads.slice(1), a]) {
+        const since = await pageNow(restored);
+        await clickRow(t3, thread.row);
+        await within(5000, () => restored.frame.evaluate(([since, key]) => window.__hookCalls.some((call) => call.t > since && call.key === key), [since, thread.key]));
+        await sleep(700);
+        const time = await restored.frame.evaluate(([since, key]) => {
+          const message = window.__threadMessages.find((m) => m.t > since && m.key === key);
+          const hook = window.__hookCalls.find((call) => call.t > since && call.key === key);
+          const frames = window.__bench.frameTimes.filter((t) => hook && t > hook.t);
+          return message && hook && frames.length > 1
+            ? { unloaded: hook.blocks !== null, fetch: hook.t - message.t, toFrame: frames[1] - message.t }
+            : null;
+        }, [since, thread.key]);
+        if (time?.unloaded) times.push(time);
+      }
+    }
+    return times;
+  };
+  const withBlocks = await timeSwitches(2);
+  await page.route(pattern, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
+  const withoutBlocks = await timeSwitches(2);
+  await page.unroute(pattern);
+  const timeRow = (label, times) => ({ switches: label, count: times.length, ...Object.fromEntries(Object.entries(stats(times.map((time) => time.toFrame))).map(([k, v]) => [k, round(v)])), 'fetch median': round(stats(times.map((time) => time.fetch)).median) });
+  console.log('switch to an unloaded thread, from the warp-thread message to the second frame, ms');
+  table([timeRow('with blocks', withBlocks), timeRow('empty blocks', withoutBlocks)]);
+  expect('switching to an unloaded thread with blocks stays quick', withBlocks.length >= 10 && stats(withBlocks.map((time) => time.toFrame)).median < 150,
+    `${withBlocks.length} unloaded switches with blocks, ${round(stats(withBlocks.map((time) => time.toFrame)).median)} ms median, ${round(stats(withoutBlocks.map((time) => time.toFrame)).median)} ms with empty blocks`);
+
+  if (openedShelf && (await page.locator('[data-testid=sidebar-settled-shelf-toggle]').getAttribute('aria-expanded')) === 'true') {
+    await page.locator('[data-testid=sidebar-settled-shelf-toggle]').click();
+  }
+  await page.close();
+  return { tabId, lateBack, withBlocks, withoutBlocks, threads: threads.map(({ name, key, pid }) => ({ name, key, pid })) };
+}
+
+/** The blockreload scenario's checks */
+async function blockReloadChecks(chrome) {
+  const start = await withWaits(chrome);
+  await start.addInitScript(recordBlockTraffic);
+  const t3 = await openT3(chrome, '/', { page: start, init: recordThreadSwitches });
+  const { page } = t3;
+  await assertFrames(page);
+  const openedShelf = await openSettledShelf(page);
+  const { threads, warp } = await visitWarpThreads(t3, (threads) => threads.length >= 10);
+  if (threads.length < 10) throw new Error(`need 10 threads Warp runs on in the sidebar, found ${threads.length}`);
+  threads.forEach((thread, i) => (thread.name = String.fromCharCode(65 + i)));
+  const [a] = threads;
+  // E prints nothing, and its panes' stored blocks are moved aside before the reload
+  const bare = threads[4];
+  const others = threads.slice(1);
+  const tabId = await tabIdOf(warp);
+  const run = crypto.randomBytes(3).toString('hex');
+  for (const thread of threads) thread.marker = `reload-${run}-${thread.name}-42`;
+  await warp.frame.evaluate((markers) => {
+    window.__benchWatch = markers;
+    sessionStorage.setItem('bench:watch', JSON.stringify(markers));
+  }, threads.map((thread) => thread.marker));
+  const list = (panes) => `[${panes.map((pane) => pane.slice(0, 8)).join(', ')}]`;
+  /** Where a thread's marker shows when Warp shows it after `since`: in the blocks handed to Warp,
+   * and in what its panes' shells replayed. Also the blocks text itself */
+  const shownOutput = async (warp, thread, since, { startup = false } = {}) => {
+    await within(5000, async () => adoptDelays(await paneSockets(warp, thread.panes)).some((ms) => ms !== null));
+    await sleep(500);
+    const { blocks, sockets, hooked } = await warp.frame.evaluate(
+      ([since, key, startup]) => {
+        const call = window.__hookCalls.findLast((call) => call.t > since && call.key === key);
+        return {
+          blocks: startup ? window.__startupSession?.text : call?.blocks,
+          hooked: startup || call !== undefined,
+          sockets: window.__bench.sockets.filter((socket) => socket.created > since).map((socket) => ({ pane: socket.pane, watched: { ...socket.watched } })),
+        };
+      },
+      [since, thread.key, startup],
+    );
+    const replayed = sockets
+      .filter((socket) => thread.panes.includes(socket.pane))
+      .reduce((sum, socket) => sum + (socket.watched[thread.marker] ?? 0), 0);
+    return { inBlocks: occurrences(blocks, thread.marker), replayed, blocks: blocks ?? null, hooked };
+  };
+  const reloadOn = async () => {
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.locator('[data-testid=warp-slot]').waitFor({ timeout: 30000 }).catch(() => {});
+    const restored = await attachWarpFrame(t3, { prompt: false });
+    await frameLocator(t3).focus();
+    await waitAdopted(restored, a.panes.length);
+    await recordHookCalls(restored);
+    return restored;
+  };
+  /** Shows each of `others` in turn after a reload, with where its marker showed and where typing ran */
+  const showOthers = async (restored, tag) => {
+    const back = [];
+    for (const thread of others) {
+      const since = await pageNow(restored);
+      const panes = await showThreadTabs(chrome, t3, restored, thread.row);
+      const shown = await shownOutput(restored, thread, since);
+      const typed = await whereTyped(t3, restored, `blockreload-${tag}-${thread.name}.txt`);
+      back.push({ thread, panes, shown, typed });
+    }
+    return back;
+  };
+
+  // Output in every thread but E, ending on A
+  for (const thread of [...threads].reverse()) {
+    thread.panes = await showThreadTabs(chrome, t3, warp, thread.row);
+    thread.pid = (await focusedShell(t3, warp, `blockreload-${thread.name}.txt`)).pid;
+    if (thread !== bare) await runInFocusedPane(t3, warp, `seq 1 300; echo reload-${run}-${thread.name}-$((40+2))`);
+  }
+  const stored = await within(8000, async () => {
+    const text = await storedBlocks(chrome, threads.flatMap((thread) => thread.panes));
+    return threads.every((thread) => occurrences(text, thread.marker) === (thread === bare ? 0 : 1));
+  });
+  if (stored === null) throw new Error("every thread's output wasn't stored once within 8 s");
+  await sleep(2500);
+  const blocksDir = path.join(T3_STATE_DIR, 'warp/blocks');
+  for (const pane of bare.panes) {
+    const file = path.join(blocksDir, `${pane}.jsonl`);
+    if (fs.existsSync(file)) fs.renameSync(file, path.join(OUT_DIR, `blockreload-${run}-${pane}.jsonl`));
+  }
+  const bareStored = await storedBlocks(chrome, bare.panes);
+  if (bareStored !== '{}') throw new Error(`E's blocks are still stored after moving them aside: ${bareStored?.slice(0, 200)}`);
+
+  // 1. A reload with output in every thread. A's comes back once at startup, every other thread's
+  // once on show, and E, with no stored blocks, restores like the rest
+  const restored = await reloadOn();
+  const startupA = await shownOutput(restored, a, 0, { startup: true });
+  const atStartup = others.filter((thread) => occurrences(startupA.blocks, thread.marker) > 0);
+  const typedA = await whereTyped(t3, restored, 'blockreload-A-reload.txt');
+  const back = await showOthers(restored, 'reload');
+  const wrong = back.filter(({ thread, panes, shown, typed }) =>
+    !samePanes(panes, thread.panes) || typed?.pid !== thread.pid || shown.replayed !== 0 || shown.inBlocks !== (thread === bare ? 0 : 1) || !shown.hooked);
+  const describe = ({ thread, panes, shown, typed }) =>
+    `${thread.name} ${list(panes)} was ${list(thread.panes)}, output in the blocks ${shown.inBlocks} times, replayed ${shown.replayed} times, typing ran in ${typed?.pid ?? 'nothing'} (was ${thread.pid})`;
+  expect('a reload brings back each thread\'s output once: the current one at startup, the others on show',
+    startupA.inBlocks === 1 && startupA.replayed === 0 && atStartup.length === 0 && typedA?.pid === a.pid && wrong.filter(({ thread }) => thread !== bare).length === 0,
+    `A's output at startup in the blocks ${startupA.inBlocks} times, replayed ${startupA.replayed} times, typing ran in ${typedA?.pid ?? 'nothing'} (A's ${a.pid}). Other threads' output at startup: ${atStartup.map((thread) => thread.name).join(', ') || 'none'}. ` +
+      (wrong.filter(({ thread }) => thread !== bare).map(describe).join('; ') || `${others.length - 1} others each once on show, with their shells`));
+  const bareBack = back.find(({ thread }) => thread === bare);
+  expect('a thread whose panes have no stored blocks restores normally',
+    !wrong.includes(bareBack),
+    `${describe(bareBack)}. Blocks handed to Warp: ${bareBack.shown.blocks === null ? 'none' : bareBack.shown.blocks.slice(0, 60)}`);
+
+  // 2. The blocks GET answers 200 with an HTML page, like the SPA fallback of an older T3 process.
+  // A reload on A still starts with A's tabs, every other thread comes back on show with its shells,
+  // and the next save still lists every thread
+  await showThreadTabs(chrome, t3, restored, a.row);
+  await sleep(2500);
+  const pattern = `${T3_ORIGIN}/api/warp/blocks?*`;
+  const html = '<!doctype html><html><head><title>T3 Code</title></head><body><div id="root"></div></body></html>';
+  await page.route(pattern, (route) => route.fulfill({ status: 200, contentType: 'text/html', body: html }));
+  const warnings = [];
+  const onConsole = (message) => {
+    if (message.text().includes("Warp's blocks weren't loaded")) warnings.push(message.text());
+  };
+  page.on('console', onConsole);
+  const htmlAt = Date.now();
+  const restoredHtml = await reloadOn();
+  const startup = await restoredHtml.frame.evaluate(() => ({
+    text: window.__startupSession?.text ?? null,
+    fetched: window.__blockFetches.map(({ status, text }) => ({ status, html: text?.startsWith('<!doctype') ?? false })),
+  }));
+  const startedPanes = await panesOnceSaved(chrome, restoredHtml, (panes) => samePanes(panes, a.panes));
+  const typedHtmlA = await whereTyped(t3, restoredHtml, 'blockreload-A-html.txt');
+  const startBlocks = startup.text?.match(/"blocks":(.*)\}$/)?.[1] ?? null;
+  expect('with the blocks answered as an HTML page, Warp still starts with the current thread\'s tabs',
+    startup.fetched[0]?.html === true && startBlocks === '{}' && samePanes(startedPanes, a.panes) && typedHtmlA?.pid === a.pid,
+    `startup fetch ${startup.fetched[0] ? `answered ${startup.fetched[0].status}${startup.fetched[0].html ? ' with HTML' : ''}` : 'not made'}, Warp got blocks ${startBlocks ?? '?'}. Shown ${list(startedPanes)} (A's ${list(a.panes)}), typing ran in ${typedHtmlA?.pid ?? 'nothing'} (A's ${a.pid})`);
+  const backHtml = await showOthers(restoredHtml, 'html');
+  const wrongHtml = backHtml.filter(({ thread, panes, typed, shown }) => !samePanes(panes, thread.panes) || typed?.pid !== thread.pid || !shown.hooked || shown.blocks !== null);
+  const htmlFetches = await restoredHtml.frame.evaluate(() => window.__blockFetches.filter(({ text }) => text?.startsWith('<!doctype')).length);
+  expect('with the blocks answered as an HTML page, every other thread comes back on show with its shells',
+    wrongHtml.length === 0,
+    wrongHtml.map(({ thread, panes, typed, shown }) => `${thread.name} ${list(panes)} was ${list(thread.panes)}, typing ran in ${typed?.pid ?? 'nothing'} (was ${thread.pid}), ${shown.hooked ? `handed blocks ${shown.blocks === null ? 'none' : 'some'}` : 'Warp never told'}`).join('; ') ||
+      `${backHtml.length} threads with the same panes and shells, shown without blocks. ${htmlFetches} fetches answered with HTML, ${warnings.length} warnings in the console`);
+  await sleep(3000);
+  const savedHtml = await savedLayout(chrome, tabId);
+  const keptHtml = threads.filter((thread) => samePanes(windowPanes(savedHtml?.groups?.[thread.key]), thread.panes));
+  const savedSince = savedHtml ? fs.statSync(path.join(T3_STATE_DIR, 'warp/layouts', `${tabId}.json`)).mtimeMs > htmlAt : false;
+  expect('with the blocks answered as an HTML page, the next save still lists every thread',
+    savedSince && keptHtml.length === threads.length,
+    `${savedSince ? 'saved after the reload' : 'not saved after the reload'}, ${keptHtml.length} of ${threads.length} groups with their panes, ${Object.keys(savedHtml?.groups ?? {}).length} groups saved`);
+  page.off('console', onConsole);
+  await page.unroute(pattern);
+
+  if (openedShelf && (await page.locator('[data-testid=sidebar-settled-shelf-toggle]').getAttribute('aria-expanded')) === 'true') {
+    await page.locator('[data-testid=sidebar-settled-shelf-toggle]').click();
+  }
+  await page.close();
+  return {
+    tabId,
+    bare: bare.name,
+    threads: threads.map(({ name, key, pid }) => ({ name, key, pid })),
+    reload: back.map(({ thread, shown }) => ({ name: thread.name, inBlocks: shown.inBlocks, replayed: shown.replayed })),
+    htmlFetches,
+  };
 }
 
 /** A blank background page that counts the host page's new-thread waits (recordWaits) */

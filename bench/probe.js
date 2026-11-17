@@ -128,6 +128,21 @@
     }
   }
 
+  // Counts each text in window.__benchWatch (set by a scenario, all the same length) in a socket's
+  // output, to check what a shell's replay repeats
+  const latin1 = new TextDecoder('latin1');
+  function countWatched(socket, bytes) {
+    const watch = window.__benchWatch;
+    if (!watch?.length) return;
+    const text = socket.watchTail + latin1.decode(bytes);
+    for (const marker of watch) {
+      for (let i = text.indexOf(marker); i >= 0; i = text.indexOf(marker, i + marker.length)) {
+        socket.watched[marker] = (socket.watched[marker] ?? 0) + 1;
+      }
+    }
+    socket.watchTail = text.slice(-(watch[0].length - 1));
+  }
+
   const NativeWebSocket = window.WebSocket;
   window.WebSocket = class extends NativeWebSocket {
     constructor(url, protocols) {
@@ -162,6 +177,8 @@
         control: [],
         hooks: [],
         carry: null,
+        watched: {},
+        watchTail: '',
       };
       this.__bench = socket;
       bench.sockets.push(socket);
@@ -182,10 +199,12 @@
         } else if (data instanceof ArrayBuffer) {
           socket.rxBytes += data.byteLength;
           scan(socket, new Uint8Array(data), t);
+          countWatched(socket, new Uint8Array(data));
         } else {
           socket.rxBytes += data.size;
           data.arrayBuffer().then((buffer) => {
             scan(socket, new Uint8Array(buffer), t);
+            countWatched(socket, new Uint8Array(buffer));
             runWaiters();
           });
         }
@@ -297,7 +316,7 @@
       jsHeap: performance.memory
         ? { used: performance.memory.usedJSHeapSize, total: performance.memory.totalJSHeapSize }
         : null,
-      sockets: bench.sockets.map(({ carry, ...socket }) => ({ ...socket, hooks: [...socket.hooks] })),
+      sockets: bench.sockets.map(({ carry, watchTail, ...socket }) => ({ ...socket, hooks: [...socket.hooks], watched: { ...socket.watched } })),
       longTasks: {
         count: tasks.length,
         total: sum(tasks, 'duration'),
