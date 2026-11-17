@@ -136,6 +136,8 @@
       if (new URL(url, location.href).pathname === '/api/warp/settings') return;
       const socket = {
         path: new URL(url).pathname,
+        // The T3 thread the pane's shell is tagged with, from the host page's PTY URL
+        thread: new URL(url).searchParams.get('thread'),
         created: now(),
         open: null,
         firstMessage: null,
@@ -202,6 +204,13 @@
     if (frameLoop) requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
+  // A frame callback asked for in an iframe's first, empty document is dropped when the host page
+  // replaces that document. The window and its listeners stay, so the clock starts again there
+  if (location.href === 'about:blank') {
+    window.addEventListener('DOMContentLoaded', () => {
+      if (frameLoop && location.href !== 'about:blank') requestAnimationFrame(tick);
+    });
+  }
   bench.setFrameLoop = (on) => {
     if (on && !frameLoop) requestAnimationFrame(tick);
     frameLoop = on;

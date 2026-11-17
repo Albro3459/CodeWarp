@@ -6,7 +6,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  MB,
   OUT_DIR,
+  REPO,
   connectChrome,
   openBackgroundPage,
   pageNow,
@@ -15,6 +17,8 @@ import {
   save,
   sleep,
   snapshot,
+  table,
+  usage,
   waitPrompt,
 } from './lib.mjs';
 import {
@@ -28,6 +32,8 @@ import {
   t3Cookie,
   t3ServerPid,
 } from './t3.mjs';
+
+const FLOOD = path.join(REPO, 'bench/flood.py');
 
 const checks = [];
 function expect(name, ok, detail) {
@@ -206,9 +212,9 @@ async function within(ms, check) {
   return null;
 }
 
-/** Types a command into whichever Warp pane has the focus and waits for its block to finish.
- * Returns the socket the command ran on */
-async function runInFocusedPane(t3, warp, command) {
+/** Types a command into whichever Warp pane has the focus and returns once it runs, with the
+ * socket it runs on */
+async function startInFocusedPane(t3, warp, command) {
   await assertWarpFocused(t3);
   const typed = await pageNow(warp);
   await t3.page.keyboard.type(command);
@@ -225,12 +231,17 @@ async function runInFocusedPane(t3, warp, command) {
       }
       return -1;
     }, typed);
-    if (socket >= 0) {
-      await warp.frame.evaluate(([i, t]) => window.__bench.waitHook(i, 'Precmd', t, 60000), [socket, typed]);
-      return socket;
-    }
+    if (socket >= 0) return { socket, typed };
   }
   throw new Error(`Warp did not run: ${command}`);
+}
+
+/** Types a command into whichever Warp pane has the focus and waits for its block to finish.
+ * Returns the socket the command ran on */
+async function runInFocusedPane(t3, warp, command) {
+  const { socket, typed } = await startInFocusedPane(t3, warp, command);
+  await warp.frame.evaluate(([i, t]) => window.__bench.waitHook(i, 'Precmd', t, 60000), [socket, typed]);
+  return socket;
 }
 
 /** The pid of the shell in the focused Warp pane */
@@ -321,6 +332,103 @@ const watchFlashes = (t3) =>
     };
     requestAnimationFrame(tick);
   });
+
+const openPtySockets = async (warp) =>
+  (await snapshot(warp)).sockets.filter((s) => s.path === '/api/warp/pty' && s.open && !s.closed).length;
+
+const stats = (values) => {
+  const sorted = [...values].sort((a, b) => a - b);
+  const at = (p) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))];
+  return { median: at(0.5), p95: at(0.95), max: sorted.at(-1) };
+};
+
+/** Records thread switches: in T3's page when the last click landed, and in Warp's frame each
+ * warp-thread message from T3, as epoch ms. Its listener comes before the host page's, so it
+ * runs just before Warp is told. Like the probe, it also runs in the frame's first, empty
+ * document */
+const recordThreadSwitches = () => {
+  const epoch = () => performance.timeOrigin + performance.now();
+  if (window.parent === window) {
+    document.addEventListener('click', () => (window.__benchClick = epoch()), true);
+    return;
+  }
+  if (window.__threadMessages || (!location.pathname.startsWith('/api/warp/') && location.href !== 'about:blank')) return;
+  window.__threadMessages = [];
+  window.addEventListener('message', (e) => {
+    if (e.data?.type !== 'warp-thread') return;
+    window.__threadMessages.push({ key: e.data.key ?? null, cwd: e.data.cwd ?? null, t: performance.now(), epoch: epoch() });
+  });
+};
+const threadMessages = (warp) => warp.frame.evaluate(() => window.__threadMessages.length);
+
+/** Pane ids in the layout Warp last saved for the browser tab, which holds the shown thread's
+ * tabs. Warp saves within 2 s of a change */
+async function shownPanes(chrome, warp) {
+  const response = await fetch(`${T3_ORIGIN}/api/warp/layout/${await tabIdOf(warp)}`, { headers: { cookie: await t3Cookie(chrome) } });
+  if (!response.ok) return [];
+  const panes = [];
+  const walk = (node) => {
+    if (node.terminal) panes.push(node.terminal.uuid);
+    for (const child of node.branch?.children ?? []) walk(child.node);
+  };
+  for (const tab of (await response.json()).windows[0]?.tabs ?? []) walk(tab.root);
+  return panes;
+}
+const samePanes = (a, b) => a.join() === b.join();
+
+/** Sidebar rows that open a thread: cards, and the slim and folder rows of settled threads */
+const THREAD_ROW = ':is([data-testid=sidebar-row-card], [data-testid=sidebar-row-slim], [data-testid=sidebar-row-folder])';
+
+/** Opens the sidebar's Settled shelf so its threads get rows too. Returns whether it was closed */
+async function openSettledShelf(page) {
+  const toggle = page.locator('[data-testid=sidebar-settled-shelf-toggle]');
+  if (!(await toggle.isVisible()) || (await toggle.getAttribute('aria-expanded')) === 'true') return false;
+  await toggle.click();
+  await sleep(500);
+  return true;
+}
+
+/** Opens a sidebar row's thread by its row id, which stays put when the sidebar reorders */
+async function gotoRow(t3, row) {
+  const before = t3.page.url();
+  await t3.page.locator(`${THREAD_ROW}[data-sidebar-row="${row}"]`).click();
+  await t3.page.waitForURL((url) => url.toString() !== before, { timeout: 10000 }).catch(() => {});
+  await sleep(800);
+}
+
+/** Opens a thread with Warp shown and focused, and returns the panes it shows once Warp has saved
+ * the change, or after 8 s if the layout stays the same */
+async function showThreadTabs(chrome, t3, warp, row) {
+  const before = await shownPanes(chrome, warp);
+  await gotoRow(t3, row);
+  await showWarp(t3);
+  await frameLocator(t3).focus();
+  await within(8000, async () => !samePanes(await shownPanes(chrome, warp), before));
+  return shownPanes(chrome, warp);
+}
+
+/** The focused pane's shell pid and the socket it runs on */
+async function focusedShell(t3, warp, name) {
+  const socket = await runInFocusedPane(t3, warp, `echo $$ > ${OUT_DIR}/${name}`);
+  return { pid: Number(shellOutput(name)), socket };
+}
+
+/** Share of T3's main thread spent in tasks over `ms`, which Warp's frame shares, and the
+ * renderer's CPU as a percentage of one core */
+async function mainThreadLoad(t3, ms) {
+  const taskSeconds = async () =>
+    (await t3.cdp.send('Performance.getMetrics')).metrics.find((metric) => metric.name === 'TaskDuration').value;
+  await t3.cdp.send('Performance.enable');
+  const [tasksBefore, before] = await Promise.all([taskSeconds(), usage([t3.rendererPid])]);
+  const started = Date.now();
+  await sleep(ms);
+  const [tasksAfter, after] = await Promise.all([taskSeconds(), usage([t3.rendererPid])]);
+  const seconds = (Date.now() - started) / 1000;
+  return {
+    mainBusyPct: ((tasksAfter - tasksBefore) / seconds) * 100,
+    rendererPct: ((after[t3.rendererPid].cpu - before[t3.rendererPid].cpu) / seconds) * 100,
+  };
+}
 
 const scenarios = {
   /** Step 2: the host page alone at /api/warp/ reaches a prompt, writes only `warp:` keys, and
@@ -505,6 +613,16 @@ const scenarios = {
       for (const browser of opened.browsers) await closeOtherBrowser(chrome, browser);
       for (const file of files) if (fs.existsSync(`${file}.bench-saved`)) fs.renameSync(`${file}.bench-saved`, file);
     }
+  },
+
+  /** Warp tabs per thread, step 1 of docs/thread-tabs-plan.md: two threads in one folder each show
+   * only their own tab and keep its shell, new panes carry their thread, and a thread in another
+   * folder gets a tab there. Measures switch time between live threads, memory with 1 to 10 live
+   * threads, and T3's main thread while a hidden thread floods. Needs two threads in one folder
+   * and one in another in the sidebar, and 10 threads Warp runs on for the whole memory series.
+   * Every thread it visits shows Warp from then on */
+  async threads({ chrome }) {
+    return threadsChecks(chrome);
   },
 
   /** Step 4, item 8: a shell in the surface keeps running while T3's server restarts, and its pane
@@ -898,6 +1016,183 @@ async function surfaceChecks(chrome) {
     `new frame ${!afterReload.marked}, focused ${afterReload.focused}, ${adopted} shells taken over`);
   await page.close();
   return { via, ctrlC, flashes, animations };
+}
+
+/** The threads scenario's checks and measurements */
+async function threadsChecks(chrome) {
+  const t3 = await openT3(chrome, '/', { init: recordThreadSwitches });
+  const { page } = t3;
+  // With the display asleep the page gets no animation frames, so nothing draws and no switch can
+  // be timed
+  const frames = await page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        let count = 0;
+        const tick = () => (++count < 3 ? requestAnimationFrame(tick) : resolve(count));
+        requestAnimationFrame(tick);
+        setTimeout(() => resolve(count), 2000);
+      }),
+  );
+  if (frames < 3) throw new Error('the page gets no animation frames. Wake the display and run again');
+  const openedShelf = await openSettledShelf(page);
+  const rows = await page.locator(THREAD_ROW).evaluateAll((cards) => cards.map((card) => card.dataset.sidebarRow));
+
+  // Visits threads in sidebar order until it has two in one folder, one in another and 10 in all.
+  // Each one Warp runs on gets its own tab
+  const threads = [];
+  let warp = null;
+  let pair = null;
+  let other = null;
+  for (const row of rows.slice(0, 20)) {
+    if (pair && other && threads.length >= 10) break;
+    const from = warp ? await threadMessages(warp) : 0;
+    await gotoRow(t3, row);
+    await showWarp(t3);
+    // A thread on another environment shows the disabled row
+    if (await page.locator('[data-testid=warp-slot]').getByText('Warp unavailable').isVisible()) continue;
+    warp ??= await attachWarpFrame(t3);
+    if ((await within(5000, async () => (await threadMessages(warp)) > from)) === null) continue;
+    const { key, cwd } = await warp.frame.evaluate(() => window.__threadMessages.at(-1));
+    await within(10000, async () => (await openPtySockets(warp)) > threads.length);
+    threads.push({ row, key, cwd });
+    const local = threads.filter((thread) => thread.cwd && fs.existsSync(thread.cwd));
+    pair ??= local.flatMap((a, i) => local.slice(i + 1).filter((b) => real(b.cwd) === real(a.cwd)).map((b) => [a, b]))[0] ?? null;
+    if (pair) other ??= local.find((thread) => real(thread.cwd) !== real(pair[0].cwd)) ?? null;
+  }
+  if (!pair || !other) throw new Error('need two threads in one folder and one in another in the sidebar');
+  const [a, b] = pair;
+
+  // Two threads in one folder, a tab in each
+  const panesA = await showThreadTabs(chrome, t3, warp, a.row);
+  const shellA = await focusedShell(t3, warp, 'threads-a.txt');
+  const panesB = await showThreadTabs(chrome, t3, warp, b.row);
+  const shellB = await focusedShell(t3, warp, 'threads-b.txt');
+  expect('two threads in one folder each show only their own tab',
+    panesA.length === 1 && panesB.length === 1 && panesA[0] !== panesB[0] && shellA.pid !== shellB.pid,
+    `in ${a.cwd}: tabs ${panesA.join(', ')} with shell ${shellA.pid}, then ${panesB.join(', ')} with shell ${shellB.pid}`);
+  const panesBack = await showThreadTabs(chrome, t3, warp, a.row);
+  const shellBack = await focusedShell(t3, warp, 'threads-a2.txt');
+  expect('switching back finds the same shell', samePanes(panesBack, panesA) && shellBack.pid === shellA.pid,
+    `tabs ${panesBack.join(', ')}, shell ${shellBack.pid}, was ${shellA.pid}`);
+  const { sockets } = await snapshot(warp);
+  expect('new panes carry their thread', sockets[shellA.socket].thread === a.key && sockets[shellB.socket].thread === b.key,
+    `${sockets[shellA.socket].thread} and ${sockets[shellB.socket].thread} for ${a.key} and ${b.key}`);
+
+  // A thread in another folder
+  const panesC = await showThreadTabs(chrome, t3, warp, other.row);
+  await runInFocusedPane(t3, warp, `pwd > ${OUT_DIR}/threads-pwd.txt`);
+  const pwd = shellOutput('threads-pwd.txt');
+  expect('a thread in another folder gets a new tab there',
+    panesC.length === 1 && ![...panesA, ...panesB].includes(panesC[0]) && real(pwd) === real(other.cwd),
+    `tabs ${panesC.join(', ')}, shell in ${pwd}, thread folder ${other.cwd}, the first two threads' ${a.cwd}`);
+
+  // Switch time between two live threads, from the click on the sidebar row
+  await showThreadTabs(chrome, t3, warp, b.row);
+  await t3.cdp.send('Performance.enable');
+  const taskSeconds = async () =>
+    (await t3.cdp.send('Performance.getMetrics')).metrics.find((metric) => metric.name === 'TaskDuration').value;
+  const tasksBefore = await taskSeconds();
+  const switches = [];
+  for (let i = 0; i < 12; i++) {
+    const target = i % 2 ? b : a;
+    const count = await threadMessages(warp);
+    await page.locator(`${THREAD_ROW}[data-sidebar-row="${target.row}"]`).click();
+    const arrived = await within(5000, async () => (await threadMessages(warp)) > count);
+    await sleep(600);
+    if (arrived === null) continue;
+    const click = await page.evaluate(() => window.__benchClick);
+    const message = await warp.frame.evaluate((count) => {
+      const message = window.__threadMessages[count];
+      // The second frame after, as for key to frame, so at most one refresh interval too long
+      const frames = window.__bench.frameTimes.filter((t) => t > message.t);
+      return { key: message.key, epoch: message.epoch, toFrame: frames[1] - message.t };
+    }, count);
+    switches.push({ key: message.key, wanted: target.key, clickToMessage: message.epoch - click, messageToFrame: message.toFrame });
+  }
+  const switchMainMs = ((await taskSeconds()) - tasksBefore) * 1000;
+  expect('every switch reaches Warp with the thread', switches.length === 12 && switches.every((s) => s.key === s.wanted),
+    `${switches.filter((s) => s.key === s.wanted).length} of 12`);
+  const clickToFrame = stats(switches.map((s) => s.clickToMessage + s.messageToFrame));
+  const messageToFrame = stats(switches.map((s) => s.messageToFrame));
+  console.log('switch to a live thread, ms (median / p95 / max)');
+  table([
+    { from: 'sidebar click', ...clickToFrame },
+    { from: 'warp-thread message', ...messageToFrame },
+  ]);
+  console.log(`main thread: ${round(switchMainMs / Math.max(1, switches.length))} ms per switch, with T3's own route change`);
+
+  // T3's main thread while thread A's tab set is hidden and live, idle and then flooding
+  const idle = await mainThreadLoad(t3, 5000);
+  await showThreadTabs(chrome, t3, warp, a.row);
+  const flood = await startInFocusedPane(t3, warp, `python3 ${FLOOD} --lines 50000000 --done ${OUT_DIR}/threads-flood-${process.pid}.json`);
+  await showThreadTabs(chrome, t3, warp, b.row);
+  await sleep(1000);
+  const flooding = await mainThreadLoad(t3, 8000);
+  const stillFlooding = await warp.frame.evaluate(
+    ([i, t]) => !window.__bench.sockets[i].hooks.some((h) => h.name === 'Precmd' && !h.inBand && h.t > t),
+    [flood.socket, flood.typed],
+  );
+  await showThreadTabs(chrome, t3, warp, a.row);
+  await assertWarpFocused(t3);
+  const pressed = await pageNow(warp);
+  await page.keyboard.press('Control+c');
+  await warp.frame.evaluate(([i, t]) => window.__bench.waitHook(i, 'Precmd', t, 60000), [flood.socket, pressed]);
+  console.log(`main thread with a hidden thread live, B shown${stillFlooding ? '' : ' (the flood ended early)'}`);
+  table([
+    { state: 'idle', ...idle },
+    { state: 'flooding', ...flooding },
+  ]);
+  await page.close();
+
+  // Memory per live thread, on a fresh page: 1, 3, 6 and 10 threads with one tab each. The
+  // renderer also holds T3's own state for each thread visited
+  const fresh = await openT3(chrome, '/');
+  await openSettledShelf(fresh.page);
+  const counts = [1, 3, 6, 10].filter((count) => count <= threads.length);
+  const memory = [];
+  let freshWarp = null;
+  for (let visited = 1; visited <= counts.at(-1); visited++) {
+    await gotoRow(fresh, threads[visited - 1].row);
+    await showWarp(fresh);
+    freshWarp ??= await attachWarpFrame(fresh);
+    await within(10000, async () => (await openPtySockets(freshWarp)) >= visited);
+    if (!counts.includes(visited)) continue;
+    await sleep(3000);
+    await fresh.cdp.send('HeapProfiler.collectGarbage');
+    await sleep(1000);
+    const [{ wasmBytes }, procs] = await Promise.all([snapshot(freshWarp), usage([fresh.rendererPid])]);
+    memory.push({
+      threads: visited,
+      shells: await openPtySockets(freshWarp),
+      wasmMB: wasmBytes / MB,
+      rendererMB: procs[fresh.rendererPid].footprint / MB,
+    });
+  }
+  // Leaves the shelf as it was, since other scenarios pick threads by their place in the sidebar
+  if (openedShelf) await fresh.page.locator('[data-testid=sidebar-settled-shelf-toggle]').click();
+  await fresh.page.close();
+  // The renderer is still settling from the page load at the first sample, and at 1 thread it reads
+  // 30 to 40 MB above 3, so the renderer's cost per thread starts from the second sample
+  const [first, last] = [memory[0], memory.at(-1)];
+  const base = memory.length > 2 ? memory[1] : first;
+  const perThread = last.threads > 1
+    ? { wasmMB: (last.wasmMB - first.wasmMB) / (last.threads - first.threads), rendererMB: (last.rendererMB - base.rendererMB) / (last.threads - base.threads) }
+    : null;
+  console.log('memory with live threads, one tab each');
+  table(memory);
+  if (perThread) console.log(`per live thread: ${round(perThread.wasmMB)} MB wasm, ${round(perThread.rendererMB)} MB renderer`);
+  return {
+    threads: threads.length,
+    switches,
+    clickToFrame,
+    messageToFrame,
+    switchMainMs,
+    idle,
+    flooding,
+    stillFlooding,
+    memory,
+    perThread,
+  };
 }
 
 const [name] = process.argv.slice(2);

@@ -40,7 +40,7 @@ Raw results are written as JSON outside the repo, to `$BENCH_OUT_DIR` or the sys
 | `BENCH_SERVER` | `panelwarp/server.js`. Point it at another copy to compare two versions of the PTY host |
 | `BENCH_TARGET` | unset. `t3` runs the scenarios against T3's host page |
 | `BENCH_T3_ORIGIN` | `http://localhost:5733`, the dev page's origin from the `[dev-runner]` line |
-| `BENCH_T3_STATE_DIR` | `~/.t3/dev`, the dev server's state folder |
+| `BENCH_T3_STATE_DIR` | `~/.t3/dev`, the dev server's state folder. A dev server started in a git worktree keeps it in `<worktree>/.t3/userdata` |
 | `BENCH_T3_PAIRING_URL` | none. Needed once, to give the bench Chrome a session on the dev origin |
 
 ## Scenarios
@@ -90,6 +90,7 @@ These scripts check the Warp surface in the T3 Code dev server ([docs/warp-surfa
 | `node bench/surface.mjs layout` | Step 5: the layout is saved under the browser tab's id, a page reload and Reload Warp take over the shells, a second tab gets its own layout, a duplicated tab starts fresh, and "Restore Warp tabs" brings back a closed tab's shell |
 | `node bench/surface.mjs settings` | Step 6: the first browser seeds T3's settings files, a zoom change made in Warp reaches settings.toml, another tab and another browser (a separate browser context) re-read it, keybindings, an edit on disk reaches running Warps, a fresh browser starts from the files. Moves the settings files aside for the run, which resets every open Warp on that T3 |
 | `node bench/surface.mjs restart` | Holds a shell in the surface while T3's server restarts (`touch t3code/apps/server/src/bin.ts`), then checks the pane reconnects to the same shell |
+| `node bench/surface.mjs threads` | Warp tabs per thread, step 1 of [docs/thread-tabs-plan.md](../docs/thread-tabs-plan.md): two threads in one folder each show only their own tab and get the same shell back, new panes carry their thread, and a thread in another folder gets a tab there. Measures switch time between live threads, wasm and renderer memory with 1, 3, 6 and 10 live threads, and T3's main thread while a hidden thread floods. Needs a Warp bundle with `warpPanelShowThread`, two threads in one folder and one in another, and 10 threads on the dev server's environment for the whole memory series. Every thread it visits shows Warp from then on |
 | `node bench/terminal.mjs [screenshot dir]` | Step 7, done-when item 11: `#` types a literal `#`, a failed command makes no host call, Shift-Enter, Tab completion, history autosuggestions, Ctrl-R, nothing off the dev origin. Saves screenshots of what only shows on Warp's canvas (the palette and settings searches, the settings sidebar, the Warpify footer, the block menu) to the folder, which must stay out of the repo |
 | `node bench/embed.mjs` | A throwaway iframe on the dev page: T3's typing and thread switching with Warp idle and flooding, and what a flooding iframe costs while hidden, with and without the host page holding its frames. It closes the Warp surface on the first two threads first |
 | `BENCH_TARGET=t3 node bench/run.mjs <scenario>` | The scenarios above, against T3's host page |
