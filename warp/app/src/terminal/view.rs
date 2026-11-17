@@ -457,7 +457,8 @@ use crate::terminal::model::session::{
     BootstrapSessionType, Session, SessionId, SessionType, Sessions, SessionsEvent,
 };
 use crate::terminal::model::terminal_model::{
-    BlockIndex, BlockSelectionCardinality, SelectedBlocks, TerminalInputState, WithinModel,
+    BlockIndex, BlockSelectionCardinality, ExitReason, SelectedBlocks, TerminalInputState,
+    WithinModel,
 };
 use crate::terminal::model::{ObfuscateSecrets, RespectObfuscatedSecrets, SecretHandle};
 use crate::terminal::model_events::{AnsiHandlerEvent, ModelEvent, ModelEventDispatcher};
@@ -1703,6 +1704,8 @@ pub enum Event {
     AppStateChanged,
     Escape,
     Exited,
+    /// The shell ended because the host closed its thread.
+    ThreadClosed,
     BlockListCleared,
     ShareModalOpened(BlockIndex),
     SendNotification(BlockNotification),
@@ -2866,6 +2869,9 @@ pub struct TerminalView {
     active_session: ModelHandle<ActiveSession>,
 
     pty_spawn_failed: bool,
+
+    /// Whether the host ended the shell along with its thread.
+    is_thread_closed: bool,
 
     model_events_handle: ModelHandle<ModelEventDispatcher>,
 
@@ -4515,6 +4521,7 @@ impl TerminalView {
             cursor_position_id: format!("terminal_view:cursor_{}", ctx.view_id()),
             active_session,
             pty_spawn_failed: false,
+            is_thread_closed: false,
             model_events_handle,
             is_todo_popup_visible: false,
             agent_todos_popup,
@@ -12416,7 +12423,10 @@ impl TerminalView {
                     self.show_initialization_block();
                 }
 
-                if !self.pty_spawn_failed {
+                if matches!(reason, ExitReason::ThreadClosed) {
+                    self.is_thread_closed = true;
+                    ctx.emit(Event::ThreadClosed);
+                } else if !self.pty_spawn_failed {
                     ctx.emit(Event::Exited);
                 }
             }
@@ -16727,6 +16737,10 @@ impl TerminalView {
 
     pub fn is_login_shell_bootstrapped(&self) -> bool {
         self.is_login_shell_bootstrapped
+    }
+
+    pub fn is_thread_closed(&self) -> bool {
+        self.is_thread_closed
     }
     pub fn has_pending_command_or_awaiting_completion(&self, ctx: &AppContext) -> bool {
         self.awaiting_pending_command_completion

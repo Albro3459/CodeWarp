@@ -14,7 +14,7 @@ use warpui::{
 use super::Workspace;
 use crate::PaneViewLocator;
 use crate::app_state::{TabGroupSnapshot, TabSnapshot};
-use crate::pane_group::{self, PaneGroup};
+use crate::pane_group::{self, PaneGroup, PaneId};
 use crate::settings_view::pane_manager::SettingsPaneManager;
 use crate::tab::TabData;
 use crate::undo_close::UndoCloseStack;
@@ -242,7 +242,10 @@ impl Workspace {
         Self::park_terminal_views(&set, ctx);
         self.tab_sets.switch_count += 1;
         set.hidden_at = self.tab_sets.switch_count;
-        self.tab_sets.hidden.insert(shown_key, set);
+        self.tab_sets.hidden.insert(shown_key.clone(), set);
+        // Only once hidden: in the shown set, `remove_tab` would start a shell in the closed
+        // thread when its last tab goes. Before the limit, so an emptied set isn't counted
+        self.prune_thread_closed_panes(&shown_key, ctx);
         // Each switch hides one set, so at most one goes over the limit
         if self.tab_sets.hidden.len() > MAX_HIDDEN_LIVE_THREADS
             && let Some(key) = self
@@ -319,6 +322,70 @@ impl Workspace {
             tab.pane_group.update(ctx, |pane_group, ctx| {
                 pane_group.detach_panes_for_close(&working_directories_model, ctx);
             });
+        }
+    }
+
+    /// Closes the hidden set's panes whose shells ended with their thread, with no undo entries. A
+    /// tab goes once all its panes do, and the set once all its tabs do.
+    fn prune_thread_closed_panes(&mut self, key: &str, ctx: &mut ViewContext<Self>) {
+        let Some(set) = self.tab_sets.hidden.get(key) else {
+            return;
+        };
+        let dead_panes: Vec<_> = set
+            .tabs
+            .iter()
+            .flat_map(|tab| {
+                let pane_group = tab.pane_group.as_ref(ctx);
+                pane_group
+                    .terminal_pane_ids()
+                    // Left to the undo stack, and `close_hidden_pane` counts only visible panes
+                    .filter(|pane_id| !pane_group.is_pane_hidden_for_close(*pane_id))
+                    .filter(|pane_id| {
+                        pane_group
+                            .terminal_view_from_pane_id(*pane_id, ctx)
+                            .is_some_and(|terminal_view| {
+                                terminal_view.as_ref(ctx).is_thread_closed()
+                            })
+                    })
+                    .map(|pane_id| PaneViewLocator {
+                        pane_group_id: tab.pane_group.id(),
+                        pane_id,
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        for locator in dead_panes {
+            self.close_hidden_pane(key, locator, ctx);
+        }
+    }
+
+    /// Handles a pane whose shell ended because the host closed its thread. A shown pane stays,
+    /// with its output and exit banner, until its set is hidden.
+    pub(super) fn handle_thread_closed(
+        &mut self,
+        pane_group: &ViewHandle<PaneGroup>,
+        pane_id: PaneId,
+        ctx: &mut ViewContext<Self>,
+    ) {
+        let pane_group_id = pane_group.id();
+        let hidden_key = self
+            .tab_sets
+            .hidden_key_of(pane_group_id)
+            .map(ToOwned::to_owned);
+        // A closed pane's events stop, so the pane group is shown if it isn't hidden. The host
+        // ends every shell of the thread, so its closed tabs and panes can't come back either
+        if let Some(key) = hidden_key
+            .clone()
+            .or_else(|| self.tab_sets.shown_key.clone())
+        {
+            UndoCloseStack::handle(ctx).update(ctx, |stack, ctx| stack.discard_tab_set(&key, ctx));
+        }
+        if let Some(key) = hidden_key {
+            let locator = PaneViewLocator {
+                pane_group_id,
+                pane_id,
+            };
+            self.close_hidden_pane(&key, locator, ctx);
         }
     }
 
@@ -410,6 +477,8 @@ impl Workspace {
             pane_group::Event::Exited { add_to_undo_stack } => {
                 self.close_hidden_tab(&key, pane_group, *add_to_undo_stack, ctx);
             }
+            // `handle_thread_closed` handles shown and hidden panes alike
+            pane_group::Event::ThreadClosed { .. } => return false,
             // A notification shows. A click on one focuses its pane through `self.tabs`, which
             // finds nothing
             pane_group::Event::SendNotification { .. } | pane_group::Event::ShowToast { .. } => {

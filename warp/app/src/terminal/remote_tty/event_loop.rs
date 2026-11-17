@@ -144,6 +144,9 @@ enum HostControl {
     },
     /// The adopted shell's replayed output is complete.
     Adopted,
+    /// The host is ending the shell because its thread was archived or deleted. The usual
+    /// [`HostControl::Exited`] follows.
+    ThreadClosed,
 }
 
 /// Whether the host started a new shell for this pane or handed it one that's already running.
@@ -557,6 +560,12 @@ impl EventLoop {
                 self.terminal_model
                     .lock()
                     .exit(ExitReason::ShellProcessExited);
+            }
+            Ok(HostControl::ThreadClosed) => {
+                log::info!("Remote shell closed with its thread");
+                self.shell_exited = true;
+                // The exit that follows finds the terminal already exited
+                self.terminal_model.lock().exit(ExitReason::ThreadClosed);
             }
             Ok(HostControl::PasswordPrompt) => ctx.emit(EventLoopEvent::PossiblePasswordPrompt),
             Err(_) => report_error!("Received unknown text message from the PTY host"),

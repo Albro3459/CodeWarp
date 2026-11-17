@@ -16425,6 +16425,9 @@ impl Workspace {
                     self.close_tab(tab_index, true, *add_to_undo_stack, ctx);
                 }
             }
+            pane_group::Event::ThreadClosed { pane_id } => {
+                self.handle_thread_closed(&pane_group, *pane_id, ctx);
+            }
             pane_group::Event::PaneTitleUpdated => {
                 self.update_window_title(ctx);
                 ctx.notify();

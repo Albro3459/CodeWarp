@@ -493,6 +493,10 @@ pub enum Event {
     Exited {
         add_to_undo_stack: bool,
     },
+    /// A terminal pane's shell ended because the host closed its thread.
+    ThreadClosed {
+        pane_id: PaneId,
+    },
     LeftPanelToggled {
         is_open: bool,
     },

@@ -1,5 +1,8 @@
+use std::time::Duration;
+
 use serde_json::{Value, json};
 use warp_core::features::FeatureFlag;
+use warpui::r#async::Timer;
 use warpui::platform::WindowStyle;
 use warpui::{
     App, AppContext, EntityId, SingletonEntity as _, TypedActionView as _, ViewContext, ViewHandle,
@@ -8,12 +11,16 @@ use warpui::{
 use super::super::tests::{initialize_app, mock_workspace};
 use super::{SavedTabSet, SavedTabSets, Workspace, host_layout};
 use crate::GlobalResourceHandles;
+use crate::antivirus::AntivirusInfo;
 use crate::app_state::{LeafContents, LeafSnapshot, PaneNodeSnapshot, get_app_state};
-use crate::pane_group::{self, Direction, PaneGroup, SettingsPane, TabBarHoverIndex};
+use crate::editor::InteractionState;
+use crate::pane_group::{self, Direction, PaneGroup, PaneId, SettingsPane, TabBarHoverIndex};
 use crate::root_view::NewWorkspaceSource;
 use crate::settings_view::SettingsSection;
 use crate::settings_view::pane_manager::SettingsPaneManager;
+use crate::system::SystemInfo;
 use crate::terminal::model::block::SerializedBlock;
+use crate::terminal::model::terminal_model::ExitReason;
 use crate::terminal::view::BlockNotification;
 use crate::undo_close::UndoCloseStack;
 use crate::view_components::ToastFlavor;
@@ -1417,5 +1424,295 @@ fn test_unloading_frees_the_threads_views() {
             );
             assert!(focus_state.upgrade(ctx).is_none(), "focus state still held");
         });
+    });
+}
+
+/// Also registers what the exit banner of a shell that never bootstrapped reads.
+fn initialize_app_for_exits(app: &mut App) {
+    initialize_app(app);
+    app.add_singleton_model(AntivirusInfo::new);
+    app.add_singleton_model(SystemInfo::new);
+}
+
+fn terminal_pane_ids(pane_group: &ViewHandle<PaneGroup>, app: &App) -> Vec<PaneId> {
+    pane_group.read(app, |pane_group, _| {
+        pane_group.terminal_pane_ids().collect()
+    })
+}
+
+/// Ends the pane's shell the way the host does when it closes the pane's thread.
+async fn close_thread(app: &mut App, pane_group: &ViewHandle<PaneGroup>, pane_id: PaneId) {
+    let terminal_view = pane_group.read(app, |pane_group, ctx| {
+        pane_group
+            .terminal_view_from_pane_id(pane_id, ctx)
+            .expect("the pane is a terminal")
+    });
+    terminal_view.read(app, |terminal_view, _| {
+        terminal_view.model.lock().exit(ExitReason::ThreadClosed);
+    });
+    for _ in 0..300 {
+        if terminal_view.read(app, |terminal_view, _| terminal_view.is_thread_closed()) {
+            return;
+        }
+        Timer::after(Duration::from_millis(10)).await;
+    }
+    panic!("the terminal never saw its thread close");
+}
+
+async fn close_thread_of_tabs(app: &mut App, pane_groups: &[ViewHandle<PaneGroup>]) {
+    for pane_group in pane_groups {
+        for pane_id in terminal_pane_ids(pane_group, app) {
+            close_thread(app, pane_group, pane_id).await;
+        }
+    }
+}
+
+fn tabs(workspace: &Workspace) -> Vec<ViewHandle<PaneGroup>> {
+    workspace
+        .tabs
+        .iter()
+        .map(|tab| tab.pane_group.clone())
+        .collect()
+}
+
+#[test]
+fn test_thread_closed_keeps_the_shown_pane_and_opens_no_tab() {
+    App::test((), |mut app| async move {
+        initialize_app_for_exits(&mut app);
+        let workspace = mock_workspace(&mut app);
+
+        let (tab, shown_tabs) = workspace.update(&mut app, |workspace, ctx| {
+            workspace.switch_tab_set("a".to_string(), Default::default(), ctx);
+            (
+                workspace.active_tab_pane_group().clone(),
+                tab_ids(workspace),
+            )
+        });
+        let pane_id = terminal_pane_ids(&tab, &app)[0];
+
+        close_thread(&mut app, &tab, pane_id).await;
+
+        workspace.read(&app, |workspace, _| {
+            assert_eq!(tab_ids(workspace), shown_tabs);
+        });
+        tab.read(&app, |pane_group, ctx| {
+            assert_eq!(pane_group.visible_pane_count(), 1);
+            let terminal_view = pane_group.terminal_view_from_pane_id(pane_id, ctx).unwrap();
+            let terminal_view = terminal_view.as_ref(ctx);
+            assert!(terminal_view.model.lock().is_read_only());
+            let editor = terminal_view.input().as_ref(ctx).editor();
+            assert!(matches!(
+                editor.as_ref(ctx).interaction_state(ctx),
+                InteractionState::Disabled
+            ));
+        });
+        assert!(!can_reopen(&app));
+    });
+}
+
+#[test]
+fn test_thread_closed_closes_hidden_panes_and_drops_the_emptied_set() {
+    let _undo_closed_panes = FeatureFlag::UndoClosedPanes.override_enabled(true);
+    App::test((), |mut app| async move {
+        initialize_app_for_exits(&mut app);
+        let workspace = mock_workspace(&mut app);
+
+        let (a_tabs, b_tabs) = workspace.update(&mut app, |workspace, ctx| {
+            workspace.switch_tab_set("a".to_string(), Default::default(), ctx);
+            workspace
+                .active_tab_pane_group()
+                .update(ctx, |pane_group, ctx| {
+                    pane_group.add_terminal_pane(Direction::Right, None, ctx);
+                });
+            open_tabs(workspace, 2, ctx);
+            let a_tabs = tabs(workspace);
+            workspace.switch_tab_set("b".to_string(), Default::default(), ctx);
+            (a_tabs, tab_ids(workspace))
+        });
+        let split_panes = terminal_pane_ids(&a_tabs[0], &app);
+        assert_eq!(split_panes.len(), 2);
+
+        close_thread(&mut app, &a_tabs[0], split_panes[0]).await;
+        workspace.read(&app, |workspace, _| {
+            assert_eq!(hidden_tab_ids(workspace, "a").len(), 2);
+        });
+        a_tabs[0].read(&app, |pane_group, _| {
+            assert!(!pane_group.has_pane_id(split_panes[0]));
+            assert_eq!(pane_group.visible_pane_count(), 1);
+        });
+
+        close_thread(&mut app, &a_tabs[0], split_panes[1]).await;
+        workspace.read(&app, |workspace, _| {
+            assert_eq!(hidden_tab_ids(workspace, "a"), [a_tabs[1].id()]);
+        });
+
+        close_thread_of_tabs(&mut app, &a_tabs[1..]).await;
+        workspace.read(&app, |workspace, _| {
+            assert!(!workspace.tab_sets.hidden.contains_key("a"));
+            assert_eq!(tab_ids(workspace), b_tabs);
+        });
+
+        workspace.update(&mut app, |workspace, ctx| {
+            workspace.switch_tab_set("a".to_string(), Default::default(), ctx);
+            assert_eq!(workspace.tab_count(), 1);
+            assert!(!a_tabs.iter().any(|tab| tab.id() == tab_ids(workspace)[0]));
+        });
+        assert!(!can_reopen(&app));
+    });
+}
+
+#[test]
+fn test_thread_closed_split_pane_in_hidden_set_keeps_focus_on_shown_tab() {
+    let _undo_closed_panes = FeatureFlag::UndoClosedPanes.override_enabled(true);
+    App::test((), |mut app| async move {
+        initialize_app_for_exits(&mut app);
+        let workspace = mock_workspace(&mut app);
+
+        let (split, shown_terminal) = workspace.update(&mut app, |workspace, ctx| {
+            workspace.switch_tab_set("a".to_string(), Default::default(), ctx);
+            let split = workspace.active_tab_pane_group().clone();
+            split.update(ctx, |pane_group, ctx| {
+                pane_group.add_terminal_pane(Direction::Right, None, ctx);
+            });
+            workspace.switch_tab_set("b".to_string(), Default::default(), ctx);
+            let shown = workspace.active_tab_pane_group().as_ref(ctx);
+            let shown_terminal = shown
+                .terminal_view_from_pane_id(shown.focused_pane_id(ctx), ctx)
+                .expect("the shown tab has a terminal");
+            (split, shown_terminal.id())
+        });
+        let focused = focused_view(&app, &workspace).expect("a view has focus");
+        // The split's focused pane, so closing it moves the split's focus to the other one
+        let closed_pane = split.read(&app, |pane_group, ctx| pane_group.focused_pane_id(ctx));
+
+        close_thread(&mut app, &split, closed_pane).await;
+
+        split.read(&app, |pane_group, _| {
+            assert!(!pane_group.has_pane_id(closed_pane));
+            assert_eq!(pane_group.visible_pane_count(), 1);
+        });
+        assert_eq!(focused_view(&app, &workspace), Some(focused));
+        // Keys go to the focused view, inside the shown thread's terminal
+        let window_id = app.read(|ctx| workspace.window_id(ctx));
+        let ancestors = app.read(|ctx| ctx.view_ancestors(window_id, focused));
+        assert!(focused == shown_terminal || ancestors.contains(&shown_terminal));
+        assert!(!ancestors.contains(&split.id()));
+    });
+}
+
+#[test]
+fn test_thread_closed_drops_the_threads_undo_entries() {
+    let _undo_closed_panes = FeatureFlag::UndoClosedPanes.override_enabled(true);
+    App::test((), |mut app| async move {
+        initialize_app_for_exits(&mut app);
+        let workspace = mock_workspace(&mut app);
+
+        let split = workspace.update(&mut app, |workspace, ctx| {
+            workspace.switch_tab_set("b".to_string(), Default::default(), ctx);
+            open_tabs(workspace, 2, ctx);
+            workspace.remove_tab(1, true, true, ctx);
+
+            workspace.switch_tab_set("a".to_string(), Default::default(), ctx);
+            open_tabs(workspace, 2, ctx);
+            workspace.remove_tab(1, true, true, ctx);
+            let split = workspace.active_tab_pane_group().clone();
+            split.update(ctx, |pane_group, ctx| {
+                pane_group.add_terminal_pane(Direction::Right, None, ctx);
+            });
+            split
+        });
+        let [shown_pane, closed_pane] = terminal_pane_ids(&split, &app)[..] else {
+            panic!("the split has two terminals");
+        };
+        split.update(&mut app, |pane_group, ctx| {
+            pane_group.close_pane(closed_pane, ctx)
+        });
+        assert!(can_reopen(&app));
+
+        // A closed pane's exit stays with its terminal. The thread's shown pane drops it
+        close_thread(&mut app, &split, closed_pane).await;
+        assert!(can_reopen(&app));
+        close_thread(&mut app, &split, shown_pane).await;
+
+        assert!(!can_reopen(&app));
+        split.read(&app, |pane_group, _| {
+            assert!(!pane_group.has_pane_id(closed_pane));
+            assert!(pane_group.has_pane_id(shown_pane));
+        });
+        workspace.update(&mut app, |workspace, ctx| {
+            workspace.switch_tab_set("b".to_string(), Default::default(), ctx)
+        });
+        assert!(can_reopen(&app));
+    });
+}
+
+#[test]
+fn test_tab_with_a_pane_opened_after_the_thread_closed_survives() {
+    let _undo_closed_panes = FeatureFlag::UndoClosedPanes.override_enabled(true);
+    App::test((), |mut app| async move {
+        initialize_app_for_exits(&mut app);
+        let workspace = mock_workspace(&mut app);
+
+        let a_tabs = workspace.update(&mut app, |workspace, ctx| {
+            workspace.switch_tab_set("a".to_string(), Default::default(), ctx);
+            open_tabs(workspace, 2, ctx);
+            tabs(workspace)
+        });
+        close_thread_of_tabs(&mut app, &a_tabs).await;
+        let dead_pane = terminal_pane_ids(&a_tabs[0], &app)[0];
+
+        let new_pane = workspace.update(&mut app, |workspace, ctx| {
+            assert_eq!(tab_ids(workspace).len(), 2);
+            let new_pane = a_tabs[0].update(ctx, |pane_group, ctx| {
+                pane_group.add_terminal_pane(Direction::Right, None, ctx)
+            });
+            workspace.switch_tab_set("b".to_string(), Default::default(), ctx);
+            assert_eq!(hidden_tab_ids(workspace, "a"), [a_tabs[0].id()]);
+            new_pane
+        });
+        a_tabs[0].read(&app, |pane_group, _| {
+            assert_eq!(pane_group.visible_pane_count(), 1);
+            assert!(pane_group.has_pane_id(new_pane.into()));
+            assert!(!pane_group.has_pane_id(dead_pane));
+        });
+
+        workspace.update(&mut app, |workspace, ctx| {
+            workspace.switch_tab_set("a".to_string(), Default::default(), ctx);
+            assert_eq!(tab_ids(workspace), [a_tabs[0].id()]);
+        });
+        assert!(!can_reopen(&app));
+    });
+}
+
+#[test]
+fn test_switching_away_from_a_closed_thread_drops_it_without_starting_a_shell() {
+    App::test((), |mut app| async move {
+        initialize_app_for_exits(&mut app);
+        let workspace = mock_workspace(&mut app);
+
+        let t5_tabs = workspace.update(&mut app, |workspace, ctx| {
+            show(workspace, &SEVEN_THREADS[..6], ctx);
+            open_tabs(workspace, 2, ctx);
+            tabs(workspace)
+        });
+        close_thread_of_tabs(&mut app, &t5_tabs).await;
+
+        workspace.update(&mut app, |workspace, ctx| {
+            assert_eq!(tab_ids(workspace).len(), 2);
+            assert_eq!(workspace.tab_sets.hidden.len(), 5);
+            let t0_tabs = hidden_tab_ids(workspace, "t0");
+
+            // Parking t5 makes six hidden sets. Pruning it first leaves five, so t0, the set
+            // shown longest ago, stays live
+            show(workspace, &["t6"], ctx);
+            assert!(!workspace.tab_sets.hidden.contains_key("t5"));
+            assert!(workspace.tab_sets.unloaded.is_empty());
+            assert_eq!(workspace.tab_sets.hidden.len(), 5);
+            assert_eq!(hidden_tab_ids(workspace, "t0"), t0_tabs);
+
+            show(workspace, &["t0"], ctx);
+            assert_eq!(tab_ids(workspace), t0_tabs);
+        });
+        assert!(!can_reopen(&app));
     });
 }
