@@ -109,7 +109,10 @@ The layout file stays one per browser tab, at the same route. The JSON gains two
 { windows: [<shown set>], activeWindowIndex: 0, groups: { "<key>": { ...Window, unloaded?: true }, ... }, activeGroup: "<key>" }
 ```
 
-- **The shown set is also written to `windows`.** `load()` returns None and `save()` skips writing when `windows` is empty (`warp/app/src/platform/wasm.rs:649`, `wasm.rs:672`), and older builds open the shown thread's tabs. Groups must never be in `windows`, or startup would open one physical window per thread (`warp/app/src/root_view.rs:759`).
+- **The shown set is also written to `windows`,** so older builds open the shown thread's tabs. Groups must never be in `windows`, or startup would open one physical window per thread (`warp/app/src/root_view.rs:759`).
+  - Stage 1's `save()` skipped writing when `windows` was empty. Step 3 still writes when `groups` isn't empty, for example when the shown thread holds only a Settings tab. Skipping would stop saving every other thread's changes. Older builds then open one fresh tab.
+  - A group with no terminal pane isn't written, since there's nothing to restore or lease.
+  - A file with `groups` but no `activeGroup` ignores the groups. This build always writes both.
 - **Rollback hazard.** An older build (stage 1, or the VS Code host) reading a new file keeps only `windows`, and its first save drops every other group. Those threads' shells die 10 minutes later. Moving the daily checkout back to `warp-stage-1` after using this branch loses those threads' tabs.
 - **Autosave covers every thread.** Each 2 s autosave writes the live sets and the unloaded snapshots into `groups`.
 - **Startup.**
@@ -121,6 +124,7 @@ The layout file stays one per browser tab, at the same route. The JSON gains two
   - Restoring a snapshot later uses `add_tab_with_pane_layout(PanesLayout::Snapshot)` (`view.rs:13149`), which takes blocks when the panes are created.
   - The startup loop at `view.rs:4098-4183` is pulled out into a function both paths call. The JSON parsing in `host_session::load` (`wasm.rs:620`) is split the same way.
 - **Stage 1 files.** A file with no `groups` gives its tabs to the current thread.
+- **One unreadable file loses every thread.** The file is parsed in one go, so a bad value means no groups load and the next save keeps only the current thread. Stage 1 had the same behaviour with one thread to lose. Parsing each group leniently would contain it, if it ever matters.
 
 The server checks only the id, valid JSON and the 4 MiB cap (`t3code/apps/server/src/warp/WarpLayout.ts:15`, `WarpLayoutHttp.ts:13`), so the layout routes don't change.
 
@@ -133,6 +137,7 @@ The server checks only the id, valid JSON and the 4 MiB cap (`t3code/apps/server
 - **Listed shells get no timer.** A detached shell whose pane an open lease lists gets no timer. When a lease closes, or a new list drops a pane, that pane's detached shell gets the usual 10 minute timer (`panelwarp/server.js:673`).
 - **Unlisted shells time out.** A shell no saved layout lists still times out. That covers a tab opened in the last 2 s before "Reload Warp", or a final save on pagehide that fails because keepalive requests are capped at 64 KiB (`t3-host.html:365`).
 - **The connection stays up.** The page reconnects the lease when its socket drops. The host page's 20 s keepalive covers `/api/warp/lease` too (`t3-host.html:108`), and the daemon ignores `{}` there, so a tunnel doesn't close an idle lease.
+- **A dead client's lease ends.** T3 pings the browser every 30 s and closes a lease that's been silent for 60 s, which closes the daemon's lease too, so the page's shells get their usual timer. Frozen background tabs answer pings in the browser's network stack, so their shells are kept.
 - **Previous daemon builds.** After a panelwarp change, the daemon whose build is current serves new shells. Shells in older builds are reached through a relay (`panelwarp/ptyHost.js:22-33`, `ptyHost.js:92`, `server.js:589`). The daily T3 runs from a checkout, so this happens on every pull that touches `server.js`.
   - The current daemon forwards each list to its previous daemons' `/lease`. Stage 1 builds refuse it, and their shells keep today's timer.
   - T3's server closes open lease sockets when `ensure` starts a new daemon. The page then reconnects to the new one and resends its list.
@@ -141,6 +146,12 @@ The server checks only the id, valid JSON and the 4 MiB cap (`t3code/apps/server
 ### Unloading
 
 When a seventh thread goes live, the least recently shown hidden set is unloaded:
+
+- **Notes from step 3's review:**
+  - `TabSets.hidden` is a `HashMap`, so unloading needs its own last-shown stamp per set.
+  - `TabSet::snapshot` keeps every pane kind, while the JSON keeps only terminals. Restoring an in-memory snapshot with a Settings leaf would make a second Settings pane, and step 2 assumes there's one. Unloading should drop non-terminal panes the way the JSON does, or go through the JSON form.
+  - Restored tabs expand collapsed tab groups, as upstream startup does.
+
 
 1. Snapshot it into the unloaded map and save.
 2. Discard its undo entries.
@@ -286,6 +297,15 @@ Reopen closed tab brings back only the shown thread's tabs, and events from hidd
 - **The step 1 typing bug was focus.** A shell that prints while it starts up takes focus even in a hidden thread, and a terminal that never rendered had no parent view, so the Workspace never saw it. With a `.zshrc` that sleeps and prints, the new `bootfocus` scenario typed into nothing in 20 of 20 tries on step 1's bundle and ran in the shown thread's shell in 20 of 20 on step 2's final runs (29 of 30 counting a first run before a bench fix).
 - **Settings** is one pane per window, and couldn't be opened while its pane sat in a hidden thread. It now closes there and opens in the shown thread.
 - **The file upload handlers** would have panicked on a hidden thread's event. The filter drops them.
+
+### Step 3 (Nov 17, 2026)
+
+Every thread's tabs are saved and restored, and a lease keeps a page's shells while it's open. With a 60 s detach timer, on the final bundle: `lease` 9 of 9, the new `restore` 6 and `leaseclient` 6, `threads` 6 (21.1 ms median switch), `waits` 8, `hidden` 9, `surface` 19, `layout` 6 with no check changed, `restart` 3, `bootfocus` 10, `terminal.mjs` 7, `check` 15.
+
+- **Reload:** the current thread comes back at once, and the other threads come back on show with the same pids, split trees, active tabs and focused panes. 10 threads all came back.
+- **Dead clients:** a lease that stops reading lost its shells 120 s after its last byte, 60 s of silence plus the 60 s timer. A page paused in the debugger for 135 s kept its lease and its shells, since the browser still answers pings. A truly frozen tab wasn't testable in the bench's Chrome.
+- **The layout file** with 10 threads and 12 panes is 4.4 KB, about 300 bytes per one-tab thread.
+- **Not tested end to end:** forwarding lease lists to a previous daemon build. The panelwarp unit tests cover it.
 
 ## Testing
 
