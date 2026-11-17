@@ -60,10 +60,15 @@ The host page rewrites `default_cwd` and `thread` in `#pty_url` right before it 
   - The fetch has a 3 s timeout. On failure, the hook is called without blocks.
   - The latest key wins.
   - **While the fetch runs, keydown events to Warp are dropped**, so typing can't land in the old thread's shell. That means:
-    - keyup still passes, since Warp tracks modifiers from its own key events (`panelwarp/media/t3-host.html:739`);
-    - routed keys still go to T3, so the user can switch away (the drop runs after `matchRouted`, `t3-host.html:479`);
-    - keys T3 forwards with `warp-send-key` are held back too (`t3-host.html:737`).
-- **Live and new threads.** The hook is called right away.
+    - keyup still passes, since Warp tracks modifiers from its own key events (`panelwarp/media/t3-host.html:851`);
+    - routed keys still go to T3 (the drop runs after `matchRouted`, `t3-host.html:546`). Today those toggle and move between T3's panels; none switches threads;
+    - keys T3 forwards with `warp-send-key` are dropped too (`t3-host.html:849`). So is soft-keyboard text, which arrives as input events with no keydown.
+- **Live threads.** The hook is called right away.
+- **New threads wait 300 ms** (built after step 1). A thread with no set on this page gets one only after it has stayed the latest key for 300 ms.
+  - When the user clicks through threads, T3's route changes reach the host page 40–110 ms apart. Without the wait, every thread passed through started a shell and stayed live (step 1 testing), and with a live limit those sets would push real threads out.
+  - While it waits, the host page hides Warp and drops keydowns, with the same rules as during a block fetch.
+  - While T3 hides the frame, the wait pauses, and it starts over when the frame shows again. Otherwise passing through a Warp thread on the way to one without Warp would still start a shell, and T3 won't send the key again.
+  - The host page counts as known the startup key and every key it has shown. From step 3 it also counts the saved layout's groups, and then needs its own flag for "the startup tabs aren't adopted yet" instead of reading an empty set.
 
 In Warp, `switch_tab_set(key, blocks)`:
 - **Closes and clears per-tab state.** That's menus, palettes, rename editors, drags, the hover and the other tab-indexed state. The research found about 15 such fields (`view.rs:1050-1251`, `warp/app/src/workspace/util.rs:86-128`).
@@ -254,9 +259,32 @@ Rust tests: 200–300 lines. Until step 5, an unloaded thread comes back the way
 
 Step 1 is the go/no-go. If switching isn't instant, or a live set costs too much memory, the design changes before anything else is built.
 
+## Results
+
+### Step 1 (Nov 16, 2026): go
+
+Commits `6e23c0cb` (Warp), `d83a2618` (host page and T3 client), `90cff6a6` (bench). Every bench scenario passed on the step 1 bundle, as did the stage 1 scenarios, with no check changed: `threads` 5 of 5, `page` 5, `surface` 19, `layout` 6, `restart` 3, `terminal.mjs` 7, `check` 15. The `threads` checks fail when the host page drops the key.
+
+| | Step 1 | Stage 1 |
+| --- | --- | --- |
+| Switch to a live thread, Warp's part (`warp-thread` to the second frame) | 23–28 ms median, 30–36 ms p95 | Tab switch: 14 ms median, 16 ms p95 |
+| Switch from the sidebar click | 131–138 ms median, mostly T3's route change | Not measured |
+| Wasm memory per live thread (one tab each) | 1.45–1.5 MB | 1.4 MB per idle tab |
+| Renderer memory per live thread | 3.1–4.2 MB | Not comparable |
+| T3's main thread with a hidden thread flooding | 97% | 97% for a hidden Warp tab |
+
+Found:
+- **Every thread passed through started a shell,** because T3's route changes come too far apart for Warp to coalesce. Fixed with the 300 ms wait for new threads (see "Switching").
+- **Typing went nowhere once,** after visiting 4–10 threads, in 2 of 9 runs. It didn't come back in 7 later runs or 32 fast switch-and-type commands, and one of the two runs had no animation frames. Watch for it in later steps.
+
 ## Testing
 
 Agents test against the dev home, `~/.t3/dev`. A run on real data happens only when the user asks for one, and agents don't use it for testing.
+
+- **In this worktree,** `vp run dev` keeps its state in `<worktree>/.t3/userdata` on its own ports (8146 for the page), not in `~/.t3/dev`.
+  - On its first start, T3's dev runner seeds that home from the real `~/.t3/userdata/statev2.sqlite` when it's under 500 MiB (`t3code/scripts/dev-runner.ts:615-660`). It skipped this time because the real database is larger. The worktree home was filled from the dev home instead, with `apps/server/scripts/migrate-dev-db.ts --source ~/.t3/dev/statev2.sqlite`.
+  - Agents start the dev server with `T3CODE_DEV_SEED=0`, so a missing database never gets seeded from real data.
+  - The bench takes `BENCH_T3_ORIGIN` and `BENCH_T3_STATE_DIR` for that home.
 
 - **Warp unit tests:**
   - The swap keeps `self.tabs` non-empty and restores the right active tab.
