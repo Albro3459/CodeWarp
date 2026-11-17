@@ -58,6 +58,7 @@
     const PTY_PREFIX = '#pty_url=';
     const KEEPALIVE_MS = 20000;
     const SETTINGS_PATH = '/api/warp/settings';
+    const LEASE_PATH = '/api/warp/lease';
     const embedded = window.parent !== window;
     const toParent = (msg) => window.parent.postMessage(msg, location.origin);
     const fromParent = (e) => e.source === window.parent && e.origin === location.origin;
@@ -118,9 +119,12 @@
     // from its own key events, and routed keys still go to T3
     const keyHolds = new Set();
 
-    // Keys Warp has a tab set for on this page: every key passed to the hook. The first one took
-    // the tabs Warp started with
+    // Keys Warp has a tab set for on this page: the saved layout's groups, the key Warp started on
+    // and every key passed to the hook
     const knownThreads = new Set();
+    // Whether Warp's startup tabs have their thread: Warp started on one, or the first key passed
+    // to the hook took them
+    let startupAdopted = false;
     // When the user clicks through threads, T3's route changes come 40-110 ms apart, too far apart
     // for Warp to keep only the last, and each new key starts a shell. So a new key waits until it
     // has stayed the latest this long (docs/thread-tabs-plan.md, "Switching")
@@ -137,7 +141,7 @@
     function showThread() {
       if (!thread) return;
       const isNew =
-        thread.key && typeof showThreadHook === 'function' && knownThreads.size && !knownThreads.has(thread.key);
+        thread.key && typeof showThreadHook === 'function' && startupAdopted && !knownThreads.has(thread.key);
       if (!isNew) {
         clearTimeout(newThreadWait?.timer);
         newThreadWait = null;
@@ -189,6 +193,7 @@
         if (typeof showThreadHook === 'function') {
           showThreadHook(thread.key);
           knownThreads.add(thread.key);
+          startupAdopted = true;
         }
       }
     }
@@ -201,8 +206,8 @@
     window.WebSocket = class extends NativeWebSocket {
       constructor(url, protocols) {
         super(url, protocols);
-        // `{}` means nothing only to the PTY host and the settings route
-        if (!['/api/warp/pty', SETTINGS_PATH].includes(new URL(url, location.href).pathname)) return;
+        // `{}` means nothing only to the PTY host, the settings route and the lease
+        if (!['/api/warp/pty', SETTINGS_PATH, LEASE_PATH].includes(new URL(url, location.href).pathname)) return;
         lastTraffic.set(this, performance.now());
         this.addEventListener('message', () => lastTraffic.set(this, performance.now()));
         this.addEventListener('close', () => lastTraffic.delete(this));
@@ -485,13 +490,75 @@
       };
     }
 
+    // The lease (docs/thread-tabs-plan.md, "Lease"): while this page is open, the PTY host keeps
+    // the shell of every pane in its saved layout, including threads with no socket. The list goes
+    // again each time the lease opens, since Warp saves only when its layout changes
+    let leasePanes = null;
+    let leaseSocket = null;
+    let leaseRetryMs = 1000;
+    // Every terminal pane id in a saved layout, in `windows` and in every thread's group
+    function layoutPanes(json) {
+      const panes = new Set();
+      const walk = (value) => {
+        if (!value || typeof value !== 'object') return;
+        if (typeof value.terminal?.uuid === 'string') panes.add(value.terminal.uuid);
+        for (const child of Object.values(value)) walk(child);
+      };
+      try {
+        walk(JSON.parse(json));
+      } catch {}
+      return [...panes];
+    }
+    function sendLease() {
+      if (leasePanes && leaseSocket?.readyState === WebSocket.OPEN) leaseSocket.send(JSON.stringify({ panes: leasePanes }));
+    }
+    function connectLease() {
+      const url = new URL(LEASE_PATH, location.href);
+      url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const socket = new WebSocket(url);
+      leaseSocket = socket;
+      socket.onopen = () => {
+        leaseRetryMs = 1000;
+        sendLease();
+      };
+      // A T3 restart, a new PTY host build or a tunnel drop. The shells' timeouts start meanwhile
+      socket.onclose = () => {
+        setTimeout(connectLease, leaseRetryMs);
+        leaseRetryMs = Math.min(leaseRetryMs * 2, 10000);
+      };
+    }
+    // From startup, the layout fetched, before Warp saves
+    layout.then(({ json }) => {
+      leasePanes ??= json === null ? [] : layoutPanes(json);
+      connectLease();
+    });
+
     async function loadWarp() {
       const [{ default: init }, module, { tabId, json }] = await Promise.all([warpJs, wasmModule, layout]);
       phase('compiled');
       settingsRead = true;
-      // Read once at startup (host_session::load), with no saved blocks yet
-      window.warpPanelSession = () => (json === null ? null : `{"session":${json},"blocks":{}}`);
-      window.warpPanelSaveSession = saveLayouts(tabId);
+      // Read once at startup (host_session::load), with no saved blocks yet. Warp shows the group
+      // of the thread T3 shows and keeps the others as snapshots. A file from before thread tabs
+      // has no groups, and Warp gives its tabs to this thread
+      window.warpPanelSession = () => {
+        if (json === null) return null;
+        const session = JSON.parse(json);
+        for (const key of Object.keys(session.groups ?? {})) knownThreads.add(key);
+        if (thread?.key) session.activeGroup = thread.key;
+        // Warp starts on activeGroup, so its startup tabs have their thread. Without a key from T3
+        // (the 5 s fallback start) that's the group saved as shown, if the file has groups
+        if (thread?.key || session.groups) {
+          if (session.activeGroup) knownThreads.add(session.activeGroup);
+          startupAdopted = true;
+        }
+        return JSON.stringify({ session, blocks: {} });
+      };
+      const save = saveLayouts(tabId);
+      window.warpPanelSaveSession = (json) => {
+        save(json);
+        leasePanes = layoutPanes(String(json));
+        sendLease();
+      };
       try {
         await init({ module_or_path: module });
       } catch (error) {
