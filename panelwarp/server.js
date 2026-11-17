@@ -401,6 +401,8 @@ async function startServer({
         return;
       }
       attach(session, ws);
+      // The page gets what the shell printed while detached, so a later adoption needn't repeat it
+      session.recorder.markSeen();
       log(`session ${session.term.pid} reattached`);
       return;
     }
@@ -632,6 +634,7 @@ async function startServer({
     );
     // Counts toward the backlog once attached, so its frames also let the PTY reads resume
     sendFrames(ws, Buffer.concat(replay), session.onSent);
+    session.recorder.markSeen();
     ws.send(JSON.stringify('adopted'));
     // The replay already has what was buffered while detached.
     session.pending = [];

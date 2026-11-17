@@ -62,6 +62,8 @@ class ShellRecorder {
     this.idleOutputBytes = 0;
     /** Whether Warp's own commands printed hooks since it last asked for the input buffer. */
     this.idleHooks = false;
+    /** The chunk of the latest user prompt while no page was attached, where `markSeen` trims. */
+    this.unseenPrompt = null;
   }
 
   /**
@@ -178,10 +180,29 @@ class ShellRecorder {
     if (userPrecmd && attached) this.resetTail();
     if (userPreexec) this.running = true;
     if (currentHook && (hook.name === 'CommandFinished' || hook.name === 'Precmd')) this.running = false;
-    this.pushTail(Buffer.from(bytes));
+    const chunk = Buffer.from(bytes);
+    if (userPrecmd && !attached) this.unseenPrompt = chunk;
+    this.pushTail(chunk);
+  }
+
+  /**
+   * Called once a page took the replay, which it has now seen. Later replays start at its latest
+   * prompt, as when a page sees a prompt live, so a block that finished while no page was attached
+   * isn't handed to every page after.
+   */
+  markSeen() {
+    const prompt = this.unseenPrompt;
+    this.unseenPrompt = null;
+    const chunks = [...this.tailHead, ...this.tailRest];
+    const at = prompt ? chunks.indexOf(prompt) : -1;
+    // Nothing to trim, or the cap already dropped the prompt
+    if (at <= 0) return;
+    this.resetTail();
+    for (const chunk of chunks.slice(at)) this.pushTail(chunk);
   }
 
   resetTail() {
+    this.unseenPrompt = null;
     this.tailHead = [];
     this.tailHeadBytes = 0;
     this.tailRest = [];
