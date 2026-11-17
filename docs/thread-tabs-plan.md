@@ -263,7 +263,7 @@ Each step ends with its tests and bench scenario passing, and gets its own commi
 | 2 | Reopen closed tab scoped by thread. Exits, focus, notifications and title updates from hidden sets | Warp | Rust 100–150 |
 | 3 | Saving and restoring every thread, plus the lease. `groups`, snapshots, startup on the current thread, stage 1 files, `/api/warp/lease`, the daemon's `/lease` with forwarding to previous builds | Warp, host page, T3 server, daemon | Rust 100–200, JS 150–250 |
 | 4 | Unloading past the live limit, with `Message::Disconnect` | Warp (the host page needed no change) | Rust 120–200 |
-| 5 | Blocks: host hooks, server store and routes, blocks at startup and before restoring an unloaded thread, with the key drop during the fetch | host page, T3 server | 170–280 |
+| 5 | Blocks: host hooks, server store and routes, blocks at startup and before restoring an unloaded thread, with the key drop during the fetch. `warpPanelShowThread` takes the blocks, since restoring a snapshot passes none today | host page, T3 server, Warp | 170–280 |
 | 6 | Archive and delete: thread tags, the cleanup step, the daemon's `/control` and `closeThread` with `"thread_closed"`, the ended-session replay, dead panes in Warp | T3 server, daemon, Warp | Rust 70–120, JS/TS 130–200 |
 | 7 | Drafts: the page's draft list, keeping and listing drafts in it, closing on discard, the store watcher, the startup sweep and retries, the Web Lock check, page tags, the draft route | T3 client, host page, T3 server, daemon | 190–290 |
 | 8 | Notification click opens the thread | Warp, host page, T3 client | 40–80 |
@@ -313,7 +313,13 @@ A seventh live thread unloads the one shown longest ago, and coming back takes o
 
 - **Unloading:** the sockets closed 34 ms after the seventh thread showed, and none reconnected in the next 25 s. Coming back took over the same shell in 33 ms, with no 1.5 s wait. 30 restores took 27 ms median, 37 ms at most.
 - **State:** typing works right after a restore, and splits, the active tab and the focused pane come back. Reopen closed tab brings back nothing from before the unload. A reload with 4 threads unloaded brought all 10 back on show.
-- **Memory grows about 130 KB per unload and restore.** Cycling through 10 threads, so every show unloads one thread and restores another, grew wasm memory 1.1–1.4 MB per cycle from the third cycle on, from 39.3 to 50.0 MB over 10 cycles, with no sign of settling. Cycling through 6, which unloads nothing, stayed at 39.3 MB. A unit test finds the unloaded thread's pane group, terminal view and terminal manager freed, even with `detach_panes_for_close` removed, so something only the real page has holds on. Not fixed yet. It gets looked at before step 5.
+- **Memory grew about 130 KB per unload and restore.** Cycling through 10 threads, so every show unloads one thread and restores another, grew wasm memory 1.1–1.4 MB per cycle from the third cycle on, from 39.3 to 50.0 MB over 10 cycles. Cycling through 6, which unloads nothing, stayed at 39.3 MB.
+  - **It wasn't step 4's.** Closing a plain tab leaked the same 130–150 KB. Unloading just did it on every switch.
+  - **The main holder was warpui's subscription table.** Subscriptions are kept under the entity that emits, and a dropped subscriber's stayed until that emitter emitted again. Settings singletons almost never emit, so each terminal left about 270 subscriptions behind, and their callbacks kept 6 models and their tasks alive. warpui now removes a dropped entity's subscriptions and observations when it drops (`warp/crates/warpui_core/src/core/app.rs`).
+  - **Also fixed:** a reference cycle in the command executor that kept 2 tasks per terminal running, a duplicate right panel subscription added on every tab activation, and a task left waiting on every pane focus by page URL updates, now off in embedded builds.
+  - **After the fix,** 10 cycles through 10 threads went from 37.8 to 38.5 MB, and model, view and subscription counts stayed flat. The last 3 cycles still drifted 0.2 MB each with no count growing, possibly allocator fragmentation. Check again after step 5, whose restores carry blocks.
+  - **Cost:** each batch of drops reads every subscription once, about 7,400 on the page. A reverse index from subscriber to emitters would make that cheaper if it ever shows up.
+  - **Left alone, all older than this branch:** callbacks of tasks that never finish, desktop-only subscriptions made from `AppContext` per local terminal, and subscribers dropped while their window is closed.
 
 ## Testing
 
@@ -367,7 +373,7 @@ Agents test against the dev home, `~/.t3/dev`. A run on real data happens only w
 ## Risks
 
 - **Code that assumes every live pane group is in `self.tabs`.** The research and review found the exit, focus, notification and session cases. Step 2 also found the file upload handlers, which would panic on a hidden set's event, and Settings, which is one pane per window and couldn't be opened while its pane sat in a hidden thread.
-- **Freeing an unloaded set.** After the explicit disconnect and detach, the views still have to be freed. Wasm linear memory never shrinks, so unloading caps growth and leaves the peak. Step 4 measured a leak (see "Results").
+- **Freeing an unloaded set.** After the explicit disconnect and detach, the views still have to be freed. Wasm linear memory never shrinks, so unloading caps growth and leaves the peak. Step 4 found and fixed a leak in Warp's terminal lifecycle (see "Results").
 - **Runtime restore runs code written for startup.** It may carry startup-only state.
 - **Hidden live sets keep parsing.** Five busy hidden threads cost what five busy hidden tabs cost today. A full-speed flood in one keeps the main thread 97% busy (stage 1 measurements).
 - **Upstream rebases.** `view.rs` changes often upstream. Keeping the work in `tab_sets.rs` and small hooks limits conflicts. The base is a single imported commit (`c75f182`), so local history can't show churn.
