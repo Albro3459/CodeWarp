@@ -343,9 +343,9 @@ const stats = (values) => {
 };
 
 /** Records thread switches: in T3's page when the last click landed, and in Warp's frame each
- * warp-thread message from T3, as epoch ms. Its listener comes before the host page's, so it
- * runs just before Warp is told. Like the probe, it also runs in the frame's first, empty
- * document */
+ * warp-thread message from T3, as epoch ms, and each warp-visibility message. Its listener comes
+ * before the host page's, so it runs just before Warp is told. Like the probe, it also runs in the
+ * frame's first, empty document */
 const recordThreadSwitches = () => {
   const epoch = () => performance.timeOrigin + performance.now();
   if (window.parent === window) {
@@ -354,12 +354,51 @@ const recordThreadSwitches = () => {
   }
   if (window.__threadMessages || (!location.pathname.startsWith('/api/warp/') && location.href !== 'about:blank')) return;
   window.__threadMessages = [];
+  window.__visibility = [];
   window.addEventListener('message', (e) => {
+    if (e.data?.type === 'warp-visibility') window.__visibility.push({ hidden: e.data.hidden === true, t: performance.now() });
     if (e.data?.type !== 'warp-thread') return;
     window.__threadMessages.push({ key: e.data.key ?? null, cwd: e.data.cwd ?? null, t: performance.now(), epoch: epoch() });
   });
 };
 const threadMessages = (warp) => warp.frame.evaluate(() => window.__threadMessages.length);
+
+/** Records in Warp's frame each call to Warp's show-thread hook, when the host page hides and
+ * shows Warp while a new thread waits, and each pointerdown. Setting the hook makes the host page
+ * show the current thread again, which Warp skips */
+const recordHookCalls = (warp) =>
+  warp.frame.evaluate(() => {
+    const hook = window.warpPanelShowThread;
+    if (typeof hook !== 'function') throw new Error('this Warp bundle has no warpPanelShowThread');
+    window.__hookCalls = [];
+    window.warpPanelShowThread = (key) => {
+      window.__hookCalls.push({ key, t: performance.now() });
+      return hook(key);
+    };
+    window.__waiting = [];
+    const root = document.documentElement;
+    new MutationObserver(() => {
+      const on = root.classList.contains('thread-waiting');
+      if (on !== (window.__waiting.at(-1)?.on ?? false)) window.__waiting.push({ on, t: performance.now() });
+    }).observe(root, { attributes: true, attributeFilter: ['class'] });
+    window.__pointerTimes = [];
+    window.addEventListener('pointerdown', () => window.__pointerTimes.push(performance.now()), true);
+  });
+
+/** With the display asleep the page gets no animation frames, so nothing draws and no switch can
+ * be timed */
+async function assertFrames(page) {
+  const frames = await page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        let count = 0;
+        const tick = () => (++count < 3 ? requestAnimationFrame(tick) : resolve(count));
+        requestAnimationFrame(tick);
+        setTimeout(() => resolve(count), 2000);
+      }),
+  );
+  if (frames < 3) throw new Error('the page gets no animation frames. Wake the display and run again');
+}
 
 /** Pane ids in the layout Warp last saved for the browser tab, which holds the shown thread's
  * tabs. Warp saves within 2 s of a change */
@@ -395,6 +434,35 @@ async function gotoRow(t3, row) {
   await t3.page.waitForURL((url) => url.toString() !== before, { timeout: 10000 }).catch(() => {});
   await sleep(800);
 }
+
+/** Visits threads in sidebar order with Warp shown until `enough(threads)` holds, and returns them
+ * with their row, key and folder, and Warp's frame. Each one Warp runs on gets its own tab */
+async function visitWarpThreads(t3, enough) {
+  const rows = await t3.page.locator(THREAD_ROW).evaluateAll((cards) => cards.map((card) => card.dataset.sidebarRow));
+  const threads = [];
+  let warp = null;
+  for (const row of rows.slice(0, 20)) {
+    if (enough(threads)) break;
+    const from = warp ? await threadMessages(warp) : 0;
+    await gotoRow(t3, row);
+    await showWarp(t3);
+    // A thread on another environment shows the disabled row
+    if (await t3.page.locator('[data-testid=warp-slot]').getByText('Warp unavailable').isVisible()) continue;
+    if (!warp) {
+      warp = await attachWarpFrame(t3);
+      await recordHookCalls(warp);
+    }
+    if ((await within(5000, async () => (await threadMessages(warp)) > from)) === null) continue;
+    const { key, cwd } = await warp.frame.evaluate(() => window.__threadMessages.at(-1));
+    await within(10000, async () => (await openPtySockets(warp)) > threads.length);
+    threads.push({ row, key, cwd });
+  }
+  return { threads, warp };
+}
+
+/** Clicks a thread's sidebar row from inside T3's page, so nothing waits on Playwright */
+const clickRow = (t3, row) =>
+  t3.page.evaluate(([selector, row]) => document.querySelector(`${selector}[data-sidebar-row="${row}"]`).click(), [THREAD_ROW, row]);
 
 /** Opens a thread with Warp shown and focused, and returns the panes it shows once Warp has saved
  * the change, or after 8 s if the layout stays the same */
@@ -623,6 +691,14 @@ const scenarios = {
    * Every thread it visits shows Warp from then on */
   async threads({ chrome }) {
     return threadsChecks(chrome);
+  },
+
+  /** New threads wait 300 ms, from docs/thread-tabs-plan.md, "Switching": clicking through new
+   * threads starts a shell only for the last, a new thread gets its tab in its folder once the
+   * wait ends, keys typed during the wait reach no shell, and a routed key still reaches T3. Needs
+   * 9 threads Warp runs on in the sidebar. Every thread it visits shows Warp from then on */
+  async waits({ chrome }) {
+    return waitsChecks(chrome);
   },
 
   /** Step 4, item 8: a shell in the surface keeps running while T3's server restarts, and its pane
@@ -1022,45 +1098,19 @@ async function surfaceChecks(chrome) {
 async function threadsChecks(chrome) {
   const t3 = await openT3(chrome, '/', { init: recordThreadSwitches });
   const { page } = t3;
-  // With the display asleep the page gets no animation frames, so nothing draws and no switch can
-  // be timed
-  const frames = await page.evaluate(
-    () =>
-      new Promise((resolve) => {
-        let count = 0;
-        const tick = () => (++count < 3 ? requestAnimationFrame(tick) : resolve(count));
-        requestAnimationFrame(tick);
-        setTimeout(() => resolve(count), 2000);
-      }),
-  );
-  if (frames < 3) throw new Error('the page gets no animation frames. Wake the display and run again');
+  await assertFrames(page);
   const openedShelf = await openSettledShelf(page);
-  const rows = await page.locator(THREAD_ROW).evaluateAll((cards) => cards.map((card) => card.dataset.sidebarRow));
 
-  // Visits threads in sidebar order until it has two in one folder, one in another and 10 in all.
-  // Each one Warp runs on gets its own tab
-  const threads = [];
-  let warp = null;
-  let pair = null;
-  let other = null;
-  for (const row of rows.slice(0, 20)) {
-    if (pair && other && threads.length >= 10) break;
-    const from = warp ? await threadMessages(warp) : 0;
-    await gotoRow(t3, row);
-    await showWarp(t3);
-    // A thread on another environment shows the disabled row
-    if (await page.locator('[data-testid=warp-slot]').getByText('Warp unavailable').isVisible()) continue;
-    warp ??= await attachWarpFrame(t3);
-    if ((await within(5000, async () => (await threadMessages(warp)) > from)) === null) continue;
-    const { key, cwd } = await warp.frame.evaluate(() => window.__threadMessages.at(-1));
-    await within(10000, async () => (await openPtySockets(warp)) > threads.length);
-    threads.push({ row, key, cwd });
+  // Two threads in one folder, one in another, and 10 in all
+  const folders = (threads) => {
     const local = threads.filter((thread) => thread.cwd && fs.existsSync(thread.cwd));
-    pair ??= local.flatMap((a, i) => local.slice(i + 1).filter((b) => real(b.cwd) === real(a.cwd)).map((b) => [a, b]))[0] ?? null;
-    if (pair) other ??= local.find((thread) => real(thread.cwd) !== real(pair[0].cwd)) ?? null;
-  }
-  if (!pair || !other) throw new Error('need two threads in one folder and one in another in the sidebar');
-  const [a, b] = pair;
+    const pair = local.flatMap((a, i) => local.slice(i + 1).filter((b) => real(b.cwd) === real(a.cwd)).map((b) => [a, b]))[0];
+    const other = pair && local.find((thread) => real(thread.cwd) !== real(pair[0].cwd));
+    return other ? { pair, other } : null;
+  };
+  const { threads, warp } = await visitWarpThreads(t3, (threads) => threads.length >= 10 && folders(threads));
+  if (!folders(threads)) throw new Error('need two threads in one folder and one in another in the sidebar');
+  const { pair: [a, b], other } = folders(threads);
 
   // Two threads in one folder, a tab in each
   const panesA = await showThreadTabs(chrome, t3, warp, a.row);
@@ -1103,17 +1153,23 @@ async function threadsChecks(chrome) {
     const click = await page.evaluate(() => window.__benchClick);
     const message = await warp.frame.evaluate((count) => {
       const message = window.__threadMessages[count];
-      // The second frame after, as for key to frame, so at most one refresh interval too long
-      const frames = window.__bench.frameTimes.filter((t) => t > message.t);
-      return { key: message.key, epoch: message.epoch, toFrame: frames[1] - message.t };
+      // The second frame after the host page called Warp's hook, as for key to frame, so at most
+      // one refresh interval too long
+      const hook = window.__hookCalls.find((call) => call.t >= message.t && call.key === message.key);
+      const frames = window.__bench.frameTimes.filter((t) => hook && t > hook.t);
+      return { key: message.key, epoch: message.epoch, toFrame: frames.length > 1 ? frames[1] - message.t : null };
     }, count);
     switches.push({ key: message.key, wanted: target.key, clickToMessage: message.epoch - click, messageToFrame: message.toFrame });
   }
   const switchMainMs = ((await taskSeconds()) - tasksBefore) * 1000;
   expect('every switch reaches Warp with the thread', switches.length === 12 && switches.every((s) => s.key === s.wanted),
     `${switches.filter((s) => s.key === s.wanted).length} of 12`);
-  const clickToFrame = stats(switches.map((s) => s.clickToMessage + s.messageToFrame));
-  const messageToFrame = stats(switches.map((s) => s.messageToFrame));
+  const drawn = switches.filter((s) => s.messageToFrame !== null);
+  const clickToFrame = stats(drawn.map((s) => s.clickToMessage + s.messageToFrame));
+  const messageToFrame = stats(drawn.map((s) => s.messageToFrame));
+  // Step 1 measured a 23-28 ms median and 30-36 ms p95, from the message to the second frame
+  expect('switching between known threads is as fast as in step 1', drawn.length === switches.length && messageToFrame.median <= 35,
+    `${drawn.length} of ${switches.length} switches called Warp's hook, ${round(messageToFrame.median)} ms median, ${round(messageToFrame.p95)} ms p95 to the second frame`);
   console.log('switch to a live thread, ms (median / p95 / max)');
   table([
     { from: 'sidebar click', ...clickToFrame },
@@ -1193,6 +1249,228 @@ async function threadsChecks(chrome) {
     memory,
     perThread,
   };
+}
+
+/** The waits scenario's checks. Parts 1 and 2 each start a fresh page, where Warp knows only the
+ * thread it started on, and parts 3 to 7 go on in part 2's page */
+async function waitsChecks(chrome) {
+  const setup = await openT3(chrome, '/', { init: recordThreadSwitches });
+  await assertFrames(setup.page);
+  const openedShelf = await openSettledShelf(setup.page);
+  const { threads } = await visitWarpThreads(setup, (threads) => threads.length >= 9);
+  if (threads.length < 9) throw new Error('need 9 threads Warp runs on in the sidebar');
+  // A thread past those, which doesn't show Warp
+  const rows = await setup.page.locator(THREAD_ROW).evaluateAll((cards) => cards.map((card) => card.dataset.sidebarRow));
+  let bare = null;
+  for (const row of rows.slice(rows.indexOf(threads.at(-1).row) + 1, rows.length)) {
+    await gotoRow(setup, row);
+    if (!(await frameState(setup))?.shown && !(await setup.page.locator('[data-testid=warp-slot]').isVisible())) {
+      bare = row;
+      break;
+    }
+  }
+  await setup.page.close();
+  if (!bare) throw new Error('need a thread without Warp in the sidebar, past the ones Warp runs on');
+
+  /** A fresh page with Warp started on the first thread, and the threads it doesn't know yet */
+  const freshPage = async () => {
+    const t3 = await openT3(chrome, '/', { init: recordThreadSwitches });
+    await openSettledShelf(t3.page);
+    await gotoRow(t3, threads[0].row);
+    await showWarp(t3);
+    const warp = await attachWarpFrame(t3);
+    await recordHookCalls(warp);
+    const seen = await warp.frame.evaluate(() => window.__threadMessages.map((message) => message.key));
+    return { t3, warp, unknown: threads.filter((thread) => !seen.includes(thread.key)) };
+  };
+  const messageFor = (warp, since, key) =>
+    within(3000, () => warp.frame.evaluate(([since, key]) => window.__threadMessages.some((m) => m.t > since && m.key === key), [since, key]));
+
+  // 1. Clicking through 7 new threads 30 ms apart, as a user scanning the sidebar
+  const one = await freshPage();
+  const clicked = one.unknown.slice(0, 7);
+  const last = clicked.at(-1);
+  const since = await pageNow(one.warp);
+  await one.t3.page.evaluate(async ([selector, rows]) => {
+    for (const row of rows) {
+      document.querySelector(`${selector}[data-sidebar-row="${row}"]`).click();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    }
+  }, [THREAD_ROW, clicked.map((thread) => thread.row)]);
+  await within(5000, async () => (await snapshot(one.warp)).sockets.some((s) => s.created > since && s.thread === last.key));
+  // Time for a shell to start for any other
+  await sleep(1500);
+  const clickThrough = await one.warp.frame.evaluate((since) => ({
+    messages: window.__threadMessages.filter((m) => m.t > since).map(({ key, t }) => ({ key, t })),
+    hooks: window.__hookCalls.filter((call) => call.t > since).map((call) => call.key),
+    shells: window.__bench.sockets.filter((s) => s.path === '/api/warp/pty' && s.created > since).map((s) => s.thread),
+  }), since);
+  const label = (key) => {
+    const i = clicked.findIndex((thread) => thread.key === key);
+    return i < 0 ? key : `#${i + 1}`;
+  };
+  const reached = new Set(clickThrough.messages.map((m) => m.key));
+  const gaps = clickThrough.messages.slice(1).map((m, i) => m.t - clickThrough.messages[i].t);
+  expect('clicking through 7 new threads starts a shell only for the last',
+    clicked.length === 7 && reached.size >= 3 && clickThrough.shells.length === 1 && clickThrough.shells[0] === last.key,
+    `${reached.size} of ${clicked.length} threads reached Warp, ${round(stats(gaps).median)} ms apart (median). New shells for ${clickThrough.shells.map(label).join(', ') || 'none'}, Warp shown ${clickThrough.hooks.map(label).join(', ') || 'nothing'}`);
+  await one.t3.page.close();
+
+  // 2. A new thread gets its tab in its folder once the wait ends, and Warp stays hidden until then
+  const two = await freshPage();
+  const { t3, warp } = two;
+  const local = (thread) => thread.cwd && fs.existsSync(thread.cwd);
+  // A thread in another folder, so a missing folder change shows
+  const elsewhere = two.unknown.find((thread) => local(thread) && real(thread.cwd) !== real(threads[0].cwd));
+  const target = elsewhere ?? two.unknown[0];
+  const since2 = await pageNow(warp);
+  await clickRow(t3, target.row);
+  await within(5000, async () => (await snapshot(warp)).sockets.some((s) => s.created > since2 && s.thread === target.key));
+  await sleep(500);
+  const shown = await warp.frame.evaluate(([since, key]) => {
+    const message = window.__threadMessages.find((m) => m.t > since && m.key === key)?.t;
+    const hook = window.__hookCalls.find((call) => call.t > since && call.key === key)?.t;
+    const hidden = window.__waiting.find((w) => w.t > since && w.on)?.t;
+    const reshown = window.__waiting.find((w) => w.t > since && !w.on)?.t;
+    const frames = window.__bench.frameTimes.filter((t) => t > hook && t <= reshown).length;
+    return { message, hook, hidden, reshown, frames };
+  }, [since2, target.key]);
+  const delay = shown.hook - shown.message;
+  await frameLocator(t3).focus();
+  const pwdSocket = await runInFocusedPane(t3, warp, `pwd > ${OUT_DIR}/waits-pwd.txt`);
+  const pwd = shellOutput('waits-pwd.txt');
+  const tag = (await snapshot(warp)).sockets[pwdSocket].thread;
+  expect('a new thread gets its tab in its folder about 300 ms later',
+    delay >= 290 && delay <= 450 && tag === target.key && (!elsewhere || real(pwd) === real(target.cwd)),
+    `Warp told ${round(delay)} ms after the message, shell in ${pwd} tagged ${tag === target.key ? 'with the thread' : tag}, thread folder ${target.cwd}${elsewhere ? '' : '. Folder check skipped: no new thread in a folder other than the first thread\'s'}`);
+  expect('Warp stays hidden until the new thread\'s tabs draw',
+    shown.hidden - shown.message <= 5 && shown.reshown > shown.hook && shown.frames >= 1,
+    `hidden ${round(shown.hidden - shown.message)} ms after the message, shown again ${round(shown.reshown - shown.hook)} ms and ${shown.frames} frames after Warp was told`);
+
+  // 3. Keys typed during the wait reach no shell, and typing works once it ends
+  const typing = two.unknown.find((thread) => thread !== target);
+  const since3 = await pageNow(warp);
+  await clickRow(t3, typing.row);
+  await messageFor(warp, since3, typing.key);
+  await frameLocator(t3).focus();
+  await assertWarpFocused(t3);
+  await t3.page.keyboard.type('true');
+  await assertWarpFocused(t3);
+  await t3.page.keyboard.press('Enter');
+  await sleep(1500);
+  const typed = await warp.frame.evaluate(([since, key]) => {
+    const hook = window.__hookCalls.find((call) => call.t > since && call.key === key)?.t;
+    const keys = window.__bench.keyTimes.filter((t) => t > since);
+    const ran = window.__bench.sockets.filter((s) => s.hooks.some((h) => h.name === 'Preexec' && !h.inBand && h.t > since));
+    return { keys: keys.length, late: keys.filter((t) => !(t < hook)).length, ran: ran.length };
+  }, [since3, typing.key]);
+  const afterSocket = await runInFocusedPane(t3, warp, 'true');
+  const afterTag = (await snapshot(warp)).sockets[afterSocket].thread;
+  expect('keys typed during the wait reach no shell',
+    typed.keys === 5 && typed.late === 0 && typed.ran === 0 && afterTag === typing.key,
+    `${typed.keys} keydowns, ${typed.late} after the wait ended, ran in ${typed.ran} shells. Afterwards a command ran in ${afterTag === typing.key ? 'the thread\'s shell' : afterTag}`);
+
+  // 4. A routed key still reaches T3 during the wait. T3 routes no chord that switches threads, so
+  // this uses Cmd+Alt+B, T3's right panel toggle
+  const routed = two.unknown.find((thread) => thread !== target && thread !== typing);
+  const since4 = await pageNow(warp);
+  await clickRow(t3, routed.row);
+  await messageFor(warp, since4, routed.key);
+  await frameLocator(t3).focus();
+  await assertWarpFocused(t3);
+  await t3.page.keyboard.press('Meta+Alt+b');
+  const inWait = await warp.frame.evaluate(([since, key]) => !window.__hookCalls.some((call) => call.t > since && call.key === key), [since4, routed.key]);
+  await sleep(800);
+  const closed = !(await panelOpen(t3)) && !(await frameState(t3)).shown;
+  await setPanelOpen(t3, true);
+  if (!(await t3.page.locator('[data-testid=warp-slot]').isVisible())) await warpTab(t3).click();
+  await sleep(800);
+  const reopened = await warp.frame.evaluate(([since, key]) => ({
+    told: window.__hookCalls.some((call) => call.t > since && call.key === key),
+    hidden: document.documentElement.classList.contains('thread-waiting'),
+  }), [since4, routed.key]);
+  expect('a routed key reaches T3 during the wait (Cmd+Alt+B closes the panel)',
+    inWait && closed && reopened.told && !reopened.hidden,
+    `pressed ${inWait ? 'during' : 'after'} the wait, panel ${closed ? 'closed' : 'stayed open'}. Reopened, Warp ${reopened.told ? 'shows the thread' : 'was never told'}${reopened.hidden ? ' but stays hidden' : ''}`);
+
+  // 5. Going back to a known thread during the wait switches right away and starts no shell
+  const passed = two.unknown.find((thread) => ![target, typing, routed].includes(thread));
+  const since5 = await pageNow(warp);
+  await clickRow(t3, passed.row);
+  await messageFor(warp, since5, passed.key);
+  await sleep(100);
+  await clickRow(t3, target.row);
+  await messageFor(warp, since5, target.key);
+  await sleep(1000);
+  const back = await warp.frame.evaluate(([since, passedKey, targetKey]) => {
+    const message = window.__threadMessages.find((m) => m.t > since && m.key === targetKey)?.t;
+    const hook = window.__hookCalls.find((call) => call.t > since && call.key === targetKey)?.t;
+    return {
+      delay: hook - message,
+      passedShown: window.__hookCalls.some((call) => call.t > since && call.key === passedKey),
+      shells: window.__bench.sockets.filter((s) => s.path === '/api/warp/pty' && s.created > since).length,
+      hidden: document.documentElement.classList.contains('thread-waiting'),
+    };
+  }, [since5, passed.key, target.key]);
+  expect('going back to a known thread during the wait switches right away',
+    back.delay < 20 && !back.passedShown && back.shells === 0 && !back.hidden,
+    `Warp told ${round(back.delay)} ms after the message, the passed thread ${back.passedShown ? 'shown' : 'never shown'}, ${back.shells} new shells${back.hidden ? ', Warp still hidden' : ''}`);
+
+  // 6. A mouse click into Warp during the wait keeps the keyboard there once Warp shows again
+  const clickedIn = two.unknown.find((thread) => ![target, typing, routed, passed].includes(thread));
+  await t3.page.evaluate(() => document.activeElement?.blur());
+  const since6 = await pageNow(warp);
+  await clickRow(t3, clickedIn.row);
+  await messageFor(warp, since6, clickedIn.key);
+  const box = await frameLocator(t3).boundingBox();
+  await t3.page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await sleep(800);
+  const click = await warp.frame.evaluate(([since, key]) => {
+    const hook = window.__hookCalls.find((call) => call.t > since && call.key === key)?.t;
+    const pointer = window.__pointerTimes.find((t) => t > since);
+    return { inWait: pointer < hook, focused: document.activeElement?.tagName ?? null };
+  }, [since6, clickedIn.key]);
+  // Typing that goes nowhere makes runInFocusedPane give up
+  const clickSocket = await runInFocusedPane(t3, warp, 'true').catch(() => null);
+  const clickTag = clickSocket === null ? null : (await snapshot(warp)).sockets[clickSocket].thread;
+  expect('a click into Warp during the wait leaves typing working',
+    click.inWait && clickTag === clickedIn.key,
+    `clicked ${click.inWait ? 'during' : 'after'} the wait, focus on ${click.focused} once shown, then a command ${clickTag === null ? 'never ran' : `ran in ${clickTag === clickedIn.key ? 'the thread\'s shell' : clickTag}`}`);
+
+  // 7. Passing through a new thread to one without Warp starts no shell for it, and coming back
+  // shows it once a full wait has passed
+  const passedToBare = two.unknown.find((thread) => ![target, typing, routed, passed, clickedIn].includes(thread));
+  const since7 = await pageNow(warp);
+  await clickRow(t3, passedToBare.row);
+  await messageFor(warp, since7, passedToBare.key);
+  await sleep(100);
+  await clickRow(t3, bare);
+  await sleep(1500);
+  const away = await warp.frame.evaluate(([since, key]) => ({
+    hidden: window.__visibility.some((v) => v.t > since && v.hidden),
+    told: window.__hookCalls.some((call) => call.t > since && call.key === key),
+    shells: window.__bench.sockets.filter((s) => s.path === '/api/warp/pty' && s.created > since).length,
+  }), [since7, passedToBare.key]);
+  const sinceBack = await pageNow(warp);
+  await clickRow(t3, passedToBare.row);
+  await within(5000, async () => (await snapshot(warp)).sockets.some((s) => s.created > sinceBack && s.thread === passedToBare.key));
+  await sleep(500);
+  const cameBack = await warp.frame.evaluate(([since, key]) => {
+    const shown = window.__visibility.find((v) => v.t > since && !v.hidden)?.t;
+    const hook = window.__hookCalls.find((call) => call.t > since && call.key === key)?.t;
+    return {
+      delay: hook - shown,
+      shells: window.__bench.sockets.filter((s) => s.path === '/api/warp/pty' && s.created > since && s.thread === key).length,
+    };
+  }, [sinceBack, passedToBare.key]);
+  expect('a new thread passed on the way to a thread without Warp gets no shell until shown',
+    away.hidden && !away.told && away.shells === 0 && cameBack.delay >= 290 && cameBack.delay <= 450 && cameBack.shells === 1,
+    `Warp ${away.hidden ? 'hidden' : 'never hidden'} on the thread without Warp, ${away.told ? 'told of the passed thread' : 'never told'}, ${away.shells} new shells. Back on it, Warp told ${round(cameBack.delay)} ms after it showed, ${cameBack.shells} new shells`);
+
+  // Leaves the shelf as it was, since other scenarios pick threads by their place in the sidebar
+  if (openedShelf) await t3.page.locator('[data-testid=sidebar-settled-shelf-toggle]').click();
+  await t3.page.close();
+  return { gaps, clickThrough, shown, typed, inWait, closed, reopened, back, click, away, cameBack };
 }
 
 const [name] = process.argv.slice(2);
