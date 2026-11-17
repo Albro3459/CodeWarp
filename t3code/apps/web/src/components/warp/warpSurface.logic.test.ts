@@ -6,7 +6,12 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import { resolveShortcutCommand, type ShortcutEventLike } from "../../keybindings";
-import { warpDisabledReason, warpRoutedKeyEvent, warpRoutedShortcuts } from "./warpSurface.logic";
+import {
+  warpDisabledReason,
+  warpFileTarget,
+  warpRoutedKeyEvent,
+  warpRoutedShortcuts,
+} from "./warpSurface.logic";
 
 const primary = "env-primary" as EnvironmentId;
 const remote = "env-remote" as EnvironmentId;
@@ -95,5 +100,63 @@ describe("warpRoutedShortcuts", () => {
         ),
       ),
     ).toEqual(["sidebar.toggle", "workspace.focusNext"]);
+  });
+});
+
+describe("warpFileTarget", () => {
+  const open = (path: unknown, line: unknown = null, column: unknown = null) => ({
+    type: "warp-open-file",
+    path,
+    line,
+    column,
+  });
+  const reveal = (path: unknown) => ({ type: "warp-reveal-file", path });
+
+  it.each([
+    { message: open("/repo/src/a.ts", 12, 3), target: { path: "src/a.ts", line: 12 } },
+    { message: open("/repo/src"), target: { path: "src", line: undefined } },
+    { message: open("/repo"), target: { path: ".", line: undefined } },
+    { message: open("/tmp/report.md", 1), target: { path: "/tmp/report.md", line: 1 } },
+    { message: open("/repo/a.py", 1, 0), target: { path: "a.py", line: 1 } },
+    { message: open("/repo/a.py", 0, 0), target: { path: "a.py", line: undefined } },
+    { message: open("/repo/../x"), target: { path: "/repo/../x", line: undefined } },
+    { message: reveal("/repo/src/a.ts"), target: { path: "src", line: undefined } },
+    { message: reveal("/repo/a.ts"), target: { path: ".", line: undefined } },
+    { message: reveal("/repo/src/"), target: { path: ".", line: undefined } },
+    { message: reveal("/tmp/report.md"), target: { path: "/tmp", line: undefined } },
+    { message: reveal("/tmp"), target: { path: "/", line: undefined } },
+    { message: reveal("/"), target: { path: "/", line: undefined } },
+    { message: reveal("C:\\work\\a.ts"), target: { path: "C:\\work", line: undefined } },
+    { message: reveal("C:\\a.ts"), target: { path: "C:\\", line: undefined } },
+  ])("$message.type $message.path", ({ message, target }) => {
+    expect(warpFileTarget(message, "/repo")).toEqual(target);
+  });
+
+  it("opens the host path with no workspace", () => {
+    expect(warpFileTarget(open("/repo/a.ts"), null)).toEqual({
+      path: "/repo/a.ts",
+      line: undefined,
+    });
+  });
+
+  it.each([
+    null,
+    "warp-open-file",
+    { type: "warp-open-url", path: "/repo/a.ts" },
+    open("src/a.ts"),
+    open("~/a.ts"),
+    open(""),
+    open(42),
+    open(`/${"a".repeat(4096)}`),
+    open("/repo/a.ts", -1),
+    open("/repo/a.ts", 1.5),
+    open("/repo/a.ts", "12"),
+    { type: "warp-open-file", path: "/repo/a.ts" },
+    open("/repo/a.ts", 1, -1),
+    open("/repo/a.ts", 1, "3"),
+    reveal("relative/a.ts"),
+    reveal(null),
+  ])("refuses %j", (message) => {
+    expect(warpFileTarget(message, "/repo")).toBeNull();
   });
 });

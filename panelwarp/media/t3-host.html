@@ -421,6 +421,43 @@
       oscillator.stop(now + 0.15);
     };
 
+    // Clickable file paths in output (app/src/terminal/view/link_detection.rs): the server checks
+    // which candidates exist, and the parent opens them in T3's file surface
+    const MAX_RESOLVE_CANDIDATES = 512;
+    const MAX_RESOLVE_PATH_LENGTH = 4096;
+    if (embedded) {
+      // Warp starts a new scan for each word under the mouse and drops the last one
+      let resolving = null;
+      window.warpPanelResolvePaths = async (cwd, candidatesJson) => {
+        const candidates = JSON.parse(candidatesJson);
+        // One hover can list the same path many times, and the server takes 512 of up to 4,096
+        // characters. The whole word under the mouse can be longer, and only it is left out
+        const unique = [...new Set(candidates)]
+          .filter((candidate) => candidate && candidate.length <= MAX_RESOLVE_PATH_LENGTH)
+          .slice(0, MAX_RESOLVE_CANDIDATES);
+        resolving?.abort();
+        const controller = (resolving = new AbortController());
+        const response = await fetch('/api/warp/resolve-paths', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ cwd: String(cwd), candidates: unique }),
+          cache: 'no-store',
+          // Warp has no timeout of its own
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
+        });
+        if (!response.ok) throw new Error(`resolve-paths answered ${response.status}`);
+        const resolved = await response.json();
+        if (!Array.isArray(resolved) || resolved.length !== unique.length) {
+          throw new Error('resolve-paths answered the wrong number of paths');
+        }
+        const byCandidate = new Map(unique.map((candidate, index) => [candidate, resolved[index]]));
+        return JSON.stringify(candidates.map((candidate) => byCandidate.get(candidate) ?? null));
+      };
+      window.warpPanelOpenFile = (path, line, column) =>
+        toParent({ type: 'warp-open-file', path: String(path), line: line ?? null, column: column ?? null });
+      window.warpPanelRevealFile = (path) => toParent({ type: 'warp-reveal-file', path: String(path) });
+    }
+
     // Chords the parent wants back (VS Code-style specs, e.g. "cmd+shift+p"), sent with
     // warp-routed-keys
     let routedKeys = [];

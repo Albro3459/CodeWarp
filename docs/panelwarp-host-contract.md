@@ -152,9 +152,9 @@ Every Warp FFI import uses `catch`, so a missing hook makes Warp fall back (no f
 | `warpPanelSaveBlock(paneUuid, json)` | embedded | Each finished block | `/Users/abrodsky/GitHub/panelwarp/media/host.html:569` |
 | `warpPanelRecordCommand(kind, json)` | embedded | `started` / `finished` commands | `/Users/abrodsky/GitHub/panelwarp/media/host.html:576` |
 | `warpPanelOpenSettingsFile()` | embedded | "Open settings file" | `/Users/abrodsky/GitHub/panelwarp/media/host.html:245` |
-| `warpPanelResolvePaths(cwd, candidatesJson)` -> Promise<JSON> | embedded | Clickable paths: which candidates exist | `/Users/abrodsky/GitHub/panelwarp/media/host.html:250` |
-| `warpPanelOpenFile(path, line, column)` | embedded | Click on a file link | `/Users/abrodsky/GitHub/panelwarp/media/host.html:268` |
-| `warpPanelRevealFile(path)` | embedded | Reveal a path | `/Users/abrodsky/GitHub/panelwarp/media/host.html:270` |
+| `warpPanelResolvePaths(cwd, candidatesJson)` -> Promise<JSON> | embedded | Clickable paths: which candidates exist | `/Users/abrodsky/GitHub/panelwarp/media/host.html:250`. T3: dedupes, sends at most 512 to `POST /api/warp/resolve-paths`, gives up after 5 s (`panelwarp/media/t3-host.html:428`) |
+| `warpPanelOpenFile(path, line, column)` | embedded | Click on a file link | `/Users/abrodsky/GitHub/panelwarp/media/host.html:268`. T3: `panelwarp/media/t3-host.html:448` |
+| `warpPanelRevealFile(path)` | embedded | Reveal a path | `/Users/abrodsky/GitHub/panelwarp/media/host.html:270`. T3: `panelwarp/media/t3-host.html:450` |
 | `Notification` (replaced class) | embedded | Long-running command and password prompt notifications | `/Users/abrodsky/GitHub/panelwarp/media/host.html:275` |
 | `warpPanelBell()` | embedded | Audible bell (WebAudio beep) | `/Users/abrodsky/GitHub/panelwarp/media/host.html:290` |
 | `warpPanelStoreApiKey(provider, key)` | embedded | OpenRouter key from Warp's settings row | `/Users/abrodsky/GitHub/panelwarp/media/host.html:304` |
@@ -202,10 +202,10 @@ Direction "page -> host" means host.html posts to its parent. In VS Code the out
 | `warp-save-session` | page -> host | `{json}` | `sessions.saveSession(workspaceKey, json)` `/Users/abrodsky/GitHub/panelwarp/extension.js:396` | Store is plain Node. The key needs workspace identity |
 | `warp-save-block` | page -> host | `{paneUuid, json}` | `sessions.saveBlock` `/Users/abrodsky/GitHub/panelwarp/extension.js:403` | No |
 | `warp-open-settings` | page -> host | none | `settingsFile.open()` opens TOML in an editor `/Users/abrodsky/GitHub/panelwarp/extension.js:377` | Yes (`openTextDocument`, `showTextDocument`) |
-| `warp-resolve-paths` | page -> host | `{id, cwd, candidates}` | `filePaths.resolvePaths` (stat only) `/Users/abrodsky/GitHub/panelwarp/extension.js:380` | No |
+| `warp-resolve-paths` | page -> host | `{id, cwd, candidates}` | `filePaths.resolvePaths` (stat only) `/Users/abrodsky/GitHub/panelwarp/extension.js:380`. T3 has no message: the page posts `{cwd, candidates}` to `/api/warp/resolve-paths` (`terminal:operate`, 5 MiB, absolute `cwd`, 512 paths of 4,096 characters), which also answers null for paths T3 refuses to read and network paths (`t3code/apps/server/src/warp/WarpFiles.ts`) | No |
 | `warp-resolve-paths-result` | host -> page | `{id, json}` | Resolves the pending promise (5 s timeout) | n/a |
-| `warp-open-file` | page -> host | `{path, line, column}` | `vscode.open` with a selection `/Users/abrodsky/GitHub/panelwarp/filePaths.js:41` | Yes |
-| `warp-reveal-file` | page -> host | `{path}` | `revealInExplorer` or `revealFileInOS` `/Users/abrodsky/GitHub/panelwarp/filePaths.js:63` | Yes |
+| `warp-open-file` | page -> host | `{path, line, column}` | `vscode.open` with a selection `/Users/abrodsky/GitHub/panelwarp/filePaths.js:41`. T3: line and column are null when absent. The parent opens the path in the thread's file surface, workspace-relative inside the workspace and read-only outside it, and drops the column (`warpFileTarget` in `t3code/apps/web/src/components/warp/warpSurface.logic.ts`) | Yes |
+| `warp-reveal-file` | page -> host | `{path}` | `revealInExplorer` or `revealFileInOS` `/Users/abrodsky/GitHub/panelwarp/filePaths.js:63`. T3: opens the folder holding the path in the file surface | Yes |
 | `warp-notify` | page -> host | `{title, body}` | `showInformationMessage` with "Show Warp" `/Users/abrodsky/GitHub/panelwarp/extension.js:485` | Yes |
 | `warp-request-focus` | page -> host | none | `warp.view.focus`, then posts `warp-focus` `/Users/abrodsky/GitHub/panelwarp/extension.js:414` | Yes |
 | `warp-focus` | host -> page | none | Focuses the canvas | n/a |

@@ -93,6 +93,8 @@ import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as PreviewAgentActivity from "./preview/PreviewAgentActivity.ts";
 import * as DesktopBrowserChannel from "./preview/DesktopBrowserChannel.ts";
 import * as ServerBrowserStream from "./preview/ServerBrowserStream.ts";
+import * as WarpFiles from "./warp/WarpFiles.ts";
+import * as WarpFilesHttp from "./warp/WarpFilesHttp.ts";
 import * as WarpHost from "./warp/WarpHost.ts";
 import * as WarpHttp from "./warp/WarpHttp.ts";
 import * as WarpLayout from "./warp/WarpLayout.ts";
@@ -807,6 +809,7 @@ const layerMakeRoutes = Layer.mergeAll(
     WarpHttp.layer.pipe(Layer.provide(WarpHost.layer)),
     WarpLayoutHttp.layer.pipe(Layer.provide(WarpLayout.layer)),
     WarpSettingsHttp.layer.pipe(Layer.provide(WarpSettings.layer)),
+    WarpFilesHttp.layer.pipe(Layer.provide(WarpFiles.layer)),
     ServerHttp.layerStaticAndDevRoute,
     Ws.layer,
     speechStreamRouteLayer,

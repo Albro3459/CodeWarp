@@ -1,6 +1,6 @@
 import type { KeybindingShortcut } from "@t3tools/contracts";
 
-import { warpRoutedKeyEvent } from "./warpSurface.logic";
+import { warpFileTarget, warpRoutedKeyEvent } from "./warpSurface.logic";
 
 // One Warp runtime per T3 tab: a single iframe on document.body, never moved, so moving it would
 // not reload Warp. Slots report where it should sit, and only "Reload Warp" replaces it.
@@ -26,6 +26,9 @@ export interface WarpBox {
   readonly height: number;
 }
 
+/** Opens a workspace-relative or host path in the current thread's file surface. */
+export type WarpFileOpener = (path: string, line: number | undefined) => void;
+
 export interface WarpPresentation {
   readonly rect: WarpBox;
   /** The part of rect the panel shows; the shell clips its content while it animates. */
@@ -40,6 +43,7 @@ interface WarpFrameState {
   status: WarpFrameStatus;
   checkId: number;
   cwd: string | null;
+  openFile: WarpFileOpener | null;
   routed: Map<string, KeybindingShortcut>;
   hidden: boolean;
   size: { width: number; height: number } | null;
@@ -58,6 +62,7 @@ const state: WarpFrameState = ((globalThis as { [STATE_KEY]?: WarpFrameState })[
   status: "idle",
   checkId: 0,
   cwd: null,
+  openFile: null,
   routed: new Map(),
   hidden: true,
   size: null,
@@ -122,6 +127,14 @@ function onMessage(event: MessageEvent) {
           new KeyboardEvent("keydown", warpRoutedKeyEvent(shortcut, navigator.platform)),
         );
       }
+      break;
+    }
+    case "warp-open-file":
+    case "warp-reveal-file": {
+      // The file surface shows nothing without a workspace, e.g. while the project loads
+      if (state.cwd === null) break;
+      const target = warpFileTarget(message, state.cwd);
+      if (target) state.openFile?.(target.path, target.line);
       break;
     }
   }
@@ -252,6 +265,14 @@ export function setWarpThread(cwd: string | null) {
   if (state.cwd === cwd) return;
   state.cwd = cwd;
   postThread();
+}
+
+/** Returns a cleanup that unregisters the opener unless a newer one replaced it */
+export function setWarpFileOpener(openFile: WarpFileOpener): () => void {
+  state.openFile = openFile;
+  return () => {
+    if (state.openFile === openFile) state.openFile = null;
+  };
 }
 
 export function setWarpRoutedKeys(routed: Map<string, KeybindingShortcut>) {
