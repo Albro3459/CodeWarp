@@ -148,6 +148,9 @@
         path: new URL(url).pathname,
         // The T3 thread the pane's shell is tagged with, from the host page's PTY URL
         thread: new URL(url).searchParams.get('thread'),
+        // The pane the socket asks the daemon for, and the shell a reconnect asks for
+        pane: new URL(url).searchParams.get('pane'),
+        session: new URL(url).searchParams.get('session'),
         created: now(),
         open: null,
         firstMessage: null,

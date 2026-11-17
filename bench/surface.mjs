@@ -755,6 +755,23 @@ const scenarios = {
     return restoreChecks(chrome);
   },
 
+  /** Step 4 of docs/thread-tabs-plan.md: a seventh live thread unloads the one shown longest ago.
+   * Its sockets close, nothing reconnects, and the host page sees it unloaded and still leases its
+   * panes. Coming back takes over the same shell with no 1.5 s wait. Three cycles through 10
+   * threads keep every thread's shell, and report wasm memory as threads unload and come back.
+   * Needs 10 threads Warp runs on in the sidebar. Takes about 5 minutes */
+  async unload({ chrome }) {
+    return unloadChecks(chrome);
+  },
+
+  /** Step 4, what `unload` leaves out: typing right after an unloaded thread comes back, its splits,
+   * active tab and focused pane, reopen closed tab after an unload, a reload with threads unloaded,
+   * and wasm memory over `BENCH_CYCLES` (6) cycles through 10 threads. Needs 10 threads Warp runs
+   * on in the sidebar */
+  async unloadstate({ chrome }) {
+    return unloadStateChecks(chrome);
+  },
+
   /** Step 3, "A dead client's lease ends": a lease that stops answering T3's pings closes after
    * 60 s and its shells then get the detach timeout, while a lease that answers keeps its shell and
    * a closed one starts the timeout. A page paused in the debugger, standing in for a frozen tab,
@@ -2005,6 +2022,255 @@ async function restoreChecks(chrome) {
   }
   await page.close();
   return { tabId, missingId, layoutSize, threads: threads.map(({ name, key, pid }) => ({ name, key, pid })), shows: back.map(({ thread, ms }) => ({ name: thread.name, ms })) };
+}
+
+/** The frame's PTY sockets for any of `panes`, with their index */
+const paneSockets = async (warp, panes) =>
+  (await snapshot(warp)).sockets.map((socket, i) => ({ ...socket, i })).filter((socket) => panes.includes(socket.pane));
+
+/** How long after opening each socket the daemon handed it a running shell, or null for one it
+ * didn't */
+const adoptDelays = (sockets) =>
+  sockets.map((socket) => {
+    const adopt = socket.control.find((control) => control.kind.startsWith('adopt'));
+    return adopt ? Math.round(adopt.t - socket.created) : null;
+  });
+
+/** The unload scenario's checks */
+async function unloadChecks(chrome) {
+  const t3 = await openT3(chrome, '/', { page: await withWaits(chrome), init: recordThreadSwitches });
+  const { page } = t3;
+  await assertFrames(page);
+  const openedShelf = await openSettledShelf(page);
+  const { threads, warp } = await visitWarpThreads(t3, (threads) => threads.length >= 10);
+  if (threads.length < 10) throw new Error(`need 10 threads Warp runs on in the sidebar, found ${threads.length}`);
+  threads.forEach((thread, i) => (thread.name = String.fromCharCode(65 + i)));
+  const [a] = threads;
+  const list = (panes) => `[${panes.map((pane) => pane.slice(0, 8)).join(', ')}]`;
+  const tabId = await tabIdOf(warp);
+  const memory = [];
+  const sample = async (label) => {
+    const bytes = (await snapshot(warp)).wasmBytes;
+    memory.push({ label, mb: round(bytes / MB, 1) });
+    return bytes;
+  };
+  await sample('10 threads visited');
+
+  // An idle shell in each thread, ending on A
+  for (const thread of [...threads].reverse()) {
+    thread.panes = await showThreadTabs(chrome, t3, warp, thread.row);
+    thread.pid = (await focusedShell(t3, warp, `unload-${thread.name}.txt`)).pid;
+  }
+  await sample('a shell typed in each thread');
+
+  // 1. Five more threads keep A live, and the sixth unloads it
+  for (const thread of threads.slice(1, 6)) await showThreadTabs(chrome, t3, warp, thread.row);
+  const liveA = (await paneSockets(warp, a.panes)).filter((socket) => socket.closed === null);
+  const unloadedAt = await pageNow(warp);
+  await showThreadTabs(chrome, t3, warp, threads[6].row);
+  const closedIn = await within(5000, async () => {
+    const sockets = await paneSockets(warp, a.panes);
+    return liveA.every((live) => sockets.find((socket) => socket.i === live.i).closed !== null);
+  });
+  expect('the seventh live thread unloads the one shown longest ago, closing its sockets',
+    liveA.length === a.panes.length && closedIn !== null,
+    `${liveA.length} of A's ${a.panes.length} sockets open with 6 threads live, ${closedIn === null ? 'not all closed 5 s after the seventh' : `all closed ${closedIn} ms after the seventh was shown`}`);
+  let saved = null;
+  await within(8000, async () => {
+    saved = await savedLayout(chrome, tabId);
+    return saved?.groups?.[a.key]?.unloaded === true;
+  });
+  const leased = (await leaseLists(warp)).flatMap((lease) => lease.sent).at(-1)?.panes ?? [];
+  expect('the saved layout marks it unloaded and the lease still lists its panes',
+    saved?.groups?.[a.key]?.unloaded === true && a.panes.every((pane) => leased.includes(pane)),
+    `A's group ${saved?.groups?.[a.key]?.unloaded ? 'unloaded' : 'not marked unloaded'}, last lease list ${a.panes.every((pane) => leased.includes(pane)) ? 'has' : 'lacks'} ${list(a.panes)}`);
+  // Past the host page's 20 s keepalive and the reconnect backoff
+  await sleep(25000);
+  const later = (await snapshot(warp)).sockets.filter((socket) => socket.created > unloadedAt);
+  const reconnects = later.filter((socket) => socket.session !== null || a.panes.includes(socket.pane));
+  expect('nothing reconnects, and the shell keeps running', reconnects.length === 0 && alive(a.pid),
+    `${reconnects.length} sockets for A or with a session in the 25 s after, of ${later.length} opened. A's ${a.pid} ${alive(a.pid) ? 'alive' : 'gone'}`);
+
+  // 2. Coming back takes over the same shell right away
+  const backAt = await pageNow(warp);
+  const panesA = await showThreadTabs(chrome, t3, warp, a.row);
+  const backA = await focusedShell(t3, warp, 'unload-A2.txt');
+  const restored = (await paneSockets(warp, a.panes)).filter((socket) => socket.created > backAt);
+  const delays = adoptDelays(restored);
+  expect('coming back finds the same shell with no 1.5 s wait',
+    samePanes(panesA, a.panes) && backA.pid === a.pid && restored.length === a.panes.length && delays.every((ms) => ms !== null && ms < 1000),
+    `A ${list(panesA)}, was ${list(a.panes)}, typing ran in ${backA.pid} (A's ${a.pid}), shells handed over ${delays.map((ms) => (ms === null ? 'never' : `${ms} ms`)).join(', ')} after connecting`);
+
+  // 3. Three cycles through all 10, more than the limit each time
+  const order = [...threads.slice(1), a];
+  const cycles = [];
+  const restores = [];
+  for (let cycle = 1; cycle <= 3; cycle++) {
+    for (const thread of order) {
+      const shownAt = await pageNow(warp);
+      await showThreadTabs(chrome, t3, warp, thread.row);
+      // Sockets opened by the show, when the thread was unloaded
+      const fresh = async () => (await paneSockets(warp, thread.panes)).filter((socket) => socket.created > shownAt);
+      if ((await fresh()).length === 0) continue;
+      await within(5000, async () => adoptDelays(await fresh()).every((ms) => ms !== null));
+      restores.push(...adoptDelays(await fresh()));
+    }
+    cycles.push(await sample(`after cycle ${cycle}`));
+  }
+  const wrong = [];
+  for (const thread of order) {
+    const panes = await showThreadTabs(chrome, t3, warp, thread.row);
+    const typed = await whereTyped(t3, warp, `unload-${thread.name}-end.txt`);
+    if (!samePanes(panes, thread.panes) || typed?.pid !== thread.pid) {
+      wrong.push(`${thread.name} ${list(panes)} was ${list(thread.panes)}, typing ran in ${typed?.pid ?? 'nothing'} (was ${thread.pid})`);
+    }
+  }
+  const gone = threads.filter((thread) => !alive(thread.pid));
+  const restoreStats = stats(restores.filter((ms) => ms !== null));
+  expect("every thread keeps its shell through 3 cycles past the limit", wrong.length === 0 && gone.length === 0,
+    wrong.join('; ') || `10 threads, ${gone.length ? `${gone.map((thread) => thread.name).join(', ')} gone` : 'all alive'}`);
+  expect('restored threads get their shells with no 1.5 s wait', restores.length > 0 && restores.every((ms) => ms !== null && ms < 1000),
+    `${restores.length} sockets restored, handed over ${restoreStats.median} ms median, ${restoreStats.max} ms max, ${restores.filter((ms) => ms === null).length} never`);
+  await sample('after the last pass');
+
+  const growth = cycles.slice(1).map((bytes, i) => round((bytes - cycles[i]) / MB, 1));
+  const peak = Math.max(...memory.map((entry) => entry.mb));
+  table(memory.map(({ label, mb }) => ({ when: label, 'wasm MB': mb })));
+  console.log(`wasm memory peak ${peak} MB, growth per cycle ${growth.join(', ')} MB`);
+  if (openedShelf && (await page.locator('[data-testid=sidebar-settled-shelf-toggle]').getAttribute('aria-expanded')) === 'true') {
+    await page.locator('[data-testid=sidebar-settled-shelf-toggle]').click();
+  }
+  await page.close();
+  return { tabId, memory, peakMb: peak, growthPerCycleMb: growth, restoreMs: restoreStats, threads: threads.map(({ name, key, pid }) => ({ name, key, pid })) };
+}
+
+/** The threads the saved layout marks unloaded */
+const unloadedIn = (layout, threads) => threads.filter((thread) => layout?.groups?.[thread.key]?.unloaded === true);
+
+/** The unloadstate scenario's checks */
+async function unloadStateChecks(chrome) {
+  const cyclesWanted = Number(process.env.BENCH_CYCLES || 6);
+  const t3 = await openT3(chrome, '/', { page: await withWaits(chrome), init: recordThreadSwitches });
+  const { page } = t3;
+  await assertFrames(page);
+  const openedShelf = await openSettledShelf(page);
+  const { threads, warp } = await visitWarpThreads(t3, (threads) => threads.length >= 10);
+  if (threads.length < 10) throw new Error(`need 10 threads Warp runs on in the sidebar, found ${threads.length}`);
+  threads.forEach((thread, i) => (thread.name = String.fromCharCode(65 + i)));
+  const [a, b, c] = threads;
+  const list = (panes) => `[${panes.map((pane) => pane.slice(0, 8)).join(', ')}]`;
+  const names = (some) => some.map((thread) => thread.name).join(', ') || 'none';
+  const tabId = await tabIdOf(warp);
+
+  // An idle shell in each thread, ending on A
+  for (const thread of [...threads].reverse()) {
+    thread.panes = await showThreadTabs(chrome, t3, warp, thread.row);
+    thread.pid = (await focusedShell(t3, warp, `unloadstate-${thread.name}.txt`)).pid;
+  }
+
+  // B gets a second tab split in two, and stays on it with the new split focused
+  await showThreadTabs(chrome, t3, warp, b.row);
+  await openWarpTab(t3, warp);
+  await openWarpTab(t3, warp, 'Meta+d');
+  b.splitPid = (await focusedShell(t3, warp, 'unloadstate-B-split.txt')).pid;
+  b.panes = await panesOnceSaved(chrome, warp, (panes) => panes.length === b.panes.length + 2);
+  await sleep(2500);
+  const savedB = (await savedLayout(chrome, tabId))?.windows[0];
+
+  // C opens a second tab and closes it, inside the 60 s it can be reopened
+  await showThreadTabs(chrome, t3, warp, c.row);
+  await openWarpTab(t3, warp);
+  const c2 = await focusedShell(t3, warp, 'unloadstate-C2.txt');
+  const withC2 = await panesOnceSaved(chrome, warp, (panes) => panes.length === c.panes.length + 1);
+  const c2Pane = withC2.find((pane) => !c.panes.includes(pane));
+  const closedC = await pressForPanes(chrome, t3, warp, 'Meta+w');
+  const closedAt = Date.now();
+
+  // Six more threads unload A, B and C
+  for (const thread of threads.slice(3, 9)) await showThreadTabs(chrome, t3, warp, thread.row);
+  let saved = null;
+  await within(8000, async () => {
+    saved = await savedLayout(chrome, tabId);
+    return unloadedIn(saved, [a, b, c]).length === 3;
+  });
+  const c2Ended = await within(10000, async () => !alive(c2.pid));
+  const c2EndedAfter = Date.now() - closedAt;
+  expect("six more threads unload B and C, and C's closed tab ends with it",
+    unloadedIn(saved, [b, c]).length === 2 && c2Pane && samePanes(closedC, c.panes) && c2Ended !== null && c2EndedAfter < 50000,
+    `unloaded ${names(unloadedIn(saved, threads))}. C ${list(withC2)}, closed ${list(closedC)}. The closed tab's shell ${c2.pid} ${c2Ended === null ? 'still running' : `ended by ${round(c2EndedAfter / 1000, 1)} s after the close`}`);
+
+  // 1. B comes back typing at once, with its splits, active tab and focused pane
+  const clickedAt = Date.now();
+  await gotoRow(t3, b.row);
+  await showWarp(t3);
+  await frameLocator(t3).focus();
+  const typedB = await whereTyped(t3, warp, 'unloadstate-B-back.txt');
+  const typedMs = Date.now() - clickedAt;
+  expect('typing works right after an unloaded thread comes back', typedB?.pid === b.splitPid && typedB?.thread === b.key,
+    `typing ran in ${typedB?.pid ?? 'nothing'} (B's focused split ${b.splitPid}) on pane ${typedB ? (await snapshot(warp)).sockets[typedB.socket].pane?.slice(0, 8) : 'none'}, ${typedMs} ms from the click to the command's end`);
+  await sleep(2500);
+  const shownB = (await savedLayout(chrome, tabId))?.windows[0];
+  await assertWarpFocused(t3);
+  await t3.page.keyboard.press('Meta+Shift+BracketLeft');
+  await within(4000, async () => (await savedLayout(chrome, tabId))?.windows[0]?.activeTabIndex === 0);
+  const firstB = await whereTyped(t3, warp, 'unloadstate-B-first.txt');
+  expect('an unloaded thread comes back with its splits, active tab and focused pane',
+    tabTrees(shownB, true) === tabTrees(savedB, true) && tabTrees(savedB).includes('(') && shownB?.activeTabIndex === 1 && firstB?.pid === b.pid,
+    `saved ${tabTrees(savedB, true)} on tab ${savedB?.activeTabIndex}, came back ${tabTrees(shownB, true)} on tab ${shownB?.activeTabIndex}. Its first tab ran typing in ${firstB?.pid ?? 'nothing'} (${b.pid})`);
+
+  // 2. Reopen closed tab in C brings back nothing from before the unload
+  const backC = await showThreadTabs(chrome, t3, warp, c.row);
+  const reopenedC = await pressForPanes(chrome, t3, warp, 'Meta+Shift+t');
+  const typedC = await whereTyped(t3, warp, 'unloadstate-C-back.txt');
+  expect('reopen closed tab after an unload brings back nothing from before it',
+    samePanes(backC, c.panes) && samePanes(reopenedC, c.panes) && !reopenedC.includes(c2Pane) && typedC?.pid === c.pid,
+    `C ${list(backC)}, after reopen ${list(reopenedC)}, the closed tab was ${list([c2Pane ?? '?'])}. Typing ran in ${typedC?.pid ?? 'nothing'} (C's ${c.pid})`);
+
+  // 3. A reload with threads unloaded brings every thread back on show
+  for (const thread of threads.slice(3, 9)) await showThreadTabs(chrome, t3, warp, thread.row);
+  await showThreadTabs(chrome, t3, warp, a.row);
+  await sleep(2500);
+  const beforeReload = unloadedIn(await savedLayout(chrome, tabId), threads);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.locator('[data-testid=warp-slot]').waitFor({ timeout: 30000 }).catch(() => {});
+  const restored = await attachWarpFrame(t3, { prompt: false });
+  await frameLocator(t3).focus();
+  await waitAdopted(restored, a.panes.length);
+  const wrong = [];
+  for (const thread of threads) {
+    const panes = thread === a ? await shownPanes(chrome, restored) : await showThreadTabs(chrome, t3, restored, thread.row);
+    const typed = await whereTyped(t3, restored, `unloadstate-${thread.name}-reload.txt`);
+    if (!samePanes(panes, thread.panes) || typed?.pid !== thread.pid) {
+      wrong.push(`${thread.name} ${list(panes)} was ${list(thread.panes)}, typing ran in ${typed?.pid ?? 'nothing'} (was ${thread.pid})`);
+    }
+  }
+  expect('a reload with threads unloaded brings every thread back on show', beforeReload.length >= 3 && wrong.length === 0,
+    `${beforeReload.length} unloaded before the reload (${names(beforeReload)}). ${wrong.join('; ') || 'all 10 came back with their shells'}`);
+
+  // 4. Wasm memory per cycle through the first `BENCH_CYCLE_THREADS` (10) threads, on the reloaded
+  // page. With 6 or fewer, no thread unloads
+  const cycled = threads.slice(0, Number(process.env.BENCH_CYCLE_THREADS || 10));
+  const memory = [{ cycle: 0, mb: round((await snapshot(restored)).wasmBytes / MB, 1) }];
+  for (let cycle = 1; cycle <= cyclesWanted; cycle++) {
+    for (const thread of [...cycled.slice(1), a]) await showThreadTabs(chrome, t3, restored, thread.row);
+    memory.push({ cycle, mb: round((await snapshot(restored)).wasmBytes / MB, 1) });
+  }
+  const growth = memory.slice(1).map((entry, i) => round(entry.mb - memory[i].mb, 1));
+  table(memory.map(({ cycle, mb }, i) => ({ cycle, 'wasm MB': mb, 'growth MB': i ? growth[i - 1] : '' })));
+  const lost = [];
+  for (const thread of [...threads.slice(1), a]) {
+    await showThreadTabs(chrome, t3, restored, thread.row);
+    const typed = await whereTyped(t3, restored, `unloadstate-${thread.name}-end.txt`);
+    if (typed?.pid !== thread.pid) lost.push(`${thread.name} ran typing in ${typed?.pid ?? 'nothing'} (was ${thread.pid})`);
+  }
+  expect(`every thread keeps its shell through ${cyclesWanted} more cycles through ${cycled.length} threads`, lost.length === 0,
+    lost.join('; ') || `wasm ${memory[0].mb} MB to ${memory.at(-1).mb} MB, growth per cycle ${growth.join(', ')} MB`);
+
+  if (openedShelf && (await page.locator('[data-testid=sidebar-settled-shelf-toggle]').getAttribute('aria-expanded')) === 'true') {
+    await page.locator('[data-testid=sidebar-settled-shelf-toggle]').click();
+  }
+  await page.close();
+  return { tabId, memory, growthPerCycleMb: growth, typedMs, unloadedBeforeReload: beforeReload.map((thread) => thread.name) };
 }
 
 /** A blank background page that counts the host page's new-thread waits (recordWaits) */
