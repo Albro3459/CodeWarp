@@ -238,6 +238,30 @@ impl UndoCloseStack {
         }
     }
 
+    /// Discards everything closed in the tab set early, as if it expired, which ends those panes
+    /// for good.
+    pub fn discard_tab_set(&mut self, key: &str, ctx: &mut ModelContext<Self>) {
+        let (discarded, kept) = std::mem::take(&mut self.stack)
+            .into_iter()
+            .partition::<Vec<_>, _>(|undo_data| undo_data.tab_set.as_deref() == Some(key));
+        self.stack = kept;
+        for undo_data in discarded {
+            match undo_data.closed_item {
+                // Its pane group drops with the tab set before `DiscardPane` arrives
+                ClosedItem::Pane { data } => {
+                    if let Some(pane_group) = data.pane_group.upgrade(ctx) {
+                        pane_group.update(ctx, |pane_group, ctx| {
+                            pane_group.discard_pane(data.pane_id, ctx);
+                        });
+                    }
+                }
+                closed_item @ (ClosedItem::Window(_) | ClosedItem::Tab { .. }) => {
+                    closed_item.discard(ctx);
+                }
+            }
+        }
+    }
+
     /// Handles a window being closed, adding the necessary data to the undo
     /// stack.
     pub fn handle_window_closed(&mut self, data: ClosedWindowData, ctx: &mut ModelContext<Self>) {

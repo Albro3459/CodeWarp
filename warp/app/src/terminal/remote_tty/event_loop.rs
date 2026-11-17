@@ -220,7 +220,7 @@ pub(super) struct EventLoop {
     terminal_model: Arc<FairMutex<TerminalModel>>,
     parser: Processor,
     event_loop_rx: Receiver<EventLoopMessage>,
-    /// Sends the terminal's replies to the shell's queries through the writer.
+    /// Sends the writer the terminal's replies to the shell's queries, and `Disconnect`.
     replies_tx: Sender<EventLoopMessage>,
     /// Signals shell output to the writer while it waits for the shell to start.
     shell_output_tx: Sender<()>,
@@ -245,6 +245,9 @@ pub(super) struct EventLoop {
     replaying: bool,
     /// Drops Warp's writes to an adopted shell's running command (see [`ADOPT_SETTLE`]).
     drop_input: Arc<AtomicBool>,
+    /// Whether the connection was closed for good. Nothing connects to the PTY host again, and a
+    /// connection that opens anyway is dropped.
+    disconnected: bool,
 }
 
 impl EventLoop {
@@ -304,6 +307,7 @@ impl EventLoop {
             start_mode_rx,
             replaying: false,
             drop_input: Arc::new(AtomicBool::new(false)),
+            disconnected: false,
         }
     }
 
@@ -339,6 +343,10 @@ impl EventLoop {
         stream: impl Stream,
         ctx: &mut ModelContext<Self>,
     ) {
+        // A connect that was in flight when the pane unloaded. Dropping it closes the socket
+        if self.disconnected {
+            return;
+        }
         self.reconnect_attempts = 0;
         // TODO(alokedesai): Add a spawn_stream equivalent that runs on the background executor.
         ctx.spawn_stream_local(
@@ -433,6 +441,15 @@ impl EventLoop {
                     }
 
                     for message in batch {
+                        // Closes the newest connection without waiting for one, since none
+                        // comes after a disconnect
+                        if matches!(message, EventLoopMessage::Disconnect) {
+                            while let Ok(newer) = new_sinks.try_recv() {
+                                sink = newer;
+                            }
+                            let _ = sink.close().await;
+                            return;
+                        }
                         let is_shutdown = matches!(message, EventLoopMessage::Shutdown);
                         let Some(outgoing) = Self::to_outgoing(message) else {
                             continue;
@@ -493,7 +510,7 @@ impl EventLoop {
             }
             // The PTY host ends the shell (the pane was closed for good).
             EventLoopMessage::Shutdown => Some(Outgoing::Text(r#"{"close":true}"#.to_owned())),
-            EventLoopMessage::ChildExited => None,
+            EventLoopMessage::ChildExited | EventLoopMessage::Disconnect => None,
         }
     }
 
@@ -546,9 +563,27 @@ impl EventLoop {
         }
     }
 
+    /// Closes the connection and keeps it closed, leaving the shell running in the PTY host,
+    /// which hands it to the next pane that connects with its id. Dropping the terminal isn't
+    /// enough: the read task waits for the next message and the writer for the last sender, so
+    /// an idle shell's socket would stay open and the host would start a second shell.
+    pub(super) fn disconnect(&mut self) {
+        self.disconnected = true;
+        // Wakes the writer where it waits for the start mode or a new connection, so it reaches
+        // the `Disconnect` or ends. Its wait for the shell's first output ends within 2 s anyway
+        self.start_mode_tx.close();
+        self.sink_tx.close();
+        let _ = self.replies_tx.try_send(EventLoopMessage::Disconnect);
+    }
+
+    #[cfg(all(test, feature = "remote_tty"))]
+    pub(super) fn is_disconnected(&self) -> bool {
+        self.disconnected
+    }
+
     fn on_connection_closed(&mut self, ctx: &mut ModelContext<Self>) {
         self.connected.store(false, Ordering::SeqCst);
-        if self.shell_exited || self.session_id.is_none() {
+        if self.disconnected || self.shell_exited || self.session_id.is_none() {
             return;
         }
         log::warn!("Connection to the PTY host closed; reattaching to the shell");
@@ -568,6 +603,9 @@ impl EventLoop {
     }
 
     fn reconnect(&mut self, ctx: &mut ModelContext<Self>) {
+        if self.disconnected {
+            return;
+        }
         let Some(session_id) = self.session_id.clone() else {
             return;
         };
@@ -687,6 +725,7 @@ impl EventLoop {
     ) {
         let connection = match connection {
             Ok(connection) => connection,
+            Err(_) if self.disconnected => return,
             Err(e) => {
                 if self.session_id.is_some() && !self.shell_exited {
                     // Still reattaching (e.g. the network is back but not the host yet).

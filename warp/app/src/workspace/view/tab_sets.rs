@@ -20,12 +20,18 @@ use crate::undo_close::UndoCloseStack;
 use crate::workspace::WorkspaceRegistry;
 use crate::workspace::tab_group::{TabGroup, TabGroupId};
 
+/// How many hidden threads keep their views and sockets. Past it, the one shown longest ago
+/// unloads.
+const MAX_HIDDEN_LIVE_THREADS: usize = 5;
+
 #[derive(Default)]
 pub(super) struct TabSets {
     /// The host's key for the tabs in `Workspace::tabs`. None until the host first shows a
     /// thread or its saved layout names one, and always None for hosts without threads.
     shown_key: Option<String>,
     hidden: HashMap<String, TabSet>,
+    /// Counts switches, to order hidden sets by when they were last shown.
+    switch_count: u64,
     /// Threads with no views or sockets of their own, restored when shown. At startup that's
     /// every thread but the shown one.
     unloaded: HashMap<String, TabSetSnapshot>,
@@ -55,6 +61,8 @@ struct TabSet {
     active_tab_index: usize,
     tab_mru_order: Vec<EntityId>,
     tab_groups: HashMap<TabGroupId, TabGroup>,
+    /// `TabSets::switch_count` when the set was hidden.
+    hidden_at: u64,
 }
 
 impl TabSet {
@@ -223,7 +231,20 @@ impl Workspace {
         let mut set = self.tab_sets.hidden.remove(&key).unwrap_or_default();
         self.swap_tab_set(&mut set);
         Self::park_terminal_views(&set, ctx);
+        self.tab_sets.switch_count += 1;
+        set.hidden_at = self.tab_sets.switch_count;
         self.tab_sets.hidden.insert(shown_key, set);
+        // Each switch hides one set, so at most one goes over the limit
+        if self.tab_sets.hidden.len() > MAX_HIDDEN_LIVE_THREADS
+            && let Some(key) = self
+                .tab_sets
+                .hidden
+                .iter()
+                .min_by_key(|(_, set)| set.hidden_at)
+                .map(|(key, _)| key.clone())
+        {
+            self.unload_tab_set(key, ctx);
+        }
 
         if let Some(snapshot) = self.tab_sets.unloaded.remove(&key) {
             self.restore_tab_set(&snapshot, ctx);
@@ -253,6 +274,41 @@ impl Workspace {
         // would, so this can't be called on its own
         if !self.tabs.is_empty() {
             self.active_tab_index = snapshot.active_tab_index.min(self.tabs.len() - 1);
+        }
+    }
+
+    /// Keeps a hidden thread's tabs as a snapshot and drops its views and sockets. Its shells keep
+    /// running in the host's daemon, and showing the thread again restores them by pane id.
+    fn unload_tab_set(&mut self, key: String, ctx: &mut ViewContext<Self>) {
+        let Some(set) = self.tab_sets.hidden.remove(&key) else {
+            return;
+        };
+        // Only terminal panes, as a reload restores them. A Settings pane restored from here
+        // would be the window's second
+        if let Some(snapshot) = host_layout::terminal_tabs(&set.snapshot(ctx)) {
+            self.tab_sets.unloaded.insert(key.clone(), snapshot);
+        }
+        // Includes panes closed while their close can be undone, before the discard below
+        // removes them from their pane groups
+        let terminal_managers: Vec<_> = set
+            .tabs
+            .iter()
+            .flat_map(|tab| tab.pane_group.as_ref(ctx).terminal_managers(ctx))
+            .collect();
+        // The thread's closed tabs and panes can't be reopened once it's unloaded. Discarding
+        // them first ends their shells before their sockets close
+        UndoCloseStack::handle(ctx).update(ctx, |stack, ctx| stack.discard_tab_set(&key, ctx));
+        for terminal_manager in terminal_managers {
+            terminal_manager.update(ctx, |terminal_manager, ctx| {
+                terminal_manager.disconnect(ctx)
+            });
+        }
+        // Not a `Closed` detach, which would end the shells
+        let working_directories_model = self.working_directories_model.clone();
+        for tab in &set.tabs {
+            tab.pane_group.update(ctx, |pane_group, ctx| {
+                pane_group.detach_panes_for_close(&working_directories_model, ctx);
+            });
         }
     }
 

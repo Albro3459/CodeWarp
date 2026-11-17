@@ -1035,3 +1035,312 @@ fn test_save_keeps_hidden_threads_when_the_shown_one_has_no_terminal() {
         assert!(layout["groups"].get("b").is_none());
     });
 }
+
+/// Shows each thread in turn.
+fn show(workspace: &mut Workspace, keys: &[&str], ctx: &mut ViewContext<Workspace>) {
+    for key in keys {
+        workspace.switch_tab_set(key.to_string(), ctx);
+    }
+}
+
+/// Seven threads, so the first unloads.
+const SEVEN_THREADS: [&str; 7] = ["t0", "t1", "t2", "t3", "t4", "t5", "t6"];
+
+fn hidden_pane_ids(workspace: &Workspace, key: &str, ctx: &AppContext) -> Vec<String> {
+    workspace.tab_sets.hidden[key]
+        .tabs
+        .iter()
+        .flat_map(|tab| node_pane_ids(&tab.pane_group.as_ref(ctx).snapshot(ctx)))
+        .collect()
+}
+
+fn unloaded_pane_ids(workspace: &Workspace, key: &str) -> Vec<String> {
+    workspace.tab_sets.unloaded[key]
+        .tabs
+        .iter()
+        .flat_map(|tab| node_pane_ids(&tab.root))
+        .collect()
+}
+
+fn unloaded_keys(workspace: &Workspace) -> Vec<String> {
+    let mut keys: Vec<_> = workspace.tab_sets.unloaded.keys().cloned().collect();
+    keys.sort();
+    keys
+}
+
+fn has_only_terminals(node: &PaneNodeSnapshot) -> bool {
+    match node {
+        PaneNodeSnapshot::Branch(branch) => branch
+            .children
+            .iter()
+            .all(|(_, child)| has_only_terminals(child)),
+        PaneNodeSnapshot::Leaf(leaf) => matches!(leaf.contents, LeafContents::Terminal(_)),
+    }
+}
+
+#[test]
+fn test_seventh_live_thread_unloads_the_least_recently_shown() {
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        let workspace = mock_workspace(&mut app);
+
+        workspace.update(&mut app, |workspace, ctx| {
+            show(workspace, &SEVEN_THREADS[..6], ctx);
+            assert_eq!(workspace.tab_sets.hidden.len(), 5);
+            assert!(workspace.tab_sets.unloaded.is_empty());
+
+            // Showing t0 again leaves t1 as the thread shown longest ago
+            show(workspace, &["t0"], ctx);
+            let t1_pane_ids = hidden_pane_ids(workspace, "t1", ctx);
+            show(workspace, &["t6"], ctx);
+
+            assert_eq!(unloaded_keys(workspace), ["t1"]);
+            assert_eq!(workspace.tab_sets.hidden.len(), 5);
+            assert!(workspace.tab_sets.hidden.contains_key("t0"));
+            assert_eq!(unloaded_pane_ids(workspace, "t1"), t1_pane_ids);
+        });
+        // The host learns which threads are unloaded from the saved layout
+        let layout = saved_layout(&app);
+        assert_eq!(layout["groups"]["t1"]["unloaded"], true);
+        assert!(layout["groups"]["t0"].get("unloaded").is_none());
+    });
+}
+
+#[test]
+fn test_coming_back_restores_the_same_panes() {
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        let workspace = mock_workspace(&mut app);
+
+        workspace.update(&mut app, |workspace, ctx| {
+            show(workspace, &["t0"], ctx);
+            open_tabs(workspace, 2, ctx);
+            workspace
+                .active_tab_pane_group()
+                .update(ctx, |pane_group, ctx| {
+                    pane_group.add_terminal_pane(Direction::Right, None, ctx);
+                });
+            workspace.activate_tab(0, ctx);
+            let t0_pane_ids = pane_ids(workspace, ctx);
+            assert_eq!(t0_pane_ids.len(), 3);
+
+            show(workspace, &SEVEN_THREADS[1..], ctx);
+            assert_eq!(unloaded_keys(workspace), ["t0"]);
+
+            show(workspace, &["t0"], ctx);
+            assert_eq!(pane_ids(workspace, ctx), t0_pane_ids);
+            assert_eq!(workspace.active_tab_index, 0);
+            assert!(!workspace.tab_sets.unloaded.contains_key("t0"));
+        });
+    });
+}
+
+#[test]
+fn test_unloading_discards_the_threads_undo_entries() {
+    let _undo_closed_panes = FeatureFlag::UndoClosedPanes.override_enabled(true);
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        let workspace = mock_workspace(&mut app);
+
+        let (split, closed_pane) = workspace.update(&mut app, |workspace, ctx| {
+            show(workspace, &["t0"], ctx);
+            open_tabs(workspace, 2, ctx);
+            workspace.remove_tab(1, true, true, ctx);
+            let split = workspace.active_tab_pane_group().clone();
+            let closed_pane = split.update(ctx, |pane_group, ctx| {
+                pane_group.add_terminal_pane(Direction::Right, None, ctx)
+            });
+            (split, closed_pane)
+        });
+        split.update(&mut app, |pane_group, ctx| {
+            pane_group.close_pane(closed_pane.into(), ctx)
+        });
+        assert!(can_reopen(&app));
+
+        workspace.update(&mut app, |workspace, ctx| {
+            show(workspace, &["t1"], ctx);
+            open_tabs(workspace, 2, ctx);
+            workspace.remove_tab(1, true, true, ctx);
+            show(workspace, &SEVEN_THREADS[2..], ctx);
+            assert_eq!(unloaded_keys(workspace), ["t0"]);
+        });
+        // Ended right away: the pane group never sees the stack's `DiscardPane`
+        split.read(&app, |pane_group, _| {
+            assert!(!pane_group.has_pane_id(closed_pane.into()));
+        });
+
+        workspace.update(&mut app, |workspace, ctx| show(workspace, &["t1"], ctx));
+        assert!(can_reopen(&app));
+        workspace.update(&mut app, |workspace, ctx| show(workspace, &["t0"], ctx));
+        assert!(!can_reopen(&app));
+    });
+}
+
+#[test]
+fn test_unloaded_snapshot_keeps_only_terminal_panes() {
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        let workspace = mock_workspace(&mut app);
+
+        let t0_pane_ids = workspace.update(&mut app, |workspace, ctx| {
+            show(workspace, &["t0"], ctx);
+            let t0_pane_ids = pane_ids(workspace, ctx);
+            let window_id = ctx.window_id();
+            workspace
+                .active_tab_pane_group()
+                .update(ctx, |pane_group, ctx| {
+                    let pane = SettingsPane::new(SettingsSection::default(), None, window_id, ctx);
+                    pane_group.add_pane_with_direction(Direction::Right, pane, true, ctx);
+                });
+            show(workspace, &SEVEN_THREADS[1..], ctx);
+            t0_pane_ids
+        });
+        // Unloading frees the window's one Settings pane
+        assert!(settings_pane(&app, &workspace).is_none());
+
+        workspace.update(&mut app, |workspace, ctx| {
+            let snapshot = &workspace.tab_sets.unloaded["t0"];
+            assert!(
+                snapshot
+                    .tabs
+                    .iter()
+                    .all(|tab| has_only_terminals(&tab.root))
+            );
+            assert_eq!(unloaded_pane_ids(workspace, "t0"), t0_pane_ids);
+
+            show(workspace, &["t0"], ctx);
+            assert_eq!(workspace.tab_count(), 1);
+            assert_eq!(
+                workspace
+                    .active_tab_pane_group()
+                    .as_ref(ctx)
+                    .visible_pane_count(),
+                1
+            );
+            workspace.open_settings_pane(None, None, ctx);
+        });
+        assert!(settings_pane(&app, &workspace).is_some());
+    });
+}
+
+#[test]
+fn test_shown_set_never_unloads() {
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        let workspace = mock_workspace(&mut app);
+
+        workspace.update(&mut app, |workspace, ctx| {
+            let keys: Vec<String> = (0..12).map(|index| format!("t{index}")).collect();
+            for key in keys.iter().chain(keys.iter().rev()) {
+                workspace.switch_tab_set(key.clone(), ctx);
+                assert!(!workspace.tab_sets.unloaded.contains_key(key));
+                assert!(!workspace.tab_sets.hidden.contains_key(key));
+                assert!(workspace.tab_sets.hidden.len() <= 5);
+            }
+            assert_eq!(workspace.tab_sets.hidden.len(), 5);
+            assert_eq!(workspace.tab_sets.unloaded.len(), 6);
+        });
+    });
+}
+
+#[cfg(feature = "remote_tty")]
+#[test]
+fn test_unloading_disconnects_every_terminal() {
+    use warpui::ModelHandle;
+
+    use crate::terminal::remote_tty::TerminalManager;
+
+    let _undo_closed_panes = FeatureFlag::UndoClosedPanes.override_enabled(true);
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        let workspace = mock_workspace(&mut app);
+
+        let (split, closed_pane) = workspace.update(&mut app, |workspace, ctx| {
+            show(workspace, &["t0"], ctx);
+            let split = workspace.active_tab_pane_group().clone();
+            let closed_pane = split.update(ctx, |pane_group, ctx| {
+                pane_group.add_terminal_pane(Direction::Right, None, ctx)
+            });
+            (split, closed_pane)
+        });
+        split.update(&mut app, |pane_group, ctx| {
+            pane_group.close_pane(closed_pane.into(), ctx)
+        });
+        let t0_managers = split.read(&app, |pane_group, ctx| pane_group.terminal_managers(ctx));
+        assert_eq!(t0_managers.len(), 2);
+
+        let t1_managers = workspace.update(&mut app, |workspace, ctx| {
+            show(workspace, &SEVEN_THREADS[1..], ctx);
+            hidden_pane_group(workspace, "t1", 0)
+                .as_ref(ctx)
+                .terminal_managers(ctx)
+        });
+
+        fn is_disconnected(
+            manager: &ModelHandle<Box<dyn crate::terminal::TerminalManager>>,
+            ctx: &AppContext,
+        ) -> bool {
+            manager
+                .as_ref(ctx)
+                .as_any()
+                .downcast_ref::<TerminalManager>()
+                .expect("remote_tty panes have remote terminal managers")
+                .is_disconnected(ctx)
+        }
+        app.read(|ctx| {
+            assert!(
+                t0_managers
+                    .iter()
+                    .all(|manager| is_disconnected(manager, ctx))
+            );
+            assert!(
+                !t1_managers
+                    .iter()
+                    .any(|manager| is_disconnected(manager, ctx))
+            );
+        });
+    });
+}
+
+#[test]
+fn test_unloading_frees_the_threads_views() {
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        let workspace = mock_workspace(&mut app);
+
+        let (pane_group, terminal_view, terminal_manager) =
+            workspace.update(&mut app, |workspace, ctx| {
+                show(workspace, &["t0"], ctx);
+                let pane_group = workspace.active_tab_pane_group();
+                let terminal_view = {
+                    let pane_group = pane_group.as_ref(ctx);
+                    pane_group
+                        .terminal_view_from_pane_id(pane_group.focused_pane_id(ctx), ctx)
+                        .expect("the tab has a terminal")
+                };
+                let terminal_manager = pane_group.as_ref(ctx).terminal_managers(ctx).remove(0);
+                (
+                    pane_group.downgrade(),
+                    terminal_view.downgrade(),
+                    terminal_manager.downgrade(),
+                )
+            });
+
+        workspace.update(&mut app, |workspace, ctx| {
+            show(workspace, &SEVEN_THREADS[1..], ctx);
+            assert_eq!(unloaded_keys(workspace), ["t0"]);
+        });
+
+        app.read(|ctx| {
+            assert!(pane_group.upgrade(ctx).is_none(), "pane group still held");
+            assert!(
+                terminal_view.upgrade(ctx).is_none(),
+                "terminal view still held"
+            );
+            assert!(
+                terminal_manager.upgrade(ctx).is_none(),
+                "terminal manager still held"
+            );
+        });
+    });
+}

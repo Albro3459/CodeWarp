@@ -175,6 +175,7 @@ where
                 }
                 Message::Resize(size) => self.pty.on_resize(&size),
                 Message::ChildExited => return ChannelResult::TerminateLoop { child_exited: true },
+                Message::Disconnect => {}
             }
         }
 

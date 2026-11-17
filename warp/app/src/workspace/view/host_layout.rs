@@ -215,6 +215,17 @@ pub(crate) fn to_json(app_state: &AppState, tab_sets: Option<&SavedTabSets>) -> 
     .ok()
 }
 
+/// The tabs as a reload brings them back: terminal panes only, without tab groups. None when no
+/// tab has a terminal.
+pub(crate) fn terminal_tabs(snapshot: &TabSetSnapshot) -> Option<TabSetSnapshot> {
+    let window = window_from_tabs(
+        &snapshot.tabs,
+        snapshot.active_tab_index,
+        false, /* vertical_tabs_panel_open */
+    )?;
+    tab_set_snapshot(window)
+}
+
 fn window(snapshot: &WindowSnapshot) -> Option<Window> {
     if snapshot.quake_mode {
         return None;
