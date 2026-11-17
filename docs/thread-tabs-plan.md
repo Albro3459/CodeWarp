@@ -59,7 +59,7 @@ The host page rewrites `default_cwd` and `thread` in `#pty_url` right before it 
 - **Unloaded threads.** If the last saved layout marks the target thread as unloaded, the host page first fetches that group's blocks and passes them to the hook.
   - The fetch has a 3 s timeout. On failure, the hook is called without blocks.
   - The latest key wins.
-  - **While the fetch runs, keydown events to Warp are dropped**, so typing can't land in the old thread's shell. That means:
+  - **While the fetch runs, keydown events to Warp are dropped**, so typing can't land in the old thread's shell. The old thread stays on screen and takes no clicks (built in step 5). Dropping keys means:
     - keyup still passes, since Warp tracks modifiers from its own key events (`panelwarp/media/t3-host.html:851`);
     - routed keys still go to T3 (the drop runs after `matchRouted`, `t3-host.html:546`). Today those toggle and move between T3's panels; none switches threads;
     - keys T3 forwards with `warp-send-key` are dropped too (`t3-host.html:849`). So is soft-keyboard text, which arrives as input events with no keydown.
@@ -173,11 +173,16 @@ The daemon keeps reading a detached shell's output, so a dev server in an unload
 ### Blocks
 
 Warp already hands each finished block to `warpPanelSaveBlock(paneHex, json)` (`warp/app/src/pane_group/pane/terminal_pane.rs:1018`, `wasm.rs:723`). VS Code's host saved them, and T3's host page will too:
-- **Saving.** Each block is queued to `POST /api/warp/blocks/<pane>`.
-- **Loading.** `GET /api/warp/blocks?panes=<a,b,...>` returns `{ "<pane>": [block, ...] }`. It's used at startup for the current thread and before restoring an unloaded thread.
-- **Storage.** The server keeps the newest 100 blocks per pane and at most 8 MiB per pane (T3's own terminal history cap), as files under `<stateDir>/warp/blocks/`.
+- **Saving.** Each block is queued to `POST /api/warp/blocks/<pane>`, in order. A failed save loses that block, and so does one still queued when the page reloads.
+- **Loading.** `GET /api/warp/blocks?panes=<a,b,...>` returns `{ "<pane>": [block, ...] }`, oldest first, for up to 100 panes. It's used at startup for the current thread and before restoring an unloaded thread, which `warpPanelShowThread(key, blocks)` hands Warp (built in step 5).
+  - The host page uses an answer only if it parses as a JSON object. Warp parses the session and its blocks together, so an HTML page answered with 200, like the SPA fallback of a T3 process older than the page, would otherwise cost every thread's tabs.
+  - Warp skips a block it can't read instead of failing the whole parse.
+- **Storage.** The server keeps the newest 100 blocks per pane and at most 8 MiB per pane (T3's own terminal history cap), as files under `<stateDir>/warp/blocks/`, one block per line.
   - Never in T3's database: T3's schema has to stay the same as the npm 0.1.9 package's so switching back stays safe.
   - Files untouched for 30 days are pruned, like layouts.
+- **The daemon's replay starts where the page left off.** The daemon keeps a shell's output since the latest prompt a page has seen, so blocks that finished while no page was attached reach the next page (`panelwarp/shellRecorder.js`). Before step 5, handing that replay to a page never counted as seeing it, so such a block was replayed, and saved again, on every adoption. Now an adoption or a reattach with `session=` trims the kept output to its latest prompt.
+  - If the socket closes before the replay arrives, the block is lost, like a failed save.
+  - Shells still running in an older daemon build keep replaying it until they end.
 
 ### Archive and delete
 
@@ -321,6 +326,19 @@ A seventh live thread unloads the one shown longest ago, and coming back takes o
   - **Cost:** each batch of drops reads every subscription once, about 7,400 on the page. A reverse index from subscriber to emitters would make that cheaper if it ever shows up.
   - **Left alone, all older than this branch:** callbacks of tasks that never finish, desktop-only subscriptions made from `AppContext` per local terminal, and subscribers dropped while their window is closed.
 
+### Step 5 (Nov 17, 2026)
+
+Finished blocks are saved on T3's server, and come back at startup and when an unloaded thread is shown. With a 60 s detach timer and T3 on Node 26, on the step 5 bundle: the new `blocks` 11 of 11 and `blockreload` 5, `unload` 6, `unloadstate` 6, `threads` 6 (22.3 ms median switch), `waits` 8, `hidden` 9, `lease` 9, `restore` 7, `leaseclient` 6, `surface` 19, `layout` 6, `restart` 3, `bootfocus` 10, `terminal.mjs` 7, `check` 15.
+
+- **Output comes back once,** on the same shell, after an unload and after a reload. With output in 9 threads, a reload brought back the current thread's at startup and each other thread's on show. A command that ended while its thread was unloaded came back once on each of 3 returns, from the replay the first time and from the store after, and was stored once.
+- **The daemon replayed it every time before.** A block that finished with no page attached was replayed, and saved again, on every adoption, so the store held 1, 2 and then 3 copies. Fixed in the daemon (see "Blocks").
+- **While blocks load,** typed keys and clicks reach no shell, routed keys still reach T3, and no modifier sticks. Blocks delayed past 3 s are skipped at 3,002 ms, and typing works after.
+- **A blocks answer that isn't JSON** (an HTML page with 200) costs only the blocks: every thread came back with its shells, and the next save listed all 10.
+- **Switching to an unloaded thread** took 40.5 ms median with blocks and 35.3 ms without, about 24 ms of it the fetch.
+- **Memory** stayed at 40.0 MB over 10 cycles through 10 threads with 200 lines of blocks per restore.
+- **T3 on Node 22:** `vp` runs on the shell's Node unless started with `fnm exec --using=26.12.1`. A `WarpHttp` test waited forever there, because Node 22's WebSocket fires `error` but no `close` when the upgrade is refused. The test now handles both.
+- **For step 6:** the blocks store needs a `remove(paneIds)` for archive and delete.
+
 ## Testing
 
 Agents test against the dev home, `~/.t3/dev`. A run on real data happens only when the user asks for one, and agents don't use it for testing.
@@ -328,6 +346,8 @@ Agents test against the dev home, `~/.t3/dev`. A run on real data happens only w
 - **In this worktree,** `vp run dev` keeps its state in `<worktree>/.t3/userdata` on its own ports (8146 for the page), not in `~/.t3/dev`.
   - On its first start, T3's dev runner seeds that home from the real `~/.t3/userdata/statev2.sqlite` when it's under 500 MiB (`t3code/scripts/dev-runner.ts:615-660`). It skipped this time because the real database is larger. The worktree home was filled from the dev home instead, with `apps/server/scripts/migrate-dev-db.ts --source ~/.t3/dev/statev2.sqlite`.
   - Agents start the dev server with `T3CODE_DEV_SEED=0`, so a missing database never gets seeded from real data.
+  - T3 runs on Node 26 like the daily setup, with `fnm exec --using=26.12.1 -- vp …`. Plain `vp` picks up the shell's Node 22.
+  - A running PTY daemon is reused when the bundle, detach timeout and panelwarp files match, whatever the `ZDOTDIR`. `bootfocus` needs its slow `.zshrc`, so it runs on a server with a different detach timeout (60001), which starts its own daemon.
   - The bench takes `BENCH_T3_ORIGIN` and `BENCH_T3_STATE_DIR` for that home.
 
 - **Warp unit tests:**
