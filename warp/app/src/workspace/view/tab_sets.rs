@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::mem;
+use std::sync::Arc;
 
 use warp_core::features::FeatureFlag;
 use warpui::{
@@ -19,6 +20,7 @@ use crate::tab::TabData;
 use crate::undo_close::UndoCloseStack;
 use crate::workspace::WorkspaceRegistry;
 use crate::workspace::tab_group::{TabGroup, TabGroupId};
+use host_layout::BlockLists;
 
 /// How many hidden threads keep their views and sockets. Past it, the one shown longest ago
 /// unloads.
@@ -152,22 +154,28 @@ pub(crate) struct SavedTabSet {
 }
 
 impl Workspace {
-    /// Shows the thread `key` in the window's Workspace. Hands the key back when no Workspace
-    /// exists yet, as while the page starts.
+    /// Shows the thread `key` in the window's Workspace. Hands the key and blocks back when no
+    /// Workspace exists yet, as while the page starts.
     #[cfg_attr(
         not(all(target_family = "wasm", feature = "remote_tty")),
         allow(dead_code)
     )]
-    pub(crate) fn show_thread(key: String, ctx: &mut AppContext) -> Result<(), String> {
+    pub(crate) fn show_thread(
+        key: String,
+        blocks: BlockLists,
+        ctx: &mut AppContext,
+    ) -> Result<(), (String, BlockLists)> {
         // The web build has one window
         let Some((_, workspace)) = WorkspaceRegistry::as_ref(ctx)
             .all_workspaces(ctx)
             .into_iter()
             .next()
         else {
-            return Err(key);
+            return Err((key, blocks));
         };
-        workspace.update(ctx, |workspace, ctx| workspace.switch_tab_set(key, ctx));
+        workspace.update(ctx, |workspace, ctx| {
+            workspace.switch_tab_set(key, blocks, ctx)
+        });
         Ok(())
     }
 
@@ -215,7 +223,8 @@ impl Workspace {
 
     /// Shows the tabs of the thread `key` and hides the shown ones, keeping their shells. A key
     /// never shown before gets one new tab. The first call adopts the open tabs under its key.
-    fn switch_tab_set(&mut self, key: String, ctx: &mut ViewContext<Self>) {
+    /// `blocks` are the earlier blocks of an unloaded thread's panes, and are dropped for others.
+    fn switch_tab_set(&mut self, key: String, blocks: BlockLists, ctx: &mut ViewContext<Self>) {
         let previous_key = self.tab_sets.shown_key.replace(key.clone());
         UndoCloseStack::handle(ctx).update(ctx, |stack, _| {
             stack.set_shown_tab_set(Some(key.clone()));
@@ -247,7 +256,7 @@ impl Workspace {
         }
 
         if let Some(snapshot) = self.tab_sets.unloaded.remove(&key) {
-            self.restore_tab_set(&snapshot, ctx);
+            self.restore_tab_set(&snapshot, blocks, ctx);
         }
         // Same as startup: a new tab added to an empty list goes first, with no group, color or
         // directory carried over from the hidden thread
@@ -262,14 +271,15 @@ impl Workspace {
     }
 
     /// Opens an unloaded thread's tabs in the empty shown set. Its panes connect with their saved
-    /// ids, so the host's daemon gives them back their shells.
-    fn restore_tab_set(&mut self, snapshot: &TabSetSnapshot, ctx: &mut ViewContext<Self>) {
-        self.restore_tabs(
-            &snapshot.tabs,
-            &snapshot.tab_groups,
-            Default::default(),
-            ctx,
-        );
+    /// ids, so the host's daemon gives them back their shells, and start with `blocks`, their
+    /// output from before the latest prompt.
+    fn restore_tab_set(
+        &mut self,
+        snapshot: &TabSetSnapshot,
+        blocks: BlockLists,
+        ctx: &mut ViewContext<Self>,
+    ) {
+        self.restore_tabs(&snapshot.tabs, &snapshot.tab_groups, Arc::new(blocks), ctx);
         // Only the index: the caller's `activate_tab` updates the state `set_active_tab_index`
         // would, so this can't be called on its own
         if !self.tabs.is_empty() {

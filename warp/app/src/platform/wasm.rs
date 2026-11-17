@@ -680,8 +680,9 @@ pub mod host_settings {
     impl warpui::SingletonEntity for Reload {}
 }
 
-/// Shows a host thread's own tabs when the host calls `window.warpPanelShowThread(key)`. Hosts
-/// that never call it keep one tab list.
+/// Shows a host thread's own tabs when the host calls `window.warpPanelShowThread(key, blocks?)`.
+/// `blocks` is a JSON string like the startup blocks, `{ "<pane hex>": [block, ...] }`, for an
+/// unloaded thread's panes. Hosts that never call it keep one tab list.
 #[cfg(feature = "remote_tty")]
 pub mod host_threads {
     use std::cell::RefCell;
@@ -691,26 +692,35 @@ pub mod host_threads {
     use wasm_bindgen::closure::Closure;
 
     use crate::workspace::Workspace;
+    use crate::workspace::view::tab_sets::host_layout::{self, BlockLists};
 
     /// How often a key that came before the Workspace existed is tried again.
     const RETRY_INTERVAL: Duration = Duration::from_millis(50);
 
     pub struct ShowThread {
-        /// The latest key not shown yet. Calls made before the switch runs only keep the last
-        /// one, so they don't each open a set with a new shell.
-        latest: Rc<RefCell<Option<String>>>,
+        /// The latest key not shown yet, with its blocks. Calls made before the switch runs only
+        /// keep the last one, so they don't each open a set with a new shell.
+        latest: Rc<RefCell<Option<(String, BlockLists)>>>,
         /// Whether a retry timer is already waiting, so early calls don't each start one.
         retry_pending: bool,
     }
 
     impl ShowThread {
         pub fn new(ctx: &mut warpui::ModelContext<Self>) -> Self {
-            let latest = Rc::new(RefCell::new(None::<String>));
+            let latest = Rc::new(RefCell::new(None));
             let (tx, rx) = futures::channel::mpsc::unbounded::<()>();
-            let show = Closure::<dyn Fn(String)>::new({
+            let show = Closure::<dyn Fn(String, Option<String>)>::new({
                 let latest = latest.clone();
-                move |key| {
-                    *latest.borrow_mut() = Some(key);
+                move |key, blocks: Option<String>| {
+                    let blocks = match blocks.as_deref().map(host_layout::block_lists) {
+                        Some(Ok(blocks)) => blocks,
+                        Some(Err(err)) => {
+                            log::warn!("Showing thread without its unreadable blocks: {err}");
+                            BlockLists::new()
+                        }
+                        None => BlockLists::new(),
+                    };
+                    *latest.borrow_mut() = Some((key, blocks));
                     let _ = tx.unbounded_send(());
                 }
             });
@@ -729,13 +739,13 @@ pub mod host_threads {
         }
 
         fn show_latest(&mut self, ctx: &mut warpui::ModelContext<Self>) {
-            let Some(key) = self.latest.borrow_mut().take() else {
+            let Some((key, blocks)) = self.latest.borrow_mut().take() else {
                 return;
             };
             // The host page can call the hook before the window opens. Losing that first key
             // would file the startup tabs under the next thread's key
-            if let Err(key) = Workspace::show_thread(key, ctx) {
-                self.latest.borrow_mut().get_or_insert(key);
+            if let Err(pending) = Workspace::show_thread(key, blocks, ctx) {
+                self.latest.borrow_mut().get_or_insert(pending);
                 if !self.retry_pending {
                     self.retry_pending = true;
                     ctx.spawn(

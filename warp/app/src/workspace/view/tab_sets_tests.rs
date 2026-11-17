@@ -13,6 +13,7 @@ use crate::pane_group::{self, Direction, PaneGroup, SettingsPane, TabBarHoverInd
 use crate::root_view::NewWorkspaceSource;
 use crate::settings_view::SettingsSection;
 use crate::settings_view::pane_manager::SettingsPaneManager;
+use crate::terminal::model::block::SerializedBlock;
 use crate::terminal::view::BlockNotification;
 use crate::undo_close::UndoCloseStack;
 use crate::view_components::ToastFlavor;
@@ -80,7 +81,7 @@ fn test_first_switch_adopts_open_tabs() {
             workspace.activate_tab(0, ctx);
             let open = tab_ids(workspace);
 
-            workspace.switch_tab_set("a".to_string(), ctx);
+            workspace.switch_tab_set("a".to_string(), Default::default(), ctx);
 
             assert_eq!(tab_ids(workspace), open);
             assert_eq!(workspace.active_tab_index, 0);
@@ -98,10 +99,10 @@ fn test_new_key_gets_one_new_tab() {
 
         workspace.update(&mut app, |workspace, ctx| {
             open_tabs(workspace, 2, ctx);
-            workspace.switch_tab_set("a".to_string(), ctx);
+            workspace.switch_tab_set("a".to_string(), Default::default(), ctx);
             let a_tabs = tab_ids(workspace);
 
-            workspace.switch_tab_set("b".to_string(), ctx);
+            workspace.switch_tab_set("b".to_string(), Default::default(), ctx);
 
             assert_eq!(workspace.tab_count(), 1);
             assert_eq!(workspace.active_tab_index, 0);
@@ -127,15 +128,15 @@ fn test_switching_back_restores_tabs_and_active_tab() {
             workspace.tab_groups.insert(group_id, group);
             workspace.tabs[2].group_id = Some(group_id);
             workspace.activate_tab(1, ctx);
-            workspace.switch_tab_set("a".to_string(), ctx);
+            workspace.switch_tab_set("a".to_string(), Default::default(), ctx);
             let a_tabs = tab_ids(workspace);
             let a_mru = workspace.tab_mru_order().to_vec();
 
-            workspace.switch_tab_set("b".to_string(), ctx);
+            workspace.switch_tab_set("b".to_string(), Default::default(), ctx);
             assert!(workspace.tab_groups.is_empty());
             let b_tabs = tab_ids(workspace);
 
-            workspace.switch_tab_set("a".to_string(), ctx);
+            workspace.switch_tab_set("a".to_string(), Default::default(), ctx);
             assert_eq!(tab_ids(workspace), a_tabs);
             assert_eq!(workspace.active_tab_index, 1);
             assert_eq!(workspace.active_tab_pane_group().id(), a_tabs[1]);
@@ -143,7 +144,7 @@ fn test_switching_back_restores_tabs_and_active_tab() {
             assert!(workspace.tab_groups.contains_key(&group_id));
             assert_eq!(workspace.tabs[2].group_id, Some(group_id));
 
-            workspace.switch_tab_set("b".to_string(), ctx);
+            workspace.switch_tab_set("b".to_string(), Default::default(), ctx);
             assert_eq!(tab_ids(workspace), b_tabs);
         });
     });
@@ -157,7 +158,7 @@ fn test_switching_never_leaves_tabs_empty() {
 
         workspace.update(&mut app, |workspace, ctx| {
             for key in ["a", "b", "c", "a", "c", "d", "b"] {
-                workspace.switch_tab_set(key.to_string(), ctx);
+                workspace.switch_tab_set(key.to_string(), Default::default(), ctx);
                 assert!(!workspace.tabs.is_empty(), "no tabs after showing {key}");
                 assert!(workspace.active_tab_index < workspace.tab_count());
             }
@@ -173,14 +174,14 @@ fn test_showing_the_shown_key_does_nothing() {
         let workspace = mock_workspace(&mut app);
 
         workspace.update(&mut app, |workspace, ctx| {
-            workspace.switch_tab_set("a".to_string(), ctx);
-            workspace.switch_tab_set("b".to_string(), ctx);
+            workspace.switch_tab_set("a".to_string(), Default::default(), ctx);
+            workspace.switch_tab_set("b".to_string(), Default::default(), ctx);
             open_tabs(workspace, 2, ctx);
             workspace.activate_tab(0, ctx);
             workspace.hovered_tab_index = Some(TabBarHoverIndex::OverTab(1));
             let b_tabs = tab_ids(workspace);
 
-            workspace.switch_tab_set("b".to_string(), ctx);
+            workspace.switch_tab_set("b".to_string(), Default::default(), ctx);
 
             assert_eq!(tab_ids(workspace), b_tabs);
             assert_eq!(workspace.active_tab_index, 0);
@@ -201,7 +202,7 @@ fn test_switching_clears_per_tab_state() {
 
         workspace.update(&mut app, |workspace, ctx| {
             open_tabs(workspace, 2, ctx);
-            workspace.switch_tab_set("a".to_string(), ctx);
+            workspace.switch_tab_set("a".to_string(), Default::default(), ctx);
 
             workspace.rename_tab_internal(1, "renaming", ctx);
             workspace.hovered_tab_index = Some(TabBarHoverIndex::OverTab(1));
@@ -219,7 +220,7 @@ fn test_switching_clears_per_tab_state() {
             workspace.tabs[0].in_multi_selection = true;
             workspace.tabs[0].detached = true;
 
-            workspace.switch_tab_set("b".to_string(), ctx);
+            workspace.switch_tab_set("b".to_string(), Default::default(), ctx);
 
             assert!(!workspace.current_workspace_state.is_tab_being_renamed());
             assert_eq!(workspace.hovered_tab_index, None);
@@ -247,14 +248,15 @@ fn test_key_shown_before_the_workspace_exists_is_handed_back() {
     App::test((), |mut app| async move {
         initialize_app(&mut app);
 
-        let key = app.update(|ctx| Workspace::show_thread("a".to_string(), ctx));
-        assert_eq!(key, Err("a".to_string()));
+        let key =
+            app.update(|ctx| Workspace::show_thread("a".to_string(), Default::default(), ctx));
+        assert_eq!(key, Err(("a".to_string(), Default::default())));
 
         let workspace = mock_workspace(&mut app);
         let startup_tabs = workspace.read(&app, |workspace, _| tab_ids(workspace));
-        app.update(|ctx| Workspace::show_thread("a".to_string(), ctx))
+        app.update(|ctx| Workspace::show_thread("a".to_string(), Default::default(), ctx))
             .unwrap();
-        app.update(|ctx| Workspace::show_thread("a".to_string(), ctx))
+        app.update(|ctx| Workspace::show_thread("a".to_string(), Default::default(), ctx))
             .unwrap();
 
         workspace.read(&app, |workspace, _| {
@@ -272,12 +274,12 @@ fn test_reopen_only_restores_tabs_closed_in_the_shown_thread() {
         let workspace = mock_workspace(&mut app);
 
         let (a_closed, b_closed) = workspace.update(&mut app, |workspace, ctx| {
-            workspace.switch_tab_set("a".to_string(), ctx);
+            workspace.switch_tab_set("a".to_string(), Default::default(), ctx);
             open_tabs(workspace, 2, ctx);
             let a_closed = tab_ids(workspace)[1];
             workspace.remove_tab(1, true, true, ctx);
 
-            workspace.switch_tab_set("b".to_string(), ctx);
+            workspace.switch_tab_set("b".to_string(), Default::default(), ctx);
             open_tabs(workspace, 2, ctx);
             (a_closed, tab_ids(workspace)[1])
         });
@@ -297,7 +299,7 @@ fn test_reopen_only_restores_tabs_closed_in_the_shown_thread() {
         assert!(!can_reopen(&app));
 
         workspace.update(&mut app, |workspace, ctx| {
-            workspace.switch_tab_set("a".to_string(), ctx)
+            workspace.switch_tab_set("a".to_string(), Default::default(), ctx)
         });
         assert!(can_reopen(&app));
         reopen(&mut app);
@@ -337,12 +339,12 @@ fn test_exit_in_hidden_set_removes_only_its_tab() {
         let workspace = mock_workspace(&mut app);
 
         let (exiting, a_active, shown_tabs) = workspace.update(&mut app, |workspace, ctx| {
-            workspace.switch_tab_set("a".to_string(), ctx);
+            workspace.switch_tab_set("a".to_string(), Default::default(), ctx);
             open_tabs(workspace, 3, ctx);
             workspace.activate_tab(0, ctx);
             workspace.activate_tab(2, ctx);
             workspace.activate_tab(1, ctx);
-            workspace.switch_tab_set("b".to_string(), ctx);
+            workspace.switch_tab_set("b".to_string(), Default::default(), ctx);
             open_tabs(workspace, 2, ctx);
             workspace.activate_tab(0, ctx);
             let a_tabs = hidden_tab_ids(workspace, "a");
@@ -371,7 +373,7 @@ fn test_exit_in_hidden_set_removes_only_its_tab() {
         assert!(!can_reopen(&app));
 
         workspace.update(&mut app, |workspace, ctx| {
-            workspace.switch_tab_set("a".to_string(), ctx);
+            workspace.switch_tab_set("a".to_string(), Default::default(), ctx);
             assert_eq!(workspace.active_tab_pane_group().id(), a_active);
         });
         assert!(can_reopen(&app));
@@ -389,8 +391,8 @@ fn test_exit_of_a_hidden_sets_last_tab_drops_the_set() {
         let workspace = mock_workspace(&mut app);
 
         let (exiting, shown_tabs) = workspace.update(&mut app, |workspace, ctx| {
-            workspace.switch_tab_set("a".to_string(), ctx);
-            workspace.switch_tab_set("b".to_string(), ctx);
+            workspace.switch_tab_set("a".to_string(), Default::default(), ctx);
+            workspace.switch_tab_set("b".to_string(), Default::default(), ctx);
             (hidden_pane_group(workspace, "a", 0), tab_ids(workspace))
         });
 
@@ -400,7 +402,7 @@ fn test_exit_of_a_hidden_sets_last_tab_drops_the_set() {
             assert!(!workspace.tab_sets.hidden.contains_key("a"));
             assert_eq!(tab_ids(workspace), shown_tabs);
 
-            workspace.switch_tab_set("a".to_string(), ctx);
+            workspace.switch_tab_set("a".to_string(), Default::default(), ctx);
             assert_eq!(workspace.tab_count(), 1);
             assert_ne!(tab_ids(workspace)[0], exiting.id());
         });
@@ -420,12 +422,12 @@ fn test_split_pane_exit_in_hidden_set_keeps_focus_on_shown_tab() {
         let workspace = mock_workspace(&mut app);
 
         let (split, closed_pane) = workspace.update(&mut app, |workspace, ctx| {
-            workspace.switch_tab_set("a".to_string(), ctx);
+            workspace.switch_tab_set("a".to_string(), Default::default(), ctx);
             let split = workspace.active_tab_pane_group().clone();
             let closed_pane = split.update(ctx, |pane_group, ctx| {
                 pane_group.add_terminal_pane(Direction::Right, None, ctx)
             });
-            workspace.switch_tab_set("b".to_string(), ctx);
+            workspace.switch_tab_set("b".to_string(), Default::default(), ctx);
             (split, closed_pane)
         });
         let focused = focused_view(&app, &workspace);
@@ -438,7 +440,7 @@ fn test_split_pane_exit_in_hidden_set_keeps_focus_on_shown_tab() {
         assert_eq!(focused_view(&app, &workspace), focused);
         assert!(!can_reopen(&app));
         workspace.update(&mut app, |workspace, ctx| {
-            workspace.switch_tab_set("a".to_string(), ctx)
+            workspace.switch_tab_set("a".to_string(), Default::default(), ctx)
         });
         assert!(can_reopen(&app));
     });
@@ -451,8 +453,8 @@ fn test_hidden_terminal_taking_focus_gives_it_back() {
         let workspace = mock_workspace(&mut app);
 
         let hidden_terminal = workspace.update(&mut app, |workspace, ctx| {
-            workspace.switch_tab_set("a".to_string(), ctx);
-            workspace.switch_tab_set("b".to_string(), ctx);
+            workspace.switch_tab_set("a".to_string(), Default::default(), ctx);
+            workspace.switch_tab_set("b".to_string(), Default::default(), ctx);
             let pane_group = hidden_pane_group(workspace, "a", 0);
             let pane_group = pane_group.as_ref(ctx);
             pane_group
@@ -476,8 +478,8 @@ fn test_hidden_set_title_and_session_updates_are_ignored() {
         let workspace = mock_workspace(&mut app);
 
         let hidden = workspace.update(&mut app, |workspace, ctx| {
-            workspace.switch_tab_set("a".to_string(), ctx);
-            workspace.switch_tab_set("b".to_string(), ctx);
+            workspace.switch_tab_set("a".to_string(), Default::default(), ctx);
+            workspace.switch_tab_set("b".to_string(), Default::default(), ctx);
             let hidden = hidden_pane_group(workspace, "a", 0);
             let shown = workspace.active_tab_pane_group().clone();
             for event in [
@@ -526,8 +528,8 @@ fn test_hidden_set_notification_shows_and_its_click_leaves_shown_tabs_alone() {
         let workspace = mock_workspace(&mut app);
 
         let (hidden, shown_tabs) = workspace.update(&mut app, |workspace, ctx| {
-            workspace.switch_tab_set("a".to_string(), ctx);
-            workspace.switch_tab_set("b".to_string(), ctx);
+            workspace.switch_tab_set("a".to_string(), Default::default(), ctx);
+            workspace.switch_tab_set("b".to_string(), Default::default(), ctx);
             open_tabs(workspace, 2, ctx);
             workspace.activate_tab(1, ctx);
             (hidden_pane_group(workspace, "a", 0), tab_ids(workspace))
@@ -579,11 +581,11 @@ fn test_settings_tab_in_hidden_set_moves_to_shown_set() {
         let workspace = mock_workspace(&mut app);
 
         let a_settings = workspace.update(&mut app, |workspace, ctx| {
-            workspace.switch_tab_set("a".to_string(), ctx);
+            workspace.switch_tab_set("a".to_string(), Default::default(), ctx);
             workspace.open_settings_pane(None, None, ctx);
             assert_eq!(workspace.tab_count(), 2);
             let a_settings = workspace.active_tab_pane_group().id();
-            workspace.switch_tab_set("b".to_string(), ctx);
+            workspace.switch_tab_set("b".to_string(), Default::default(), ctx);
             a_settings
         });
         assert_eq!(
@@ -606,7 +608,7 @@ fn test_settings_tab_in_hidden_set_moves_to_shown_set() {
         );
 
         workspace.update(&mut app, |workspace, ctx| {
-            workspace.switch_tab_set("a".to_string(), ctx)
+            workspace.switch_tab_set("a".to_string(), Default::default(), ctx)
         });
         assert!(!can_reopen(&app));
     });
@@ -620,14 +622,14 @@ fn test_settings_split_in_hidden_set_moves_to_shown_set() {
         let workspace = mock_workspace(&mut app);
 
         let split = workspace.update(&mut app, |workspace, ctx| {
-            workspace.switch_tab_set("a".to_string(), ctx);
+            workspace.switch_tab_set("a".to_string(), Default::default(), ctx);
             let split = workspace.active_tab_pane_group().clone();
             let window_id = ctx.window_id();
             split.update(ctx, |pane_group, ctx| {
                 let pane = SettingsPane::new(SettingsSection::default(), None, window_id, ctx);
                 pane_group.add_pane_with_direction(Direction::Right, pane, true, ctx);
             });
-            workspace.switch_tab_set("b".to_string(), ctx);
+            workspace.switch_tab_set("b".to_string(), Default::default(), ctx);
             split
         });
         let a_settings = settings_pane(&app, &workspace).expect("settings pane is registered");
@@ -647,7 +649,7 @@ fn test_settings_split_in_hidden_set_moves_to_shown_set() {
 
         assert!(!can_reopen(&app));
         workspace.update(&mut app, |workspace, ctx| {
-            workspace.switch_tab_set("a".to_string(), ctx)
+            workspace.switch_tab_set("a".to_string(), Default::default(), ctx)
         });
         assert!(!can_reopen(&app));
     });
@@ -663,14 +665,14 @@ fn test_tabs_closed_before_the_first_key_reopen_under_it() {
             open_tabs(workspace, 2, ctx);
             let closed = tab_ids(workspace)[1];
             workspace.remove_tab(1, true, true, ctx);
-            workspace.switch_tab_set("a".to_string(), ctx);
-            workspace.switch_tab_set("b".to_string(), ctx);
+            workspace.switch_tab_set("a".to_string(), Default::default(), ctx);
+            workspace.switch_tab_set("b".to_string(), Default::default(), ctx);
             closed
         });
         assert!(!can_reopen(&app));
 
         workspace.update(&mut app, |workspace, ctx| {
-            workspace.switch_tab_set("a".to_string(), ctx)
+            workspace.switch_tab_set("a".to_string(), Default::default(), ctx)
         });
         assert!(can_reopen(&app));
         reopen(&mut app);
@@ -814,7 +816,7 @@ fn test_showing_the_startup_key_first_changes_nothing() {
         let workspace = start_from_layout(&mut app, &three_thread_layout("b"));
         let startup_tabs = workspace.read(&app, |workspace, _| tab_ids(workspace));
 
-        app.update(|ctx| Workspace::show_thread("b".to_string(), ctx))
+        app.update(|ctx| Workspace::show_thread("b".to_string(), Default::default(), ctx))
             .unwrap();
 
         workspace.read(&app, |workspace, _| {
@@ -833,7 +835,7 @@ fn test_showing_an_unloaded_thread_restores_its_tabs() {
 
         workspace.update(&mut app, |workspace, ctx| {
             let b_tabs = tab_ids(workspace);
-            workspace.switch_tab_set("a".to_string(), ctx);
+            workspace.switch_tab_set("a".to_string(), Default::default(), ctx);
 
             assert_eq!(pane_ids(workspace, ctx), [PANE_A1, PANE_A2]);
             assert_eq!(workspace.active_tab_index, 1);
@@ -849,9 +851,78 @@ fn test_showing_an_unloaded_thread_restores_its_tabs() {
 
             // Live from now on: switching back brings the same tabs
             let a_tabs = tab_ids(workspace);
-            workspace.switch_tab_set("b".to_string(), ctx);
-            workspace.switch_tab_set("a".to_string(), ctx);
+            workspace.switch_tab_set("b".to_string(), Default::default(), ctx);
+            workspace.switch_tab_set("a".to_string(), Default::default(), ctx);
             assert_eq!(tab_ids(workspace), a_tabs);
+        });
+    });
+}
+
+/// The commands of the restored blocks in the shown tabs' terminals, by tab.
+fn restored_commands(workspace: &Workspace, ctx: &AppContext) -> Vec<Vec<String>> {
+    workspace
+        .tabs
+        .iter()
+        .map(|tab| {
+            let pane_group = tab.pane_group.as_ref(ctx);
+            pane_group
+                .terminal_pane_ids()
+                .filter_map(|pane_id| pane_group.terminal_view_from_pane_id(pane_id, ctx))
+                .flat_map(|terminal_view| {
+                    let model = terminal_view.as_ref(ctx).model.lock();
+                    model
+                        .block_list()
+                        .blocks()
+                        .iter()
+                        .filter(|block| block.is_restored())
+                        .map(|block| block.command_to_string())
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn test_blocks_shown_with_an_unloaded_thread_reach_its_panes() {
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        let workspace = start_from_layout(&mut app, &three_thread_layout("b"));
+        let block = |command: &str| {
+            let block = SerializedBlock::new_for_test(command.into(), b"out".to_vec());
+            serde_json::from_str::<Value>(&block.to_text_json().unwrap()).unwrap()
+        };
+        // An unreadable block, as from another build, is skipped
+        let blocks = json!({
+            (PANE_A1): [block("echo a1"), { "id": 1 }, block("ls a1")],
+            (PANE_A2): [block("echo a2")],
+            (PANE_B): [block("echo b")],
+        });
+        let blocks = host_layout::block_lists(&blocks.to_string()).unwrap();
+
+        // `b` is shown, so its blocks are left alone
+        app.update(|ctx| Workspace::show_thread("b".to_string(), blocks.clone(), ctx))
+            .unwrap();
+        workspace.read(&app, |workspace, ctx| {
+            assert_eq!(restored_commands(workspace, ctx), [Vec::<String>::new()]);
+        });
+
+        app.update(|ctx| Workspace::show_thread("a".to_string(), blocks.clone(), ctx))
+            .unwrap();
+        workspace.read(&app, |workspace, ctx| {
+            assert_eq!(pane_ids(workspace, ctx), [PANE_A1, PANE_A2]);
+            assert_eq!(
+                restored_commands(workspace, ctx),
+                [vec!["echo a1", "ls a1"], vec!["echo a2"]]
+            );
+        });
+
+        // `b` is live, so its tabs stay as they were
+        app.update(|ctx| Workspace::show_thread("b".to_string(), blocks, ctx))
+            .unwrap();
+        workspace.read(&app, |workspace, ctx| {
+            assert_eq!(pane_ids(workspace, ctx), [PANE_B]);
+            assert_eq!(restored_commands(workspace, ctx), [Vec::<String>::new()]);
         });
     });
 }
@@ -891,7 +962,7 @@ fn test_stage_1_file_loads_under_the_current_key() {
             assert!(workspace.tab_sets.unloaded.is_empty());
             tab_ids(workspace)
         });
-        app.update(|ctx| Workspace::show_thread("a".to_string(), ctx))
+        app.update(|ctx| Workspace::show_thread("a".to_string(), Default::default(), ctx))
             .unwrap();
         workspace.read(&app, |workspace, _| assert_eq!(tab_ids(workspace), a_tabs));
     });
@@ -917,8 +988,8 @@ fn test_save_writes_every_thread_to_groups_and_the_shown_one_to_windows() {
         let workspace = start_from_layout(&mut app, &three_thread_layout("b"));
         // `b` shown with two tabs, `a` restored and now hidden, `c` never shown
         let shown_pane_ids = workspace.update(&mut app, |workspace, ctx| {
-            workspace.switch_tab_set("a".to_string(), ctx);
-            workspace.switch_tab_set("b".to_string(), ctx);
+            workspace.switch_tab_set("a".to_string(), Default::default(), ctx);
+            workspace.switch_tab_set("b".to_string(), Default::default(), ctx);
             open_tabs(workspace, 2, ctx);
             pane_ids(workspace, ctx)
         });
@@ -959,9 +1030,9 @@ fn test_save_then_load_round_trips() {
         initialize_app(&mut app);
         let workspace = start_from_layout(&mut app, &three_thread_layout("b"));
         workspace.update(&mut app, |workspace, ctx| {
-            workspace.switch_tab_set("a".to_string(), ctx);
+            workspace.switch_tab_set("a".to_string(), Default::default(), ctx);
             workspace.activate_tab(0, ctx);
-            workspace.switch_tab_set("b".to_string(), ctx);
+            workspace.switch_tab_set("b".to_string(), Default::default(), ctx);
         });
         let saved = saved_layout(&app);
 
@@ -999,7 +1070,7 @@ fn test_unloaded_restore_focuses_its_active_tab() {
         let workspace = start_from_layout(&mut app, &three_thread_layout("b"));
 
         let active_tab = workspace.update(&mut app, |workspace, ctx| {
-            workspace.switch_tab_set("a".to_string(), ctx);
+            workspace.switch_tab_set("a".to_string(), Default::default(), ctx);
             workspace.active_tab_pane_group().id()
         });
 
@@ -1017,9 +1088,9 @@ fn test_save_keeps_hidden_threads_when_the_shown_one_has_no_terminal() {
         let workspace = mock_workspace(&mut app);
 
         let a_pane_ids = workspace.update(&mut app, |workspace, ctx| {
-            workspace.switch_tab_set("a".to_string(), ctx);
+            workspace.switch_tab_set("a".to_string(), Default::default(), ctx);
             let a_pane_ids = pane_ids(workspace, ctx);
-            workspace.switch_tab_set("b".to_string(), ctx);
+            workspace.switch_tab_set("b".to_string(), Default::default(), ctx);
             workspace.open_settings_pane(None, None, ctx);
             workspace.remove_tab(0, false, true, ctx);
             assert_eq!(workspace.tab_count(), 1);
@@ -1039,7 +1110,7 @@ fn test_save_keeps_hidden_threads_when_the_shown_one_has_no_terminal() {
 /// Shows each thread in turn.
 fn show(workspace: &mut Workspace, keys: &[&str], ctx: &mut ViewContext<Workspace>) {
     for key in keys {
-        workspace.switch_tab_set(key.to_string(), ctx);
+        workspace.switch_tab_set(key.to_string(), Default::default(), ctx);
     }
 }
 
@@ -1232,7 +1303,7 @@ fn test_shown_set_never_unloads() {
         workspace.update(&mut app, |workspace, ctx| {
             let keys: Vec<String> = (0..12).map(|index| format!("t{index}")).collect();
             for key in keys.iter().chain(keys.iter().rev()) {
-                workspace.switch_tab_set(key.clone(), ctx);
+                workspace.switch_tab_set(key.clone(), Default::default(), ctx);
                 assert!(!workspace.tab_sets.unloaded.contains_key(key));
                 assert!(!workspace.tab_sets.hidden.contains_key(key));
                 assert!(workspace.tab_sets.hidden.len() <= 5);

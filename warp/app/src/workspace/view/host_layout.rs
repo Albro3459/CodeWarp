@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 
 use super::{SavedTabSets, StartupTabSets, TabSetSnapshot};
 use crate::ai::blocklist::SerializedBlockListItem;
@@ -17,7 +18,6 @@ use crate::app_state::{
     SplitDirection, TabSnapshot, TerminalPaneSnapshot, WindowSnapshot,
 };
 use crate::tab::SelectedTabColor;
-use crate::terminal::model::block::SerializedBlock;
 
 #[derive(Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -90,11 +90,17 @@ struct Child {
 }
 
 #[derive(Deserialize)]
-struct Stored {
+struct Stored<'a> {
     session: Session,
-    #[serde(default)]
-    blocks: HashMap<String, Vec<SerializedBlock>>,
+    #[serde(borrow, default)]
+    blocks: RawBlockLists<'a>,
 }
+
+/// The host's `{ "<pane hex>": [block, ...] }`, oldest first, each block left unparsed.
+type RawBlockLists<'a> = HashMap<String, Vec<&'a RawValue>>;
+
+/// Restored panes' earlier blocks, by pane id.
+pub(crate) type BlockLists = HashMap<PaneUuid, Vec<SerializedBlockListItem>>;
 
 /// What a saved layout brings back at startup.
 pub(crate) struct Loaded {
@@ -109,20 +115,7 @@ pub(crate) struct Loaded {
 /// to the shown thread.
 pub(crate) fn load(json: &str) -> serde_json::Result<Loaded> {
     let stored: Stored = serde_json::from_str(json)?;
-    let block_lists = stored
-        .blocks
-        .into_iter()
-        .filter_map(|(uuid, blocks)| {
-            let uuid = hex::decode(uuid).ok()?;
-            let items = blocks
-                .into_iter()
-                .map(|block| SerializedBlockListItem::Command {
-                    block: Box::new(block),
-                })
-                .collect();
-            Some((PaneUuid(uuid), items))
-        })
-        .collect();
+    let block_lists = parse_block_lists(stored.blocks);
     let Session {
         windows,
         active_window_index,
@@ -165,6 +158,35 @@ pub(crate) fn load(json: &str) -> serde_json::Result<Loaded> {
         app_state,
         tab_sets,
     })
+}
+
+/// Reads the blocks the host hands over with an unloaded thread, in the same form as at startup.
+pub(crate) fn block_lists(json: &str) -> serde_json::Result<BlockLists> {
+    Ok(parse_block_lists(serde_json::from_str(json)?))
+}
+
+/// Skips blocks that don't parse, as from another Warp build. At startup, one would otherwise
+/// lose every thread's tabs, and the next save would write over them.
+fn parse_block_lists(blocks: RawBlockLists) -> BlockLists {
+    blocks
+        .into_iter()
+        .filter_map(|(uuid, blocks)| {
+            let uuid = hex::decode(uuid).ok()?;
+            let items = blocks
+                .into_iter()
+                .filter_map(|block| match serde_json::from_str(block.get()) {
+                    Ok(block) => Some(SerializedBlockListItem::Command {
+                        block: Box::new(block),
+                    }),
+                    Err(err) => {
+                        log::warn!("Skipping an unreadable saved block: {err}");
+                        None
+                    }
+                })
+                .collect();
+            Some((PaneUuid(uuid), items))
+        })
+        .collect()
 }
 
 /// The layout to send the host, or None when there's nothing to restore: e.g. the page is still
