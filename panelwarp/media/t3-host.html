@@ -9,6 +9,8 @@
     canvas { display: block; width: 100vw; height: 100vh; outline: none; }
     /* While a new thread waits, Warp still shows the old thread's tabs */
     .thread-waiting canvas { opacity: 0; pointer-events: none; }
+    /* While an unloaded thread's blocks load, the old thread's tabs stay in view but take no clicks */
+    .blocks-loading canvas { pointer-events: none; }
 
     #loading {
       position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column;
@@ -59,6 +61,8 @@
     const KEEPALIVE_MS = 20000;
     const SETTINGS_PATH = '/api/warp/settings';
     const LEASE_PATH = '/api/warp/lease';
+    const BLOCKS_PATH = '/api/warp/blocks';
+    const BLOCKS_TIMEOUT_MS = 3000;
     const embedded = window.parent !== window;
     const toParent = (msg) => window.parent.postMessage(msg, location.origin);
     const fromParent = (e) => e.source === window.parent && e.origin === location.origin;
@@ -125,6 +129,13 @@
     // Whether Warp's startup tabs have their thread: Warp started on one, or the first key passed
     // to the hook took them
     let startupAdopted = false;
+    // Each thread's terminal panes in the saved layout, and the threads Warp has unloaded: those
+    // the last save flags, or before it, every thread but the one Warp started on. An unloaded
+    // thread's blocks are fetched before Warp shows it
+    let groupPanes = new Map();
+    let unloadedThreads = new Set();
+    // The unloaded thread whose blocks are being fetched
+    let blockFetch = null;
     // When the user clicks through threads, T3's route changes come 40-110 ms apart, too far apart
     // for Warp to keep only the last, and each new key starts a shell. So a new key waits until it
     // has stayed the latest this long (docs/thread-tabs-plan.md, "Switching")
@@ -150,6 +161,8 @@
       }
       // T3 sends the thread again on every warp-ready, and the wait counts from the first
       if (newThreadWait?.key === thread.key) return;
+      blockFetch = null;
+      holdForBlocks(false);
       clearTimeout(newThreadWait?.timer);
       newThreadWait = { key: thread.key, timer: framesHeld ? null : startWaitTimer() };
       waitCount++;
@@ -185,18 +198,88 @@
           }),
         );
       }
+      const { key } = thread;
+      if (!key || typeof showThreadHook !== 'function' || !unloadedThreads.has(key)) {
+        showWarpThread(null);
+        return;
+      }
+      // T3 sends the thread again on every warp-ready
+      if (blockFetch?.key === key) return;
+      // Keys and clicks are held meanwhile, since Warp still shows the previous thread
+      const fetching = { key };
+      blockFetch = fetching;
+      holdForBlocks(true);
+      fetchBlocks(groupPanes.get(key) ?? []).then((blocks) => {
+        // The latest thread wins
+        if (blockFetch === fetching) showWarpThread(blocks);
+      });
+    }
+
+    function holdForBlocks(held) {
+      if (held) keyHolds.add('blocks');
+      else keyHolds.delete('blocks');
+      document.documentElement.classList.toggle('blocks-loading', held);
+    }
+
+    function showWarpThread(blocks) {
+      blockFetch = null;
+      holdForBlocks(false);
       // Every pane reads the hash when it connects, so it changes right before the tabs do. Without
       // the hook, Warp hasn't started yet or is a build with one tab list for every thread
       setPtyParam('default_cwd', thread.cwd);
-      if (thread.key) {
-        setPtyParam('thread', thread.key);
-        if (typeof showThreadHook === 'function') {
-          showThreadHook(thread.key);
-          knownThreads.add(thread.key);
-          startupAdopted = true;
-        }
+      if (!thread.key) return;
+      setPtyParam('thread', thread.key);
+      if (typeof showThreadHook === 'function') {
+        showThreadHook(thread.key, blocks ?? undefined);
+        knownThreads.add(thread.key);
+        unloadedThreads.delete(thread.key);
+        startupAdopted = true;
       }
     }
+
+    // Finished blocks of the panes, as Warp reads them (`{ "<pane>": [block, ...] }`), or null when
+    // there are none or they can't be read in time
+    async function fetchBlocks(panes) {
+      if (!panes.length) return null;
+      try {
+        const response = await fetch(`${BLOCKS_PATH}?panes=${panes.join(',')}`, {
+          cache: 'no-store',
+          signal: AbortSignal.timeout(BLOCKS_TIMEOUT_MS),
+        });
+        if (response.ok) {
+          // A T3 server started before this page was updated has no blocks route, and a built one
+          // answers it with its app page. Anything but a JSON object would make Warp drop the layout
+          const text = await response.text();
+          const blocks = JSON.parse(text);
+          if (blocks && typeof blocks === 'object' && !Array.isArray(blocks)) return text;
+          console.warn("Warp's blocks weren't loaded: not a JSON object");
+          return null;
+        }
+        console.warn(`Warp's blocks weren't loaded: ${response.status}`);
+      } catch (error) {
+        console.warn("Warp's blocks weren't loaded", error);
+      }
+      return null;
+    }
+
+    // Warp hands over each finished block (host_session::save_block in app/src/platform/wasm.rs).
+    // They're saved one at a time, in order, and a failed save loses its block
+    let blockSaves = Promise.resolve();
+    window.warpPanelSaveBlock = (paneHex, json) => {
+      blockSaves = blockSaves.then(async () => {
+        try {
+          const response = await fetch(`${BLOCKS_PATH}/${paneHex}`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: json,
+            signal: AbortSignal.timeout(15000),
+          });
+          if (!response.ok) console.warn(`A Warp block wasn't saved: ${response.status}`);
+        } catch (error) {
+          console.warn("A Warp block wasn't saved", error);
+        }
+      });
+    };
 
     // Proxies like Cloudflare close a connection after about 100 s without traffic, and an idle
     // shell sends nothing. Warp's built warp.js constructs `WebSocket` by its global name and sets
@@ -496,18 +579,34 @@
     let leasePanes = null;
     let leaseSocket = null;
     let leaseRetryMs = 1000;
-    // Every terminal pane id in a saved layout, in `windows` and in every thread's group
-    function layoutPanes(json) {
+    const parseLayout = (json) => {
+      try {
+        return JSON.parse(json);
+      } catch {
+        return null;
+      }
+    };
+    // Every terminal pane id in a saved layout or part of one, like a thread's group
+    function layoutPanes(layout) {
       const panes = new Set();
       const walk = (value) => {
         if (!value || typeof value !== 'object') return;
         if (typeof value.terminal?.uuid === 'string') panes.add(value.terminal.uuid);
         for (const child of Object.values(value)) walk(child);
       };
-      try {
-        walk(JSON.parse(json));
-      } catch {}
+      walk(layout);
       return [...panes];
+    }
+    const readGroupPanes = (session) =>
+      new Map(Object.entries(session?.groups ?? {}).map(([key, group]) => [key, layoutPanes(group)]));
+    // The panes Warp restores at startup (host_layout::load): the shown thread's group, or
+    // `windows` in a file without groups
+    function startupPanes(json) {
+      const session = json === null ? null : parseLayout(json);
+      if (!session) return [];
+      const key = thread?.key || session.activeGroup;
+      if (!key || !Object.keys(session.groups ?? {}).length) return layoutPanes(session.windows);
+      return session.groups[key] ? layoutPanes(session.groups[key]) : [];
     }
     function sendLease() {
       if (leasePanes && leaseSocket?.readyState === WebSocket.OPEN) leaseSocket.send(JSON.stringify({ panes: leasePanes }));
@@ -529,17 +628,25 @@
     }
     // From startup, the layout fetched, before Warp saves
     layout.then(({ json }) => {
-      leasePanes ??= json === null ? [] : layoutPanes(json);
+      leasePanes ??= json === null ? [] : layoutPanes(parseLayout(json));
       connectLease();
     });
 
     async function loadWarp() {
-      const [{ default: init }, module, { tabId, json }] = await Promise.all([warpJs, wasmModule, layout]);
+      // The startup thread's blocks load with the wasm. Warp only takes those of the panes it
+      // restores, so a thread that changes before it starts gets none
+      const startupBlocks = layout.then(({ json }) => fetchBlocks(startupPanes(json)));
+      const [{ default: init }, module, { tabId, json }, blocks] = await Promise.all([
+        warpJs,
+        wasmModule,
+        layout,
+        startupBlocks,
+      ]);
       phase('compiled');
       settingsRead = true;
-      // Read once at startup (host_session::load), with no saved blocks yet. Warp shows the group
-      // of the thread T3 shows and keeps the others as snapshots. A file from before thread tabs
-      // has no groups, and Warp gives its tabs to this thread
+      // Read once at startup (host_session::load). Warp shows the group of the thread T3 shows
+      // and keeps the others as snapshots. A file from before thread tabs has no groups, and Warp
+      // gives its tabs to this thread
       window.warpPanelSession = () => {
         if (json === null) return null;
         const session = JSON.parse(json);
@@ -551,12 +658,19 @@
           if (session.activeGroup) knownThreads.add(session.activeGroup);
           startupAdopted = true;
         }
-        return JSON.stringify({ session, blocks: {} });
+        groupPanes = readGroupPanes(session);
+        unloadedThreads = new Set([...groupPanes.keys()].filter((key) => key !== session.activeGroup));
+        return `{"session":${JSON.stringify(session)},"blocks":${blocks ?? '{}'}}`;
       };
       const save = saveLayouts(tabId);
       window.warpPanelSaveSession = (json) => {
         save(json);
-        leasePanes = layoutPanes(String(json));
+        const session = parseLayout(String(json));
+        groupPanes = readGroupPanes(session);
+        unloadedThreads = new Set(
+          Object.entries(session?.groups ?? {}).flatMap(([key, group]) => (group.unloaded ? [key] : [])),
+        );
+        leasePanes = layoutPanes(session);
         sendLease();
       };
       try {
@@ -677,8 +791,8 @@
       'pointerdown',
       (e) => {
         if (e.pointerType === 'mouse') document.querySelector('canvas')?.focus();
-        // During a hold the canvas takes no clicks, so nothing cancels the browser's focus change,
-        // which would move the focus to the page
+        // During a hold the canvas takes no clicks (thread-waiting and blocks-loading), so nothing
+        // cancels the browser's focus change, which would move the focus to the page
         if (keyHolds.size) e.preventDefault();
       },
       true,
