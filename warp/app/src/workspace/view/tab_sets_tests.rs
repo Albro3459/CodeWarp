@@ -1308,7 +1308,7 @@ fn test_unloading_frees_the_threads_views() {
         initialize_app(&mut app);
         let workspace = mock_workspace(&mut app);
 
-        let (pane_group, terminal_view, terminal_manager) =
+        let (pane_group, terminal_view, terminal_manager, focus_state) =
             workspace.update(&mut app, |workspace, ctx| {
                 show(workspace, &["t0"], ctx);
                 let pane_group = workspace.active_tab_pane_group();
@@ -1319,10 +1319,13 @@ fn test_unloading_frees_the_threads_views() {
                         .expect("the tab has a terminal")
                 };
                 let terminal_manager = pane_group.as_ref(ctx).terminal_managers(ctx).remove(0);
+                // Freed only when the views' subscriptions to settings models go with them
+                let focus_state = pane_group.as_ref(ctx).focus_state_handle().downgrade();
                 (
                     pane_group.downgrade(),
                     terminal_view.downgrade(),
                     terminal_manager.downgrade(),
+                    focus_state,
                 )
             });
 
@@ -1341,6 +1344,7 @@ fn test_unloading_frees_the_threads_views() {
                 terminal_manager.upgrade(ctx).is_none(),
                 "terminal manager still held"
             );
+            assert!(focus_state.upgrade(ctx).is_none(), "focus state still held");
         });
     });
 }

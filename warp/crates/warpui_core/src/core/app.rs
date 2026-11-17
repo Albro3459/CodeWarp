@@ -22,7 +22,7 @@ use rustc_hash::FxHashMap;
 use warp_errors::report_error;
 
 use super::{
-    ActionCallback, BlurContext, FocusContext, GlobalActionCallback, GlobalShortcut,
+    ActionCallback, BlurContext, DroppedItems, FocusContext, GlobalActionCallback, GlobalShortcut,
     InvalidationCallback, Observation, PendingUnsubscribes, RefCounts, Subscription, TaskCallback,
     TypedActionCallback, ViewType, autotracking,
 };
@@ -3405,6 +3405,7 @@ impl AppContext {
             if dropped_items.is_empty() {
                 break;
             }
+            self.remove_subscriptions_of_dropped(&dropped_items);
 
             for model_id in dropped_items.models {
                 self.models.remove(&model_id);
@@ -3460,6 +3461,34 @@ impl AppContext {
                 autotracking::remove_view(current_window_id, view_id);
             }
         }
+    }
+
+    /// Removes the subscriptions and observations that dropped entities made. Otherwise they stay
+    /// until their emitter next emits, which for a settings singleton may be never, and their
+    /// callbacks can hold handles that keep other entities alive.
+    fn remove_subscriptions_of_dropped(&mut self, dropped_items: &DroppedItems) {
+        let dropped_ids: EntityIdSet = dropped_items
+            .models
+            .iter()
+            .copied()
+            .chain(dropped_items.views.iter().map(|(_, view_id)| *view_id))
+            .collect();
+        self.subscriptions.retain(|_, subscriptions| {
+            subscriptions.retain(|subscription| match subscription {
+                Subscription::FromModel { model_id, .. } => !dropped_ids.contains(model_id),
+                Subscription::FromView { view_id, .. } => !dropped_ids.contains(view_id),
+                Subscription::FromApp { .. } => true,
+            });
+            !subscriptions.is_empty()
+        });
+        self.observations.retain(|_, observations| {
+            observations.retain(|observation| match observation {
+                Observation::FromModel { model_id, .. } => !dropped_ids.contains(model_id),
+                Observation::FromView { view_id, .. } => !dropped_ids.contains(view_id),
+                Observation::FromApp { .. } => true,
+            });
+            !observations.is_empty()
+        });
     }
 
     fn flush_effects(&mut self) {

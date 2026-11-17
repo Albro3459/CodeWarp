@@ -104,7 +104,9 @@ impl ContextFlag {
     }
 
     /// Embedded in a host app (the VS Code panel, `remote_tty`): no update prompts, network log,
-    /// reward modal, forced side panel, Warp Essentials or MCP servers.
+    /// reward modal, forced side panel, Warp Essentials or MCP servers. No page URL updates either,
+    /// since the host owns the page. In T3 they wait for a cloud object load that never comes, so
+    /// each pane focus left a task waiting.
     pub fn set_embedded_only() {
         disable_flag(Self::ForceSidePanelOpen);
         disable_flag(Self::ShowRewardModal);
@@ -112,6 +114,7 @@ impl ContextFlag {
         disable_flag(Self::NetworkLogConsole);
         disable_flag(Self::WarpEssentials);
         disable_flag(Self::ShowMCPServers);
+        disable_flag(Self::DynamicBrowserUrl);
     }
 
     // ContextFlag flag sets:

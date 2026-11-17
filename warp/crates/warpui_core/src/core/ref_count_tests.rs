@@ -176,3 +176,186 @@ fn test_weak_view_handle_fails_after_last_strong_handle_dropped_in_event_callbac
         });
     });
 }
+
+/// Test that dropping a subscriber drops the subscriptions and observations it made, along with
+/// what their callbacks hold, while the emitter lives on and never emits.
+#[test]
+fn test_dropping_subscriber_drops_its_subscriptions() {
+    /// A long-lived model, like a settings singleton.
+    struct Emitter;
+
+    impl Entity for Emitter {
+        type Event = ();
+    }
+
+    /// Held only by the subscriber's callbacks.
+    struct Captured;
+
+    impl Entity for Captured {
+        type Event = ();
+    }
+
+    struct Subscriber;
+
+    impl Entity for Subscriber {
+        type Event = ();
+    }
+
+    App::test((), |mut app| async move {
+        let emitter = app.add_model(|_| Emitter);
+        let captured = app.add_model(|_| Captured);
+        let captured_weak = captured.downgrade();
+        let subscriber = app.add_model(|ctx| {
+            let for_subscription = captured.clone();
+            ctx.subscribe_to_model(&emitter, move |_: &mut Subscriber, _, _, _| {
+                let _ = &for_subscription;
+            });
+            ctx.observe(&emitter, move |_: &mut Subscriber, _, _| {
+                let _ = &captured;
+            });
+            Subscriber
+        });
+
+        // Dropped items are removed when the next update flushes its effects
+        drop(subscriber);
+        app.update(|_| {});
+        app.read(|ctx| {
+            assert!(
+                captured_weak.upgrade(ctx).is_none(),
+                "captured model still held"
+            );
+            assert!(!ctx.subscriptions.contains_key(&emitter.id()));
+            assert!(!ctx.observations.contains_key(&emitter.id()));
+        });
+    });
+}
+
+/// Same as the model test above, for a view subscriber.
+#[test]
+fn test_dropping_view_subscriber_drops_its_subscriptions() {
+    use crate::elements::Empty;
+    use crate::platform::WindowStyle;
+
+    struct Emitter;
+
+    impl Entity for Emitter {
+        type Event = ();
+    }
+
+    struct Captured;
+
+    impl Entity for Captured {
+        type Event = ();
+    }
+
+    struct SubscriberView;
+
+    impl Entity for SubscriberView {
+        type Event = ();
+    }
+
+    impl super::super::View for SubscriberView {
+        fn render(&self, _: &AppContext) -> Box<dyn crate::Element> {
+            Empty::new().finish()
+        }
+
+        fn ui_name() -> &'static str {
+            "SubscriberView"
+        }
+    }
+
+    impl super::super::TypedActionView for SubscriberView {
+        type Action = ();
+    }
+
+    App::test((), |mut app| async move {
+        let emitter = app.add_model(|_| Emitter);
+        let captured = app.add_model(|_| Captured);
+        let captured_weak = captured.downgrade();
+        let (window_id, _root) = app.add_window(WindowStyle::NotStealFocus, |_| SubscriberView);
+        let subscriber = app.add_view(window_id, |ctx| {
+            ctx.subscribe_to_model(&emitter, move |_: &mut SubscriberView, _, _, _| {
+                let _ = &captured;
+            });
+            SubscriberView
+        });
+
+        drop(subscriber);
+        app.update(|_| {});
+        app.read(|ctx| {
+            assert!(
+                captured_weak.upgrade(ctx).is_none(),
+                "captured model still held"
+            );
+            assert!(!ctx.subscriptions.contains_key(&emitter.id()));
+        });
+    });
+}
+
+/// Test that a subscriber dropped while its emitter's event runs loses its subscription once the
+/// event ends, though `emit_event` puts it back with the others, and that the emitter's other
+/// subscribers still get later events.
+#[test]
+fn test_subscriber_dropped_during_emit_drops_its_subscriptions() {
+    struct Emitter;
+
+    impl Entity for Emitter {
+        type Event = ();
+    }
+
+    struct Captured;
+
+    impl Entity for Captured {
+        type Event = ();
+    }
+
+    struct Subscriber;
+
+    impl Entity for Subscriber {
+        type Event = ();
+    }
+
+    /// Holds the only handle to the subscriber and drops it on the emitter's first event.
+    struct Holder {
+        subscriber: Option<ModelHandle<Subscriber>>,
+        events: usize,
+    }
+
+    impl Entity for Holder {
+        type Event = ();
+    }
+
+    App::test((), |mut app| async move {
+        let emitter = app.add_model(|_| Emitter);
+        let captured = app.add_model(|_| Captured);
+        let captured_weak = captured.downgrade();
+        let subscriber = app.add_model(|ctx| {
+            ctx.subscribe_to_model(&emitter, move |_: &mut Subscriber, _, _, _| {
+                let _ = &captured;
+            });
+            Subscriber
+        });
+        let holder = app.add_model(|ctx| {
+            ctx.subscribe_to_model(&emitter, |holder: &mut Holder, _, _, _| {
+                holder.subscriber.take();
+                holder.events += 1;
+            });
+            Holder {
+                subscriber: Some(subscriber),
+                events: 0,
+            }
+        });
+
+        emitter.update(&mut app, |_, ctx| ctx.emit(()));
+        app.read(|ctx| {
+            assert!(
+                captured_weak.upgrade(ctx).is_none(),
+                "captured model still held"
+            );
+            assert_eq!(ctx.subscriptions[&emitter.id()].len(), 1);
+        });
+
+        emitter.update(&mut app, |_, ctx| ctx.emit(()));
+        holder.read(&app, |holder, _| assert_eq!(holder.events, 2));
+    });
+}
