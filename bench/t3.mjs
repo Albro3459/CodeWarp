@@ -109,6 +109,38 @@ export async function setT3Settings(chrome, values) {
   }
 }
 
+/** Sends one request over T3's `/ws` RPC socket, as T3's client does, and resolves to its value.
+ * Effect RPC's JSON protocol: a `Request` goes out and an `Exit` comes back */
+export async function t3Rpc(chrome, tag, payload) {
+  const url = new URL('/ws', T3_ORIGIN.replace(/^http/, 'ws'));
+  url.searchParams.set('orchestrationProtocol', '2');
+  const ws = new WebSocket(url, { headers: { cookie: await t3Cookie(chrome), origin: T3_ORIGIN } });
+  try {
+    return await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`${tag} got no answer in 30 s`)), 30000);
+      ws.on('error', reject);
+      ws.on('unexpected-response', (_, response) => reject(new Error(`/ws answered ${response.statusCode}`)));
+      ws.on('close', (code) => reject(new Error(`/ws closed with ${code} before ${tag} answered`)));
+      ws.on('open', () => ws.send(JSON.stringify({ _tag: 'Request', id: '1', tag, payload, headers: [] })));
+      ws.on('message', (data) => {
+        const message = JSON.parse(data.toString());
+        if (message._tag === 'Ping') ws.send(JSON.stringify({ _tag: 'Pong' }));
+        if (message._tag !== 'Exit' || String(message.requestId) !== '1') return;
+        clearTimeout(timer);
+        if (message.exit._tag === 'Success') resolve(message.exit.value);
+        else reject(new Error(`${tag} failed: ${JSON.stringify(message.exit).slice(0, 500)}`));
+      });
+    });
+  } finally {
+    ws.close();
+  }
+}
+
+/** Sends an orchestration command the way T3's client does (`thread.create`, `thread.archive`,
+ * `thread.unarchive`, `thread.delete`), with a fresh command id */
+export const t3Dispatch = (chrome, command) =>
+  t3Rpc(chrome, 'orchestration.dispatchCommand', { commandId: crypto.randomUUID(), ...command });
+
 /** URL of the Warp PTY route on the dev origin, as the host page builds it */
 export function ptyUrl(params) {
   const url = new URL('/api/warp/pty', T3_ORIGIN.replace(/^http/, 'ws'));

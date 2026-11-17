@@ -3,6 +3,7 @@
 //   node bench/surface.mjs <check>
 // The dev server must run with T3CODE_WARP_BUNDLE_DIR and T3CODE_PANELWARP_DIR set, and the bench
 // Chrome must hold a session on BENCH_T3_ORIGIN (see t3.mjs)
+import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -29,10 +30,13 @@ import {
   attachWarpFrame,
   checkT3,
   closeOtherBrowser,
+  daemonPid,
   openOtherBrowser,
   openT3,
   ptyUrl,
   t3Cookie,
+  t3Dispatch,
+  t3Rpc,
   t3ServerPid,
 } from './t3.mjs';
 
@@ -799,6 +803,44 @@ const scenarios = {
    * Takes about 5 minutes */
   async leaseclient({ chrome }) {
     return leaseClientChecks(chrome);
+  },
+
+  /** Step 6 of docs/thread-tabs-plan.md, archive and delete in one page: the shown thread keeps its
+   * dead tabs, starts no shell, keeps Cmd+T and drops its undo entries, and comes back after an
+   * unarchive with one fresh tab. A tab split after the archive keeps only its new pane. A hidden
+   * thread's set is deleted, and comes back fresh. A deleted thread's shells and blocks go. Other
+   * threads keep their shells. Creates its own threads and deletes them at the end. Needs one
+   * thread Warp runs on in the sidebar, whose project the new threads go in */
+  async archive({ chrome }) {
+    return withBenchThreads(chrome, (made) => archiveChecks(chrome, made));
+  },
+
+  /** Step 6: a thread unloaded in one browser tab and live in another is archived. Its shells die
+   * in both and its blocks are gone. Needs 6 threads Warp runs on in the sidebar */
+  async archivetabs({ chrome }) {
+    return withBenchThreads(chrome, (made) => archiveTabsChecks(chrome, made));
+  },
+
+  /** Step 6: a page's sockets are down while its shown thread is archived. Once they're back, the
+   * pane gets the exit from the daemon's replay of ended sessions, and nothing retries against a
+   * 404. Needs one thread Warp runs on in the sidebar */
+  async archiveoffline({ chrome }) {
+    return withBenchThreads(chrome, (made) => archiveOfflineChecks(chrome, made));
+  },
+
+  /** Step 6 with a Warp bundle from before it (step 5) and the new daemon: an archived thread's
+   * panes still get the exit and close as before, and the last tab is replaced by a new shell.
+   * Needs one thread Warp runs on in the sidebar */
+  async archiveold({ chrome }) {
+    return withBenchThreads(chrome, (made) => archiveOldChecks(chrome, made));
+  },
+
+  /** Step 6: a program that prints on SIGHUP in a shown thread. Archived, its last output reaches
+   * the pane before "thread_closed" and the banner: a zsh trap, and a child program with a SIGHUP
+   * handler. A zsh trap waiting on a long foreground `sleep` can't run before the SIGKILL 2 s
+   * later, which the bench reports too. Needs one thread Warp runs on in the sidebar */
+  async archivehup({ chrome }) {
+    return withBenchThreads(chrome, (made) => archiveHupChecks(chrome, made));
   },
 
   /** Step 4, item 8: a shell in the surface keeps running while T3's server restarts, and its pane
@@ -3037,6 +3079,633 @@ async function bootFocusChecks(chrome) {
   if (openedShelf) await t3.page.locator('[data-testid=sidebar-settled-shelf-toggle]').click();
   await t3.page.close();
   return { home: homeShell.pid, results };
+}
+
+/** For addInitScript in Warp's frame: while `window.__benchHold.on`, T3's warp-thread and
+ * warp-visibility messages never reach the host page, so Warp keeps showing its thread. The
+ * listener comes before the host page's. Like the probe it also runs in the frame's first, empty
+ * document */
+const holdWarpMessages = () => {
+  if (window.parent === window || window.__benchHold) return;
+  if (!location.pathname.startsWith('/api/warp/') && location.href !== 'about:blank') return;
+  window.__benchHold = { on: false, held: [] };
+  window.addEventListener('message', (e) => {
+    if (!window.__benchHold.on || !['warp-thread', 'warp-visibility'].includes(e.data?.type)) return;
+    window.__benchHold.held.push(e.data.type);
+    e.stopImmediatePropagation();
+  });
+};
+
+/** Keeps Warp showing the thread T3 shows now, in its frame where it is now. Archiving the thread a
+ * page shows makes T3 leave its route for a new draft, which has no Warp, so T3 hides the frame
+ * and sends nothing more. Warp's shown set stays the archived thread's, and this lets the bench
+ * see it and type in it. Off again before going to another thread */
+async function pinWarp(t3, warp, on) {
+  if (on) {
+    const rect = await t3.page.evaluate(() => {
+      const { x, y, width, height } = document.querySelector('[data-testid=warp-frame]').getBoundingClientRect();
+      return { x, y, width, height };
+    });
+    await t3.page.evaluate((r) => {
+      const style = document.createElement('style');
+      style.id = 'bench-pin';
+      style.textContent = `[data-testid=warp-frame] { visibility: visible !important; pointer-events: auto !important;
+        left: ${r.x}px !important; top: ${r.y}px !important; width: ${r.width}px !important; height: ${r.height}px !important;
+        clip-path: none !important; z-index: 2147483000 !important; }`;
+      document.head.append(style);
+    }, rect);
+  } else {
+    await t3.page.evaluate(() => document.getElementById('bench-pin')?.remove());
+  }
+  await warp.frame.evaluate((on) => (window.__benchHold.on = on), on);
+}
+
+/** The environment the dev server serves, which thread rows and routes carry */
+const environmentId = () => fs.readFileSync(path.join(T3_STATE_DIR, 'environment-id'), 'utf8').trim();
+
+/** Creates throwaway threads with `thread.create`, as T3's client does, and deletes them all at the
+ * end, archived or not. `run(made)` gets `made.create(from, names)`, which copies the project and
+ * model of the thread `from` and returns `{ name, id, key }` for each */
+async function withBenchThreads(chrome, run) {
+  const ids = [];
+  const label = crypto.randomBytes(2).toString('hex');
+  const made = {
+    async create(from, names) {
+      const { thread } = await t3Rpc(chrome, 'orchestration.getThreadProjection', { threadId: from });
+      const threads = [];
+      for (const name of names) {
+        const id = crypto.randomUUID();
+        await t3Dispatch(chrome, {
+          type: 'thread.create',
+          createdBy: 'user',
+          creationSource: 'web',
+          threadId: id,
+          projectId: thread.projectId,
+          title: `bench ${label} ${name}`,
+          modelSelection: thread.modelSelection,
+          runtimeMode: thread.runtimeMode,
+          interactionMode: thread.interactionMode,
+          branch: null,
+          worktreePath: null,
+        });
+        ids.push(id);
+        threads.push({ name, id, key: id });
+      }
+      return threads;
+    },
+  };
+  try {
+    return await run(made);
+  } finally {
+    // Pages a failed check left open, so the bench Chrome stays light
+    for (const page of chrome.browser.contexts()[0].pages()) {
+      if (page.url().startsWith(T3_ORIGIN) || page.url() === 'about:blank') await page.close().catch(() => {});
+    }
+    for (const id of ids) await t3Dispatch(chrome, { type: 'thread.delete', threadId: id }).catch(() => {});
+  }
+}
+
+/** Waits for each thread's sidebar row and sets its `row` */
+async function findRows(t3, threads) {
+  for (const thread of threads) {
+    const row = t3.page.locator(`${THREAD_ROW}[data-sidebar-row$=":${thread.id}"]`).first();
+    if ((await within(20000, async () => (await row.count()) > 0)) === null) throw new Error(`no sidebar row for ${thread.name}`);
+    thread.row = await row.getAttribute('data-sidebar-row');
+  }
+}
+
+/** Archives or deletes a thread from its row's menu in the sidebar, as a person would */
+async function threadMenu(t3, thread, item) {
+  const row = t3.page.locator(`${THREAD_ROW}[data-sidebar-row$=":${thread.id}"]`).first();
+  await row.click({ button: 'right' });
+  await t3.page.locator(`[data-testid=context-menu-item-${item}]`).click();
+  // Delete asks first, and archive does when confirmThreadArchive is on
+  const dialog = t3.page.locator('[role=alertdialog]').last();
+  if ((await within(item === 'delete' ? 5000 : 800, () => dialog.isVisible())) !== null) {
+    await dialog.getByRole('button', { name: 'Confirm' }).click();
+  }
+  // The menu took the focus
+  if (await frameLocator(t3).isVisible()) await refocusWarp(t3);
+}
+
+/** Shells the PTY daemon runs now, by pid */
+function daemonShells() {
+  const daemon = daemonPid();
+  return execFileSync('ps', ['-axo', 'pid=,ppid='])
+    .toString()
+    .trim()
+    .split('\n')
+    .map((line) => line.trim().split(/\s+/).map(Number))
+    .filter(([, ppid]) => ppid === daemon)
+    .map(([pid]) => pid);
+}
+
+const blockFile = (pane) => path.join(T3_STATE_DIR, 'warp/blocks', `${pane}.jsonl`);
+
+/** The focused pane's shell: its pid, pane and the thread its socket carries */
+async function focusedPane(t3, warp, name) {
+  await refocusWarp(t3);
+  const { pid, socket } = await focusedShell(t3, warp, name);
+  const { pane, thread } = (await snapshot(warp)).sockets[socket];
+  return { pid, pane, thread };
+}
+
+/** The control messages each pane's last socket got, as text */
+async function exitsOf(warp, panes) {
+  const sockets = await paneSockets(warp, panes);
+  return panes.map((pane) => sockets.filter((socket) => socket.pane === pane).at(-1)?.control.map((c) => c.kind).join(',') ?? 'no socket');
+}
+
+/** PTY sockets the frame opened after `from` (an index into the probe's records) */
+const socketsSince = async (warp, from) => (await snapshot(warp)).sockets.slice(from).filter((socket) => socket.path === '/api/warp/pty');
+
+/** How many shells the daemon's log says closeThread ended, from the log's `from` byte on */
+const daemonLog = path.join(T3_STATE_DIR, 'warp/daemon/pty-host.log');
+const logSize = () => fs.statSync(daemonLog).size;
+const closedInLog = (from) =>
+  fs.readFileSync(daemonLog, 'utf8').slice(from).split('\n').filter((line) => line.includes('closed') && line.includes('of thread'));
+
+/** Typing in the focused pane, which should run nowhere: the pid it ran in, or 'nowhere' */
+async function typedIn(t3, warp, name) {
+  const where = await whereTyped(t3, warp, name);
+  return where ? `shell ${where.pid}` : 'nowhere';
+}
+
+/** Gives Warp the focus until it keeps it for 300 ms. T3 focuses the composer of a thread with no
+ * messages, or of the draft it goes to after an archive, a moment after its route changes */
+async function refocusWarp(t3) {
+  for (let i = 0; i < 10; i++) {
+    await frameLocator(t3).focus();
+    await sleep(300);
+    if ((await frameState(t3))?.focused) return;
+  }
+}
+
+/** Shows a thread's Warp tabs, then gives Warp the focus again: T3 focuses the composer of a
+ * thread with no messages once its route loads */
+async function showFocused(chrome, t3, warp, row) {
+  const panes = await showThreadTabs(chrome, t3, warp, row);
+  await refocusWarp(t3);
+  return panes;
+}
+
+/** The archive scenario's checks */
+async function archiveChecks(chrome, made) {
+  const start = await withWaits(chrome);
+  await start.addInitScript(holdWarpMessages);
+  const t3 = await openT3(chrome, '/', { page: start, init: recordThreadSwitches });
+  const { page } = t3;
+  await assertFrames(page);
+  const openedShelf = await openSettledShelf(page);
+  const list = (panes) => `[${panes.map((pane) => pane.slice(0, 8)).join(', ')}]`;
+  const { threads: found, warp } = await visitWarpThreads(t3, (threads) => threads.length >= 1);
+  if (!found.length) throw new Error('need a thread Warp runs on in the sidebar');
+  const e = { ...found[0], name: 'E' };
+  e.shell = await focusedPane(t3, warp, 'archive-E.txt');
+  const created = await made.create(e.key, ['B', 'X1', 'X4', 'X2', 'X3']);
+  await findRows(t3, created);
+  const [b, x1, x4, x2, x3] = created;
+  const tabId = await tabIdOf(warp);
+  const layout = () => savedLayout(chrome, tabId);
+  const show = (row) => showFocused(chrome, t3, warp, row);
+  // Every thread's shell, with a finished block saved for it
+  for (const thread of [b, x2, x3, x4, x1]) {
+    thread.panes = await show(thread.row);
+    thread.shell = await focusedPane(t3, warp, `archive-${thread.name}.txt`);
+  }
+  await within(8000, () => [x1, x2, x3, x4].every((thread) => fs.existsSync(blockFile(thread.shell.pane))));
+  const controls = [e, b];
+  const controlsKept = () => controls.every((thread) => alive(thread.shell.pid));
+  const controlText = () => controls.map((thread) => `${thread.name}'s ${thread.shell.pid} ${alive(thread.shell.pid) ? 'alive' : 'gone'}`).join(', ');
+
+  // 1. The shown thread X1, with a split and a closed tab that could be reopened
+  await openWarpTab(t3, warp, 'Meta+d');
+  const x1Split = await focusedPane(t3, warp, 'archive-X1-split.txt');
+  await openWarpTab(t3, warp);
+  const x1Closed = await focusedPane(t3, warp, 'archive-X1-closed.txt');
+  await pressForPanes(chrome, t3, warp, 'Meta+w');
+  const x1Panes = await panesOnceSaved(chrome, warp, (panes) => panes.length === 2);
+  await within(8000, () => fs.existsSync(blockFile(x1Split.pane)));
+  const shellsBefore = daemonShells();
+  const socketsBefore = (await snapshot(warp)).sockets.length;
+  const logFrom = logSize();
+  await pinWarp(t3, warp, true);
+  const archivedAt = Date.now();
+  await threadMenu(t3, x1, 'archive');
+  const x1Pids = [x1.shell.pid, x1Split.pid, x1Closed.pid];
+  const ended = (await within(10000, async () => x1Pids.every((pid) => !alive(pid)))) === null ? null : Date.now() - archivedAt;
+  await sleep(5000);
+  await frameLocator(t3).focus();
+  const shellsAfter = daemonShells();
+  const started = shellsAfter.filter((pid) => !shellsBefore.includes(pid));
+  const newSockets = await socketsSince(warp, socketsBefore);
+  const exits = await exitsOf(warp, [x1.shell.pane, x1Split.pane]);
+  expect("the shown thread's shells end with it, the closed tab's too",
+    ended !== null && exits.every((kinds) => /thread_clos,exited$/.test(kinds)),
+    `${x1Pids.join(', ')} ${ended === null ? 'not all ended in 10 s' : `ended ${ended} ms after the menu click`}, panes got ${exits.join(' and ')}. Daemon log: ${closedInLog(logFrom).map((line) => line.replace(/^\S+ /, '')).join('; ') || 'nothing'}`);
+  const savedX1 = await layout();
+  expect('its tabs stay and no shell starts',
+    started.length === 0 && newSockets.length === 0 && savedX1?.activeGroup === x1.key && samePanes(windowPanes(savedX1.windows[0]), x1Panes),
+    `5 s after: ${started.length} new shells in the daemon, ${newSockets.length} new sockets in the page, shown ${savedX1?.activeGroup === x1.key ? 'X1' : savedX1?.activeGroup} ${list(windowPanes(savedX1?.windows[0]))}, was ${list(x1Panes)}`);
+  await frameLocator(t3).focus();
+  await page.screenshot({ path: path.join(OUT_DIR, 'archive-shown.png') });
+  const deadTyping = await typedIn(t3, warp, 'archive-X1-dead.txt');
+  expect('typing in a dead pane runs nowhere', deadTyping === 'nowhere', `typing ran ${deadTyping}. Banner in ${path.join(OUT_DIR, 'archive-shown.png')}`);
+  // 5. Its undo entries are gone: reopen closed tab brings back nothing
+  const reopened = await pressForPanes(chrome, t3, warp, 'Meta+Shift+t');
+  expect('reopen closed tab in the archived thread brings nothing back', samePanes(reopened, x1Panes) && !reopened.includes(x1Closed.pane),
+    `after reopen ${list(reopened)}, the closed tab was ${list([x1Closed.pane])}`);
+  // Cmd+T still opens a working shell, which then exits so only dead tabs are left
+  const tabAt = (await snapshot(warp)).sockets.length;
+  await openWarpTab(t3, warp);
+  const x1New = await focusedPane(t3, warp, 'archive-X1-new.txt');
+  expect('Cmd+T still opens a working shell', x1New.thread === x1.key && alive(x1New.pid) && (await socketsSince(warp, tabAt)).length === 1,
+    `shell ${x1New.pid} on thread ${x1New.thread === x1.key ? 'X1' : x1New.thread}, ${round((Date.now() - archivedAt) / 1000)} s after the archive`);
+  await startInFocusedPane(t3, warp, 'exit');
+  await within(10000, async () => !alive(x1New.pid));
+  await panesOnceSaved(chrome, warp, (panes) => samePanes(panes, x1Panes));
+
+  // Away and back. Back needs an unarchive, since T3 has no route to an archived thread
+  await pinWarp(t3, warp, false);
+  const awayFrom = (await snapshot(warp)).sockets.length;
+  const panesB = await show(b.row);
+  let savedAway = null;
+  await within(8000, async () => {
+    savedAway = await layout();
+    return savedAway?.activeGroup === b.key && !savedAway.groups?.[x1.key];
+  });
+  const typedB = await whereTyped(t3, warp, 'archive-B-1.txt');
+  expect('switching away deletes the dead set and starts nothing',
+    !savedAway?.groups?.[x1.key] && samePanes(panesB, b.panes) && typedB?.pid === b.shell.pid && (await socketsSince(warp, awayFrom)).every((s) => s.thread !== x1.key),
+    `groups ${Object.keys(savedAway?.groups ?? {}).includes(x1.key) ? 'still have' : 'no longer have'} X1, B ${list(panesB)} typing ran in ${typedB?.pid ?? 'nothing'} (B's ${b.shell.pid})`);
+  await t3Dispatch(chrome, { type: 'thread.unarchive', threadId: x1.id });
+  await findRows(t3, [x1]);
+  const waitsBefore = await waitsOf(warp);
+  const backX1 = await show(x1.row);
+  const freshX1 = await focusedPane(t3, warp, 'archive-X1-back.txt');
+  const waitsBack = (await waitsOf(warp)) - waitsBefore;
+  expect('back after an unarchive, the thread gets one fresh tab',
+    backX1.length === 1 && !x1Panes.includes(backX1[0]) && freshX1.thread === x1.key && !x1Pids.includes(freshX1.pid),
+    `X1 ${list(backX1)}, was ${list(x1Panes)}, typing ran in ${freshX1.pid} on ${freshX1.thread === x1.key ? 'X1' : freshX1.thread}, ${waitText(waitsBack)}`);
+
+  // 4. A tab split after the archive keeps its new pane
+  await show(x4.row);
+  await openWarpTab(t3, warp, 'Meta+d');
+  const x4Split = await focusedPane(t3, warp, 'archive-X4-split.txt');
+  await pinWarp(t3, warp, true);
+  await threadMenu(t3, x4, 'archive');
+  const x4Ended = await within(10000, async () => !alive(x4.shell.pid) && !alive(x4Split.pid));
+  // T3 has moved to a new draft and focused its composer
+  await refocusWarp(t3);
+  const newAt = (await snapshot(warp)).sockets.length;
+  await openWarpTab(t3, warp, 'Meta+d');
+  const x4New = await focusedPane(t3, warp, 'archive-X4-new.txt');
+  const mixed = await panesOnceSaved(chrome, warp, (panes) => panes.length === 3);
+  expect('a pane opened in a dead tab after the archive works',
+    x4Ended !== null && x4New.thread === x4.key && mixed.includes(x4New.pane) && (await socketsSince(warp, newAt)).length === 1,
+    `X4's ${x4.shell.pid} and ${x4Split.pid} ${x4Ended === null ? 'not ended' : 'ended'}, new pane's shell ${x4New.pid}, tab ${list(mixed)}`);
+  await pinWarp(t3, warp, false);
+  await show(b.row);
+  let keptX4 = null;
+  await within(8000, async () => {
+    keptX4 = (await layout())?.groups?.[x4.key];
+    return windowPanes(keptX4).length === 1;
+  });
+  await t3Dispatch(chrome, { type: 'thread.unarchive', threadId: x4.id });
+  await findRows(t3, [x4]);
+  const backX4 = await show(x4.row);
+  const typedX4 = await whereTyped(t3, warp, 'archive-X4-back.txt');
+  expect('switching away and back keeps that tab with only the new pane',
+    samePanes(windowPanes(keptX4), [x4New.pane]) && samePanes(backX4, [x4New.pane]) && typedX4?.pid === x4New.pid && (keptX4?.tabs?.length ?? 0) === 1,
+    `X4's group ${tabTrees(keptX4)} while hidden, back ${list(backX4)}, typing ran in ${typedX4?.pid ?? 'nothing'} (the new pane's ${x4New.pid})`);
+
+  // 2. A hidden live thread, X2, with a closed tab that could be reopened (5)
+  const panesX2 = await show(x2.row);
+  await openWarpTab(t3, warp);
+  const x2Closed = await focusedPane(t3, warp, 'archive-X2-closed.txt');
+  await panesOnceSaved(chrome, warp, (panes) => panes.length === 2);
+  await pressForPanes(chrome, t3, warp, 'Meta+w');
+  const panesB2 = await show(b.row);
+  const hiddenFrom = (await snapshot(warp)).sockets.length;
+  const hiddenLog = logSize();
+  const hiddenAt = Date.now();
+  await threadMenu(t3, x2, 'archive');
+  const x2Ended = (await within(10000, async () => !alive(x2.shell.pid) && !alive(x2Closed.pid))) === null ? null : Date.now() - hiddenAt;
+  let savedHidden = null;
+  const goneIn = await within(8000, async () => {
+    savedHidden = await layout();
+    return savedHidden && !savedHidden.groups?.[x2.key];
+  });
+  await sleep(3000);
+  const typedB2 = await whereTyped(t3, warp, 'archive-B-2.txt');
+  expect("a hidden thread's shells die and its set is deleted",
+    x2Ended !== null && goneIn !== null && samePanes(await shownPanes(chrome, warp), panesB2) && typedB2?.pid === b.shell.pid && (await socketsSince(warp, hiddenFrom)).length === 0,
+    `X2's ${x2.shell.pid} and closed tab's ${x2Closed.pid} ${x2Ended === null ? 'not ended' : `ended in ${x2Ended} ms`}, its group ${goneIn === null ? 'still saved' : 'gone'}. B typing ran in ${typedB2?.pid ?? 'nothing'}. Daemon log: ${closedInLog(hiddenLog).map((line) => line.replace(/^\S+ /, '')).join('; ') || 'nothing'}`);
+  const reopenB = await pressForPanes(chrome, t3, warp, 'Meta+Shift+t');
+  expect('reopen closed tab in another thread brings nothing from it', samePanes(reopenB, panesB2),
+    `B ${list(panesB2)}, after reopen ${list(reopenB)}`);
+  await t3Dispatch(chrome, { type: 'thread.unarchive', threadId: x2.id });
+  await findRows(t3, [x2]);
+  const waitsBefore2 = await waitsOf(warp);
+  const shownAt = await pageNow(warp);
+  const backX2 = await show(x2.row);
+  const freshX2 = await focusedPane(t3, warp, 'archive-X2-back.txt');
+  const waitsX2 = (await waitsOf(warp)) - waitsBefore2;
+  const x2Sockets = (await snapshot(warp)).sockets.filter((socket) => socket.created > shownAt && socket.path === '/api/warp/pty');
+  const reopenX2 = await pressForPanes(chrome, t3, warp, 'Meta+Shift+t');
+  expect('shown again, it gets one fresh tab, and reopen brings nothing back',
+    backX2.length === 1 && !panesX2.includes(backX2[0]) && freshX2.thread === x2.key && x2Sockets.length === 1 && samePanes(reopenX2, backX2),
+    `X2 ${list(backX2)}, was ${list(panesX2)}, typing ran in ${freshX2.pid}, ${waitText(waitsX2)}, ${x2Sockets.length} sockets opened, after reopen ${list(reopenX2)}`);
+
+  // Delete, from the sidebar, of a hidden thread
+  await show(b.row);
+  const deleteLog = logSize();
+  const deletedAt = Date.now();
+  await threadMenu(t3, x3, 'delete');
+  const x3Ended = (await within(10000, async () => !alive(x3.shell.pid))) === null ? null : Date.now() - deletedAt;
+  await within(8000, async () => !(await layout())?.groups?.[x3.key]);
+  const x3Group = (await layout())?.groups?.[x3.key];
+  expect("deleting a thread ends its shells and deletes its set",
+    x3Ended !== null && !x3Group,
+    `X3's ${x3.shell.pid} ${x3Ended === null ? 'not ended' : `ended in ${x3Ended} ms`}, its group ${x3Group ? 'still saved' : 'gone'}. Daemon log: ${closedInLog(deleteLog).map((line) => line.replace(/^\S+ /, '')).join('; ') || 'nothing'}`);
+
+  // Blocks of every pane that died with its thread are gone; the new panes' stay
+  const deadPanes = [x1.shell.pane, x1Split.pane, x1Closed.pane, x4.shell.pane, x4Split.pane, x2.shell.pane, x2Closed.pane, x3.shell.pane];
+  const kept = deadPanes.filter((pane) => fs.existsSync(blockFile(pane)));
+  expect("the closed threads' blocks are gone", kept.length === 0,
+    `${deadPanes.length - kept.length} of ${deadPanes.length} panes' blocks deleted${kept.length ? `, left: ${list(kept)}` : ''}; the new pane's ${fs.existsSync(blockFile(x4New.pane)) ? 'kept' : 'missing'}`);
+
+  // 8. Other threads kept their shells throughout
+  const typedE = await (async () => {
+    await show(e.row);
+    return whereTyped(t3, warp, 'archive-E-end.txt');
+  })();
+  expect('other threads keep their shells', controlsKept() && typedE?.pid === e.shell.pid, `${controlText()}, typing in E ran in ${typedE?.pid ?? 'nothing'}`);
+
+  if (openedShelf && (await page.locator('[data-testid=sidebar-settled-shelf-toggle]').getAttribute('aria-expanded')) === 'true') {
+    await page.locator('[data-testid=sidebar-settled-shelf-toggle]').click();
+  }
+  await page.close();
+  return { tabId, threads: [e, ...created].map(({ name, key, shell }) => ({ name, key, pid: shell?.pid })) };
+}
+
+/** Opens a T3 page and visits the first thread Warp runs on, E, with a shell in it */
+async function openWithControl(chrome, { page, init } = {}) {
+  const t3 = await openT3(chrome, '/', { page: page ?? (await withWaits(chrome)), init: init ?? recordThreadSwitches });
+  await assertFrames(t3.page);
+  const openedShelf = await openSettledShelf(t3.page);
+  const { threads, warp } = await visitWarpThreads(t3, (threads) => threads.length >= 1);
+  if (!threads.length) throw new Error('need a thread Warp runs on in the sidebar');
+  const e = { ...threads[0], name: 'E' };
+  await refocusWarp(t3);
+  e.shell = await focusedPane(t3, warp, `archive-E-${crypto.randomBytes(2).toString('hex')}.txt`);
+  return { t3, warp, e, openedShelf };
+}
+
+async function closeShelf(page, openedShelf) {
+  if (openedShelf && (await page.locator('[data-testid=sidebar-settled-shelf-toggle]').getAttribute('aria-expanded')) === 'true') {
+    await page.locator('[data-testid=sidebar-settled-shelf-toggle]').click();
+  }
+}
+
+/** The archivetabs scenario's checks */
+async function archiveTabsChecks(chrome, made) {
+  const one = await openWithControl(chrome);
+  const { t3, warp, e } = one;
+  const created = await made.create(e.key, ['X', 'F1', 'F2', 'F3', 'F4', 'F5', 'F6']);
+  await findRows(t3, created);
+  const [x, ...fillers] = created;
+  const tabId = await tabIdOf(warp);
+  // X with a shell and a block in the first browser tab, then six more threads unload it
+  await showFocused(chrome, t3, warp, x.row);
+  x.one = await focusedPane(t3, warp, 'archivetabs-X1.txt');
+  for (const thread of fillers) {
+    await showFocused(chrome, t3, warp, thread.row);
+    thread.shell = await focusedPane(t3, warp, `archivetabs-${thread.name}.txt`);
+  }
+  let saved = null;
+  await within(8000, async () => {
+    saved = await savedLayout(chrome, tabId);
+    return saved?.groups?.[x.key]?.unloaded === true;
+  });
+  const xSockets = (await paneSockets(warp, [x.one.pane])).filter((socket) => socket.closed === null);
+  expect('X is unloaded in the first browser tab', saved?.groups?.[x.key]?.unloaded === true && xSockets.length === 0 && alive(x.one.pid),
+    `X's group ${saved?.groups?.[x.key]?.unloaded ? 'unloaded' : 'not unloaded'}, ${xSockets.length} open sockets for its pane, its shell ${x.one.pid} ${alive(x.one.pid) ? 'alive' : 'gone'}`);
+
+  // A second browser tab has X live, and hidden behind E
+  const two = await openWithControl(chrome);
+  await findRows(two.t3, created);
+  await showFocused(chrome, two.t3, two.warp, x.row);
+  x.two = await focusedPane(two.t3, two.warp, 'archivetabs-X2.txt');
+  await showFocused(chrome, two.t3, two.warp, two.e.row);
+  const tabId2 = await tabIdOf(two.warp);
+  const panes = [x.one.pane, x.two.pane];
+  await within(8000, () => panes.every((pane) => fs.existsSync(blockFile(pane))));
+  const blocksBefore = panes.filter((pane) => fs.existsSync(blockFile(pane))).length;
+
+  const fromOne = (await snapshot(warp)).sockets.length;
+  const logFrom = logSize();
+  const archivedAt = Date.now();
+  await threadMenu(two.t3, x, 'archive');
+  const ended = (await within(10000, async () => !alive(x.one.pid) && !alive(x.two.pid))) === null ? null : Date.now() - archivedAt;
+  const blocksGone = await within(10000, async () => panes.every((pane) => !fs.existsSync(blockFile(pane))));
+  let saved2 = null;
+  await within(8000, async () => {
+    saved2 = await savedLayout(chrome, tabId2);
+    return saved2 && !saved2.groups?.[x.key];
+  });
+  await sleep(3000);
+  const reconnects = (await socketsSince(warp, fromOne)).length;
+  expect('archived, its shells die in both browser tabs',
+    ended !== null && reconnects === 0 && !saved2?.groups?.[x.key],
+    `the unloaded tab's ${x.one.pid} and the live tab's ${x.two.pid} ${ended === null ? 'not both ended' : `ended ${ended} ms after the menu click`}. The first tab opened ${reconnects} sockets after, the second tab's group ${saved2?.groups?.[x.key] ? 'still saved' : 'gone'}. Daemon log: ${closedInLog(logFrom).map((line) => line.replace(/^\S+ /, '')).join('; ') || 'nothing'}`);
+  expect('and its blocks are gone', blocksBefore === 2 && blocksGone !== null,
+    `${blocksBefore} of 2 panes had blocks before, ${panes.filter((pane) => fs.existsSync(blockFile(pane))).length} after`);
+  const others = [e, two.e, ...fillers];
+  const gone = others.filter((thread) => !alive(thread.shell.pid));
+  expect('other threads keep their shells', gone.length === 0,
+    `${others.length} shells${gone.length ? `, gone: ${gone.map((thread) => `${thread.name} ${thread.shell.pid}`).join(', ')}` : ', all alive'}`);
+  await closeShelf(two.t3.page, two.openedShelf);
+  await two.t3.page.close();
+  await closeShelf(t3.page, one.openedShelf);
+  await t3.page.close();
+  return { tabId, tabId2, x: { key: x.key, pids: [x.one.pid, x.two.pid] } };
+}
+
+/** For addInitScript in Warp's frame: keeps every WebSocket it opens in `window.__benchSockets`, so
+ * the bench can drop one as a network would */
+const keepSockets = () => {
+  if (window.parent === window || window.__benchSockets) return;
+  if (!location.pathname.startsWith('/api/warp/') && location.href !== 'about:blank') return;
+  window.__benchSockets = [];
+  const Native = window.WebSocket;
+  window.WebSocket = class extends Native {
+    constructor(...args) {
+      super(...args);
+      window.__benchSockets.push(this);
+    }
+  };
+};
+
+/** The archiveoffline scenario's checks */
+async function archiveOfflineChecks(chrome, made) {
+  const start = await withWaits(chrome);
+  await start.addInitScript(holdWarpMessages);
+  await start.addInitScript(keepSockets);
+  const { t3, warp, e, openedShelf } = await openWithControl(chrome, { page: start });
+  const { page } = t3;
+  const messages = [];
+  page.on('console', (message) => messages.push(message.text().slice(0, 200)));
+  const [x] = await made.create(e.key, ['X']);
+  await findRows(t3, [x]);
+  await showFocused(chrome, t3, warp, x.row);
+  x.shell = await focusedPane(t3, warp, 'archiveoffline-X.txt');
+
+  // Offline, then the pane's socket drops. Chrome's offline emulation fails new connections
+  await t3.cdp.send('Network.enable');
+  await t3.cdp.send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+  await sleep(1000);
+  const dropped = await warp.frame.evaluate((pane) => {
+    const open = window.__benchSockets.filter((ws) => ws.url.includes('/api/warp/pty') && ws.url.includes(`pane=${pane}`) && ws.readyState === 1);
+    for (const ws of open) ws.close();
+    return open.length;
+  }, x.shell.pane);
+  // Reconnects ask for the shell by `session=`, without `pane=`. Only X's socket dropped
+  const droppedAt = (await snapshot(warp)).sockets.length;
+  await sleep(1000);
+  const logFrom = logSize();
+  const archivedAt = Date.now();
+  // The page is offline, so the archive goes out over T3's RPC from here
+  await t3Dispatch(chrome, { type: 'thread.archive', threadId: x.id });
+  const ended = (await within(10000, async () => !alive(x.shell.pid))) === null ? null : Date.now() - archivedAt;
+  await sleep(5000);
+  const offlineTries = (await snapshot(warp)).sockets.slice(droppedAt).filter((socket) => socket.session !== null).length;
+  const offlineFrom = (await snapshot(warp)).sockets.length;
+  // Back online, with Warp kept on X, since T3 then leaves the archived thread's route
+  await pinWarp(t3, warp, true);
+  const onlineAt = Date.now();
+  const messagesFrom = messages.length;
+  await t3.cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+  const replayed = await within(15000, async () =>
+    (await snapshot(warp)).sockets.slice(offlineFrom).some((socket) => socket.session !== null && socket.control.some((c) => c.kind === 'exited')));
+  await sleep(30000);
+  const after = (await snapshot(warp)).sockets.slice(offlineFrom).filter((socket) => socket.path === '/api/warp/pty');
+  const forX = after.filter((socket) => socket.session !== null || socket.pane === x.shell.pane);
+  const refused = fs.readFileSync(daemonLog, 'utf8').slice(logFrom).split('\n').filter((line) => line.includes('no session'));
+  expect("a pane whose socket was down gets the exit from the daemon's replay",
+    dropped === 1 && ended !== null && replayed !== null && forX.length >= 1 && forX.every((socket) => socket.session !== null && socket.open !== null && socket.closed !== null) && forX.at(-1).control.map((c) => c.kind).join() === 'thread_clos,exited',
+    `dropped ${dropped} open socket while offline, shell ${x.shell.pid} ${ended === null ? 'not ended' : `ended ${ended} ms after the archive`}, ${offlineTries} reconnects tried while offline. Online: the exit came ${replayed === null ? 'never' : `${replayed} ms after`}, on ${forX.length} reattaches (${forX.map((socket) => `${socket.session ? 'session' : 'new'}: ${socket.control.map((c) => c.kind).join(',')}`).join('; ')})`);
+  const consoleAfter = messages.slice(messagesFrom);
+  expect('nothing retries against a 404 for 30 s', forX.length === 1 && refused.length === 0 && after.length === forX.length,
+    `${forX.length} sockets for the pane and ${after.length - forX.length} others in the ${round((Date.now() - onlineAt) / 1000)} s after going online, ${refused.length} "no session" lines in the daemon's log, ${consoleAfter.length} console messages, ${consoleAfter.filter((text) => text.includes('remote_tty')).length} from remote_tty (${[...new Set(consoleAfter.filter((text) => text.includes('remote_tty')).map((text) => text.replace(/%c/g, '').slice(0, 90)))].join(' | ') || 'none'})`);
+  await refocusWarp(t3);
+  await page.screenshot({ path: path.join(OUT_DIR, 'archive-offline.png') });
+  const typing = await typedIn(t3, warp, 'archiveoffline-dead.txt');
+  expect('the pane shows the exit and takes no typing', typing === 'nowhere' && alive(e.shell.pid),
+    `typing ran ${typing}, banner in ${path.join(OUT_DIR, 'archive-offline.png')}. E's ${e.shell.pid} ${alive(e.shell.pid) ? 'alive' : 'gone'}`);
+  await pinWarp(t3, warp, false);
+  await closeShelf(page, openedShelf);
+  await page.close();
+  return { x: { key: x.key, pid: x.shell.pid } };
+}
+
+/** The archivehup scenario's checks */
+async function archiveHupChecks(chrome, made) {
+  const start = await withWaits(chrome);
+  await start.addInitScript(holdWarpMessages);
+  const { t3, warp, e, openedShelf } = await openWithControl(chrome, { page: start });
+  const { page } = t3;
+  // zsh runs its own trap only once a foreground child ends, so the first waits on short sleeps.
+  // The last is a program of its own, which zsh's SIGHUP passes on to
+  const variants = [
+    { name: 'X', label: 'zsh trap between short sleeps', marker: 'bye-42-zmark', command: "trap 'echo bye-$((40+2))-zmark; exit' HUP; while :; do sleep 0.2; done" },
+    { name: 'Y', label: 'zsh trap, foreground sleep 1000', killed: true, marker: 'bye-42-fgmark', command: "trap 'echo bye-$((40+2))-fgmark; exit' HUP; sleep 1000" },
+    { name: 'Z', label: 'a child program with a SIGHUP handler', marker: 'bye-42-pymark',
+      command: `python3 -c "import signal,sys,time; signal.signal(signal.SIGHUP, lambda *a: (print('bye-%d-pymark' % 42, flush=True), sys.exit(0))); time.sleep(1000)"` },
+  ];
+  const threads = await made.create(e.key, variants.map((v) => v.name));
+  await findRows(t3, threads);
+  for (const [i, thread] of threads.entries()) {
+    const { marker, command } = variants[i];
+    await showFocused(chrome, t3, warp, thread.row);
+    thread.shell = await focusedPane(t3, warp, `archivehup-${thread.name}.txt`);
+    // The typed command echoes `$((40+2))`, so only the trap's output holds the marker
+    await warp.frame.evaluate((marker) => (window.__benchWatch = [marker]), marker);
+    await startInFocusedPane(t3, warp, command);
+    await sleep(1000);
+    await pinWarp(t3, warp, true);
+    const archivedAt = Date.now();
+    await t3Dispatch(chrome, { type: 'thread.archive', threadId: thread.id });
+    const ended = (await within(10000, async () => !alive(thread.shell.pid))) === null ? null : Date.now() - archivedAt;
+    await sleep(3000);
+    const socket = (await snapshot(warp)).sockets.filter((s) => s.pane === thread.shell.pane).at(-1);
+    const shot = path.join(OUT_DIR, `archive-hup-${thread.name}.png`);
+    await refocusWarp(t3);
+    await page.screenshot({ path: shot });
+    const kinds = socket?.control.map((c) => c.kind).join(',') ?? 'no socket';
+    const seen = socket?.watched[marker] ?? 0;
+    expect(`${variants[i].label}: ${variants[i].killed ? 'SIGKILL after 2 s, then the banner' : 'the last output reaches the pane before the banner'}`,
+      ended !== null && /thread_clos,exited$/.test(kinds) && (variants[i].killed ? ended >= 1900 && seen === 0 : seen === 1),
+      `shell ${thread.shell.pid} ${ended === null ? 'not ended in 10 s' : `ended ${ended} ms after the archive`}, marker seen ${seen} times on the pane's socket, then ${kinds}. Screenshot ${shot}`);
+    await pinWarp(t3, warp, false);
+    await showFocused(chrome, t3, warp, e.row);
+  }
+  await closeShelf(page, openedShelf);
+  await page.close();
+}
+
+/** The archiveold scenario's checks, against a T3 serving a Warp bundle from before step 6 */
+async function archiveOldChecks(chrome, made) {
+  const { t3, warp, e, openedShelf } = await openWithControl(chrome);
+  const { page } = t3;
+  const unknown = [];
+  page.on('console', (message) => {
+    if (/unknown text message|thread_closed/i.test(message.text())) unknown.push(message.text().slice(0, 160));
+  });
+  const list = (panes) => `[${panes.map((pane) => pane.slice(0, 8)).join(', ')}]`;
+  const [x, y] = await made.create(e.key, ['X', 'Y']);
+  await findRows(t3, [x, y]);
+  const tabId = await tabIdOf(warp);
+  console.log(`PTY daemon ${daemonPid()}`);
+  // Y hidden and live, X shown
+  y.panes = await showFocused(chrome, t3, warp, y.row);
+  y.shell = await focusedPane(t3, warp, 'archiveold-Y.txt');
+  await showFocused(chrome, t3, warp, x.row);
+  x.shell = await focusedPane(t3, warp, 'archiveold-X.txt');
+
+  // The shown thread: its pane closes, and its last tab is replaced by a new shell, as before
+  const from = (await snapshot(warp)).sockets.length;
+  await threadMenu(t3, x, 'archive');
+  const ended = await within(10000, async () => !alive(x.shell.pid));
+  const fresh = await within(15000, async () => (await socketsSince(warp, from)).some((socket) => socket.thread === x.key && socket.control.some((c) => c.kind === 'session')));
+  await sleep(2000);
+  const opened = await socketsSince(warp, from);
+  const exits = await exitsOf(warp, [x.shell.pane]);
+  expect("an older Warp closes the shown thread's pane and opens a new shell, as before",
+    ended !== null && /exited/.test(exits[0]) && fresh !== null && opened.filter((socket) => socket.thread === x.key).length === 1,
+    `X's ${x.shell.pid} ${ended === null ? 'not ended' : 'ended'}, its pane got ${exits[0]}. ${opened.length} new sockets: ${opened.map((socket) => `${socket.thread === x.key ? 'X' : socket.thread} ${socket.control.map((c) => c.kind).join(',')}`).join('; ') || 'none'}`);
+
+  // A hidden thread: its tab closes
+  await showFocused(chrome, t3, warp, e.row);
+  const hiddenFrom = (await snapshot(warp)).sockets.length;
+  await threadMenu(t3, y, 'archive');
+  const yEnded = await within(10000, async () => !alive(y.shell.pid));
+  let saved = null;
+  await within(8000, async () => {
+    saved = await savedLayout(chrome, tabId);
+    return !samePanes(windowPanes(saved?.groups?.[y.key]), y.panes);
+  });
+  await sleep(2000);
+  const yExits = await exitsOf(warp, [y.shell.pane]);
+  expect("an older Warp closes a hidden thread's tab and starts nothing",
+    yEnded !== null && /exited/.test(yExits[0]) && (await socketsSince(warp, hiddenFrom)).length === 0 && windowPanes(saved?.groups?.[y.key]).length === 0,
+    `Y's ${y.shell.pid} ${yEnded === null ? 'not ended' : 'ended'}, its pane got ${yExits[0]}, its group ${list(windowPanes(saved?.groups?.[y.key]))} (was ${list(y.panes)})`);
+  const typedE = await whereTyped(t3, warp, 'archiveold-E.txt');
+  expect('other threads keep their shells', typedE?.pid === e.shell.pid,
+    `typing in E ran in ${typedE?.pid ?? 'nothing'} (E's ${e.shell.pid}). Console lines about the unknown message: ${unknown.length ? unknown.slice(0, 2).join(' | ') : 'none'}`);
+  await closeShelf(page, openedShelf);
+  await page.close();
+  return { daemon: daemonPid(), x: x.key, y: y.key };
 }
 
 const [name] = process.argv.slice(2);
