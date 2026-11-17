@@ -195,26 +195,32 @@ Only T3's server acts. The page doesn't watch for archives: its thread list also
   - A separate step after it sends `closeThread(key)` to the daemon's `/control` path, if a daemon is running.
   - It has a timeout, and it logs and swallows errors, so Warp never fails or retries T3's own terminal cleanup.
   - The daemon kills every shell tagged with that thread, in every browser tab and every daemon build, and returns their pane ids. The server deletes those panes' blocks.
+  - Warp saves the block a dying shell was running when its model exits, and that save can reach T3 after the delete. The store drops saves for a removed pane for 5 minutes. So an archived thread reloaded within 5 minutes, whose dead panes reconnect under the same ids with fresh shells, doesn't save their first blocks.
+  - The step skips itself when T3's own cleanup was interrupted, as on shutdown, since an interrupted cleanup runs again after a restart.
+  - `/control` refuses unknown keys, so a later build's `page` can't be ignored into closing the whole thread.
 - **Open pages follow on their own.** Live sets react to the exits as described in "Shells closed with their thread" below. An unloaded snapshot of the thread stays until its layout file is pruned. Its shells are already dead.
 - **Plumbing.**
   - `/control` is a separate daemon path that only T3's server connects to. The browser's routes never reach it.
   - `WarpHost` is provided only to the HTTP routes today (`t3code/apps/server/src/server.ts:807`), and `ensure` always starts a daemon (`WarpHost.ts:189`). So the cleanup step needs `WarpHost` too, plus a read-only lookup for a running daemon.
 - **The server doesn't edit layout files**, which avoids racing a page's PUT (`WarpLayout.ts:130-151`). A stale group is a few hundred bytes, and the 30-day prune removes the file. Other blocks age out the same way.
-- **Accepted gap:** a spawn that is waiting when `closeThread` runs survives it. That's up to 1.5 s for a pane's old socket and 3 s for the relay to an older build (`panelwarp/server.js:396-438`).
+- **Accepted gaps:**
+  - A spawn that is waiting when `closeThread` runs survives it. That's up to 1.5 s for a pane's old socket and 3 s for the relay to an older build (`panelwarp/server.js:396-438`).
+  - T3 finds previous daemon builds only through the newest daemon. Once that one exits for idleness, shells left in older builds survive an archive until their detach timer ends, at most 10 minutes, since nothing leases them.
 
 ### Shells closed with their thread
 
 Today a remote exit sets `shell_exited` and calls `exit(ExitReason::ShellProcessExited)` (`event_loop.rs:536`). The terminal view shows Warp's "Shell exited" banner, disables the input and emits `Exited` (`warp/app/src/terminal/view.rs:12374-12421`). `TerminalPane` turns that into `close_pane` (`warp/app/src/pane_group/pane/terminal_pane.rs:921-935`). When that closes the last tab, the Workspace first opens a new one under `remote_tty` (patch 0050, `view.rs:16388-16404`). So archiving a shown thread would start a new shell in it. A dead pane is already a state Warp supports: it keeps a pane whose shell died before bootstrap (`terminal_pane.rs:925-933`).
 
-- **The daemon says why.** `closeThread` sends a `"thread_closed"` text frame on each shell's socket, then kills the shell, and the usual `{"exited": code}` follows (`panelwarp/server.js:507`).
+- **The daemon says why.** `closeThread` marks each of the thread's shells and sends it SIGHUP, then SIGKILL after 2 s, as T3's own terminals are killed. When a marked shell exits, the daemon sends a `"thread_closed"` text frame after its last output, right before the usual `{"exited": code}` (built in step 6). Sending it before the kill put a dying program's last output under Warp's banner. `/control` answers once the shells have exited, within about 5 s with previous builds.
   - It's a separate message because `HostControl` is an externally tagged enum (`event_loop.rs:123-146`): an extra key on `exited` fails to parse in older builds, which then never see the exit and retry against a 404 on a frozen pane.
-  - Older builds log the unknown unit message, skip it and handle the exit as today.
+  - Older builds skip the unknown message without logging it, and handle the exit as today (checked with the step 5 bundle).
 - **Exits while a socket is down.** Today the exit is sent only while a socket is attached (`server.js:506-509`). A page whose socket was down reattaches with `session=`, gets a 404 (`server.js:376-383`) and retries for about 16 minutes on a frozen pane. The daemon now remembers ended sessions for 5 minutes, with their exit code and whether their thread closed them, and replays those messages on reattach. That also fixes ordinary exits during a reconnect.
 - **Warp keeps the pane dead.** After `"thread_closed"`, the event loop exits with a new `ExitReason::ThreadClosed`, and `shell_exited` still stops reconnects. The terminal view still shows the banner and disables the input, then emits a new `ThreadClosed` event in place of `Exited`. `TerminalPane` passes it up as a pane group event with the pane id, since the pane group doesn't know whether it's shown.
   - Step 2's filter for hidden sets drops any event it doesn't name (`tab_sets.rs`), so this event needs its own arm there.
   - A closed pane's undo key comes from the Workspace registry, which falls back to the shown key while the Workspace is mid-update. Closing a dead pane from inside the Workspace's event handler must skip the undo stack or pass its key in.
+- **The thread's undo entries are dropped** when any of its live panes reports, since `closeThread` ends every shell of the thread at once. A pane hidden while its close can be undone never reports itself: closing it detaches it, which unsubscribes its pane group from the view (`terminal_pane.rs:408`), so the check planned for it could never fire (found in step 6).
+  - If no live pane of the thread is on the page, like a thread whose only tab is Settings, its entries expire as usual. Reopening one in that window brings back a dead pane with its banner, and the next switch away prunes it.
 - **The Workspace acts by where the pane is:**
-  - **A pane hidden while its close can be undone,** including one closed inside a shown split: that thread's undo entries are dropped, since their shells are gone. This check comes first.
   - **Shown set:** nothing. The pane keeps its output and the banner, with no shell, and no tab opens. Cmd+T still opens a new shell.
   - **Hidden live set:** the pane closes without an undo entry. A tab whose last pane closes leaves its set, and an emptied set is deleted.
 - **A tab is dead only when all its panes are.** A pane the user opened after the archive lives like any other, and so does a pane relayed from a stage 1 daemon, which refuses `/control`.
@@ -338,6 +344,24 @@ Finished blocks are saved on T3's server, and come back at startup and when an u
 - **Memory** stayed at 40.0 MB over 10 cycles through 10 threads with 200 lines of blocks per restore.
 - **T3 on Node 22:** `vp` runs on the shell's Node unless started with `fnm exec --using=26.12.1`. A `WarpHttp` test waited forever there, because Node 22's WebSocket fires `error` but no `close` when the upgrade is refused. The test now handles both.
 - **For step 6:** the blocks store needs a `remove(paneIds)` for archive and delete.
+
+### Step 6 (Nov 17, 2026)
+
+Archiving or deleting a thread closes its Warp shells in every browser tab and deletes their blocks. With a 60 s detach timer and T3 on Node 26, on the step 6 bundle: the new `archive` 15 of 15, `archivetabs` 4, `archiveoffline` 3, `archivehup` 3 and `archiveold` 3 (on the step 5 bundle), `blocks` 11, `blockreload` 5, `unload` 6, `unloadstate` 6, `threads` 6 (24.7 ms median switch), `waits` 8, `hidden` 9, `lease` 9, `restore` 7, `leaseclient` 6, `surface` 19, `layout` 6, `restart` 3, `terminal.mjs` 7, `check` 15, `bootfocus` 31 of 32 tries over three runs. `restore` failed once before passing; both one-off failures likely came from the pty leak below.
+
+- **Archive:** a thread's shells ended about 1.2 s after the sidebar click, in both browser tabs when it was open in two, and its blocks files were gone. Delete took 0.75 s.
+- **Shown thread:** its panes kept their output under "Shell process exited", no shell or socket started, and Cmd+T opened a working shell. Switching away deleted the dead set, and after an unarchive the thread came back with one fresh tab.
+- **Hidden thread:** its set was deleted, and the shown thread's typing didn't change. A pane opened in a dead tab after the archive kept working and kept the tab.
+- **Undo:** reopen closed tab brought nothing back from the archived thread, in it or in another.
+- **Socket down during the archive:** back online, one reattach got `"thread_closed"` and the exit from the replay and showed the banner, with no retries against a 404.
+- **A program that prints on SIGHUP** shows its last output above the banner. A shell running a foreground program keeps its own trap until that program ends, so it gets SIGKILL after 2 s and prints nothing.
+- **The step 5 bundle with the new daemon** handles an archive as before step 6: the shown pane closes and a new shell takes its place.
+- **Bench setup:** the bench creates and deletes its own threads over T3's `/ws` RPC, and archives through the sidebar menu. T3 moves a page off a thread archived while shown, so the shown-thread checks hold the frame where it was.
+- **Left as is:**
+  - A thread archived and then unarchived skips the 300 ms new-thread wait when shown again, since the host page still knows it.
+  - A shell that traps SIGHUP leaves its background jobs running after the SIGKILL.
+  - The daemon reports a SIGKILLed shell as `exited (0)`, since it ignores node-pty's signal.
+- **Found, older than this branch:** the daemon keeps a `/dev/ptmx` descriptor open for every shell it ever started, in node-pty 1.1.0 on Node 22 and 26. Three test daemons held 392 of the machine's 511 ptys. When they ran out, a spawn threw `posix_spawnp failed` from a `.then` with no guard and crashed the daemon with every shell in it. Fixed before step 7.
 
 ## Testing
 
