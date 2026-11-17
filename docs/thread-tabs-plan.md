@@ -1,6 +1,6 @@
 # Warp tabs per thread: plan
 
-Plan from Nov 16, 2026, for branch `warp-tab-isolation` (from `warp-improvements` at `1f89afe8`). Nothing is built. It replaces design D in [per-thread-tabs.md](per-thread-tabs.md), whose paths point at the old standalone checkouts and whose undo-close fix ("clear them on switch") would kill shells. The facts below were checked against this tree, and an independent review checked the first draft against the code. Its fixes are folded in (see "Changes from review").
+Plan from Nov 16, 2026, for branch `warp-tab-isolation` (from `warp-improvements` at `1f89afe8`). Nothing is built. It replaces design D in [per-thread-tabs.md](per-thread-tabs.md), whose paths point at the old standalone checkouts and whose undo-close fix ("clear them on switch") would kill shells. The facts below were checked against this tree, and independent reviews checked the drafts against the code. Their fixes are folded in (see "Changes from review").
 
 ## Goal
 
@@ -19,16 +19,18 @@ Each T3 thread shows only its own Warp tabs. Switching threads switches the tab 
 3. **Live limit like T3's terminals.** The shown thread plus the 5 most recently shown threads stay live: sockets open, Warp's views in memory, drawing held. Past that, a thread is unloaded: its tabs are saved, its sockets closed and its views dropped, and its shells keep running in the daemon. Coming back restores it the way a page reload does today. T3 does the same with its terminal drawers (active plus 10 hidden, `t3code/apps/web/src/components/ChatView.logic.ts:566`).
 4. **A lease keeps a page's saved panes alive.** While a browser tab is open, the daemon keeps the shell of every pane in that page's saved layout, including unloaded threads' panes with no socket. A shell that no saved layout lists, or one whose page is gone, gets today's 10 minute timer. That covers reloads and Chrome's reopen of a closed tab, which brings back the tab's `sessionStorage` id.
 5. **Finished blocks are saved on T3's server.** T3's host page saves no blocks today (`panelwarp/media/t3-host.html:396` passes `"blocks":{}`), so a reloaded pane gets its shell back with only the output since the last prompt. Saving blocks fixes that for reloads and for unloaded threads.
-6. **Archive and delete match T3.** Both kill the thread's Warp shells and drop its tabs and blocks, as T3 does for its own terminals (`t3code/apps/server/src/orchestration-v2/Orchestrator.ts:4697`, `t3code/apps/server/src/orchestration-v2/ThreadDeletion.ts:218`).
-7. **Without a key, Warp behaves as today.** The VS Code panel and any host that never sends a key get one tab list, as now.
+6. **Archive and delete match T3.** Both kill the thread's Warp shells and drop its tabs and blocks, as T3 does for its own terminals (`t3code/apps/server/src/orchestration-v2/Orchestrator.ts:4697`, `t3code/apps/server/src/orchestration-v2/ThreadDeletion.ts:218`). A thread archived while it's shown keeps its tabs, dead, with their output, and gets no new shell until the page reloads.
+7. **A discarded draft's shells close too.** They close when T3's 5 s undo ends, or right away when the draft goes some other way. Only the shells of the browser tab that discarded it close. A draft with Warp shells on the page is kept and listed in the sidebar, like a draft with an open preview. T3 doesn't seem to close a discarded draft's own terminals (no cleanup found), so this goes further than T3.
+8. **Without a key, Warp behaves as today.** The VS Code panel and any host that never sends a key get one tab list, as now.
 
 ## How it works
 
 ```
 T3 page (one browser tab)
   thread switch -> warp-thread {key, cwd} -> host page
+  discarded draft -> POST /api/warp/drafts/<thread id>/close {page} after the undo ends
 host page (t3-host.html)
-  fetches an unloaded thread's blocks, rewrites default_cwd and thread=<key> in #pty_url,
+  fetches an unloaded thread's blocks, rewrites default_cwd, thread=<key> and page=<tab id> in #pty_url,
     then calls window.warpPanelShowThread(key, blocks?)
   one lease socket, /api/warp/lease, sent the saved layout's pane ids on open and after every save
   saves one layout file per browser tab (now with every thread's tabs), saves blocks per pane
@@ -38,11 +40,13 @@ T3 server
   /api/warp/layout/<tab id>  same route, the JSON gains groups
   /api/warp/blocks           new, files under <stateDir>/warp/blocks
   /api/warp/lease            new, WebSocket to the daemon's /lease
+  /api/warp/drafts/<id>/close  new, closes this page's shells of a draft unless the thread exists
   terminal.cleanup effect    also tells a running daemon to close the thread's shells
 daemon (panelwarp/server.js)
-  shells tagged with their thread at spawn
+  shells tagged with their thread and page at spawn
   /lease: detached shells listed by an open lease get no timer
-  /control: closeThread, reachable only from T3's server
+  /control: closeThread, reachable only from T3's server. Sends "thread_closed" before the exit
+  replays an ended session's exit on reattach for 5 minutes
 ```
 
 ### Switching
@@ -87,7 +91,7 @@ Never clear entries on a switch. Discard is a `Closed` detach: it sends `{"close
 ### Events from hidden live sets
 
 Panes in hidden live sets keep their subscriptions, but the Workspace handlers look them up in `self.tabs`:
-- **Shell exits** (`view.rs:16388`). Today nothing happens, and a dead tab would stay hidden. Remove the tab from its own set. If that empties the set, the next show opens a fresh tab.
+- **Shell exits** (`view.rs:16388`). Today nothing happens, and a dead tab would stay hidden. Remove the tab from its own set. If that empties the set, the next show opens a fresh tab. Shells closed with their thread are handled in "Archive and delete".
 - **Focus.** When a split pane's shell exits, `close_pane` focuses the previous pane, and that reaches global focus even in a hidden set (`warp/app/src/pane_group/mod.rs:4603-4627`, `mod.rs:7019`). Refocus the shown set's active tab after a focus change from a hidden set, so keystrokes never land in another thread.
 - **Notifications** (`view.rs:16422`), including password prompts. The notification shows. A click maps the pane to its set key and calls the host's `warpPanelOpenThread(key)`, and T3 opens that thread with Warp shown.
 - **Session and title updates** (`view.rs:16357`). Ignore them for hidden sets.
@@ -170,17 +174,66 @@ Only T3's server acts. The page doesn't watch for archives: its thread list also
   - A separate step after it sends `closeThread(key)` to the daemon's `/control` path, if a daemon is running.
   - It has a timeout, and it logs and swallows errors, so Warp never fails or retries T3's own terminal cleanup.
   - The daemon kills every shell tagged with that thread, in every browser tab and every daemon build, and returns their pane ids. The server deletes those panes' blocks.
-- **Open pages follow on their own.**
-  - In a live set, the killed shells exit and step 2 removes their tabs. An emptied set is deleted.
-  - An unloaded snapshot of the thread stays until its layout file is pruned. Its shells are already dead.
-  - A page still showing an archived thread (archived threads still render) gets a replacement tab when the last shell exits. That's a new shell opened after the archive, and it's accepted.
+- **Open pages follow on their own.** Live sets react to the exits as described in "Shells closed with their thread" below. An unloaded snapshot of the thread stays until its layout file is pruned. Its shells are already dead.
 - **Plumbing.**
   - `/control` is a separate daemon path that only T3's server connects to. The browser's routes never reach it.
   - `WarpHost` is provided only to the HTTP routes today (`t3code/apps/server/src/server.ts:807`), and `ensure` always starts a daemon (`WarpHost.ts:189`). So the cleanup step needs `WarpHost` too, plus a read-only lookup for a running daemon.
 - **The server doesn't edit layout files**, which avoids racing a page's PUT (`WarpLayout.ts:130-151`). A stale group is a few hundred bytes, and the 30-day prune removes the file. Other blocks age out the same way.
+- **Accepted gap:** a spawn that is waiting when `closeThread` runs survives it. That's up to 1.5 s for a pane's old socket and 3 s for the relay to an older build (`panelwarp/server.js:396-438`).
+
+### Shells closed with their thread
+
+Today a remote exit sets `shell_exited` and calls `exit(ExitReason::ShellProcessExited)` (`event_loop.rs:536`). The terminal view shows Warp's "Shell exited" banner, disables the input and emits `Exited` (`warp/app/src/terminal/view.rs:12374-12421`). `TerminalPane` turns that into `close_pane` (`warp/app/src/pane_group/pane/terminal_pane.rs:921-935`). When that closes the last tab, the Workspace first opens a new one under `remote_tty` (patch 0050, `view.rs:16388-16404`). So archiving a shown thread would start a new shell in it. A dead pane is already a state Warp supports: it keeps a pane whose shell died before bootstrap (`terminal_pane.rs:925-933`).
+
+- **The daemon says why.** `closeThread` sends a `"thread_closed"` text frame on each shell's socket, then kills the shell, and the usual `{"exited": code}` follows (`panelwarp/server.js:507`).
+  - It's a separate message because `HostControl` is an externally tagged enum (`event_loop.rs:123-146`): an extra key on `exited` fails to parse in older builds, which then never see the exit and retry against a 404 on a frozen pane.
+  - Older builds log the unknown unit message, skip it and handle the exit as today.
+- **Exits while a socket is down.** Today the exit is sent only while a socket is attached (`server.js:506-509`). A page whose socket was down reattaches with `session=`, gets a 404 (`server.js:376-383`) and retries for about 16 minutes on a frozen pane. The daemon now remembers ended sessions for 5 minutes, with their exit code and whether their thread closed them, and replays those messages on reattach. That also fixes ordinary exits during a reconnect.
+- **Warp keeps the pane dead.** After `"thread_closed"`, the event loop exits with a new `ExitReason::ThreadClosed`, and `shell_exited` still stops reconnects. The terminal view still shows the banner and disables the input, then emits a new `ThreadClosed` event in place of `Exited`. `TerminalPane` passes it up as a pane group event with the pane id, since the pane group doesn't know whether it's shown.
+- **The Workspace acts by where the pane is:**
+  - **A pane hidden while its close can be undone,** including one closed inside a shown split: that thread's undo entries are dropped, since their shells are gone. This check comes first.
+  - **Shown set:** nothing. The pane keeps its output and the banner, with no shell, and no tab opens. Cmd+T still opens a new shell.
+  - **Hidden live set:** the pane closes without an undo entry. A tab whose last pane closes leaves its set, and an emptied set is deleted.
+- **A tab is dead only when all its panes are.** A pane the user opened after the archive lives like any other, and so does a pane relayed from a stage 1 daemon, which refuses `/control`.
+- **Switching away** prunes dead panes from the parked set after the swap, without undo entries, and drops tabs with no panes left. An empty set is deleted instead of parked. Pruning never runs while the panes are in `self.tabs`: `remove_tab`'s last-tab rule would start a new shell in the archived thread (`view.rs:12402-12412`), and an empty list panics (`view.rs:5489`).
+- **Until the page reloads.** Dead panes stay in the saved layout. After a reload or "Reload Warp" on an archived thread, they connect with `pane=`, find no shell and get fresh ones (`server.js:414-445`), without output since their blocks are gone. Showing an archived thread from an unloaded snapshot does the same. Making dead tabs survive a reload would need the daemon to remember every killed pane id, or Warp to save dead panes and restore them without connecting. Not planned.
+- **Unarchive.** Dead tabs stay until closed, and closing the last one opens a fresh tab (patch 0050). A page that had the thread hidden deleted its set, so showing it opens one fresh tab. An unloaded snapshot comes back with fresh shells and no output.
+
+### Drafts
+
+A draft has its own thread id before it's sent (decision 1), so its shells carry a thread tag like any thread's. T3's server never hears about drafts, so the T3 page closes their shells. A draft ends without becoming a thread in these ways:
+- **Discard**, with a 5 s undo (`t3code/apps/web/src/lib/discardComposerDraft.ts:14`). This is the common case.
+- **Silent replacement.** Opening a new draft in a project drops the old one when it has no content, isn't being sent and has no open preview (`t3code/apps/web/src/composerDraftStore.ts:2669-2686`). "New thread" reuses an empty draft instead (`t3code/apps/web/src/hooks/useHandleNewThread.ts:247-300`), so this mostly comes from PR drafts (`t3code/apps/web/src/components/chat/usePullRequestDraftThread.ts:77-110`) and project switches.
+- **Not saved.** Saving the store leaves out drafts that aren't their project's current draft, aren't being sent, are empty and have no preview (`composerDraftStore.ts:2085-2095`). After a reload they're gone.
+- **Other paths:** removing a project (`t3code/apps/web/src/components/settings/ProjectSettingsPanel.tsx:394`, `t3code/apps/web/src/hooks/useRemoveClonedProject.ts:46`), and another browser tab overwriting the saved store.
+
+The pieces:
+- **The page's draft list.** The T3 client keeps the draft thread ids it sent in `warp-thread` in `sessionStorage`, so the list is per browser tab and survives a reload, like the layout id.
+- **Drafts in the list are kept and shown.** Every check that keeps a draft with an open preview (`draftThreadHasOpenPreview`, `composerDraftStore.ts:1450`) also keeps one in the list:
+  - the silent replacement;
+  - the save filter;
+  - the sidebar's two filters, which today list only drafts with content (`t3code/apps/web/src/components/sidebar/SidebarDraftBlock.tsx:194-197`, `t3code/apps/web/src/components/Sidebar.tsx:1203-1209`).
+
+  Then a dev server in an empty draft survives a new draft and a reload, and the draft has a sidebar row to discard it from.
+- **Discard closes when the undo ends.** `discardComposerDraft` already passes T3's undo notice a `commit` callback. The notice runs it once the 5 s ends, and never after an undo (`t3code/apps/web/src/hooks/showThreadUndoNotice.ts:66-68`, `:84-89`, `:141-149`). Only discard starts a `"discard"` claim, so a stale claim's `commit` comes only from a second discard of the same draft.
+  - Right after `ThreadUndo.begin` and before `clearDraftThread` (`discardComposerDraft.ts:25-27`), a draft in the list is marked discard-pending in memory. Zustand calls subscribers inside `set`, so the watcher below runs during `clearDraftThread` and must already see the mark.
+  - Undo clears the mark. `commit` clears it and, if the draft is still gone, calls the close route.
+- **Other removals close right away.** A watcher on the composer draft store sees a draft session disappear. If the draft is in the list, wasn't being sent and isn't discard-pending, the watcher calls the close route. That covers project removal and any path added later.
+- **Startup sweep.** At startup the T3 client calls the close route for each listed draft that's no longer in the draft store. That covers a reload during the undo (the store saves on `beforeunload`, `composerDraftStore.ts:151-155`), drafts that became threads, and closes that failed. The store loads from `localStorage` synchronously when its module loads, so the sweep never runs before it.
+- **Retries.** A close that fails, for example during a T3 restart, is retried every 5 minutes while the page is open, and again at the next startup. Each retry first checks the draft is still gone from this page's store.
+- **Only this page's shells close.** Drafts aren't synced live between browser tabs (the store has no `storage` listener), so another tab may still show the draft and use its own shells.
+  - The host page also tags each shell with `page=<tab id>` in `#pty_url`, and the daemon moves the tag to whichever page adopts the pane.
+  - The T3 client reads the tab id from `sessionStorage` (`warp:tab-id`, `t3code/apps/web/src/components/warp/warpFrameHost.ts:247`).
+  - Chrome's "Duplicate tab" copies `sessionStorage`, including the tab id and the draft list, and the copy gets its own tab id only once its Warp starts (`panelwarp/media/t3-host.html:306`). So the T3 client checks the `warp-tab:<id>` Web Lock, as `listSavedWarpLayouts` does (`warpFrameHost.ts:226-243`). If another page holds it, the copy starts with an empty list and closes nothing until its Warp has a tab id. Without Web Locks (plain HTTP on another host), the copy can close the original's shells for a draft it discards.
+  - A draft leaves the list only when the route returns 2xx.
+- **The route.** `POST /api/warp/drafts/<thread id>/close` with body `{page}`, auth `terminal:operate`.
+  - It checks the id against the `ThreadId` schema and `page` against the tab id pattern (`^[a-z0-9_-]{8,64}$`), then calls `ProjectionStore.getThread`. Only `ProjectionStoreThreadNotFoundError` lets it close (`t3code/apps/server/src/orchestration-v2/ProjectionStore.ts:5049-5066`).
+  - A thread the server knows, like a draft that became a thread, is left to archive and delete, and the route returns 2xx. A read error returns 5xx, and the client retries later.
+  - It sends `closeThread(key, page)` to the daemon's `/control`, which matches both tags exactly.
+- **Open pages follow** as for an archive. Usually the page has already left the draft, so its set is hidden and gets removed.
 - **Accepted gaps:**
-  - A spawn that is waiting when `closeThread` runs survives it. That's up to 1.5 s for a pane's old socket and 3 s for the relay to an older build (`panelwarp/server.js:396-438`).
-  - A discarded draft's set stays leased until its browser tab closes, since the server never hears about drafts.
+  - **Another browser tab's save.** Each tab saves its whole draft store to one `localStorage` key, with no merge and no sync between tabs (`composerDraftStore.ts:4217-4246`). A tab opened before a draft existed drops it on its next save, with or without content. That's T3's own behavior. If the page that had Warp shells for the draft reloads after that, the draft is gone and the sweep closes its shells. A marker on the draft session would help only when the other tab loaded after the draft was saved, which isn't worth stale markers showing empty rows in every tab. Restoring the draft from the page's list instead would keep the shells reachable, and can come later.
+  - **"Restore Warp tabs"** brings back the closed tab's groups but not its draft list, so those drafts' shells stay leased by this page until it closes.
 
 ## Steps
 
@@ -193,8 +246,9 @@ Each step ends with its tests and bench scenario passing, and gets its own commi
 | 3 | Saving and restoring every thread, plus the lease. `groups`, snapshots, startup on the current thread, stage 1 files, `/api/warp/lease`, the daemon's `/lease` with forwarding to previous builds | Warp, host page, T3 server, daemon | Rust 100–200, JS 150–250 |
 | 4 | Unloading past the live limit, with `Message::Disconnect` | Warp, host page | Rust 120–200, JS 20–40 |
 | 5 | Blocks: host hooks, server store and routes, blocks at startup and before restoring an unloaded thread, with the key drop during the fetch | host page, T3 server | 170–280 |
-| 6 | Archive and delete: thread tags, the cleanup step, the daemon's `/control` and `closeThread` | T3 server, daemon | 100–160 |
-| 7 | Notification click opens the thread | Warp, host page, T3 client | 40–80 |
+| 6 | Archive and delete: thread tags, the cleanup step, the daemon's `/control` and `closeThread` with `"thread_closed"`, the ended-session replay, dead panes in Warp | T3 server, daemon, Warp | Rust 70–120, JS/TS 130–200 |
+| 7 | Drafts: the page's draft list, keeping and listing drafts in it, closing on discard, the store watcher, the startup sweep and retries, the Web Lock check, page tags, the draft route | T3 client, host page, T3 server, daemon | 190–290 |
+| 8 | Notification click opens the thread | Warp, host page, T3 client | 40–80 |
 
 Rust tests: 200–300 lines. Until step 5, an unloaded thread comes back the way a reload does today, without earlier output.
 
@@ -209,14 +263,26 @@ Agents test against the dev home, `~/.t3/dev`. A run on real data happens only w
   - Undo pops only the shown key.
   - An exit in a hidden set removes the right tab and leaves focus on the shown set.
   - Unloading closes the sockets and doesn't reconnect, including with a reconnect timer pending or a connect in flight.
+  - A thread-closed exit keeps the shown pane with its banner and opens no tab, closes a hidden pane, and drops the thread's undo entries, including for a pane closed inside a shown split.
+  - A tab with a pane opened after the archive survives. Switching away from an all-dead set deletes it without starting a shell.
 - **panelwarp tests:**
   - Lease timers, and lists that drop panes.
   - A reopened lease with its resent list.
   - Forwarding to a previous build.
   - Thread tags kept or set on adoption.
-  - `closeThread`.
+  - `closeThread` sends `"thread_closed"` before the exit, and matches thread and page tags exactly.
+  - An ended session's exit replays on reattach within 5 minutes.
   - Older builds refuse `/lease` and `/control`.
-- **T3 server tests:** the blocks store and its caps, and the cleanup step with a running daemon, with no daemon and with a daemon that hangs.
+- **T3 server tests:**
+  - The blocks store and its caps.
+  - The cleanup step with a running daemon, with no daemon and with a daemon that hangs.
+  - The draft route closes only on not found, does nothing for a known thread, rejects a bad id and returns 5xx on a read error.
+- **T3 client tests:**
+  - A discarded draft closes once the undo notice ends, and never after an undo. The watcher leaves a draft being discarded alone.
+  - The startup sweep closes listed drafts that are gone and keeps those whose close failed. A failed close retries while the page stays open.
+  - A duplicated tab whose original still holds the Web Lock starts with an empty list.
+  - An empty draft with Warp shells survives a new draft and a reload, and has a sidebar row.
+  - Removing a project closes its draft's shells. A draft being sent is never closed.
 - **Bench (`bench/surface.mjs`, new `threads` scenario):**
   - Two threads with the same folder, a tab in each. Each tab bar shows only its own tab, and switching back finds the same shell pid.
   - Close a tab in A, switch to B, reopen closed tab: nothing from A comes back. Close and reopen in B works.
@@ -226,6 +292,9 @@ Agents test against the dev home, `~/.t3/dev`. A run on real data happens only w
   - Restart T3's server with a thread unloaded: the lease reconnects and resends, and the shell outlives the timeout.
   - During an unloaded thread's block fetch, typed keys don't reach the old thread's shell, and a routed key still switches threads.
   - Archive a thread that's unloaded in one browser tab and live in another. Its shells die in both, and its blocks are gone.
+  - Archive the shown thread: its tabs stay with their output and the banner, and no new shell starts.
+  - Discard a draft with a Warp shell: the shell dies after the 5 s undo, and another browser tab on the same draft keeps its own. Undo within 5 s keeps the same pid. A reload during the undo closes it at startup.
+  - A stage 1 Warp bundle with the new daemon: an archived thread's panes still show the exit.
   - Two browser tabs on one thread: separate shells.
 - **Measurements:** switch time to a live and to an unloaded thread, wasm memory and renderer memory per live set, and main-thread load with hidden live sets flooding.
 
@@ -242,7 +311,10 @@ Agents test against the dev home, `~/.t3/dev`. A run on real data happens only w
 
 - **The daemon token stays on T3's server in every new flow.** `/lease` and `/control` are daemon paths T3's server connects to, and only `/lease` has a browser route.
 - **A page can lease any pane id it knows** and keep that shell alive. Pages can already take over panes by id, so this stays within today's trust boundary.
-- **Optional hardening:** the PTY proxy forwards every param except `token`, `wsTicket` and `dpop` (`WarpHttp.ts:18`). An allow-list would be tighter.
+- **The draft route can only close this page's shells of a thread the server doesn't know,** and it checks the id against the `ThreadId` schema. A page can already end any shell whose pane id it knows, so this stays within today's trust boundary.
+- **Optional hardening:**
+  - The PTY proxy forwards every param except `token`, `wsTicket` and `dpop` (`WarpHttp.ts:18`). An allow-list would be tighter.
+  - The session cookie is `SameSite=Lax` (`t3code/apps/server/src/auth/http.ts:209`), which blocks cross-site POSTs but not ones from a same-site subdomain. The new POST routes could require `Sec-Fetch-Site: same-origin`, once T3's desktop app is checked to send it.
 
 ## Out of scope
 
@@ -255,7 +327,7 @@ Agents test against the dev home, `~/.t3/dev`. A run on real data happens only w
 
 ## Changes from review
 
-An independent review checked the plan twice.
+An independent review checked the plan three times, plus a final check that approved it.
 
 ### First review
 
@@ -290,3 +362,37 @@ The review confirmed that keying by thread id, fetching blocks on the host page,
 - The daemon routes its three paths in one `upgrade` handler.
 
 Accepted: a spawn that is waiting when `closeThread` runs (up to 3 s), a replacement tab in a still-shown archived thread, and a discarded draft's set staying leased while its page is open.
+
+### After the second review
+
+The user asked to fix the last two:
+- **Replacement tab.** Shells closed by `closeThread` exit with a thread reason, and the shown set keeps them as dead tabs (see "Shells closed with their thread").
+- **Discarded drafts.** The T3 page closes a draft's shells when the undo ends or the draft goes some other way, and a draft with Warp shells isn't silently replaced (see "Drafts").
+
+### Third review
+
+The review checked those two fixes. Fixed:
+
+- A draft kept for its Warp shells had no sidebar row when empty, and the store's save dropped it on reload, so its shells leaked. The sidebar filters and the save filter now keep drafts in the page's list too, and a startup sweep closes listed drafts that are gone. The sweep replaces the pending list.
+- `{"exited": code, "reason": "thread"}` fails to parse in older Warp builds, which then freeze the pane. The daemon sends a separate `"thread_closed"` message first.
+- The store watcher runs inside `clearDraftThread`, so discard marks the draft pending before that call. A draft leaves the list only after a 2xx.
+- Warp needed more detail:
+  - a pane group event with the pane id;
+  - the undo-stack check first;
+  - pruning the parked set after the swap;
+  - a tab dead only when all its panes are;
+  - hidden sets closing panes one by one.
+- Dead tabs come back with fresh shells after a reload. Decision 6 now says "until the page reloads".
+- Discarding a draft in one browser tab killed its shells in another. Shells carry a page tag, and the draft route closes only this page's shells.
+- The draft route closes only on not found, never on a read error, and checks the id.
+- An exit sent while a page's socket was down was lost, leaving a frozen pane. The daemon replays ended sessions' exits on reattach for 5 minutes.
+
+A follow-up check confirmed the fixes and found:
+- Failed closes retried only at startup, while pages stay open for days. They now retry every 5 minutes too.
+- The Duplicate tab gap lasted until the copy's Warp starts, possibly its whole life. The T3 client now checks the tab's Web Lock.
+- The page id needed checking against the tab id pattern.
+
+Accepted:
+- Dead tabs coming back after a reload.
+- Another browser tab's save dropping a draft, after which the sweep closes its shells. The check suggested a marker on the draft session, but the other tab's save drops drafts it never loaded, marker or not.
+- "Restore Warp tabs" leaving the restored drafts out of the page's list.
