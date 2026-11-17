@@ -55,7 +55,7 @@ const RESET_BUTTON_TEXT: &str = "Default";
 const CANCEL_BUTTON_TEXT: &str = "Cancel";
 const CLEAR_BUTTON_TEXT: &str = "Clear";
 const SAVE_BUTTON_TEXT: &str = "Save";
-// Lines up with the page title, like the settings footer's alert buttons
+// The settings footer's alert button height
 const OPEN_KEYBINDINGS_FILE_BUTTON_HEIGHT: f32 = 24.;
 const OPEN_KEYBINDINGS_FILE_FONT_SIZE: f32 = 12.;
 const OPEN_KEYBINDINGS_FILE_ICON_SIZE: f32 = 16.;
@@ -973,7 +973,7 @@ fn render_open_keybindings_file_button(
     .with_cursor(Cursor::PointingHand)
     .on_click(|ctx, _, _| ctx.dispatch_typed_action(KeybindingsViewAction::OpenKeybindingsFile))
     .finish();
-    Container::new(button).with_margin_left(12.).finish()
+    Container::new(button).with_margin_top(12.).finish()
 }
 
 fn render_text(
@@ -1179,37 +1179,32 @@ impl SettingsWidget for KeybindingsWidget {
             None
         };
 
-        let mut subheader = Flex::row()
-            .with_cross_axis_alignment(CrossAxisAlignment::Start)
-            .with_child(
-                Shrinkable::new(
-                    1.,
-                    render_sub_header(
-                        appearance,
-                        "Configure keyboard shortcuts",
-                        local_only_icon_state,
-                    ),
-                )
-                .finish(),
-            );
+        let subheader = render_sub_header(
+            appearance,
+            "Configure keyboard shortcuts",
+            local_only_icon_state,
+        );
+        let description = self.render_description(view.bindings.as_ref(), appearance);
         // The web build keeps keybindings in localStorage, so only a host page with a file
-        // for them can open one
+        // for them can open one. On its own row, so a narrow panel doesn't clip the title
         #[cfg(target_family = "wasm")]
         let can_open_keybindings_file =
             crate::platform::wasm::host_has_function("warpPanelOpenKeybindingsFile");
         #[cfg(not(target_family = "wasm"))]
         let can_open_keybindings_file = false;
-        if can_open_keybindings_file {
-            subheader.add_child(render_open_keybindings_file_button(
+        let open_keybindings_file_button = can_open_keybindings_file.then(|| {
+            Align::new(render_open_keybindings_file_button(
                 appearance,
                 self.open_keybindings_file_mouse_state.clone(),
-            ));
-        }
-        let description = self.render_description(view.bindings.as_ref(), appearance);
+            ))
+            .left()
+            .finish()
+        });
 
         Flex::column()
-            .with_child(subheader.finish())
+            .with_child(subheader)
             .with_child(description)
+            .with_children(open_keybindings_file_button)
             .with_child(render_columns(
                 Container::new(render_text(
                     "Command",
