@@ -361,7 +361,12 @@ Archiving or deleting a thread closes its Warp shells in every browser tab and d
   - A thread archived and then unarchived skips the 300 ms new-thread wait when shown again, since the host page still knows it.
   - A shell that traps SIGHUP leaves its background jobs running after the SIGKILL.
   - The daemon reports a SIGKILLed shell as `exited (0)`, since it ignores node-pty's signal.
-- **Found, older than this branch:** the daemon keeps a `/dev/ptmx` descriptor open for every shell it ever started, in node-pty 1.1.0 on Node 22 and 26. Three test daemons held 392 of the machine's 511 ptys. When they ran out, a spawn threw `posix_spawnp failed` from a `.then` with no guard and crashed the daemon with every shell in it. Fixed before step 7.
+- **Found, older than this branch:** the daemon keeps a `/dev/ptmx` descriptor open for every shell it ever started, in node-pty 1.1.0 on Node 22 and 26. Three test daemons held 392 of the machine's 511 ptys. When they ran out, a spawn threw `posix_spawnp failed` from a `.then` with no guard and crashed the daemon with every shell in it.
+  - **Fixed before step 7.** node-pty 1.1.0's macOS spawn left a spare ptmx, the slave tty and a kqueue open per shell. panelwarp now pins `node-pty` 1.2.0-beta.18, which has upstream's fixes; there's no stable release after 1.1.0. A daemon test checks pty descriptors and kqueues return to where they started.
+  - A failed spawn now logs, sends `{"exited": 1}` and closes that page's socket with 1011, leaving the daemon and its other shells running. On macOS the daemon first checks a pty is free, since the beta's cleanup reads past its array when none is.
+  - A shell ended by a signal reports 128 + the signal, so step 6's SIGKILL shows as 137.
+  - The user's daily checkout has the same leak until it takes this branch.
+- **Found, older than this branch:** keys typed in the ~13 ms between a tab or thread switch and Warp's next frame go to the old tab's editor, since keys are dispatched through the last laid-out tree. `restore` failed 5 of 10 runs on the step 5 bundle and 5 of 11 on step 6 because the bench types 10–25 ms after the switch.
 
 ## Testing
 
