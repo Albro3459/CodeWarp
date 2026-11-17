@@ -157,6 +157,8 @@ const openClient = (url: string) =>
           opened = true;
         });
         socket.addEventListener("close", ({ code }) => resolve({ code, opened }));
+        // Node 22's WebSocket fires only `error` when the handshake doesn't upgrade, with no `close`
+        socket.addEventListener("error", () => resolve({ code: 1006, opened }));
       });
       return { socket, closed };
     }),
