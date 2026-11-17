@@ -108,6 +108,8 @@ import {
 import SourceFilePreview from "./ReadOnlySourcePreview";
 import { resolveCenteredFileLineScrollTop } from "./fileLineReveal";
 import { DiffCommentAnnotation } from "../diffs/DiffCommentAnnotation";
+import { useWarpSettingsFile } from "../warp/warpSettingsFile";
+import WarpSettingsFileStatus from "../warp/WarpSettingsFileStatus";
 import { projectFileCacheKey } from "./fileContentRevision";
 import {
   filePreviewReadErrorMessage,
@@ -117,7 +119,11 @@ import {
   workspaceAssetResource,
 } from "./filePreviewMode";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskList";
-import { changeFileSaveSession, useFileSaveSession } from "./fileSaveSessions";
+import {
+  changeFileSaveSession,
+  type FileSaveSessions,
+  useFileSaveSession,
+} from "./fileSaveSessions";
 import { revisionedQuery } from "~/state/revisionedQuery";
 import {
   getOptimisticProjectFileQueryData,
@@ -660,6 +666,8 @@ interface EditableFileSurfaceProps {
   wordWrap: boolean;
   onPostRender: FilePostRender;
   onPendingChange: (relativePath: string, pending: boolean) => void;
+  /** Saves the file somewhere other than the workspace */
+  saveSessions?: FileSaveSessions | undefined;
 }
 
 interface FileSelectionOverride {
@@ -679,6 +687,7 @@ function EditableFileSurface({
   wordWrap,
   onPostRender,
   onPendingChange,
+  saveSessions,
 }: EditableFileSurfaceProps) {
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
   const removeReviewComment = useComposerDraftStore((store) => store.removeReviewComment);
@@ -692,7 +701,7 @@ function EditableFileSurface({
   const surfaceRef = useRef<HTMLDivElement>(null);
   const selectionFrameRef = useRef<number | null>(null);
   const saveTarget = { environmentId, cwd, relativePath };
-  useFileSaveSession(saveTarget, onPendingChange);
+  useFileSaveSession(saveTarget, onPendingChange, saveSessions);
   // Retain file identity for echoed editor changes; only external changes replace the editor's draft.
   const [externalFile, setExternalFile] = useState(() =>
     editableFileContents(environmentId, cwd, relativePath, contents),
@@ -721,7 +730,9 @@ function EditableFileSurface({
     if (file.contents === getProjectFileContents(environmentId, cwd, relativePath)) return;
     setEditedContents(file.contents);
     setProjectFileQueryData(environmentId, cwd, relativePath, file.contents);
-    changeFileSaveSession(saveTarget, file.contents);
+    const previous = editedContents ?? externalFile.contents;
+    if (saveSessions) saveSessions.change(saveTarget, file.contents, previous);
+    else changeFileSaveSession(saveTarget, file.contents);
     if (!nextLineAnnotations) return;
     const remapped = remapFileCommentAnnotations(nextLineAnnotations);
     // The editor hands back the array it was given until an edit moves an annotation.
@@ -942,6 +953,7 @@ function RenderedMarkdownSurface({
   | "revealRequestId"
   | "wordWrap"
   | "onPostRender"
+  | "saveSessions"
 > & {
   threadRef: ScopedThreadRef;
   readOnly: boolean;
@@ -1051,6 +1063,11 @@ export default function FilePreviewPanel({
   const fileAccess = useFilesystemReadAccess(environmentId);
   const { canReadFiles } = fileAccess;
   const canWriteFiles = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
+  const warpSettingsFile = useWarpSettingsFile(
+    environmentId,
+    isHostFile && attachment === undefined ? relativePath : null,
+  );
+  const warpSettingsSaves = warpSettingsFile.saveSessions;
   const file = useProjectFileQuery(
     environmentId,
     cwd,
@@ -1346,6 +1363,12 @@ export default function FilePreviewPanel({
           Read-only connection. Unsaved edits are kept until write access returns.
         </div>
       ) : null}
+      {relativePath && (warpSettingsSaves || warpSettingsFile.isWaitingForWarp) ? (
+        <WarpSettingsFileStatus
+          target={{ environmentId, cwd, relativePath }}
+          isWaitingForWarp={warpSettingsFile.isWaitingForWarp}
+        />
+      ) : null}
       {previewPath &&
       attachment === undefined &&
       !isMedia &&
@@ -1512,7 +1535,8 @@ export default function FilePreviewPanel({
                 text={file.data.contents}
                 delimiter={tableDelimiter}
               />
-            ) : file.data.truncated || isHostFile || !canWriteFiles ? (
+            ) : file.data.truncated ||
+              (warpSettingsSaves === null && (isHostFile || !canWriteFiles)) ? (
               <SourceFilePreview
                 name={relativePath}
                 text={file.data.contents}
@@ -1535,6 +1559,7 @@ export default function FilePreviewPanel({
                   wordWrap={wordWrap}
                   onPostRender={onFilePostRender}
                   onPendingChange={onPendingChange}
+                  saveSessions={warpSettingsSaves ?? undefined}
                 />
               </DiffWorkerPoolProvider>
             )

@@ -1,5 +1,10 @@
 import type { KeybindingShortcut } from "@t3tools/contracts";
-
+import {
+  getWarpSettingsFiles,
+  refreshWarpSettingsFiles,
+  setWarpSettingsFiles,
+} from "./warpSettingsFile";
+import { parseWarpSettingsFiles, warpSettingsFileNameOf } from "./warpSettingsFile.logic";
 import { warpFileTarget, warpRoutedKeyEvent } from "./warpSurface.logic";
 
 // One Warp runtime per T3 tab: a single iframe on document.body, never moved, so moving it would
@@ -112,6 +117,9 @@ function onMessage(event: MessageEvent) {
   switch (message?.type) {
     case "warp-ready":
       // Sent again after any reload inside the frame
+      setWarpSettingsFiles(
+        parseWarpSettingsFiles((message as { settingsFiles?: unknown }).settingsFiles),
+      );
       postThread();
       postRoutedKeys();
       postVisibility();
@@ -137,6 +145,18 @@ function onMessage(event: MessageEvent) {
       if (target) state.openFile?.(target.path, target.line);
       break;
     }
+    case "warp-open-settings-file": {
+      // One of the files the page reported with warp-ready, which the file surface edits through
+      // Warp's save route (warpSettingsFile.ts)
+      const { name, path } = message as { name?: unknown; path?: unknown };
+      if (state.cwd === null || typeof path !== "string") break;
+      const fileName = warpSettingsFileNameOf(getWarpSettingsFiles(), path);
+      if (fileName !== null && fileName === name) state.openFile?.(path, undefined);
+      break;
+    }
+    case "warp-settings-changed":
+      refreshWarpSettingsFiles();
+      break;
   }
 }
 
