@@ -1,5 +1,7 @@
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
 const { once } = require('node:events');
+const fs = require('node:fs');
 const { test } = require('node:test');
 const { WebSocket, WebSocketServer } = require('ws');
 const { startServer } = require('../server');
@@ -130,4 +132,94 @@ test('a block a page got by reattaching to its session is not replayed to the ne
   await leave(reattached);
   const next = await adopt('pane=def456');
   assert.ok(next.got.output.includes('bootstrap') && !next.got.output.includes('DONE-TWO'), next.got.output);
+});
+
+// This process's pty descriptors (masters, and ttys, which lsof shows as revoked once their shell
+// ends) and kqueues, one per running shell in node-pty
+const descriptors = () => {
+  const lines = execFileSync('lsof', ['-n', '-P', '-w', '-p', String(process.pid)], { stdio: ['ignore', 'pipe', 'ignore'] })
+    .toString()
+    .split('\n');
+  return {
+    ptys: lines.filter((line) => /\/dev\/ptmx|\/dev\/ttys|\(revoked\)/.test(line)).length,
+    kqueues: lines.filter((line) => /KQUEUE/.test(line)).length,
+  };
+};
+
+test('shells that ended leave no pty descriptors or kqueues open in the daemon', { timeout: 15000 }, async (t) => {
+  const { server, open } = await fakeShellSetup(t);
+  const before = descriptors();
+  for (let i = 0; i < 6; i++) {
+    const page = await open('');
+    await until(() => page.got.output.includes('fake % '), 'the prompt');
+    // Exits on its own, or is ended by the page (SIGHUP)
+    page.send(i % 2 ? Buffer.from('exit 0 0\r') : JSON.stringify({ close: true }));
+    await until(() => page.got.closeCode !== null, 'the shell to end');
+  }
+  assert.equal(server.stats().sessions, 0);
+  // Fewer once shells of earlier tests have closed. node-pty 1.1.0 left 2 pty descriptors and a
+  // kqueue per shell
+  await until(() => {
+    const now = descriptors();
+    return now.ptys <= before.ptys && now.kqueues <= before.kqueues;
+  }, `the descriptors back to ${JSON.stringify(before)}`);
+});
+
+// Makes node-pty's spawn throw until the test ends, counting the calls
+function failSpawns(t) {
+  const pty = require('node-pty');
+  const spawn = pty.spawn;
+  const calls = [];
+  pty.spawn = (...args) => {
+    calls.push(args);
+    throw new Error('posix_spawn failed: Resource temporarily unavailable');
+  };
+  const restore = () => (pty.spawn = spawn);
+  t.after(restore);
+  return { calls, restore };
+}
+
+test("a shell that can't start closes only its page, with an exit", { timeout: 10000 }, async (t) => {
+  const { server, open } = await fakeShellSetup(t);
+  const other = await open('pane=aa');
+  await until(() => other.got.output.includes('fake % '), 'the prompt');
+
+  const { calls, restore } = failSpawns(t);
+  const failed = await open('pane=bb');
+  await until(() => failed.got.closeCode !== null, 'the page to close');
+  restore();
+  assert.equal(calls.length, 1);
+  assert.deepEqual(failed.got.control, [{ exited: 1 }]);
+  assert.equal(failed.got.closeCode, 1011);
+  assert.equal(server.stats().sessions, 1);
+
+  // The other shell and the daemon go on
+  const next = await open('pane=cc');
+  await until(() => next.got.output.includes('fake % '), 'the next prompt');
+  other.send(Buffer.from('exit 3 0\r'));
+  await until(() => other.got.closeCode !== null, 'the other shell to exit');
+  assert.deepEqual(other.got.control.at(-1), { exited: 3 });
+});
+
+test('with no pty free, the shell fails before node-pty spawns it', { timeout: 10000, skip: process.platform !== 'darwin' }, async (t) => {
+  const { server, open } = await fakeShellSetup(t);
+  // A shell that goes on
+  const first = await open('pane=aa');
+  await until(() => first.got.output.includes('fake % '), 'the prompt');
+
+  const { calls } = failSpawns(t);
+  const openSync = fs.openSync;
+  fs.openSync = (file, ...rest) => {
+    if (file === '/dev/ptmx') throw Object.assign(new Error("ENXIO: no such device or address, open '/dev/ptmx'"), { code: 'ENXIO' });
+    return openSync(file, ...rest);
+  };
+  const restore = () => (fs.openSync = openSync);
+  t.after(restore);
+  const failed = await open('pane=bb');
+  await until(() => failed.got.closeCode !== null, 'the page to close');
+  restore();
+  assert.equal(calls.length, 0);
+  assert.deepEqual(failed.got.control, [{ exited: 1 }]);
+  assert.equal(failed.got.closeCode, 1011);
+  assert.equal(server.stats().sessions, 1);
 });

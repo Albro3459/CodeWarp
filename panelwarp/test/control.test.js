@@ -58,7 +58,8 @@ test("a shell that ignores SIGHUP gets SIGKILL, and the answer waits for it", { 
   assert.ok(Date.now() - started >= 1900, `answered after ${Date.now() - started} ms`);
   assert.equal(server.stats().sessions, 0);
   await until(() => page.got.closeCode !== null, 'the pane to close');
-  assert.deepEqual(page.got.control.slice(-2), ['thread_closed', { exited: 0 }]);
+  // 128 + SIGKILL, where node-pty reports 0
+  assert.deepEqual(page.got.control.slice(-2), ['thread_closed', { exited: 137 }]);
 });
 
 test('a field this build does not know is refused instead of ignored, at either level', { timeout: 10000 }, async (t) => {

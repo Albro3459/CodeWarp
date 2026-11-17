@@ -151,7 +151,8 @@ const isSendableCloseCode = (code: number) =>
   (code >= 1000 && code <= 1014 && code !== 1004 && code !== 1005 && code !== 1006) ||
   (code >= 3000 && code <= 4999);
 
-// The daemon closes with 1000 (shell exited), 4000 (replaced) and 4404 (unknown session).
+// The daemon closes with 1000 (shell exited), 1011 (shell failed to start), 4000 (replaced) and
+// 4404 (unknown session).
 const forwardClose = (writer: Socket.Writer) => (error: Socket.SocketError) =>
   error.reason._tag === "SocketCloseError"
     ? writer

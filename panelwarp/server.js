@@ -10,7 +10,8 @@
 //   - text frames from the client are JSON resize events: {width, height, width_px, height_px}
 //     where width/height are columns/rows, or {"close": true} when the pane was closed for good
 //     (the shell is ended)
-//   - text frames from the server are JSON control messages: {"session": id}, {"exited": code},
+//   - text frames from the server are JSON control messages: {"session": id}, {"exited": code}
+//     (128 + the signal for a shell a signal ended, 1 for one that couldn't start),
 //     "password_prompt" (see watchPasswordPrompts), {"adopt": ...} / "adopted" and "thread_closed"
 //     (below)
 // Lease: a page connects to ws://127.0.0.1:<ptyPort>/lease?[token=T] and sends {"panes": [...]},
@@ -508,21 +509,39 @@ async function startServer({
       existingDirectory(url.searchParams.get('cwd')) || existingDirectory(url.searchParams.get('default_cwd')) || cwd;
     const cols = Number(url.searchParams.get('num_cols')) || 80;
 
-    pty ??= require('node-pty');
-    const term = pty.spawn(launch.file, launch.args, {
-      name: 'xterm-256color',
-      cols,
-      rows,
-      cwd: sessionCwd,
-      env: {
-        ...process.env,
-        TERM: 'xterm-256color',
-        COLORTERM: 'truecolor',
-        HISTCONTROL: 'ignorespace',
-        ...launch.env,
-      },
-      encoding: null,
-    });
+    let term;
+    try {
+      // With no pty free, node-pty's macOS spawn closes a descriptor past the end of its array,
+      // which can be any of the daemon's (node-pty #950). A pty taken between this check and the
+      // spawn still gets there
+      if (process.platform === 'darwin') {
+        fs.closeSync(fs.openSync('/dev/ptmx', fs.constants.O_RDWR | fs.constants.O_NOCTTY));
+      }
+      pty ??= require('node-pty');
+      term = pty.spawn(launch.file, launch.args, {
+        name: 'xterm-256color',
+        cols,
+        rows,
+        cwd: sessionCwd,
+        env: {
+          ...process.env,
+          TERM: 'xterm-256color',
+          COLORTERM: 'truecolor',
+          HISTCONTROL: 'ignorespace',
+          ...launch.env,
+        },
+        encoding: null,
+      });
+    } catch (e) {
+      // A throw here would end the daemon and every shell in it. Warp shows the pane's shell as
+      // exited and doesn't reconnect
+      log(`couldn't start ${launch.file}: ${e.message}`);
+      if (isOpen(ws)) {
+        ws.send(JSON.stringify({ exited: 1 }));
+        ws.close(1011, 'shell failed to start');
+      }
+      return;
+    }
     const session = {
       id: crypto.randomBytes(16).toString('hex'),
       pane,
@@ -556,12 +575,15 @@ async function startServer({
       queueOutput(session, data);
     });
     const passwordWatch = watchPasswordPrompts(session, path.basename(launch.file));
-    term.onExit(({ exitCode }) => {
+    term.onExit(({ exitCode: code, signal }) => {
+      // node-pty reports 0 for a shell a signal ended. 128 + signal, as shells do, so Warp doesn't
+      // show a clean exit
+      const exitCode = signal ? 128 + signal : code;
       sessions.delete(session.id);
       clearTimeout(session.expiry);
       clearInterval(passwordWatch);
       clearInterval(session.exitWatch);
-      log(`session ${term.pid} exited (${exitCode})`);
+      log(`session ${term.pid} exited (${exitCode}${signal ? `, signal ${signal}` : ''})`);
       ended.set(session.id, { exitCode, threadClosed: session.threadClosed });
       setTimeout(() => ended.delete(session.id), endedSessionMs).unref();
       if (isOpen(session.ws)) {
