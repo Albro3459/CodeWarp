@@ -45,12 +45,13 @@ function intersect(a: WarpBox, b: WarpBox): WarpBox {
 }
 
 export default function WarpSurface(props: {
+  readonly threadKey: string;
   readonly cwd: string | null;
   readonly visible: boolean;
   readonly keybindings: ResolvedKeybindingsConfig;
   readonly disabledReason: string | null;
 }) {
-  const { cwd, keybindings, disabledReason } = props;
+  const { threadKey, cwd, keybindings, disabledReason } = props;
   const background = use(BackgroundThreadContext);
   const status = useSyncExternalStore(subscribeWarpFrame, getWarpFrameStatus);
   const shown = props.visible && !background && disabledReason === null && status === "ready";
@@ -140,10 +141,10 @@ export default function WarpSurface(props: {
     if (disabledReason === null) ensureWarpFrame();
   }, [disabledReason]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells Warp's page which folder new tabs start in, also before it first shows, since its first tab starts there
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells Warp's page which thread's tabs to show and where new tabs start, also before it first shows, since its first tab starts there
   useEffect(() => {
-    if (disabledReason === null) setWarpThread(cwd);
-  }, [cwd, disabledReason]);
+    if (disabledReason === null) setWarpThread(threadKey, cwd);
+  }, [threadKey, cwd, disabledReason]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells Warp's page which chords to send back to T3
   useEffect(() => {

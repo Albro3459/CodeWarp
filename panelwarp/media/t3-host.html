@@ -96,6 +96,30 @@
     // pane at its own socket. replaceState never fires hashchange, so only such a change does
     window.addEventListener('hashchange', () => history.replaceState(history.state, '', ptyHash));
 
+    // The thread T3 shows, from warp-thread: Warp shows its own tabs, and new panes start in its
+    // folder, tagged with its key. Our Warp build sets window.warpPanelShowThread once it runs,
+    // and the latest thread is shown then
+    let thread = null;
+    let showThreadHook;
+    Object.defineProperty(window, 'warpPanelShowThread', {
+      configurable: true,
+      get: () => showThreadHook,
+      set(hook) {
+        showThreadHook = hook;
+        // Warp sets the hook while it starts, so call it after that returns
+        queueMicrotask(showThread);
+      },
+    });
+    function showThread() {
+      if (!thread) return;
+      // Every pane reads the hash when it connects, so it changes right before the tabs do. Without
+      // the hook, Warp hasn't started yet or is a build with one tab list for every thread
+      setPtyParam('default_cwd', thread.cwd);
+      if (!thread.key) return;
+      setPtyParam('thread', thread.key);
+      if (typeof showThreadHook === 'function') showThreadHook(thread.key);
+    }
+
     // Proxies like Cloudflare close a connection after about 100 s without traffic, and an idle
     // shell sends nothing. Warp's built warp.js constructs `WebSocket` by its global name and sets
     // handlers as properties, so this subclass sees every PTY socket. The PTY host ignores `{}`
@@ -724,8 +748,9 @@
         const msg = e.data || {};
         const canvas = document.querySelector('canvas');
         if (msg.type === 'warp-thread') {
-          // Used by later panes and reconnects; panes already open keep their folder
-          setPtyParam('default_cwd', msg.cwd || null);
+          // A parent that sends no key gets one tab list, with only the folder following it
+          thread = { key: msg.key || null, cwd: msg.cwd || null };
+          showThread();
           hasThread = true;
           settingsReady.then(startWarp);
         } else if (msg.type === 'warp-visibility') {

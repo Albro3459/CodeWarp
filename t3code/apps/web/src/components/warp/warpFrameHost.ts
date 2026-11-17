@@ -39,6 +39,7 @@ interface WarpFrameState {
   frame: HTMLIFrameElement | null;
   status: WarpFrameStatus;
   checkId: number;
+  threadKey: string | null;
   cwd: string | null;
   routed: Map<string, KeybindingShortcut>;
   hidden: boolean;
@@ -57,6 +58,7 @@ const state: WarpFrameState = ((globalThis as { [STATE_KEY]?: WarpFrameState })[
   frame: null,
   status: "idle",
   checkId: 0,
+  threadKey: null,
   cwd: null,
   routed: new Map(),
   hidden: true,
@@ -89,7 +91,7 @@ function post(message: object) {
 }
 
 function postThread() {
-  post({ type: "warp-thread", cwd: state.cwd });
+  post({ type: "warp-thread", key: state.threadKey, cwd: state.cwd });
 }
 
 function postRoutedKeys() {
@@ -248,8 +250,10 @@ export function restoreWarpLayout(tabId: string) {
   reloadWarpFrame();
 }
 
-export function setWarpThread(cwd: string | null) {
-  if (state.cwd === cwd) return;
+/** Shows the thread's own Warp tabs. New tabs start in cwd. */
+export function setWarpThread(threadKey: string, cwd: string | null) {
+  if (state.threadKey === threadKey && state.cwd === cwd) return;
+  state.threadKey = threadKey;
   state.cwd = cwd;
   postThread();
 }
