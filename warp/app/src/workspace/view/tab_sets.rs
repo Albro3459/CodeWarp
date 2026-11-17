@@ -1,15 +1,18 @@
 //! Tab sets for hosts that show one thread's tabs at a time, like T3's Warp panel. The shown set
 //! lives in the Workspace's own tab fields, so the rest of the tab code sees one plain tab list.
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::mem;
 
+use warp_core::features::FeatureFlag;
 use warpui::{
     AppContext, EntityId, SingletonEntity as _, ViewAsRef as _, ViewContext, ViewHandle, WindowId,
 };
 
 use super::Workspace;
 use crate::PaneViewLocator;
+use crate::app_state::{TabGroupSnapshot, TabSnapshot};
 use crate::pane_group::{self, PaneGroup};
 use crate::settings_view::pane_manager::SettingsPaneManager;
 use crate::tab::TabData;
@@ -20,9 +23,12 @@ use crate::workspace::tab_group::{TabGroup, TabGroupId};
 #[derive(Default)]
 pub(super) struct TabSets {
     /// The host's key for the tabs in `Workspace::tabs`. None until the host first shows a
-    /// thread, and always None for hosts without threads.
+    /// thread or its saved layout names one, and always None for hosts without threads.
     shown_key: Option<String>,
     hidden: HashMap<String, TabSet>,
+    /// Threads with no views or sockets of their own, restored when shown. At startup that's
+    /// every thread but the shown one.
+    unloaded: HashMap<String, TabSetSnapshot>,
 }
 
 impl TabSets {
@@ -51,6 +57,92 @@ struct TabSet {
     tab_groups: HashMap<TabGroupId, TabGroup>,
 }
 
+impl TabSet {
+    /// Like `Workspace::snapshot` for the shown tabs, without the side panels, which the host
+    /// doesn't keep.
+    fn snapshot(&self, app: &AppContext) -> TabSetSnapshot {
+        let tabs: Vec<TabSnapshot> = self
+            .tabs
+            .iter()
+            .map(|tab| {
+                let pane_group = tab.pane_group.as_ref(app);
+                TabSnapshot {
+                    custom_title: pane_group.custom_title(app),
+                    root: pane_group.snapshot(app),
+                    default_directory_color: tab.default_directory_color,
+                    selected_color: tab.selected_color,
+                    left_panel: None,
+                    right_panel: None,
+                    group_id: tab
+                        .group_id
+                        .filter(|_| FeatureFlag::GroupedTabs.is_enabled()),
+                    pinned: FeatureFlag::PinnedTabs.is_enabled() && tab.pinned,
+                }
+            })
+            .collect();
+        let group_ids: HashSet<TabGroupId> = tabs.iter().filter_map(|tab| tab.group_id).collect();
+        let tab_groups = self
+            .tab_groups
+            .values()
+            .filter(|group| group_ids.contains(&group.id))
+            .map(|group| TabGroupSnapshot {
+                id: group.id,
+                name: group.name.clone(),
+                color: group.color,
+                collapsed: group.collapsed,
+                pinned: FeatureFlag::PinnedTabs.is_enabled() && group.pinned,
+            })
+            .collect();
+        TabSetSnapshot {
+            tabs,
+            active_tab_index: self.active_tab_index,
+            tab_groups,
+        }
+    }
+}
+
+/// A thread's tabs as data, with no views or sockets.
+#[derive(Clone)]
+pub(crate) struct TabSetSnapshot {
+    pub tabs: Vec<TabSnapshot>,
+    pub active_tab_index: usize,
+    pub tab_groups: Vec<TabGroupSnapshot>,
+}
+
+/// The threads a page's saved layout brings back, beside the shown thread's tabs, which restore
+/// like any window's.
+pub(crate) struct StartupTabSets {
+    pub shown_key: String,
+    pub unloaded: HashMap<String, TabSetSnapshot>,
+}
+
+thread_local! {
+    static STARTUP_TAB_SETS: RefCell<Option<StartupTabSets>> = const { RefCell::new(None) };
+}
+
+impl StartupTabSets {
+    /// Keeps the threads for the first Workspace, which the page creates after loading.
+    #[cfg_attr(
+        not(all(target_family = "wasm", feature = "remote_tty")),
+        allow(dead_code)
+    )]
+    pub(crate) fn keep_for_workspace(self) {
+        STARTUP_TAB_SETS.with(|startup| *startup.borrow_mut() = Some(self));
+    }
+}
+
+/// Every thread's tabs but the shown ones, for the host to save.
+pub(crate) struct SavedTabSets {
+    pub shown_key: String,
+    pub hidden: Vec<SavedTabSet>,
+}
+
+pub(crate) struct SavedTabSet {
+    pub key: String,
+    pub snapshot: TabSetSnapshot,
+    pub is_unloaded: bool,
+}
+
 impl Workspace {
     /// Shows the thread `key` in the window's Workspace. Hands the key back when no Workspace
     /// exists yet, as while the page starts.
@@ -69,6 +161,48 @@ impl Workspace {
         };
         workspace.update(ctx, |workspace, ctx| workspace.switch_tab_set(key, ctx));
         Ok(())
+    }
+
+    /// Takes the threads read from the host's saved layout, so the startup tabs belong to the
+    /// shown thread and showing it again changes nothing.
+    pub(super) fn take_startup_tab_sets(&mut self, ctx: &mut ViewContext<Self>) {
+        let Some(startup) = STARTUP_TAB_SETS.with(|startup| startup.borrow_mut().take()) else {
+            return;
+        };
+        UndoCloseStack::handle(ctx).update(ctx, |stack, _| {
+            stack.set_shown_tab_set(Some(startup.shown_key.clone()));
+        });
+        self.tab_sets.shown_key = Some(startup.shown_key);
+        self.tab_sets.unloaded = startup.unloaded;
+    }
+
+    /// Returns every hidden thread's tabs for the host's layout file, or None for hosts without
+    /// threads.
+    #[cfg_attr(
+        not(all(target_family = "wasm", feature = "remote_tty")),
+        allow(dead_code)
+    )]
+    pub(crate) fn saved_tab_sets(ctx: &AppContext) -> Option<SavedTabSets> {
+        let (_, workspace) = WorkspaceRegistry::as_ref(ctx)
+            .all_workspaces(ctx)
+            .into_iter()
+            .next()?;
+        let tab_sets = &workspace.as_ref(ctx).tab_sets;
+        let shown_key = tab_sets.shown_key.clone()?;
+        let live = tab_sets.hidden.iter().map(|(key, set)| SavedTabSet {
+            key: key.clone(),
+            snapshot: set.snapshot(ctx),
+            is_unloaded: false,
+        });
+        let unloaded = tab_sets.unloaded.iter().map(|(key, snapshot)| SavedTabSet {
+            key: key.clone(),
+            snapshot: snapshot.clone(),
+            is_unloaded: true,
+        });
+        Some(SavedTabSets {
+            shown_key,
+            hidden: live.chain(unloaded).collect(),
+        })
     }
 
     /// Shows the tabs of the thread `key` and hides the shown ones, keeping their shells. A key
@@ -91,6 +225,9 @@ impl Workspace {
         Self::park_terminal_views(&set, ctx);
         self.tab_sets.hidden.insert(shown_key, set);
 
+        if let Some(snapshot) = self.tab_sets.unloaded.remove(&key) {
+            self.restore_tab_set(&snapshot, ctx);
+        }
         // Same as startup: a new tab added to an empty list goes first, with no group, color or
         // directory carried over from the hidden thread
         if self.tabs.is_empty() {
@@ -101,6 +238,22 @@ impl Workspace {
         ctx.focus_self();
         self.activate_tab(self.active_tab_index, ctx);
         ctx.dispatch_global_action("workspace:save_app", ());
+    }
+
+    /// Opens an unloaded thread's tabs in the empty shown set. Its panes connect with their saved
+    /// ids, so the host's daemon gives them back their shells.
+    fn restore_tab_set(&mut self, snapshot: &TabSetSnapshot, ctx: &mut ViewContext<Self>) {
+        self.restore_tabs(
+            &snapshot.tabs,
+            &snapshot.tab_groups,
+            Default::default(),
+            ctx,
+        );
+        // Only the index: the caller's `activate_tab` updates the state `set_active_tab_index`
+        // would, so this can't be called on its own
+        if !self.tabs.is_empty() {
+            self.active_tab_index = snapshot.active_tab_index.min(self.tabs.len() - 1);
+        }
     }
 
     /// Readies a parked set's terminal views for being hidden.
@@ -351,6 +504,9 @@ impl Workspace {
         }
     }
 }
+
+#[path = "host_layout.rs"]
+pub(crate) mod host_layout;
 
 #[cfg(test)]
 #[path = "tab_sets_tests.rs"]

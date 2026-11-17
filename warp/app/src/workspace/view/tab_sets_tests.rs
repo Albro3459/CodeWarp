@@ -1,9 +1,16 @@
+use serde_json::{Value, json};
 use warp_core::features::FeatureFlag;
-use warpui::{App, EntityId, SingletonEntity as _, TypedActionView as _, ViewContext, ViewHandle};
+use warpui::platform::WindowStyle;
+use warpui::{
+    App, AppContext, EntityId, SingletonEntity as _, TypedActionView as _, ViewContext, ViewHandle,
+};
 
 use super::super::tests::{initialize_app, mock_workspace};
-use super::Workspace;
+use super::{SavedTabSet, SavedTabSets, Workspace, host_layout};
+use crate::GlobalResourceHandles;
+use crate::app_state::{LeafContents, LeafSnapshot, PaneNodeSnapshot, get_app_state};
 use crate::pane_group::{self, Direction, PaneGroup, SettingsPane, TabBarHoverIndex};
+use crate::root_view::NewWorkspaceSource;
 use crate::settings_view::SettingsSection;
 use crate::settings_view::pane_manager::SettingsPaneManager;
 use crate::terminal::view::BlockNotification;
@@ -670,5 +677,361 @@ fn test_tabs_closed_before_the_first_key_reopen_under_it() {
         workspace.read(&app, |workspace, _| {
             assert!(tab_ids(workspace).contains(&closed));
         });
+    });
+}
+
+const PANE_A1: &str = "000000000000000000000000000000a1";
+const PANE_A2: &str = "000000000000000000000000000000a2";
+const PANE_B: &str = "000000000000000000000000000000b1";
+const PANE_C: &str = "000000000000000000000000000000c1";
+
+fn window_json(pane_ids: &[&str], active_tab_index: usize) -> Value {
+    let tabs: Vec<Value> = pane_ids
+        .iter()
+        .map(|pane_id| {
+            json!({
+                "customTitle": format!("tab {pane_id}"),
+                "root": { "terminal": { "uuid": pane_id, "cwd": "/tmp" } },
+            })
+        })
+        .collect();
+    json!({ "tabs": tabs, "activeTabIndex": active_tab_index })
+}
+
+/// A layout saved while thread `a` was shown, with `b` live and `c` unloaded, handed back with
+/// `active_group` as the shown thread.
+fn three_thread_layout(active_group: &str) -> String {
+    let mut c = window_json(&[PANE_C], 0);
+    c["unloaded"] = json!(true);
+    json!({
+        "session": {
+            "windows": [window_json(&[PANE_A1, PANE_A2], 1)],
+            "activeWindowIndex": 0,
+            "groups": {
+                "a": window_json(&[PANE_A1, PANE_A2], 1),
+                "b": window_json(&[PANE_B], 0),
+                "c": c,
+            },
+            "activeGroup": active_group,
+        },
+        "blocks": {},
+    })
+    .to_string()
+}
+
+/// Opens the window the way the page does at startup, from the host's saved layout.
+fn start_from_layout(app: &mut App, json: &str) -> ViewHandle<Workspace> {
+    let loaded = host_layout::load(json).unwrap();
+    if let Some(tab_sets) = loaded.tab_sets {
+        tab_sets.keep_for_workspace();
+    }
+    let global_resource_handles = GlobalResourceHandles::mock(app);
+    let active_window_id = app.read(|ctx| ctx.windows().active_window());
+    let source = match loaded.app_state {
+        Some(app_state) => NewWorkspaceSource::Restored {
+            window_snapshot: app_state.windows.into_iter().next().unwrap(),
+            block_lists: app_state.block_lists,
+        },
+        None => NewWorkspaceSource::Empty {
+            previous_active_window: active_window_id,
+            shell: None,
+        },
+    };
+    let (_, workspace) = app.add_window(WindowStyle::NotStealFocus, |ctx| {
+        Workspace::new(global_resource_handles, None, source, ctx)
+    });
+    workspace
+}
+
+fn node_pane_ids(node: &PaneNodeSnapshot) -> Vec<String> {
+    match node {
+        PaneNodeSnapshot::Branch(branch) => branch
+            .children
+            .iter()
+            .flat_map(|(_, child)| node_pane_ids(child))
+            .collect(),
+        PaneNodeSnapshot::Leaf(LeafSnapshot {
+            contents: LeafContents::Terminal(terminal),
+            ..
+        }) => vec![hex::encode(&terminal.uuid)],
+        PaneNodeSnapshot::Leaf(_) => Vec::new(),
+    }
+}
+
+fn pane_ids(workspace: &Workspace, ctx: &AppContext) -> Vec<String> {
+    workspace
+        .tabs
+        .iter()
+        .flat_map(|tab| node_pane_ids(&tab.pane_group.as_ref(ctx).snapshot(ctx)))
+        .collect()
+}
+
+/// Every pane id in a saved window, in tab order.
+fn json_pane_ids(window: &Value) -> Vec<String> {
+    window["tabs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tab| tab["root"]["terminal"]["uuid"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+fn saved_layout(app: &App) -> Value {
+    let json = app.read(|ctx| {
+        host_layout::to_json(&get_app_state(ctx), Workspace::saved_tab_sets(ctx).as_ref())
+    });
+    serde_json::from_str(&json.unwrap()).unwrap()
+}
+
+#[test]
+fn test_startup_restores_only_the_active_group() {
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        let workspace = start_from_layout(&mut app, &three_thread_layout("b"));
+
+        workspace.read(&app, |workspace, ctx| {
+            assert_eq!(pane_ids(workspace, ctx), [PANE_B]);
+            assert_eq!(workspace.tab_sets.shown_key.as_deref(), Some("b"));
+            assert!(workspace.tab_sets.hidden.is_empty());
+            let mut unloaded: Vec<_> = workspace.tab_sets.unloaded.keys().cloned().collect();
+            unloaded.sort();
+            assert_eq!(unloaded, ["a", "c"]);
+        });
+
+        // Undo knows the shown thread, so a tab closed now reopens here
+        workspace.update(&mut app, |workspace, ctx| {
+            open_tabs(workspace, 2, ctx);
+            workspace.remove_tab(1, true, true, ctx);
+        });
+        assert!(can_reopen(&app));
+    });
+}
+
+#[test]
+fn test_showing_the_startup_key_first_changes_nothing() {
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        let workspace = start_from_layout(&mut app, &three_thread_layout("b"));
+        let startup_tabs = workspace.read(&app, |workspace, _| tab_ids(workspace));
+
+        app.update(|ctx| Workspace::show_thread("b".to_string(), ctx))
+            .unwrap();
+
+        workspace.read(&app, |workspace, _| {
+            assert_eq!(tab_ids(workspace), startup_tabs);
+            assert!(workspace.tab_sets.hidden.is_empty());
+            assert_eq!(workspace.tab_sets.unloaded.len(), 2);
+        });
+    });
+}
+
+#[test]
+fn test_showing_an_unloaded_thread_restores_its_tabs() {
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        let workspace = start_from_layout(&mut app, &three_thread_layout("b"));
+
+        workspace.update(&mut app, |workspace, ctx| {
+            let b_tabs = tab_ids(workspace);
+            workspace.switch_tab_set("a".to_string(), ctx);
+
+            assert_eq!(pane_ids(workspace, ctx), [PANE_A1, PANE_A2]);
+            assert_eq!(workspace.active_tab_index, 1);
+            assert_eq!(
+                workspace
+                    .active_tab_pane_group()
+                    .as_ref(ctx)
+                    .custom_title(ctx),
+                Some(format!("tab {PANE_A2}"))
+            );
+            assert!(!workspace.tab_sets.unloaded.contains_key("a"));
+            assert_eq!(hidden_tab_ids(workspace, "b"), b_tabs);
+
+            // Live from now on: switching back brings the same tabs
+            let a_tabs = tab_ids(workspace);
+            workspace.switch_tab_set("b".to_string(), ctx);
+            workspace.switch_tab_set("a".to_string(), ctx);
+            assert_eq!(tab_ids(workspace), a_tabs);
+        });
+    });
+}
+
+#[test]
+fn test_missing_active_group_starts_with_one_new_tab() {
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        let workspace = start_from_layout(&mut app, &three_thread_layout("new"));
+
+        workspace.read(&app, |workspace, ctx| {
+            assert_eq!(workspace.tab_count(), 1);
+            let pane_ids = pane_ids(workspace, ctx);
+            assert!(![PANE_A1, PANE_A2, PANE_B, PANE_C].contains(&pane_ids[0].as_str()));
+            assert_eq!(workspace.tab_sets.shown_key.as_deref(), Some("new"));
+            assert_eq!(workspace.tab_sets.unloaded.len(), 3);
+        });
+    });
+}
+
+#[test]
+fn test_stage_1_file_loads_under_the_current_key() {
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        let layout = json!({
+            "session": {
+                "windows": [window_json(&[PANE_A1, PANE_A2], 0)],
+                "activeWindowIndex": 0,
+                "activeGroup": "a",
+            },
+        });
+        let workspace = start_from_layout(&mut app, &layout.to_string());
+
+        let a_tabs = workspace.read(&app, |workspace, ctx| {
+            assert_eq!(pane_ids(workspace, ctx), [PANE_A1, PANE_A2]);
+            assert_eq!(workspace.tab_sets.shown_key.as_deref(), Some("a"));
+            assert!(workspace.tab_sets.unloaded.is_empty());
+            tab_ids(workspace)
+        });
+        app.update(|ctx| Workspace::show_thread("a".to_string(), ctx))
+            .unwrap();
+        workspace.read(&app, |workspace, _| assert_eq!(tab_ids(workspace), a_tabs));
+    });
+}
+
+#[test]
+fn test_layout_without_a_shown_thread_loads_as_before() {
+    let layout = json!({
+        "session": {
+            "windows": [window_json(&[PANE_A1], 0)],
+            "activeWindowIndex": 0,
+        },
+    });
+    let loaded = host_layout::load(&layout.to_string()).unwrap();
+    assert!(loaded.tab_sets.is_none());
+    assert_eq!(loaded.app_state.unwrap().windows[0].tabs.len(), 1);
+}
+
+#[test]
+fn test_save_writes_every_thread_to_groups_and_the_shown_one_to_windows() {
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        let workspace = start_from_layout(&mut app, &three_thread_layout("b"));
+        // `b` shown with two tabs, `a` restored and now hidden, `c` never shown
+        let shown_pane_ids = workspace.update(&mut app, |workspace, ctx| {
+            workspace.switch_tab_set("a".to_string(), ctx);
+            workspace.switch_tab_set("b".to_string(), ctx);
+            open_tabs(workspace, 2, ctx);
+            pane_ids(workspace, ctx)
+        });
+
+        let layout = saved_layout(&app);
+
+        assert_eq!(layout["activeGroup"], "b");
+        assert_eq!(layout["windows"].as_array().unwrap().len(), 1);
+        assert_eq!(json_pane_ids(&layout["windows"][0]), shown_pane_ids);
+        assert_eq!(layout["groups"]["b"], layout["windows"][0]);
+        assert_eq!(json_pane_ids(&layout["groups"]["a"]), [PANE_A1, PANE_A2]);
+        assert_eq!(layout["groups"]["a"]["activeTabIndex"], 1);
+        assert_eq!(json_pane_ids(&layout["groups"]["c"]), [PANE_C]);
+        assert_eq!(layout["groups"]["c"]["unloaded"], true);
+        assert!(layout["groups"]["a"].get("unloaded").is_none());
+        assert!(layout["groups"]["b"].get("unloaded").is_none());
+        assert_eq!(layout["groups"].as_object().unwrap().len(), 3);
+    });
+}
+
+#[test]
+fn test_keyless_host_saves_no_groups() {
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        mock_workspace(&mut app);
+
+        let layout = saved_layout(&app);
+
+        assert!(layout.get("groups").is_none());
+        assert!(layout.get("activeGroup").is_none());
+        assert_eq!(layout["windows"].as_array().unwrap().len(), 1);
+    });
+}
+
+#[test]
+fn test_save_then_load_round_trips() {
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        let workspace = start_from_layout(&mut app, &three_thread_layout("b"));
+        workspace.update(&mut app, |workspace, ctx| {
+            workspace.switch_tab_set("a".to_string(), ctx);
+            workspace.activate_tab(0, ctx);
+            workspace.switch_tab_set("b".to_string(), ctx);
+        });
+        let saved = saved_layout(&app);
+
+        let loaded = host_layout::load(&json!({ "session": saved }).to_string()).unwrap();
+        let tab_sets = loaded.tab_sets.unwrap();
+        let hidden = tab_sets
+            .unloaded
+            .into_iter()
+            .map(|(key, snapshot)| SavedTabSet {
+                is_unloaded: key == "c",
+                key,
+                snapshot,
+            })
+            .collect();
+        let reloaded = host_layout::to_json(
+            &loaded.app_state.unwrap(),
+            Some(&SavedTabSets {
+                shown_key: tab_sets.shown_key,
+                hidden,
+            }),
+        );
+
+        assert_eq!(
+            serde_json::from_str::<Value>(&reloaded.unwrap()).unwrap(),
+            saved
+        );
+        assert_eq!(saved["groups"]["a"]["activeTabIndex"], 0);
+    });
+}
+
+#[test]
+fn test_unloaded_restore_focuses_its_active_tab() {
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        let workspace = start_from_layout(&mut app, &three_thread_layout("b"));
+
+        let active_tab = workspace.update(&mut app, |workspace, ctx| {
+            workspace.switch_tab_set("a".to_string(), ctx);
+            workspace.active_tab_pane_group().id()
+        });
+
+        let focused = focused_view(&app, &workspace).unwrap();
+        let window_id = app.read(|ctx| workspace.window_id(ctx));
+        let ancestors = app.read(|ctx| ctx.view_ancestors(window_id, focused));
+        assert!(ancestors.contains(&active_tab));
+    });
+}
+
+#[test]
+fn test_save_keeps_hidden_threads_when_the_shown_one_has_no_terminal() {
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        let workspace = mock_workspace(&mut app);
+
+        let a_pane_ids = workspace.update(&mut app, |workspace, ctx| {
+            workspace.switch_tab_set("a".to_string(), ctx);
+            let a_pane_ids = pane_ids(workspace, ctx);
+            workspace.switch_tab_set("b".to_string(), ctx);
+            workspace.open_settings_pane(None, None, ctx);
+            workspace.remove_tab(0, false, true, ctx);
+            assert_eq!(workspace.tab_count(), 1);
+            assert!(pane_ids(workspace, ctx).is_empty());
+            a_pane_ids
+        });
+
+        let layout = saved_layout(&app);
+
+        assert_eq!(layout["activeGroup"], "b");
+        assert!(layout["windows"].as_array().unwrap().is_empty());
+        assert_eq!(json_pane_ids(&layout["groups"]["a"]), a_pane_ids);
+        assert!(layout["groups"].get("b").is_none());
     });
 }

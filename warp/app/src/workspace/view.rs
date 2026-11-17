@@ -19,7 +19,7 @@ pub(crate) mod orchestration_launch_modal;
 pub(crate) mod right_panel;
 mod startup_directory;
 mod tab_grouping;
-mod tab_sets;
+pub(crate) mod tab_sets;
 #[cfg(test)]
 #[path = "view_tests.rs"]
 pub(crate) mod tests;
@@ -3611,6 +3611,7 @@ impl Workspace {
             tab_sets: Default::default(),
         };
 
+        ws.take_startup_tab_sets(ctx);
         ws.configure_new_workspace(workspace_setting, ctx);
         ws.sync_panel_positions_from_config(ctx);
         ws.sync_window_button_visibility(ctx);
@@ -4105,70 +4106,12 @@ impl Workspace {
                 let active_tab_index = window_snapshot.active_tab_index;
                 let restored_left_panel_open = window_snapshot.left_panel_open;
 
-                // Restore groups first so per-tab `group_id` assignments
-                // below can validate membership against a populated map.
-                if FeatureFlag::GroupedTabs.is_enabled() {
-                    self.tab_groups = window_snapshot
-                        .tab_groups
-                        .iter()
-                        .map(|group_snapshot| {
-                            (
-                                group_snapshot.id,
-                                TabGroup {
-                                    id: group_snapshot.id,
-                                    name: group_snapshot.name.clone(),
-                                    color: group_snapshot.color,
-                                    collapsed: group_snapshot.collapsed,
-                                    draggable_state: Default::default(),
-                                    // Only restore pinned state when the
-                                    // Pinned Tabs feature is enabled.
-                                    pinned: FeatureFlag::PinnedTabs.is_enabled()
-                                        && group_snapshot.pinned,
-                                },
-                            )
-                        })
-                        .collect();
-                }
-
-                window_snapshot
-                    .tabs
-                    .iter()
-                    .enumerate()
-                    .for_each(|(tab_index, saved_tab)| {
-                        let custom_title = saved_tab.custom_title.clone();
-                        self.add_tab_with_pane_layout(
-                            PanesLayout::Snapshot(Box::new(saved_tab.root.clone())),
-                            block_lists.clone(),
-                            custom_title,
-                            ctx,
-                        );
-                        self.tabs[tab_index].default_directory_color =
-                            saved_tab.default_directory_color;
-                        self.tabs[tab_index].selected_color = saved_tab.selected_color;
-                        // Only restore pinned state when the Pinned Tabs
-                        // feature is enabled.
-                        if FeatureFlag::PinnedTabs.is_enabled() {
-                            self.tabs[tab_index].pinned = saved_tab.pinned;
-                        }
-                        // Drop the group reference if the group itself didn't restore.
-                        self.tabs[tab_index].group_id = saved_tab
-                            .group_id
-                            .filter(|group_id| self.tab_groups.contains_key(group_id));
-
-                        let pane_group = self.tabs[tab_index].pane_group.clone();
-
-                        if let Some(left_panel_snapshot) = &saved_tab.left_panel {
-                            self.restore_left_panel_for_tab(&pane_group, left_panel_snapshot, ctx);
-                        }
-
-                        if let Some(right_panel_snapshot) = &saved_tab.right_panel {
-                            self.restore_right_panel_for_tab(
-                                &pane_group,
-                                right_panel_snapshot,
-                                ctx,
-                            );
-                        }
-                    });
+                self.restore_tabs(
+                    &window_snapshot.tabs,
+                    &window_snapshot.tab_groups,
+                    block_lists,
+                    ctx,
+                );
 
                 if self.tab_count() == 0 {
                     if self.should_trigger_get_started_onboarding(ctx) {
@@ -4322,6 +4265,70 @@ impl Workspace {
         let working_directories_model = self.working_directories_model.clone();
         self.left_panel_view.update(ctx, |left_panel, ctx| {
             left_panel.set_active_pane_group(active_pane_group, &working_directories_model, ctx);
+        });
+    }
+
+    /// Opens saved tabs in an empty tab list. Each tab is added after the last one, so it only
+    /// lines up with its snapshot when the list starts empty.
+    fn restore_tabs(
+        &mut self,
+        tabs: &[TabSnapshot],
+        tab_groups: &[TabGroupSnapshot],
+        block_lists: Arc<HashMap<PaneUuid, Vec<SerializedBlockListItem>>>,
+        ctx: &mut ViewContext<Self>,
+    ) {
+        // Restore groups first so per-tab `group_id` assignments
+        // below can validate membership against a populated map.
+        if FeatureFlag::GroupedTabs.is_enabled() {
+            self.tab_groups = tab_groups
+                .iter()
+                .map(|group_snapshot| {
+                    (
+                        group_snapshot.id,
+                        TabGroup {
+                            id: group_snapshot.id,
+                            name: group_snapshot.name.clone(),
+                            color: group_snapshot.color,
+                            collapsed: group_snapshot.collapsed,
+                            draggable_state: Default::default(),
+                            // Only restore pinned state when the
+                            // Pinned Tabs feature is enabled.
+                            pinned: FeatureFlag::PinnedTabs.is_enabled() && group_snapshot.pinned,
+                        },
+                    )
+                })
+                .collect();
+        }
+
+        tabs.iter().enumerate().for_each(|(tab_index, saved_tab)| {
+            let custom_title = saved_tab.custom_title.clone();
+            self.add_tab_with_pane_layout(
+                PanesLayout::Snapshot(Box::new(saved_tab.root.clone())),
+                block_lists.clone(),
+                custom_title,
+                ctx,
+            );
+            self.tabs[tab_index].default_directory_color = saved_tab.default_directory_color;
+            self.tabs[tab_index].selected_color = saved_tab.selected_color;
+            // Only restore pinned state when the Pinned Tabs
+            // feature is enabled.
+            if FeatureFlag::PinnedTabs.is_enabled() {
+                self.tabs[tab_index].pinned = saved_tab.pinned;
+            }
+            // Drop the group reference if the group itself didn't restore.
+            self.tabs[tab_index].group_id = saved_tab
+                .group_id
+                .filter(|group_id| self.tab_groups.contains_key(group_id));
+
+            let pane_group = self.tabs[tab_index].pane_group.clone();
+
+            if let Some(left_panel_snapshot) = &saved_tab.left_panel {
+                self.restore_left_panel_for_tab(&pane_group, left_panel_snapshot, ctx);
+            }
+
+            if let Some(right_panel_snapshot) = &saved_tab.right_panel {
+                self.restore_right_panel_for_tab(&pane_group, right_panel_snapshot, ctx);
+            }
         });
     }
 
