@@ -86,7 +86,7 @@ The new code goes in `warp/app/src/workspace/view/tab_sets.rs`, like `tab_groupi
 ### Reopen closed tab
 
 `UndoCloseStack` is one app-wide list (`warp/app/src/undo_close/stack.rs:162`). `undo_close` pops the newest entry from any thread (`stack.rs:253`), then `restore_closed_tab` inserts it into whatever list is shown (`view.rs:12794`). The fix:
-- **Entries carry a key.** `ClosedItem::Tab` gets the set key, set where `remove_tab` pushes it (`view.rs:12466`). A `Pane` entry's key comes from the set that owns its pane group.
+- **Entries carry a key.** Each undo entry gets the key of the set it was closed in. A closed tab gets the shown key in `remove_tab` (`view.rs:12466`), and a closed pane gets the key of the set that owns its pane group. The stack keeps its own copy of the shown key, because reading the Workspace while it's being updated panics (built in step 2).
 - **Reopen filters by key.** `undo_close` removes the newest entry for the shown key. The menu's enabled checks use the same filter (`view.rs:7226`, `warp/app/src/app_menus.rs:1059`).
 - **Expiry is unchanged.** An entry that expires while its thread is hidden still discards normally and kills the shell, which is right.
 - **Unloading a thread discards its entries.** That ends their 60 s grace early and kills those closed tabs' shells, the same as expiry. Dropping a thread does the same.
@@ -195,6 +195,8 @@ Today a remote exit sets `shell_exited` and calls `exit(ExitReason::ShellProcess
   - Older builds log the unknown unit message, skip it and handle the exit as today.
 - **Exits while a socket is down.** Today the exit is sent only while a socket is attached (`server.js:506-509`). A page whose socket was down reattaches with `session=`, gets a 404 (`server.js:376-383`) and retries for about 16 minutes on a frozen pane. The daemon now remembers ended sessions for 5 minutes, with their exit code and whether their thread closed them, and replays those messages on reattach. That also fixes ordinary exits during a reconnect.
 - **Warp keeps the pane dead.** After `"thread_closed"`, the event loop exits with a new `ExitReason::ThreadClosed`, and `shell_exited` still stops reconnects. The terminal view still shows the banner and disables the input, then emits a new `ThreadClosed` event in place of `Exited`. `TerminalPane` passes it up as a pane group event with the pane id, since the pane group doesn't know whether it's shown.
+  - Step 2's filter for hidden sets drops any event it doesn't name (`tab_sets.rs`), so this event needs its own arm there.
+  - A closed pane's undo key comes from the Workspace registry, which falls back to the shown key while the Workspace is mid-update. Closing a dead pane from inside the Workspace's event handler must skip the undo stack or pass its key in.
 - **The Workspace acts by where the pane is:**
   - **A pane hidden while its close can be undone,** including one closed inside a shown split: that thread's undo entries are dropped, since their shells are gone. This check comes first.
   - **Shown set:** nothing. The pane keeps its output and the banner, with no shell, and no tab opens. Cmd+T still opens a new shell.
@@ -277,6 +279,14 @@ Found:
 - **Every thread passed through started a shell,** because T3's route changes come too far apart for Warp to coalesce. Fixed with the 300 ms wait for new threads (see "Switching").
 - **Typing went nowhere once,** after visiting 4–10 threads, in 2 of 9 runs. It didn't come back in 7 later runs or 32 fast switch-and-type commands, and one of the two runs had no animation frames. Watch for it in later steps.
 
+### Step 2 (Nov 16, 2026)
+
+Reopen closed tab brings back only the shown thread's tabs, and events from hidden threads no longer reach the shown one. On the final bundle: the new `hidden` scenario 9 of 9, `threads` 6, `waits` 8, `surface` 19, `layout` 6, `restart` 3, `terminal.mjs` 7, `check` 15. Switching took 22.9 ms median.
+
+- **The step 1 typing bug was focus.** A shell that prints while it starts up takes focus even in a hidden thread, and a terminal that never rendered had no parent view, so the Workspace never saw it. With a `.zshrc` that sleeps and prints, the new `bootfocus` scenario typed into nothing in 20 of 20 tries on step 1's bundle and ran in the shown thread's shell in 20 of 20 on step 2's final runs (29 of 30 counting a first run before a bench fix).
+- **Settings** is one pane per window, and couldn't be opened while its pane sat in a hidden thread. It now closes there and opens in the shown thread.
+- **The file upload handlers** would have panicked on a hidden thread's event. The filter drops them.
+
 ## Testing
 
 Agents test against the dev home, `~/.t3/dev`. A run on real data happens only when the user asks for one, and agents don't use it for testing.
@@ -328,7 +338,7 @@ Agents test against the dev home, `~/.t3/dev`. A run on real data happens only w
 
 ## Risks
 
-- **Code that assumes every live pane group is in `self.tabs`.** The research and review found the exit, focus, notification and session cases. More may show up in step 1.
+- **Code that assumes every live pane group is in `self.tabs`.** The research and review found the exit, focus, notification and session cases. Step 2 also found the file upload handlers, which would panic on a hidden set's event, and Settings, which is one pane per window and couldn't be opened while its pane sat in a hidden thread.
 - **Freeing an unloaded set.** After the explicit disconnect and detach, the views still have to be freed. Wasm linear memory never shrinks, so unloading caps growth and leaves the peak.
 - **Runtime restore runs code written for startup.** It may carry startup-only state.
 - **Hidden live sets keep parsing.** Five busy hidden threads cost what five busy hidden tabs cost today. A full-speed flood in one keeps the main thread 97% busy (stage 1 measurements).
