@@ -150,7 +150,7 @@ When a seventh thread goes live, the least recently shown hidden set is unloaded
 - **Notes from step 3's review:**
   - `TabSets.hidden` is a `HashMap`, so unloading needs its own last-shown stamp per set.
   - `TabSet::snapshot` keeps every pane kind, while the JSON keeps only terminals. Restoring an in-memory snapshot with a Settings leaf would make a second Settings pane, and step 2 assumes there's one. Unloading should drop non-terminal panes the way the JSON does, or go through the JSON form.
-  - Restored tabs expand collapsed tab groups, as upstream startup does.
+  - Unloading snapshots through the JSON form, which drops tab groups, so a restored set has none to expand (built in step 4).
 
 
 1. Snapshot it into the unloaded map and save.
@@ -213,7 +213,7 @@ Today a remote exit sets `shell_exited` and calls `exit(ExitReason::ShellProcess
   - **Shown set:** nothing. The pane keeps its output and the banner, with no shell, and no tab opens. Cmd+T still opens a new shell.
   - **Hidden live set:** the pane closes without an undo entry. A tab whose last pane closes leaves its set, and an emptied set is deleted.
 - **A tab is dead only when all its panes are.** A pane the user opened after the archive lives like any other, and so does a pane relayed from a stage 1 daemon, which refuses `/control`.
-- **Switching away** prunes dead panes from the parked set after the swap, without undo entries, and drops tabs with no panes left. An empty set is deleted instead of parked. Pruning never runs while the panes are in `self.tabs`: `remove_tab`'s last-tab rule would start a new shell in the archived thread (`view.rs:12402-12412`), and an empty list panics (`view.rs:5489`).
+- **Switching away** prunes dead panes from the parked set after the swap, without undo entries, and drops tabs with no panes left. An empty set is deleted instead of parked. Pruning runs before the last-shown stamp and the unload loop, so an emptied set is deleted rather than counted toward the live limit. Dead panes close with `close_pane` and then `discard_closed_pane`, as `close_hidden_pane` does, never with `discard_pane`, which skips the focus handling. Pruning never runs while the panes are in `self.tabs`: `remove_tab`'s last-tab rule would start a new shell in the archived thread (`view.rs:12402-12412`), and an empty list panics (`view.rs:5489`).
 - **Until the page reloads.** Dead panes stay in the saved layout. After a reload or "Reload Warp" on an archived thread, they connect with `pane=`, find no shell and get fresh ones (`server.js:414-445`), without output since their blocks are gone. Showing an archived thread from an unloaded snapshot does the same. Making dead tabs survive a reload would need the daemon to remember every killed pane id, or Warp to save dead panes and restore them without connecting. Not planned.
 - **Unarchive.** Dead tabs stay until closed, and closing the last one opens a fresh tab (patch 0050). A page that had the thread hidden deleted its set, so showing it opens one fresh tab. An unloaded snapshot comes back with fresh shells and no output.
 
@@ -262,7 +262,7 @@ Each step ends with its tests and bench scenario passing, and gets its own commi
 | 1 | Tab sets and switching, live sets only. `warpPanelShowThread`, the key prop and (key, cwd) dedupe in T3, the host page calls the hook. Measure switch time and memory per live set | Warp, host page, T3 client | Rust 250–350, JS/TS 60–100 |
 | 2 | Reopen closed tab scoped by thread. Exits, focus, notifications and title updates from hidden sets | Warp | Rust 100–150 |
 | 3 | Saving and restoring every thread, plus the lease. `groups`, snapshots, startup on the current thread, stage 1 files, `/api/warp/lease`, the daemon's `/lease` with forwarding to previous builds | Warp, host page, T3 server, daemon | Rust 100–200, JS 150–250 |
-| 4 | Unloading past the live limit, with `Message::Disconnect` | Warp, host page | Rust 120–200, JS 20–40 |
+| 4 | Unloading past the live limit, with `Message::Disconnect` | Warp (the host page needed no change) | Rust 120–200 |
 | 5 | Blocks: host hooks, server store and routes, blocks at startup and before restoring an unloaded thread, with the key drop during the fetch | host page, T3 server | 170–280 |
 | 6 | Archive and delete: thread tags, the cleanup step, the daemon's `/control` and `closeThread` with `"thread_closed"`, the ended-session replay, dead panes in Warp | T3 server, daemon, Warp | Rust 70–120, JS/TS 130–200 |
 | 7 | Drafts: the page's draft list, keeping and listing drafts in it, closing on discard, the store watcher, the startup sweep and retries, the Web Lock check, page tags, the draft route | T3 client, host page, T3 server, daemon | 190–290 |
@@ -306,6 +306,14 @@ Every thread's tabs are saved and restored, and a lease keeps a page's shells wh
 - **Dead clients:** a lease that stops reading lost its shells 120 s after its last byte, 60 s of silence plus the 60 s timer. A page paused in the debugger for 135 s kept its lease and its shells, since the browser still answers pings. A truly frozen tab wasn't testable in the bench's Chrome.
 - **The layout file** with 10 threads and 12 panes is 4.4 KB, about 300 bytes per one-tab thread.
 - **Not tested end to end:** forwarding lease lists to a previous daemon build. The panelwarp unit tests cover it.
+
+### Step 4 (Nov 17, 2026)
+
+A seventh live thread unloads the one shown longest ago, and coming back takes over the same shells. With a 60 s detach timer, on the step 4 bundle: the new `unload` 6 of 6 and `unloadstate` 6, `threads` 6 (20.6 ms median switch), `waits` 8, `hidden` 9, `lease` 9, `restore` 7, `leaseclient` 6, `surface` 19, `layout` 6, `restart` 3, `terminal.mjs` 7, `check` 15. `bootfocus` wasn't run, since this dev server's shells started with an empty config. Tests, comments and one `if` changed after the bundle was built, none of which changes behaviour.
+
+- **Unloading:** the sockets closed 34 ms after the seventh thread showed, and none reconnected in the next 25 s. Coming back took over the same shell in 33 ms, with no 1.5 s wait. 30 restores took 27 ms median, 37 ms at most.
+- **State:** typing works right after a restore, and splits, the active tab and the focused pane come back. Reopen closed tab brings back nothing from before the unload. A reload with 4 threads unloaded brought all 10 back on show.
+- **Memory grows about 130 KB per unload and restore.** Cycling through 10 threads, so every show unloads one thread and restores another, grew wasm memory 1.1–1.4 MB per cycle from the third cycle on, from 39.3 to 50.0 MB over 10 cycles, with no sign of settling. Cycling through 6, which unloads nothing, stayed at 39.3 MB. A unit test finds the unloaded thread's pane group, terminal view and terminal manager freed, even with `detach_panes_for_close` removed, so something only the real page has holds on. Not fixed yet. It gets looked at before step 5.
 
 ## Testing
 
@@ -359,7 +367,7 @@ Agents test against the dev home, `~/.t3/dev`. A run on real data happens only w
 ## Risks
 
 - **Code that assumes every live pane group is in `self.tabs`.** The research and review found the exit, focus, notification and session cases. Step 2 also found the file upload handlers, which would panic on a hidden set's event, and Settings, which is one pane per window and couldn't be opened while its pane sat in a hidden thread.
-- **Freeing an unloaded set.** After the explicit disconnect and detach, the views still have to be freed. Wasm linear memory never shrinks, so unloading caps growth and leaves the peak.
+- **Freeing an unloaded set.** After the explicit disconnect and detach, the views still have to be freed. Wasm linear memory never shrinks, so unloading caps growth and leaves the peak. Step 4 measured a leak (see "Results").
 - **Runtime restore runs code written for startup.** It may carry startup-only state.
 - **Hidden live sets keep parsing.** Five busy hidden threads cost what five busy hidden tabs cost today. A full-speed flood in one keeps the main thread 97% busy (stage 1 measurements).
 - **Upstream rebases.** `view.rs` changes often upstream. Keeping the work in `tab_sets.rs` and small hooks limits conflicts. The base is a single imported commit (`c75f182`), so local history can't show churn.
