@@ -160,32 +160,44 @@ test('each list goes on to the previous builds, and a build that refuses /lease 
   await until(() => received[0].closed === true, 'the forwarded lease to close');
 });
 
-test('one upgrade handler routes /create and /lease, and refuses other paths and missing tokens', { timeout: 10000 }, async (t) => {
-  const { server, connect, leaseUrl } = await setup(t);
-  const status = (url) =>
-    new Promise((resolve) => {
-      const socket = new WebSocket(url);
-      socket.on('unexpected-response', (_req, res) => {
-        resolve(res.statusCode);
-        socket.terminate();
-      });
-      socket.on('open', () => {
-        resolve('open');
-        socket.terminate();
-      });
-      socket.on('error', () => {});
+const status = (url, options) =>
+  new Promise((resolve) => {
+    const socket = new WebSocket(url, options);
+    socket.on('unexpected-response', (_req, res) => {
+      resolve(res.statusCode);
+      socket.terminate();
     });
+    socket.on('open', () => {
+      resolve('open');
+      socket.terminate();
+    });
+    socket.on('error', () => {});
+  });
+
+test('one upgrade handler routes /create, /lease and /control, and refuses other paths and missing tokens', { timeout: 10000 }, async (t) => {
+  const { server, connect, leaseUrl } = await setup(t);
   const base = server.ptyBaseUrl.split('?')[0].replace('/create', '');
   assert.equal(await status(`${base}/create?shell=zsh`), 401);
   assert.equal(await status(`${base}/lease`), 401);
   assert.equal(await status(`${base}/lease?token=${'0'.repeat(64)}`), 401);
-  assert.equal(await status(`${base}/control?token=${TOKEN}`), 404);
+  assert.equal(await status(`${base}/control`), 401);
+  assert.equal(await status(`${base}/control?token=${'0'.repeat(64)}`), 401);
+  assert.equal(await status(`${base}/other?token=${TOKEN}`), 404);
   assert.equal(await status(leaseUrl), 'open');
-  // A lease never starts a shell
+  assert.equal(await status(`${base}/control?token=${TOKEN}`), 'open');
+  // Neither starts a shell
   await sleep(100);
   assert.equal(server.stats().sessions, 0);
   await connect(`${server.ptyBaseUrl}&shell=zsh`);
   await until(() => server.stats().sessions === 1, 'the shell');
+});
+
+test('without a token, the dev page can lease but never reach /control', { timeout: 10000 }, async (t) => {
+  const server = await startServer({ bundleDir: __dirname, log: () => {} });
+  t.after(() => server.close());
+  const base = server.ptyBaseUrl.split('?')[0].replace('/create', '');
+  assert.equal(await status(`${base}/lease`, { origin: server.staticOrigin }), 'open');
+  assert.equal(await status(`${base}/control`, { origin: server.staticOrigin }), 401);
 });
 
 test('a request target that URL parsing refuses gets a 404, and the daemon keeps running', { timeout: 10000 }, async (t) => {

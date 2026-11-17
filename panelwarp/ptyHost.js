@@ -142,4 +142,14 @@ async function ensurePtyHost({ storageDir, bundleDir, staticPort = 0, log, env =
   throw new Error(`The PTY host didn't start (${exited ?? 'timed out'}):\n${tail}`);
 }
 
-module.exports = { ensurePtyHost };
+/**
+ * The PTY host the state file names, of any build, if it's running. Never starts one
+ * @param {{storageDir: string}} options
+ * @returns {Promise<{pid: number, pageUrl: string, ptyBaseUrl: string} | null>}
+ */
+async function findPtyHost({ storageDir }) {
+  const state = readState(path.join(storageDir, STATE_FILE));
+  return state?.pid && state.pageUrl && state.ptyBaseUrl && (await isRunning(state)) ? state : null;
+}
+
+module.exports = { ensurePtyHost, findPtyHost };
