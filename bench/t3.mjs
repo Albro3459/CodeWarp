@@ -10,9 +10,13 @@ const PROBE = fs.readFileSync(path.join(REPO, 'bench/probe.js'), 'utf8');
 
 /** The dev page's origin, the Vite port from the `[dev-runner]` line */
 export const T3_ORIGIN = new URL(process.env.BENCH_T3_ORIGIN || 'http://localhost:5733').origin;
-/** The dev server's state folder. Never the live install's userdata */
+/** The dev server's state folder: `~/.t3/dev`, or a worktree's `.t3/userdata`. Never the live
+ * install's `~/.t3/userdata` */
 export const T3_STATE_DIR = process.env.BENCH_T3_STATE_DIR || path.join(os.homedir(), '.t3/dev');
-if (path.basename(T3_STATE_DIR) === 'userdata') throw new Error('BENCH_T3_STATE_DIR must not be a live userdata folder');
+const realPath = (dir) => (fs.existsSync(dir) ? fs.realpathSync(dir) : path.resolve(dir));
+if (realPath(T3_STATE_DIR) === realPath(path.join(os.homedir(), '.t3/userdata'))) {
+  throw new Error('BENCH_T3_STATE_DIR must not be the live install\'s ~/.t3/userdata');
+}
 
 /** panelwarp's copy of `ws`, so the bench needs no install of its own */
 export const WebSocket = createRequire(path.join(REPO, 'panelwarp/package.json'))('ws');
