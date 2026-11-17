@@ -144,13 +144,13 @@ async function showWarp(t3) {
   return via;
 }
 
-/** Opens a Warp tab with Cmd+T and waits for its prompt. Returns its socket's index in the probe's
- * records and the time from the press */
-async function openWarpTab(t3, warp) {
+/** Opens a Warp tab with Cmd+T, or a split with `keys`, and waits for its prompt. Returns its
+ * socket's index in the probe's records and the time from the press */
+async function openWarpTab(t3, warp, keys = 'Meta+t') {
   const from = (await snapshot(warp)).sockets.length;
   await assertWarpFocused(t3);
   const pressed = await pageNow(warp);
-  await t3.page.keyboard.press('Meta+t');
+  await t3.page.keyboard.press(keys);
   return warp.frame.evaluate(
     async ([from, pressed]) => {
       for (;;) {
@@ -699,6 +699,23 @@ const scenarios = {
    * 9 threads Warp runs on in the sidebar. Every thread it visits shows Warp from then on */
   async waits({ chrome }) {
     return waitsChecks(chrome);
+  },
+
+  /** Step 2 of docs/thread-tabs-plan.md: reopen closed tab brings back only the shown thread's
+   * tabs, a shell that exits in a hidden thread closes its tab there and leaves the shown thread's
+   * tabs and focus alone, and so does a split pane's. Needs 3 threads Warp runs on in the
+   * sidebar */
+  async hidden({ chrome }) {
+    return hiddenChecks(chrome);
+  },
+
+  /** A shell that prints while it starts takes the focus (VisibleBootstrapBlock), even in a hidden
+   * thread. Passes through a new thread, waits out its 300 ms so it gets a shell, moves on before
+   * the shell bootstraps, and types in the thread it lands on. Needs the PTY daemon started with a
+   * ZDOTDIR whose .zshrc sleeps about 0.5 s and then prints, and 1 + BENCH_TRIES (10) threads
+   * Warp runs on. Reports where each command ran */
+  async bootfocus({ chrome }) {
+    return bootFocusChecks(chrome);
   },
 
   /** Step 4, item 8: a shell in the surface keeps running while T3's server restarts, and its pane
@@ -1471,6 +1488,261 @@ async function waitsChecks(chrome) {
   if (openedShelf) await t3.page.locator('[data-testid=sidebar-settled-shelf-toggle]').click();
   await t3.page.close();
   return { gaps, clickThrough, shown, typed, inWait, closed, reopened, back, click, away, cameBack };
+}
+
+/** Where a command typed into the focused pane ran: its shell's pid and the thread its socket
+ * carries. Null when it ran nowhere, so typing that goes astray or nowhere shows in a check */
+async function whereTyped(t3, warp, name) {
+  try {
+    const { pid, socket } = await focusedShell(t3, warp, name);
+    return { pid, socket, thread: (await snapshot(warp)).sockets[socket].thread };
+  } catch {
+    return null;
+  }
+}
+
+/** Waits until the shown thread's saved panes pass `check`, up to `ms`, and returns them */
+async function panesOnceSaved(chrome, warp, check, ms = 8000) {
+  await within(ms, async () => check(await shownPanes(chrome, warp)));
+  return shownPanes(chrome, warp);
+}
+
+/** Presses `keys` in Warp and returns the shown thread's panes once Warp has saved a change, or
+ * after `ms` when nothing changes */
+async function pressForPanes(chrome, t3, warp, keys, ms = 6000) {
+  const before = await shownPanes(chrome, warp);
+  await assertWarpFocused(t3);
+  await t3.page.keyboard.press(keys);
+  await within(ms, async () => !samePanes(await shownPanes(chrome, warp), before));
+  return shownPanes(chrome, warp);
+}
+
+/** The hidden scenario's checks, in one page */
+async function hiddenChecks(chrome) {
+  const t3 = await openT3(chrome, '/', { init: recordThreadSwitches });
+  const { page } = t3;
+  await assertFrames(page);
+  const openedShelf = await openSettledShelf(page);
+  const { threads, warp } = await visitWarpThreads(t3, (threads) => threads.length >= 3);
+  if (threads.length < 3) throw new Error('need 3 threads Warp runs on in the sidebar');
+  const [a, b, c] = threads;
+  const list = (panes) => `[${panes.map((pane) => pane.slice(0, 8)).join(', ')}]`;
+
+  // 1. Reopen closed tab. A second tab in A, closed with Cmd+W
+  const panesA = await showThreadTabs(chrome, t3, warp, a.row);
+  await openWarpTab(t3, warp);
+  const a2 = await focusedShell(t3, warp, 'hidden-a2.txt');
+  const withA2 = await panesOnceSaved(chrome, warp, (panes) => panes.length === panesA.length + 1);
+  const a2Pane = withA2.find((pane) => !panesA.includes(pane));
+  const closedA = await pressForPanes(chrome, t3, warp, 'Meta+w');
+  // In B, reopen closed tab brings back nothing from A
+  const panesB = await showThreadTabs(chrome, t3, warp, b.row);
+  const reopenInB = await pressForPanes(chrome, t3, warp, 'Meta+Shift+t');
+  expect('reopen closed tab brings back nothing from another thread',
+    a2Pane && samePanes(closedA, panesA) && samePanes(reopenInB, panesB),
+    `A ${list(panesA)}, with its second tab ${list(withA2)}, closed ${list(closedA)}. B ${list(panesB)}, after reopen ${list(reopenInB)}`);
+
+  // Close and reopen in B
+  await openWarpTab(t3, warp);
+  const b2 = await focusedShell(t3, warp, 'hidden-b2.txt');
+  const withB2 = await panesOnceSaved(chrome, warp, (panes) => panes.length === reopenInB.length + 1);
+  const b2Pane = withB2.find((pane) => !reopenInB.includes(pane));
+  const closedB = await pressForPanes(chrome, t3, warp, 'Meta+w');
+  const reopenedB = await pressForPanes(chrome, t3, warp, 'Meta+Shift+t');
+  const b2Back = await whereTyped(t3, warp, 'hidden-b2-back.txt');
+  expect('close and reopen in the shown thread works',
+    b2Pane && samePanes(closedB, reopenInB) && reopenedB.includes(b2Pane) && b2Back?.pid === b2.pid,
+    `B ${list(withB2)}, closed ${list(closedB)}, reopened ${list(reopenedB)}, then typing ran in shell ${b2Back?.pid ?? 'none'} (the closed tab's ${b2.pid})`);
+
+  // Back in A, A's closed tab comes back with its shell
+  const backA = await showThreadTabs(chrome, t3, warp, a.row);
+  const reopenedA = await pressForPanes(chrome, t3, warp, 'Meta+Shift+t');
+  const a2Back = await whereTyped(t3, warp, 'hidden-a2-back.txt');
+  expect("back in A, A's closed tab reopens",
+    samePanes(backA, closedA) && reopenedA.includes(a2Pane) && a2Back?.pid === a2.pid,
+    `A ${list(backA)}, reopened ${list(reopenedA)}, then typing ran in shell ${a2Back?.pid ?? 'none'} (the closed tab's ${a2.pid})`);
+
+  // 2. A shell exits in C, its only tab, while B is shown
+  const panesC = await showThreadTabs(chrome, t3, warp, c.row);
+  const c1 = await focusedShell(t3, warp, 'hidden-c1.txt');
+  const panesB2 = await showThreadTabs(chrome, t3, warp, b.row);
+  const bShell = await focusedShell(t3, warp, 'hidden-b3.txt');
+  await showThreadTabs(chrome, t3, warp, c.row);
+  await startInFocusedPane(t3, warp, 'sleep 3; exit');
+  await showThreadTabs(chrome, t3, warp, b.row);
+  const cExited = await within(15000, async () => !alive(c1.pid));
+  await sleep(2500);
+  const panesBAfterExit = await shownPanes(chrome, warp);
+  const typedB = await whereTyped(t3, warp, 'hidden-b4.txt');
+  expect('a shell exit in a hidden thread leaves the shown thread alone',
+    cExited !== null && samePanes(panesBAfterExit, panesB2) && typedB?.thread === b.key && typedB.pid === bShell.pid,
+    `C's shell ${c1.pid} ${cExited === null ? 'still running' : 'exited'} while B was shown. B ${list(panesB2)}, then ${list(panesBAfterExit)}. Typing in B ran ${typedB ? `in shell ${typedB.pid} of ${typedB.thread === b.key ? 'B' : typedB.thread}` : 'nowhere'}, B's is ${bShell.pid}`);
+  const backC = await showThreadTabs(chrome, t3, warp, c.row);
+  const cNew = await whereTyped(t3, warp, 'hidden-c2.txt');
+  expect('the emptied thread opens a fresh tab when shown',
+    backC.length === 1 && !panesC.includes(backC[0]) && cNew?.thread === c.key && cNew.pid !== c1.pid,
+    `C was ${list(panesC)}, now ${list(backC)}, and typing ran ${cNew ? `in shell ${cNew.pid} of ${cNew.thread === c.key ? 'C' : cNew.thread}` : 'nowhere'}`);
+  // Warp saves no tab whose only shell has exited, so the reopened tab shows in the layout once a
+  // split in it has a live shell. The split goes in the active tab, the reopened one
+  await t3.page.keyboard.press('Meta+Shift+t');
+  await sleep(1500);
+  await openWarpTab(t3, warp, 'Meta+d');
+  const reopenedC = await panesOnceSaved(chrome, warp, (panes) => panes.length > backC.length + 1);
+  expect('the exited tab can be reopened in its thread', reopenedC.includes(panesC[0]),
+    `C ${list(backC)}, after reopen and a split ${list(reopenedC)}, the exited tab was ${list(panesC)}`);
+
+  // 3. A split pane's shell exits in A while B is shown. Its neighbor takes the focus in A
+  const panesA3 = await showThreadTabs(chrome, t3, warp, a.row);
+  await openWarpTab(t3, warp, 'Meta+d');
+  const split = await focusedShell(t3, warp, 'hidden-split.txt');
+  const withSplit = await panesOnceSaved(chrome, warp, (panes) => panes.length === panesA3.length + 1);
+  await startInFocusedPane(t3, warp, 'sleep 3; exit');
+  await showThreadTabs(chrome, t3, warp, b.row);
+  const splitExited = await within(15000, async () => !alive(split.pid));
+  await sleep(2500);
+  const panesBAfterSplit = await shownPanes(chrome, warp);
+  const typedB2 = await whereTyped(t3, warp, 'hidden-b5.txt');
+  expect('a split pane exiting in a hidden thread leaves focus in the shown thread',
+    splitExited !== null && samePanes(panesBAfterSplit, panesB2) && typedB2?.thread === b.key && typedB2.pid === bShell.pid,
+    `A's split shell ${split.pid} ${splitExited === null ? 'still running' : 'exited'} while B was shown. B ${list(panesBAfterSplit)}. Typing in B ran ${typedB2 ? `in shell ${typedB2.pid} of ${typedB2.thread === b.key ? 'B' : typedB2.thread === a.key ? 'A' : typedB2.thread}` : 'nowhere'}, B's is ${bShell.pid}`);
+  const backA3 = await showThreadTabs(chrome, t3, warp, a.row);
+  const typedA = await whereTyped(t3, warp, 'hidden-a3.txt');
+  expect('the hidden thread loses only the split pane',
+    withSplit.length === panesA3.length + 1 && samePanes(backA3, panesA3) && typedA?.thread === a.key,
+    `A ${list(panesA3)}, split ${list(withSplit)}, now ${list(backA3)}, and typing ran ${typedA ? `in shell ${typedA.pid} of ${typedA.thread === a.key ? 'A' : typedA.thread}` : 'nowhere'}`);
+
+  // 4. Warp's Settings opened in A and then in B opens in B, and A's Settings tab is gone. Warp
+  // saves no Settings tab, so this goes by typing: with Settings focused, a command runs nowhere
+  const openSettings = async () => {
+    await frameLocator(t3).focus();
+    await assertWarpFocused(t3);
+    await t3.page.keyboard.press('Meta+Comma');
+    await sleep(1500);
+  };
+  await openSettings();
+  const inSettingsA = await whereTyped(t3, warp, 'hidden-settings-a.txt');
+  await showThreadTabs(chrome, t3, warp, b.row);
+  await openSettings();
+  const inSettingsB = await whereTyped(t3, warp, 'hidden-settings-b.txt');
+  await showThreadTabs(chrome, t3, warp, a.row);
+  const backInA = await whereTyped(t3, warp, 'hidden-settings-a2.txt');
+  await showThreadTabs(chrome, t3, warp, b.row);
+  const backInB = await whereTyped(t3, warp, 'hidden-settings-b2.txt');
+  // Closes B's Settings tab
+  await assertWarpFocused(t3);
+  await t3.page.keyboard.press('Meta+w');
+  await sleep(1000);
+  const closedInB = await whereTyped(t3, warp, 'hidden-settings-b3.txt');
+  const ran = (where, name) => (where ? `in ${where.thread === a.key ? 'A' : where.thread === b.key ? 'B' : where.thread}'s shell` : 'nowhere') + ` ${name}`;
+  expect('Settings opened in A and then in B opens in B and leaves A',
+    !inSettingsA && !inSettingsB && backInA?.thread === a.key && !backInB && closedInB?.thread === b.key,
+    `typing ran ${ran(inSettingsA, 'with Settings open in A')}, ${ran(inSettingsB, 'with Settings opened in B')}, ${ran(backInA, 'back in A')}, ${ran(backInB, 'back in B')} and ${ran(closedInB, 'once Cmd+W closed it')}`);
+
+  // A title change in a hidden thread isn't checked: Warp's titles show only on its canvas, and
+  // the frame's document title stays "Warp"
+
+  // Leaves the shelf as it was, since other scenarios pick threads by their place in the sidebar
+  if (openedShelf) await page.locator('[data-testid=sidebar-settled-shelf-toggle]').click();
+  await page.close();
+  return { threads: [a, b, c].map(({ key }) => key) };
+}
+
+/** The bootfocus scenario's tries, in a fresh page started on the first thread */
+async function bootFocusChecks(chrome) {
+  const tries = Number(process.env.BENCH_TRIES || 10);
+  const setup = await openT3(chrome, '/', { init: recordThreadSwitches });
+  await assertFrames(setup.page);
+  const openedShelf = await openSettledShelf(setup.page);
+  const { threads } = await visitWarpThreads(setup, (threads) => threads.length >= tries + 1);
+  await setup.page.close();
+  if (threads.length < 2) throw new Error('need 2 threads Warp runs on in the sidebar');
+
+  const t3 = await openT3(chrome, '/', { init: recordThreadSwitches });
+  await openSettledShelf(t3.page);
+  const [home] = threads;
+  await gotoRow(t3, home.row);
+  await showWarp(t3);
+  const warp = await attachWarpFrame(t3);
+  await recordHookCalls(warp);
+  await frameLocator(t3).focus();
+  const homeShell = await focusedShell(t3, warp, 'bootfocus-home.txt');
+  // The shells need a config that prints while they start
+  await runInFocusedPane(t3, warp, `print -r -- $ZDOTDIR > ${OUT_DIR}/bootfocus-zdotdir.txt`);
+  const zdotdir = shellOutput('bootfocus-zdotdir.txt');
+  const zshrc = zdotdir && fs.existsSync(path.join(zdotdir, '.zshrc')) ? fs.readFileSync(path.join(zdotdir, '.zshrc'), 'utf8') : '';
+  if (!/sleep/.test(zshrc) || !/echo|print/.test(zshrc)) {
+    throw new Error(`the PTY daemon's shells start with ZDOTDIR ${zdotdir || '(unset)'}, whose .zshrc doesn't sleep and print`);
+  }
+  const seen = await warp.frame.evaluate(() => window.__threadMessages.map((message) => message.key));
+  const unknown = threads.filter((thread) => !seen.includes(thread.key)).slice(0, tries);
+  const hookFor = (since, key) =>
+    within(3000, () => warp.frame.evaluate(([since, key]) => window.__hookCalls.some((call) => call.t > since && call.key === key), [since, key]));
+
+  const results = [];
+  for (const [i, thread] of unknown.entries()) {
+    // How long to stay on the new thread once Warp shows it
+    const stayMs = [0, 50, 150][i % 3];
+    const since = await pageNow(warp);
+    await clickRow(t3, thread.row);
+    await hookFor(since, thread.key);
+    await sleep(stayMs);
+    const left = await pageNow(warp);
+    await clickRow(t3, home.row);
+    await hookFor(left, home.key);
+    // The passed thread's shell prints, then bootstraps
+    await within(10000, () =>
+      warp.frame.evaluate(([since, key]) => window.__bench.sockets.some((s) => s.created > since && s.thread === key && s.hooks.some((h) => h.name === 'Bootstrapped')), [since, thread.key]));
+    await sleep(1000);
+    const timing = await warp.frame.evaluate(([since, left, key, home]) => {
+      const socket = window.__bench.sockets.find((s) => s.created > since && s.thread === key);
+      const shown = window.__hookCalls.find((call) => call.t > since && call.key === key)?.t;
+      const back = window.__hookCalls.find((call) => call.t > left && call.key === home)?.t;
+      const hook = (name) => socket?.hooks.find((h) => h.name === name)?.t - back;
+      return { initShell: hook('InitShell'), bootstrapped: hook('Bootstrapped'), shownFor: back - shown };
+    }, [since, left, thread.key, home.key]);
+    await frameLocator(t3).focus();
+    const typed = await warp.frame.evaluate(() => performance.now());
+    await t3.page.keyboard.type(`echo $$ > ${OUT_DIR}/bootfocus-${i}.txt`);
+    await sleep(300);
+    const ranAfter = (since) =>
+      warp.frame.evaluate(async (since) => {
+        const started = performance.now();
+        while (performance.now() - started < 4000) {
+          const index = window.__bench.sockets.findIndex((s) => s.hooks.some((h) => h.name === 'Preexec' && !h.inBand && h.t > since));
+          if (index >= 0) return { index, thread: window.__bench.sockets[index].thread };
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        return null;
+      }, since);
+    await t3.page.keyboard.press('Enter');
+    let ran = await ranAfter(typed);
+    // Warp sometimes drops an Enter pressed soon after typing, with no thread switch at all. A
+    // second one tells that apart from keys that went to another pane
+    let enters = 1;
+    if (!ran) {
+      enters = 2;
+      await t3.page.keyboard.press('Enter');
+      ran = await ranAfter(typed);
+    }
+    let where = 'nowhere';
+    if (ran?.thread === home.key) where = 'shown thread';
+    else if (ran?.thread === thread.key) where = 'passed thread';
+    else if (ran) where = ran.thread;
+    if (ran) await warp.frame.evaluate(([i, t]) => window.__bench.waitHook(i, 'Precmd', t, 10000), [ran.index, typed]).catch(() => {});
+    const pid = ran ? Number(shellOutput(`bootfocus-${i}.txt`)) : null;
+    results.push({ stayMs, ...timing, where, pid, enters });
+    console.log(`try ${i + 1}: stayed ${stayMs} ms, shown ${round(timing.shownFor)} ms, its shell started bootstrapping ${round(timing.initShell)} ms and finished ${round(timing.bootstrapped)} ms after Warp went back. Typing ran in the ${where}${pid ? ` (shell ${pid})` : ''}${enters > 1 ? ' after a second Enter' : ''}`);
+    // Clears whatever was left in the shown pane's input
+    if (!ran) await t3.page.keyboard.press('Control+c');
+  }
+  const ok = results.filter((r) => r.where === 'shown thread' && r.pid === homeShell.pid).length;
+  const leftEarly = results.filter((r) => r.bootstrapped > 0).length;
+  expect('typing after passing a starting thread reaches the shown thread\'s shell',
+    results.length === tries && ok === tries,
+    `${ok} of ${results.length} reached it (shell ${homeShell.pid}), ${results.filter((r) => r.enters > 1 && r.where === 'shown thread').length} of those after a second Enter, ${results.filter((r) => r.where === 'passed thread').length} the passed thread, ${results.filter((r) => r.where === 'nowhere').length} nowhere. Warp left before the passed shell bootstrapped in ${leftEarly}`);
+  if (openedShelf) await t3.page.locator('[data-testid=sidebar-settled-shelf-toggle]').click();
+  await t3.page.close();
+  return { home: homeShell.pid, results };
 }
 
 const [name] = process.argv.slice(2);
