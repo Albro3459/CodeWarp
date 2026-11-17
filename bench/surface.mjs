@@ -3,6 +3,7 @@
 //   node bench/surface.mjs <check>
 // The dev server must run with T3CODE_WARP_BUNDLE_DIR and T3CODE_PANELWARP_DIR set, and the bench
 // Chrome must hold a session on BENCH_T3_ORIGIN (see t3.mjs)
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -24,16 +25,22 @@ import {
 import {
   T3_ORIGIN,
   T3_STATE_DIR,
+  WebSocket,
   attachWarpFrame,
   checkT3,
   closeOtherBrowser,
   openOtherBrowser,
   openT3,
+  ptyUrl,
   t3Cookie,
   t3ServerPid,
 } from './t3.mjs';
 
 const FLOOD = path.join(REPO, 'bench/flood.py');
+// `node --watch` restarts T3's server when this changes
+const SERVER_ENTRY = path.join(REPO, 't3code/apps/server/src/bin.ts');
+// What the dev server set T3CODE_WARP_DETACH_TIMEOUT_MS to, for the lease scenario
+const DETACH_TIMEOUT_MS = Number(process.env.BENCH_DETACH_TIMEOUT_MS || 60000);
 
 const checks = [];
 function expect(name, ok, detail) {
@@ -400,18 +407,27 @@ async function assertFrames(page) {
   if (frames < 3) throw new Error('the page gets no animation frames. Wake the display and run again');
 }
 
-/** Pane ids in the layout Warp last saved for the browser tab, which holds the shown thread's
- * tabs. Warp saves within 2 s of a change */
-async function shownPanes(chrome, warp) {
-  const response = await fetch(`${T3_ORIGIN}/api/warp/layout/${await tabIdOf(warp)}`, { headers: { cookie: await t3Cookie(chrome) } });
-  if (!response.ok) return [];
+/** The layout Warp last saved for a browser tab, or null */
+async function savedLayout(chrome, tabId) {
+  const response = await fetch(`${T3_ORIGIN}/api/warp/layout/${tabId}`, { headers: { cookie: await t3Cookie(chrome) } });
+  return response.ok ? response.json() : null;
+}
+
+/** Pane ids in a saved window's tabs */
+function windowPanes(window) {
   const panes = [];
   const walk = (node) => {
     if (node.terminal) panes.push(node.terminal.uuid);
     for (const child of node.branch?.children ?? []) walk(child.node);
   };
-  for (const tab of (await response.json()).windows[0]?.tabs ?? []) walk(tab.root);
+  for (const tab of window?.tabs ?? []) walk(tab.root);
   return panes;
+}
+
+/** Pane ids in the layout Warp last saved for the browser tab, which holds the shown thread's
+ * tabs. Warp saves within 2 s of a change */
+async function shownPanes(chrome, warp) {
+  return windowPanes((await savedLayout(chrome, await tabIdOf(warp)))?.windows[0]);
 }
 const samePanes = (a, b) => a.join() === b.join();
 
@@ -716,6 +732,37 @@ const scenarios = {
    * Warp runs on. Reports where each command ran */
   async bootfocus({ chrome }) {
     return bootFocusChecks(chrome);
+  },
+
+  /** Step 3 of docs/thread-tabs-plan.md: the layout keeps every thread's tabs, and the page's
+   * lease keeps their shells. A reload brings back the shown thread right away and the others on
+   * show, with the same shells, and threads not shown since keep theirs past the detach timeout. A
+   * T3 restart with a thread that has no socket keeps its shell, closing the page ends them all
+   * after the timeout, and a layout from before thread tabs gives its tabs to the thread T3 shows.
+   * Needs the dev server started with T3CODE_WARP_DETACH_TIMEOUT_MS at BENCH_DETACH_TIMEOUT_MS
+   * (60000), and 3 threads Warp runs on in the sidebar. Restarts T3's server by touching its
+   * bin.ts */
+  async lease({ chrome }) {
+    return leaseChecks(chrome);
+  },
+
+  /** Step 3, what `lease` leaves out: a reload on A brings back 10 threads on show with their
+   * shells and no new-thread wait, a thread with two tabs and a split comes back with its splits,
+   * its active tab and its focused pane, and a page that starts on a thread its saved layout has no
+   * group for gets no wait either and keeps the other groups. Reports the layout's size. Needs 10
+   * threads Warp runs on in the sidebar */
+  async restore({ chrome }) {
+    return restoreChecks(chrome);
+  },
+
+  /** Step 3, "A dead client's lease ends": a lease that stops answering T3's pings closes after
+   * 60 s and its shells then get the detach timeout, while a lease that answers keeps its shell and
+   * a closed one starts the timeout. A page paused in the debugger, standing in for a frozen tab,
+   * keeps its threads' shells, since the browser answers pings. Needs the dev server started with
+   * T3CODE_WARP_DETACH_TIMEOUT_MS at BENCH_DETACH_TIMEOUT_MS (60000), and 3 threads Warp runs on.
+   * Takes about 5 minutes */
+  async leaseclient({ chrome }) {
+    return leaseClientChecks(chrome);
   },
 
   /** Step 4, item 8: a shell in the surface keeps running while T3's server restarts, and its pane
@@ -1645,6 +1692,481 @@ async function hiddenChecks(chrome) {
   if (openedShelf) await page.locator('[data-testid=sidebar-settled-shelf-toggle]').click();
   await page.close();
   return { threads: [a, b, c].map(({ key }) => key) };
+}
+
+/** Counts in Warp's frame each time the host page holds Warp back for a new thread (the
+ * `thread-waiting` class), from before its script runs, so a wait at startup counts too. For
+ * addInitScript. Like the probe it also runs in the frame's first, empty document, whose window
+ * the host page may keep, and then starts watching once the host page's document has loaded */
+const recordWaits = () => {
+  if (window.parent === window || window.__waits !== undefined) return;
+  if (!location.pathname.startsWith('/api/warp/') && location.href !== 'about:blank') return;
+  window.__waits = 0;
+  let on = false;
+  let watched = null;
+  const watch = () => {
+    if (watched === document || !location.pathname.startsWith('/api/warp/')) return;
+    watched = document;
+    new MutationObserver(() => {
+      const now = document.documentElement?.classList.contains('thread-waiting') ?? false;
+      if (now && !on) window.__waits++;
+      on = now;
+    }).observe(document, { attributes: true, subtree: true, attributeFilter: ['class'] });
+  };
+  watch();
+  window.addEventListener('DOMContentLoaded', watch);
+};
+const waitText = (waits) => (waits === null ? 'waits not recorded' : waits ? `held back for a new thread ${waits} times` : 'no wait');
+/** The waits recordWaits counted, or null when it isn't watching the host page */
+const waitsOf = (warp) => warp.frame.evaluate(() => (typeof window.__waits === 'number' && location.pathname.startsWith('/api/warp/') ? window.__waits : null));
+
+/** A saved pane tree as text: pane ids (their first 8 characters) and splits, with the focused
+ * pane starred when `focus` */
+const paneTree = (node, focus) =>
+  node.terminal
+    ? `${node.terminal.uuid.slice(0, 8)}${focus && node.terminal.isFocused ? '*' : ''}`
+    : `${node.branch.vertical ? 'v' : 'h'}(${node.branch.children.map((child) => paneTree(child.node, focus)).join(' ')})`;
+/** A saved window's tabs as text */
+const tabTrees = (window, focus = false) => (window?.tabs ?? []).map((tab) => paneTree(tab.root, focus)).join(' | ');
+
+/** Every pane id in a saved layout, in `windows` and every thread's group */
+const layoutPanes = (layout) => [
+  ...new Set([...(layout?.windows ?? []), ...Object.values(layout?.groups ?? {})].flatMap(windowPanes)),
+];
+
+/** The lists the frame's lease sockets sent, from socket `from` on, with whether the socket was
+ * open */
+const leaseLists = (warp, from = 0) => warp.frame.evaluate((from) => window.__bench.leases.slice(from), from);
+
+/** The lease scenario's checks */
+async function leaseChecks(chrome) {
+  const t3 = await openT3(chrome, '/', { init: recordThreadSwitches });
+  const { page } = t3;
+  await assertFrames(page);
+  const openedShelf = await openSettledShelf(page);
+  const { threads, warp } = await visitWarpThreads(t3, (threads) => threads.length >= 3);
+  if (threads.length < 3) throw new Error('need 3 threads Warp runs on in the sidebar');
+  const [a, b, c] = threads;
+  a.name = 'A';
+  b.name = 'B';
+  c.name = 'C';
+  const list = (panes) => `[${panes.map((pane) => pane.slice(0, 8)).join(', ')}]`;
+
+  // A shell in each thread, ending on A
+  for (const thread of [c, b, a]) {
+    thread.panes = await showThreadTabs(chrome, t3, warp, thread.row);
+    thread.pid = (await focusedShell(t3, warp, `lease-${thread.name}.txt`)).pid;
+  }
+  const tabId = await tabIdOf(warp);
+  const everyPane = [a, b, c].flatMap((thread) => thread.panes);
+  await within(8000, async () => {
+    const panes = layoutPanes(await savedLayout(chrome, tabId));
+    return everyPane.every((pane) => panes.includes(pane));
+  });
+  const saved = await savedLayout(chrome, tabId);
+  const groupsMatch = [a, b, c].every((thread) => samePanes(windowPanes(saved?.groups?.[thread.key]), thread.panes));
+  expect("the layout keeps every thread's tabs",
+    groupsMatch && saved.activeGroup === a.key && samePanes(windowPanes(saved.windows[0]), a.panes),
+    `groups ${Object.entries(saved?.groups ?? {}).map(([key, group]) => `${key === a.key ? 'A' : key === b.key ? 'B' : key === c.key ? 'C' : key} ${list(windowPanes(group))}`).join(', ')}, shown ${saved?.activeGroup === a.key ? 'A' : saved?.activeGroup} ${list(windowPanes(saved?.windows[0]))}. A ${list(a.panes)}, B ${list(b.panes)}, C ${list(c.panes)}`);
+  const sent = (await leaseLists(warp)).flatMap((lease) => lease.sent).at(-1)?.panes ?? [];
+  expect("the lease lists every thread's panes", everyPane.every((pane) => sent.includes(pane)), `last list ${list(sent)}`);
+
+  // 1. A reload on A. A comes back right away, B and C when shown
+  await page.addInitScript(recordWaits);
+  const reloadedAt = Date.now();
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.locator('[data-testid=warp-slot]').waitFor({ timeout: 30000 }).catch(() => {});
+  const restored = await attachWarpFrame(t3, { prompt: false });
+  await frameLocator(t3).focus();
+  const adopted = await waitAdopted(restored, a.panes.length);
+  const waits = await waitsOf(restored);
+  const aBack = await whereTyped(t3, restored, 'lease-A2.txt');
+  expect('a reload brings back the shown thread right away, with its shell',
+    adopted === a.panes.length && aBack?.pid === a.pid && waits === 0,
+    `${adopted} of ${a.panes.length} shells taken over, typing ran in ${aBack?.pid ?? 'nothing'} (A's ${a.pid}), ${waitText(waits)}`);
+  await sleep(Math.max(0, reloadedAt + DETACH_TIMEOUT_MS + 5000 - Date.now()));
+  expect('threads not shown since the reload keep their shells past the timeout', alive(b.pid) && alive(c.pid),
+    `B's ${b.pid} ${alive(b.pid) ? 'alive' : 'gone'}, C's ${c.pid} ${alive(c.pid) ? 'alive' : 'gone'} ${round((Date.now() - reloadedAt) / 1000)} s after the reload, timeout ${DETACH_TIMEOUT_MS / 1000} s`);
+  const panesB = await showThreadTabs(chrome, t3, restored, b.row);
+  const bBack = await focusedShell(t3, restored, 'lease-B2.txt');
+  expect('a thread comes back on show with its shell', samePanes(panesB, b.panes) && bBack.pid === b.pid,
+    `B ${list(panesB)}, was ${list(b.panes)}, typing ran in ${bBack.pid} (B's ${b.pid})`);
+
+  // 2. T3's server restarts while C, not shown since the reload, has no socket
+  const serverPid = t3ServerPid();
+  const leasesBefore = (await leaseLists(restored)).length;
+  const touchedAt = Date.now();
+  fs.utimesSync(SERVER_ENTRY, new Date(), new Date());
+  const currentServerPid = () => {
+    try {
+      return t3ServerPid();
+    } catch {
+      return null;
+    }
+  };
+  if ((await within(60000, async () => ![serverPid, null].includes(currentServerPid()))) === null) {
+    throw new Error("T3's server didn't restart within 60 s");
+  }
+  const cookie = await t3Cookie(chrome);
+  await within(60000, async () => (await fetch(`${T3_ORIGIN}/api/warp/`, { method: 'HEAD', headers: { cookie } }).catch(() => null))?.ok);
+  const resent = await within(60000, async () =>
+    (await leaseLists(restored, leasesBefore)).some((lease) => lease.open && lease.sent.some((s) => c.panes.every((pane) => s.panes.includes(pane)))));
+  expect('the lease reconnects after a T3 restart and sends its list again', resent !== null,
+    resent === null ? 'no new lease sent C\'s panes in 60 s' : `sent ${round(resent / 1000)} s after T3 answered`);
+  await sleep(Math.max(0, touchedAt + DETACH_TIMEOUT_MS + 5000 - Date.now()));
+  const cAlive = alive(c.pid);
+  const panesC = await showThreadTabs(chrome, t3, restored, c.row);
+  const cBack = await focusedShell(t3, restored, 'lease-C2.txt');
+  expect('a thread with no socket keeps its shell through a T3 restart',
+    cAlive && samePanes(panesC, c.panes) && cBack.pid === c.pid,
+    `C's ${c.pid} ${cAlive ? 'alive' : 'gone'} ${round((Date.now() - touchedAt) / 1000)} s after the restart began, C ${list(panesC)}, typing ran in ${cBack.pid}`);
+
+  // 3. Closing the page ends its shells once the timeout passes
+  const pids = [a.pid, b.pid, c.pid];
+  if (openedShelf && (await page.locator('[data-testid=sidebar-settled-shelf-toggle]').getAttribute('aria-expanded')) === 'true') {
+    await page.locator('[data-testid=sidebar-settled-shelf-toggle]').click();
+  }
+  await page.close();
+  const closedAt = Date.now();
+  await sleep(DETACH_TIMEOUT_MS / 2);
+  const early = pids.filter(alive).length;
+  await within(DETACH_TIMEOUT_MS + 15000, async () => !pids.some(alive));
+  const left = pids.filter(alive);
+  expect("closing the page ends its shells after the timeout", early === pids.length && left.length === 0,
+    `${early} of ${pids.length} alive at half the timeout, ${left.length ? `${left.join(', ')} still alive` : 'all gone'} ${round((Date.now() - closedAt) / 1000)} s after the close`);
+
+  // 4. A layout from before thread tabs, with no groups, under a new browser tab id. Its tabs go
+  // to the thread T3 shows
+  const stage1Id = `bench-stage1-${Date.now().toString(36)}`;
+  const stage1 = { windows: saved.windows, activeWindowIndex: saved.activeWindowIndex ?? 0 };
+  const put = await fetch(`${T3_ORIGIN}/api/warp/layout/${stage1Id}`, {
+    method: 'PUT',
+    headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify(stage1),
+  });
+  if (!put.ok) throw new Error(`couldn't save the stage 1 layout (${put.status})`);
+  const stage1Panes = windowPanes(stage1.windows[0]);
+  const fresh = await openBackgroundPage(chrome, chrome.browser.contexts()[0]);
+  await fresh.addInitScript((id) => {
+    if (window.parent === window && !sessionStorage.getItem('warp:tab-id')) sessionStorage.setItem('warp:tab-id', id);
+  }, stage1Id);
+  const other = await openT3(chrome, '/', { page: fresh });
+  const shelf = await openSettledShelf(fresh);
+  await gotoRow(other, b.row);
+  await showWarp(other);
+  await attachWarpFrame(other, { prompt: false });
+  let upgraded = null;
+  await within(15000, async () => {
+    upgraded = await savedLayout(chrome, stage1Id);
+    return upgraded?.groups !== undefined;
+  });
+  expect('a layout without groups gives its tabs to the thread T3 shows',
+    upgraded?.activeGroup === b.key && samePanes(windowPanes(upgraded.groups?.[b.key]), stage1Panes) && samePanes(windowPanes(upgraded.windows[0]), stage1Panes),
+    `saved ${list(stage1Panes)} with no groups, then ${upgraded?.groups ? `groups ${Object.keys(upgraded.groups).map((key) => (key === b.key ? 'B' : key)).join(', ')} with B ${list(windowPanes(upgraded.groups[b.key]))}, shown ${upgraded.activeGroup === b.key ? 'B' : upgraded.activeGroup}` : 'no groups saved'}`);
+  if (shelf) await fresh.locator('[data-testid=sidebar-settled-shelf-toggle]').click();
+  await fresh.close();
+  return { threads: [a, b, c].map(({ key, pid }) => ({ key, pid })), tabId, stage1Id };
+}
+
+/** The restore scenario's checks */
+async function restoreChecks(chrome) {
+  const t3 = await openT3(chrome, '/', { page: await withWaits(chrome), init: recordThreadSwitches });
+  const { page } = t3;
+  await assertFrames(page);
+  const openedShelf = await openSettledShelf(page);
+  const { threads, warp } = await visitWarpThreads(t3, (threads) => threads.length >= 10);
+  if (threads.length < 10) throw new Error(`need 10 threads Warp runs on in the sidebar, found ${threads.length}`);
+  // Every thread after the first was new to the page, so the wait counter must have seen them
+  const firstWaits = await waitsOf(warp);
+  if (firstWaits !== threads.length - 1) throw new Error(`counted ${firstWaits} waits for ${threads.length - 1} new threads`);
+  threads.forEach((thread, i) => (thread.name = String.fromCharCode(65 + i)));
+  const [a, b, c] = threads;
+  const list = (panes) => `[${panes.map((pane) => pane.slice(0, 8)).join(', ')}]`;
+  const nameOf = (key) => threads.find((thread) => thread.key === key)?.name ?? key;
+  const tabId = await tabIdOf(warp);
+
+  // A shell in each thread, ending on A. B gets a second tab split in two, then goes back to its
+  // first tab
+  for (const thread of [...threads].reverse()) {
+    thread.panes = await showThreadTabs(chrome, t3, warp, thread.row);
+    thread.pid = (await focusedShell(t3, warp, `restore-${thread.name}.txt`)).pid;
+    if (thread !== b) continue;
+    await openWarpTab(t3, warp);
+    await openWarpTab(t3, warp, 'Meta+d');
+    b.splitPid = (await focusedShell(t3, warp, 'restore-B-split.txt')).pid;
+    await panesOnceSaved(chrome, warp, (panes) => panes.length === b.panes.length + 2);
+    for (const keys of ['Meta+Shift+BracketLeft', 'Meta+1']) {
+      await assertWarpFocused(t3);
+      await t3.page.keyboard.press(keys);
+      if ((await within(4000, async () => (await savedLayout(chrome, tabId))?.windows[0]?.activeTabIndex === 0)) !== null) break;
+    }
+    b.panes = await shownPanes(chrome, warp);
+    const first = await whereTyped(t3, warp, 'restore-B-first.txt');
+    if (first?.pid !== b.pid) throw new Error(`B's first tab didn't take the focus back: typing ran in ${first?.pid ?? 'nothing'}`);
+  }
+  const everyPane = threads.flatMap((thread) => thread.panes);
+  await within(8000, async () => {
+    const panes = layoutPanes(await savedLayout(chrome, tabId));
+    return everyPane.every((pane) => panes.includes(pane));
+  });
+  const saved = await savedLayout(chrome, tabId);
+  const savedB = saved?.groups?.[b.key];
+  const kept = threads.filter((thread) => samePanes(windowPanes(saved?.groups?.[thread.key]), thread.panes));
+  expect('the layout keeps all 10 threads', kept.length === threads.length && saved.activeGroup === a.key,
+    `${kept.length} of ${threads.length} groups match, ${Object.keys(saved?.groups ?? {}).length} saved, shown ${nameOf(saved?.activeGroup)}. B ${tabTrees(savedB, true)}, active ${savedB?.activeTabIndex}`);
+
+  // 1. A reload on A. A comes back right away, and every other thread on show with no wait
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.locator('[data-testid=warp-slot]').waitFor({ timeout: 30000 }).catch(() => {});
+  const restored = await attachWarpFrame(t3, { prompt: false });
+  await frameLocator(t3).focus();
+  const adopted = await waitAdopted(restored, a.panes.length);
+  const startWaits = await waitsOf(restored);
+  const aBack = await whereTyped(t3, restored, 'restore-A2.txt');
+  expect('a reload brings back the shown thread right away', adopted === a.panes.length && aBack?.pid === a.pid && startWaits === 0,
+    `${adopted} of ${a.panes.length} shells taken over, typing ran in ${aBack?.pid ?? 'nothing'} (A's ${a.pid}), ${waitText(startWaits)}`);
+  const back = [];
+  for (const thread of threads.slice(1)) {
+    const shownAt = Date.now();
+    const panes = await showThreadTabs(chrome, t3, restored, thread.row);
+    const typed = await whereTyped(t3, restored, `restore-${thread.name}2.txt`);
+    back.push({ thread, panes, typed, ms: Date.now() - shownAt });
+    if (thread !== b) continue;
+    // 2. B's splits, active tab and focused pane
+    const shownB = (await savedLayout(chrome, tabId))?.windows[0];
+    await assertWarpFocused(t3);
+    await t3.page.keyboard.press('Meta+Shift+BracketRight');
+    await within(4000, async () => (await savedLayout(chrome, tabId))?.windows[0]?.activeTabIndex === 1);
+    const second = await whereTyped(t3, restored, 'restore-B-second.txt');
+    expect('a restored thread brings back its splits', tabTrees(shownB) === tabTrees(savedB) && tabTrees(savedB).includes('('),
+      `saved ${tabTrees(savedB)}, restored ${tabTrees(shownB)}`);
+    expect('a restored thread brings back its active tab and focused panes',
+      shownB?.activeTabIndex === savedB?.activeTabIndex && typed?.pid === b.pid && second?.pid === b.splitPid,
+      `active tab ${shownB?.activeTabIndex} (saved ${savedB?.activeTabIndex}), typing ran in ${typed?.pid ?? 'nothing'} (the first tab's ${b.pid}), then in the second tab in ${second?.pid ?? 'nothing'} (its focused split's ${b.splitPid}). Focus saved ${tabTrees(savedB, true)}, restored ${tabTrees(shownB, true)}`);
+  }
+  const endWaits = await waitsOf(restored);
+  const showWaits = endWaits === null || startWaits === null ? null : endWaits - startWaits;
+  const wrong = back.filter(({ thread, panes, typed }) => !samePanes(panes, thread.panes) || typed?.pid !== thread.pid);
+  expect('all 10 threads come back on show with their shells', aBack?.pid === a.pid && wrong.length === 0,
+    wrong.map(({ thread, panes, typed }) => `${thread.name} ${list(panes)} was ${list(thread.panes)}, typing ran in ${typed?.pid ?? 'nothing'} (was ${thread.pid})`).join('; ') ||
+      `A and ${back.length} others, each shown in ${stats(back.map(({ ms }) => ms)).median} ms median (click to saved layout)`);
+  expect('restored threads show without the new-thread wait', showWaits === 0,
+    showWaits === null ? 'waits not recorded' : `${showWaits} waits over ${back.length} shows`);
+  await sleep(3000);
+  const full = await savedLayout(chrome, tabId);
+  const layoutFile = path.join(T3_STATE_DIR, 'warp/layouts', `${tabId}.json`);
+  const layoutSize = {
+    json: JSON.stringify(full).length,
+    file: fs.existsSync(layoutFile) ? fs.statSync(layoutFile).size : null,
+    groups: Object.keys(full?.groups ?? {}).length,
+    panes: layoutPanes(full).length,
+  };
+  console.log(`layout with ${layoutSize.groups} groups and ${layoutSize.panes} panes: ${layoutSize.file ?? layoutSize.json} bytes`);
+
+  // 3. A page whose saved layout has groups for A and B only starts on C. Its panes get new ids,
+  // so it takes no shell from the page above
+  const renamed = (window) => JSON.parse(JSON.stringify(window).replace(/"uuid":"[0-9a-f]+"/g, () => `"uuid":"${crypto.randomBytes(16).toString('hex')}"`));
+  const groupA = renamed(full.groups[a.key]);
+  const groupB = renamed(full.groups[b.key]);
+  const missingId = `bench-missing-${Date.now().toString(36)}`;
+  const put = await fetch(`${T3_ORIGIN}/api/warp/layout/${missingId}`, {
+    method: 'PUT',
+    headers: { cookie: await t3Cookie(chrome), 'content-type': 'application/json' },
+    body: JSON.stringify({ windows: [groupA], activeWindowIndex: 0, groups: { [a.key]: groupA, [b.key]: groupB }, activeGroup: a.key }),
+  });
+  if (!put.ok) throw new Error(`couldn't save the layout without C (${put.status})`);
+  const other = await withWaits(chrome);
+  await other.addInitScript((id) => {
+    if (window.parent === window && !sessionStorage.getItem('warp:tab-id')) sessionStorage.setItem('warp:tab-id', id);
+  }, missingId);
+  const t3c = await openT3(chrome, '/', { page: other, init: recordThreadSwitches });
+  const shelf = await openSettledShelf(other);
+  await gotoRow(t3c, c.row);
+  await showWarp(t3c);
+  const warpC = await attachWarpFrame(t3c);
+  await frameLocator(t3c).focus();
+  const cWaits = await waitsOf(warpC);
+  const typedC = await whereTyped(t3c, warpC, 'restore-missing.txt');
+  let after = null;
+  await within(10000, async () => {
+    after = await savedLayout(chrome, missingId);
+    return after?.activeGroup === c.key;
+  });
+  const panesC = windowPanes(after?.groups?.[c.key]);
+  const others = [...windowPanes(groupA), ...windowPanes(groupB)];
+  expect('a page that starts on a thread with no saved group gets no wait and keeps the other groups',
+    cWaits === 0 && typedC?.thread === c.key && panesC.length === 1 && !others.includes(panesC[0]) &&
+      samePanes(windowPanes(after?.groups?.[a.key]), windowPanes(groupA)) && samePanes(windowPanes(after?.groups?.[b.key]), windowPanes(groupB)),
+    `${waitText(cWaits)}, typing ran in ${typedC ? `a shell of ${nameOf(typedC.thread)}` : 'nothing'}. Saved after: shown ${nameOf(after?.activeGroup)}, C ${list(panesC)}, A ${list(windowPanes(after?.groups?.[a.key]))} (put ${list(windowPanes(groupA))}), B ${list(windowPanes(after?.groups?.[b.key]))} (put ${list(windowPanes(groupB))})`);
+  if (shelf) await other.locator('[data-testid=sidebar-settled-shelf-toggle]').click();
+  await other.close();
+  if (openedShelf && (await page.locator('[data-testid=sidebar-settled-shelf-toggle]').getAttribute('aria-expanded')) === 'true') {
+    await page.locator('[data-testid=sidebar-settled-shelf-toggle]').click();
+  }
+  await page.close();
+  return { tabId, missingId, layoutSize, threads: threads.map(({ name, key, pid }) => ({ name, key, pid })), shows: back.map(({ thread, ms }) => ({ name: thread.name, ms })) };
+}
+
+/** A blank background page that counts the host page's new-thread waits (recordWaits) */
+async function withWaits(chrome) {
+  const page = await openBackgroundPage(chrome, chrome.browser.contexts()[0]);
+  await page.addInitScript(recordWaits);
+  return page;
+}
+
+/** Opens a pane's PTY socket from Node, as the host page would, and returns it with its shell's
+ * pid once the shell answers */
+async function openNodePane(cookie, pane) {
+  const ws = new WebSocket(ptyUrl({ shell: 'zsh', num_rows: 40, num_cols: 120, pane }), { headers: { cookie, origin: T3_ORIGIN } });
+  let output = '';
+  await new Promise((resolve, reject) => {
+    ws.on('message', (data, isBinary) => {
+      if (isBinary) output += data.toString();
+      else if (data.toString().includes('"session"')) resolve();
+    });
+    ws.on('unexpected-response', (_req, res) => reject(new Error(`the PTY route answered ${res.statusCode}`)));
+    ws.on('error', reject);
+  });
+  ws.send(Buffer.from("printf 'pid-%s-pid\\n' $$\r"), { binary: true });
+  if ((await within(30000, async () => /pid-\d+-pid/.test(output))) === null) throw new Error('a shell opened from Node never answered');
+  return { ws, pid: Number(/pid-(\d+)-pid/.exec(output)[1]) };
+}
+
+/** Opens a lease from Node and sends it `panes`. `closed` gets the close code and time */
+async function openNodeLease(cookie, panes) {
+  const ws = new WebSocket(new URL('/api/warp/lease', T3_ORIGIN.replace(/^http/, 'ws')), { headers: { cookie, origin: T3_ORIGIN } });
+  const lease = { ws, closed: null, sentAt: null };
+  ws.on('close', (code) => (lease.closed = { code, t: Date.now() }));
+  await new Promise((resolve, reject) => {
+    ws.on('open', resolve);
+    ws.on('unexpected-response', (_req, res) => reject(new Error(`the lease route answered ${res.statusCode}`)));
+    ws.on('error', reject);
+  });
+  ws.send(JSON.stringify({ panes }));
+  lease.sentAt = Date.now();
+  return lease;
+}
+
+/** Notes when each pid ends, until stopped */
+function watchExits(pids) {
+  const exits = new Map();
+  const timer = setInterval(() => {
+    for (const pid of pids) if (!exits.has(pid) && !alive(pid)) exits.set(pid, Date.now());
+  }, 250);
+  return { exits, stop: () => clearInterval(timer) };
+}
+
+/** Leases from Node: one that answers pings, one that stops reading as a client gone without
+ * closing would, and a shell no lease lists */
+async function deadLeaseChecks(cookie) {
+  const timeout = DETACH_TIMEOUT_MS / 1000;
+  const shells = {};
+  for (const name of ['live', 'dead', 'none']) {
+    const pane = crypto.randomBytes(16).toString('hex');
+    shells[name] = { pane, ...(await openNodePane(cookie, pane)) };
+  }
+  const live = await openNodeLease(cookie, [shells.live.pane]);
+  const dead = await openNodeLease(cookie, [shells.dead.pane]);
+  await sleep(500);
+  for (const shell of Object.values(shells)) shell.ws.close();
+  const detachedAt = Date.now();
+  // No pong goes back from here on
+  dead.ws._socket.pause();
+  const watch = watchExits(Object.values(shells).map((shell) => shell.pid));
+  const exitAfter = (shell, from) => (watch.exits.has(shell.pid) ? round((watch.exits.get(shell.pid) - from) / 1000) : null);
+  await sleep(Math.max(0, dead.sentAt + DETACH_TIMEOUT_MS + 90000 - Date.now()));
+  const none = exitAfter(shells.none, detachedAt);
+  expect('a shell no lease lists ends after the timeout', none !== null && none >= timeout - 2 && none <= timeout + 10,
+    none === null ? `shell ${shells.none.pid} still running` : `ended ${none} s after it detached, timeout ${timeout} s`);
+  const deadExit = exitAfter(shells.dead, dead.sentAt);
+  expect('a lease that stops answering pings closes after 60 s, and its shell then gets the timeout',
+    deadExit !== null && deadExit >= 60 + timeout - 5 && deadExit <= 60 + timeout + 20,
+    deadExit === null ? `shell ${shells.dead.pid} still running ${round((Date.now() - dead.sentAt) / 1000)} s after the lease's last byte` : `shell ended ${deadExit} s after the lease's last byte, expected about ${60 + timeout} s`);
+  const liveAlive = alive(shells.live.pid);
+  expect('a lease that answers pings keeps its shell', liveAlive && live.closed === null,
+    `shell ${shells.live.pid} ${liveAlive ? 'alive' : 'gone'} and the lease ${live.closed ? `closed with ${live.closed.code}` : 'open'} ${round((Date.now() - live.sentAt) / 1000)} s after its only message`);
+  // What the frozen lease was sent meanwhile
+  dead.ws._socket.resume();
+  await within(5000, async () => dead.closed !== null);
+  // Closing the answering lease starts its shell's timeout
+  live.ws.close();
+  const closedAt = Date.now();
+  await within(DETACH_TIMEOUT_MS + 15000, async () => watch.exits.has(shells.live.pid));
+  watch.stop();
+  const liveExit = exitAfter(shells.live, closedAt);
+  expect("closing a lease starts its shells' timeout", liveExit !== null && liveExit >= timeout - 2 && liveExit <= timeout + 10,
+    liveExit === null ? `shell ${shells.live.pid} still running` : `ended ${liveExit} s after the lease closed`);
+  return { none, deadExit, liveExit, deadClose: dead.closed?.code ?? null };
+}
+
+/** The leaseclient scenario's checks: Node leases while a page sits frozen, then paused */
+async function leaseClientChecks(chrome) {
+  const t3 = await openT3(chrome, '/', { init: recordThreadSwitches });
+  const { page } = t3;
+  await assertFrames(page);
+  const openedShelf = await openSettledShelf(page);
+  const { threads, warp } = await visitWarpThreads(t3, (threads) => threads.length >= 3);
+  if (threads.length < 3) throw new Error('need 3 threads Warp runs on in the sidebar');
+  const [a, b, c] = threads;
+  for (const [thread, name] of [[c, 'C'], [b, 'B'], [a, 'A']]) {
+    thread.panes = await showThreadTabs(chrome, t3, warp, thread.row);
+    thread.pid = (await focusedShell(t3, warp, `leaseclient-${name}.txt`)).pid;
+  }
+  const tabId = await tabIdOf(warp);
+  const everyPane = [a, b, c].flatMap((thread) => thread.panes);
+  await within(8000, async () => {
+    const panes = layoutPanes(await savedLayout(chrome, tabId));
+    return everyPane.every((pane) => panes.includes(pane));
+  });
+  // After a reload B and C have no socket, only the lease
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.locator('[data-testid=warp-slot]').waitFor({ timeout: 30000 }).catch(() => {});
+  const restored = await attachWarpFrame(t3, { prompt: false });
+  await frameLocator(t3).focus();
+  if ((await waitAdopted(restored, a.panes.length)) < a.panes.length) throw new Error("the reload didn't take over A's shell");
+  await within(10000, async () => (await leaseLists(restored)).some((lease) => lease.open && lease.sent.length));
+  const nodeChecks = deadLeaseChecks(await t3Cookie(chrome));
+
+  // The page sits paused in the debugger past T3's 60 s of silence plus the detach timeout. It
+  // stands in for a frozen tab: the bench Chrome runs with renderer backgrounding off, so
+  // Page.setWebLifecycleState doesn't freeze it, and a pause stops every script just the same
+  const holdMs = 60000 + DETACH_TIMEOUT_MS + 15000;
+  let paused = false;
+  t3.cdp.on('Debugger.paused', () => (paused = true));
+  const leasesBefore = await leaseLists(restored);
+  // A timer in Warp's frame, whose longest gap shows how long no script ran there
+  await restored.frame.evaluate(() => {
+    window.__ticks = [Date.now()];
+    window.__tickTimer = setInterval(() => window.__ticks.push(Date.now()), 1000);
+  });
+  await t3.cdp.send('Debugger.enable');
+  await t3.cdp.send('Debugger.pause');
+  const heldAt = Date.now();
+  await sleep(holdMs);
+  const kept = [b, c].filter((thread) => alive(thread.pid)).length;
+  await t3.cdp.send('Debugger.resume').catch(() => {});
+  await t3.cdp.send('Debugger.disable').catch(() => {});
+  await sleep(2000);
+  const longestGap = await restored.frame.evaluate(() => {
+    clearInterval(window.__tickTimer);
+    const ticks = [...window.__ticks, Date.now()];
+    return Math.max(...ticks.slice(1).map((t, i) => t - ticks[i]));
+  });
+  const held = paused && longestGap >= holdMs * 0.9;
+  const leasesAfter = await leaseLists(restored);
+  const leaseKept = leasesAfter.length === leasesBefore.length && leasesAfter.at(-1)?.closed === null;
+  expect("a page paused in the debugger keeps its threads' shells", held && kept === 2 && leaseKept,
+    `${held ? 'paused' : 'not paused'}, no script ran in Warp's frame for ${round(longestGap / 1000)} s, ${kept} of 2 hidden threads' shells alive ${round((Date.now() - heldAt) / 1000)} s on, the lease ${leaseKept ? 'stayed open' : `closed (${leasesAfter.length - leasesBefore.length} new)`}`);
+  const node = await nodeChecks;
+  const panesB = await showThreadTabs(chrome, t3, restored, b.row);
+  const bBack = await whereTyped(t3, restored, 'leaseclient-B2.txt');
+  expect('afterwards a thread comes back on show with its shell', samePanes(panesB, b.panes) && bBack?.pid === b.pid,
+    `B ${panesB.map((pane) => pane.slice(0, 8)).join(', ')}, typing ran in ${bBack?.pid ?? 'nothing'} (B's ${b.pid})`);
+  if (openedShelf && (await page.locator('[data-testid=sidebar-settled-shelf-toggle]').getAttribute('aria-expanded')) === 'true') {
+    await page.locator('[data-testid=sidebar-settled-shelf-toggle]').click();
+  }
+  await page.close();
+  return { node, threads: [a, b, c].map(({ key, pid }) => ({ key, pid })) };
 }
 
 /** The bootfocus scenario's tries, in a fresh page started on the first thread */

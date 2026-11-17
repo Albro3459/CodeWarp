@@ -9,7 +9,7 @@
   const inFrame = window.parent !== window;
   if (window.__bench || (inFrame && !location.pathname.startsWith('/api/warp/') && location.href !== 'about:blank')) return;
   const now = () => performance.now();
-  const bench = { marks: {}, sockets: [], memory: null, longTasks: [], longFrames: [], frameTimes: [], keyTimes: [] };
+  const bench = { marks: {}, sockets: [], leases: [], memory: null, longTasks: [], longFrames: [], frameTimes: [], keyTimes: [] };
   window.__bench = bench;
   const mark = (name) => {
     bench.marks[name] ??= now();
@@ -132,8 +132,18 @@
   window.WebSocket = class extends NativeWebSocket {
     constructor(url, protocols) {
       super(url, protocols);
-      // T3's host page also holds a socket for Warp's settings, which isn't a pane's
-      if (new URL(url, location.href).pathname === '/api/warp/settings') return;
+      // T3's host page also holds sockets for Warp's settings and its lease, which aren't a pane's.
+      // A lease keeps when it opened and closed and each list it sent
+      const pathname = new URL(url, location.href).pathname;
+      if (pathname === '/api/warp/settings') return;
+      if (pathname === '/api/warp/lease') {
+        const lease = { created: now(), open: null, closed: null, sent: [] };
+        this.__lease = lease;
+        bench.leases.push(lease);
+        this.addEventListener('open', () => (lease.open = now()));
+        this.addEventListener('close', () => (lease.closed = now()));
+        return;
+      }
       const socket = {
         path: new URL(url).pathname,
         // The T3 thread the pane's shell is tagged with, from the host page's PTY URL
@@ -181,6 +191,9 @@
       runWaiters();
     }
     send(data) {
+      if (this.__lease && typeof data === 'string' && data.startsWith('{"panes"')) {
+        this.__lease.sent.push({ t: now(), panes: JSON.parse(data).panes });
+      }
       if (this.__bench) this.__bench.txBytes += typeof data === 'string' ? data.length : (data.byteLength ?? data.size ?? 0);
       return super.send(data);
     }
