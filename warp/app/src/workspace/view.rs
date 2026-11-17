@@ -22552,13 +22552,14 @@ impl Workspace {
                     icon: Some(Icon::Agent),
                     more_info_button_action: None,
                 });
+        let can_open_settings_file = crate::settings_view::can_open_settings_file();
         Some(WorkspaceBannerFields {
             banner_type: WorkspaceBanner::InvalidSettings,
             severity: BannerSeverity::Warning,
             heading: Some(heading),
             description,
             secondary_button,
-            button: (!cfg!(feature = "terminal_only")).then(|| WorkspaceBannerButtonDetails {
+            button: can_open_settings_file.then(|| WorkspaceBannerButtonDetails {
                 text: "Open file".to_owned(),
                 action: WorkspaceAction::OpenSettingsFile,
                 variant: BannerButtonVariant::Outlined,

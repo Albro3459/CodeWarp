@@ -165,6 +165,16 @@ const EMBEDDED_FALLBACK_SECTION: SettingsSection = if cfg!(feature = "terminal_o
     SettingsSection::WarpAgent
 };
 
+/// Whether this build can open the settings file. `terminal_only` has no code editor to open it
+/// in, so it needs the host page's hook
+pub(crate) fn can_open_settings_file() -> bool {
+    #[cfg(target_family = "wasm")]
+    return !cfg!(feature = "terminal_only")
+        || crate::platform::wasm::host_has_function("warpPanelOpenSettingsFile");
+    #[cfg(not(target_family = "wasm"))]
+    !cfg!(feature = "terminal_only")
+}
+
 /// Returns the sidebar width, widened only when the settings-file footer
 /// is enabled. This keeps the wider layout gated with the footer itself so
 /// Preview/Stable users don't see an unexplained 48px width bump before
@@ -2673,9 +2683,8 @@ impl View for SettingsView {
         // the workspace-level banner was dismissed. Rendered below the
         // scrollable nav list but inside the same sidebar column so it
         // shares the right-border and SIDEBAR_WIDTH constraint.
-        // `terminal_only` has no code editor to open the file in
         let footer_kind = SettingsFooterKind::choose(
-            FeatureFlag::SettingsFile.is_enabled() && !cfg!(feature = "terminal_only"),
+            FeatureFlag::SettingsFile.is_enabled() && can_open_settings_file(),
             self.settings_file_error.is_some(),
             self.settings_error_banner_dismissed,
         );
