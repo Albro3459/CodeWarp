@@ -1,3 +1,4 @@
+import * as NodeWS from "@effect/platform-node/NodeWS";
 import * as NodeModule from "node:module";
 
 import * as Config from "effect/Config";
@@ -35,6 +36,14 @@ export class WarpHostStartError extends Schema.TaggedError<WarpHostStartError>()
   }
 }
 
+export class WarpControlError extends Schema.TaggedError<WarpControlError>()("WarpControlError", {
+  cause: Schema.Defect(),
+}) {
+  override get message(): string {
+    return "The Warp PTY host did not answer a control message.";
+  }
+}
+
 export type PtyHostOptions = {
   readonly storageDir: string;
   readonly bundleDir: string;
@@ -47,6 +56,12 @@ export type PtyHostOptions = {
 export type PtyHost = { readonly ptyBaseUrl: string };
 
 export type StartPtyHost = (panelwarpDir: string, options: PtyHostOptions) => Promise<PtyHost>;
+
+/** The running daemon of any build, without starting one */
+export type FindPtyHost = (
+  panelwarpDir: string,
+  options: { readonly storageDir: string },
+) => Promise<PtyHost | null>;
 
 export type BundleFile = {
   readonly path: string;
@@ -66,6 +81,13 @@ export class WarpHost extends Context.Service<
     readonly ensure: Effect.Effect<PtyHost, WarpNotConfiguredError | WarpHostStartError>;
     /** Resolves once `ensure` has found a daemon other than `host` */
     readonly awaitReplaced: (host: PtyHost) => Effect.Effect<void>;
+    /**
+     * Kills the thread's shells in a running daemon and every previous build, and returns their
+     * pane ids. Starts no daemon
+     */
+    readonly closeThread: (
+      threadId: string,
+    ) => Effect.Effect<ReadonlyArray<string>, WarpControlError>;
   }
 >()("t3/warp/WarpHost") {}
 
@@ -75,6 +97,47 @@ const requirePtyHost: StartPtyHost = (panelwarpDir, options) => {
   };
   return ensurePtyHost(options);
 };
+
+const requireFindPtyHost: FindPtyHost = (panelwarpDir, options) => {
+  const { findPtyHost } = requireFromHere(`${panelwarpDir}/ptyHost.js`) as {
+    findPtyHost: (options: { readonly storageDir: string }) => Promise<PtyHost | null>;
+  };
+  return findPtyHost(options);
+};
+
+// The daemon's /control protocol (panelwarp/server.js, "Control")
+const encodeControlMessage = Schema.encodeEffect(
+  Schema.fromJsonString(Schema.Struct({ closeThread: Schema.Struct({ thread: Schema.String }) })),
+);
+const decodeControlAnswer = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ closed: Schema.Array(Schema.String) })),
+);
+
+// One message to the daemon's /control and its answer
+const sendControl = (url: URL, message: string) =>
+  Effect.callback<string, WarpControlError>((resume) => {
+    const socket = new NodeWS.WebSocket(url);
+    const fail = (cause: unknown) => resume(Effect.fail(new WarpControlError({ cause })));
+    socket.on("open", () => socket.send(message));
+    socket.on("message", (data) => {
+      resume(Effect.succeed(data.toString()));
+      socket.close();
+    });
+    socket.on("unexpected-response", (request, response) => {
+      // Daemons from before /control answer 404 (steps 3 to 5) or 400 (stage 1), and have no
+      // thread tags to close
+      const status = response.statusCode ?? 0;
+      resume(
+        status === 404 || status === 400
+          ? Effect.succeed('{"closed":[]}')
+          : Effect.fail(new WarpControlError({ cause: `HTTP ${status}` })),
+      );
+      request.destroy();
+    });
+    socket.on("error", fail);
+    socket.on("close", () => fail("closed without an answer"));
+    return Effect.sync(() => socket.terminate());
+  });
 
 /** Mirrors panelwarp's `shellLaunch`: Warp supports zsh, bash and fish */
 const hostPageConfig = (shell: string | undefined) => {
@@ -89,6 +152,7 @@ const hostPageConfig = (shell: string | undefined) => {
 
 export const make = Effect.fn("WarpHost.make")(function* (
   startPtyHost: StartPtyHost = requirePtyHost,
+  findPtyHost: FindPtyHost = requireFindPtyHost,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -182,6 +246,8 @@ export const make = Effect.fn("WarpHost.make")(function* (
       current?.ptyBaseUrl === host.ptyBaseUrl ? Deferred.await(current.replaced) : Effect.void,
     );
 
+  const storageDir = path.join(stateDir, "warp", "daemon");
+
   const start = Effect.fn("WarpHost.start")(function* () {
     const { bundleDir, panelwarpDir } = yield* paths;
     const env: NodeJS.ProcessEnv = {};
@@ -194,7 +260,7 @@ export const make = Effect.fn("WarpHost.make")(function* (
     return yield* Effect.tryPromise({
       try: () =>
         startPtyHost(panelwarpDir, {
-          storageDir: path.join(stateDir, "warp", "daemon"),
+          storageDir,
           bundleDir,
           env,
           log: (message) => Effect.runForkWith(context)(Effect.logInfo(message)),
@@ -226,7 +292,32 @@ export const make = Effect.fn("WarpHost.make")(function* (
     }),
   ).pipe(Effect.withSpan("WarpHost.ensure"));
 
-  return WarpHost.of({ hostPage, bundleFile, ensure, awaitReplaced });
+  // The step after T3's own terminal cleanup on archive and delete (docs/thread-tabs-plan.md,
+  // "Archive and delete"). `ensure` would start a daemon just to find nothing in it
+  const closeThread = Effect.fn("WarpHost.closeThread")(function* (threadId: string) {
+    const configured = yield* paths.pipe(Effect.option);
+    if (Option.isNone(configured)) return [];
+    const host = yield* Effect.tryPromise({
+      try: () => findPtyHost(configured.value.panelwarpDir, { storageDir }),
+      catch: (cause) => new WarpControlError({ cause }),
+    });
+    if (host === null) return [];
+    const url = new URL(host.ptyBaseUrl);
+    url.pathname = "/control";
+    const message = yield* encodeControlMessage({ closeThread: { thread: threadId } }).pipe(
+      Effect.mapError((cause) => new WarpControlError({ cause })),
+    );
+    const { closed } = yield* sendControl(url, message).pipe(
+      Effect.flatMap((answer) =>
+        decodeControlAnswer(answer).pipe(
+          Effect.mapError((cause) => new WarpControlError({ cause })),
+        ),
+      ),
+    );
+    return closed;
+  });
+
+  return WarpHost.of({ hostPage, bundleFile, ensure, awaitReplaced, closeThread });
 });
 
 export const layer = Layer.effect(WarpHost, make());

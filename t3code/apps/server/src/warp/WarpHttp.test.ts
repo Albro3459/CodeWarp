@@ -83,6 +83,7 @@ const untouchedHost = WarpHost.WarpHost.of({
   bundleFile: () => Effect.die("bundleFile must not run"),
   ensure: Effect.die("ensure must not run"),
   awaitReplaced: () => Effect.die("awaitReplaced must not run"),
+  closeThread: () => Effect.die("closeThread must not run"),
 });
 
 const makeHost = (env: Record<string, string>, start?: WarpHost.StartPtyHost) =>

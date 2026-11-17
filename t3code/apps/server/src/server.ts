@@ -573,6 +573,9 @@ const layerScheduledTaskWebhookOrigin = Layer.effect(
 );
 
 const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
+  // Archive and delete close the thread's Warp shells. The same instances the Warp routes use, by
+  // layer memoization
+  Layer.provide(Layer.merge(WarpHost.layer, WarpBlocks.layer)),
   Layer.provide(layerScheduledTaskWebhookOrigin),
   Layer.provide(ProviderUsageAnalytics.layer),
   Layer.provide(layerCheckpointStore),

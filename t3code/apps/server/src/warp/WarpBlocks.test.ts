@@ -48,6 +48,18 @@ it.layer(
         [PANE_B]: [{ n: "b" }],
       });
       expect(yield* parsed([PANE_C])).toEqual({});
+
+      // Archive and delete. An id the daemon allows but the store doesn't is skipped
+      yield* blocks.remove([PANE_A, "abc", "../../outside", PANE_C]);
+      expect(yield* parsed([PANE_A, PANE_B])).toEqual({ [PANE_B]: [{ n: "b" }] });
+      // The block Warp posts when the shell exits arrives after the remove
+      yield* blocks.add(PANE_A, '{"n":3}');
+      yield* TestClock.adjust("4 minutes");
+      yield* blocks.add(PANE_A, '{"n":4}');
+      expect(yield* parsed([PANE_A])).toEqual({});
+      yield* TestClock.adjust("1 minute");
+      yield* blocks.add(PANE_A, '{"n":5}');
+      expect(yield* parsed([PANE_A])).toEqual({ [PANE_A]: [{ n: 5 }] });
     }),
   );
 
@@ -112,6 +124,7 @@ it.layer(
       expect((yield* Effect.flip(blocks.get(Array.from({ length: 101 }, () => PANE_A))))._tag).toBe(
         "WarpBlocksInvalidError",
       );
+      yield* blocks.remove([PANE_A]);
       expect(yield* fs.exists(blocksDir)).toBe(false);
       expect(yield* blocks.get(Array.from({ length: 100 }, () => PANE_A))).toBe("{}");
     }),

@@ -58,6 +58,7 @@ const webHandler = (
               bundleFile: () => Effect.die("bundleFile must not run"),
               ensure: Effect.die("ensure must not run"),
               awaitReplaced: () => Effect.die("awaitReplaced must not run"),
+              closeThread: () => Effect.die("closeThread must not run"),
             }),
           ),
           Layer.provideMerge(
@@ -82,6 +83,7 @@ const webHandler = (
 const untouchedBlocks = WarpBlocks.WarpBlocks.of({
   get: () => Effect.die("get must not run"),
   add: () => Effect.die("add must not run"),
+  remove: () => Effect.die("remove must not run"),
 });
 
 const makeBlocks = Effect.gen(function* () {

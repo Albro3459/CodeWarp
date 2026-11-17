@@ -19,6 +19,8 @@ const MAX_BLOCKS_PER_PANE = 100;
 const MAX_PANE_BYTES = 8 * 1024 * 1024;
 const MAX_PANES_PER_GET = 100;
 const PRUNE_AFTER_MS = 30 * 24 * 60 * 60 * 1000;
+// Warp posts a pane's running block when its shell exits, which usually lands after the remove
+const REMOVED_PANE_MS = 5 * 60 * 1000;
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
 export class WarpBlocksInvalidError extends Schema.TaggedError<WarpBlocksInvalidError>()(
@@ -41,6 +43,13 @@ export class WarpBlocks extends Context.Service<
       paneId: string,
       json: string,
     ) => Effect.Effect<void, WarpBlocksInvalidError | PlatformError.PlatformError>;
+    /**
+     * Deletes the panes' blocks, for a thread that was archived or deleted, and drops blocks
+     * added for them in the next 5 minutes. Skips ids that aren't pane ids
+     */
+    readonly remove: (
+      paneIds: ReadonlyArray<string>,
+    ) => Effect.Effect<void, PlatformError.PlatformError>;
   }
 >()("t3/warp/WarpBlocks") {}
 
@@ -53,6 +62,8 @@ export const make = Effect.gen(function* () {
   const blocksDir = path.join(stateDir, "warp", "blocks");
   // A pane's file is read, added to and replaced whole, so two blocks at once would drop one
   const writeLock = yield* Semaphore.make(1);
+  // Pane id -> when its blocks were removed
+  const removedAt = new Map<string, number>();
 
   const checkPaneIds = (paneIds: ReadonlyArray<string>) =>
     paneIds.every((paneId) => PANE_ID_PATTERN.test(paneId))
@@ -133,6 +144,9 @@ export const make = Effect.gen(function* () {
     yield* pruneOnce;
     yield* writeLock.withPermits(1)(
       Effect.gen(function* () {
+        // Checked under the lock, so an add can't write after a remove that started first
+        const now = yield* Clock.currentTimeMillis;
+        if (now - (removedAt.get(paneId) ?? -Infinity) < REMOVED_PANE_MS) return;
         yield* fileSystem.makeDirectory(blocksDir, { recursive: true });
         if (!(yield* hasFolder)) {
           return yield* PlatformError.systemError({
@@ -165,7 +179,25 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  return WarpBlocks.of({ get, add });
+  const remove = Effect.fn("WarpBlocks.remove")(function* (paneIds: ReadonlyArray<string>) {
+    // The daemon takes any hex id up to 64 characters, and no file can exist for the others
+    const validIds = paneIds.filter((paneId) => PANE_ID_PATTERN.test(paneId));
+    const now = yield* Clock.currentTimeMillis;
+    for (const [paneId, at] of removedAt) if (now - at >= REMOVED_PANE_MS) removedAt.delete(paneId);
+    for (const paneId of validIds) removedAt.set(paneId, now);
+    yield* writeLock.withPermits(1)(
+      Effect.gen(function* () {
+        if (!(yield* hasFolder)) return;
+        yield* Effect.forEach(
+          validIds,
+          (paneId) => fileSystem.remove(paneFile(paneId), { force: true }),
+          { discard: true },
+        );
+      }),
+    );
+  });
+
+  return WarpBlocks.of({ get, add, remove });
 });
 
 export const layer = Layer.effect(WarpBlocks, make);

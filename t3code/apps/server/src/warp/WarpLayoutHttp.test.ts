@@ -56,6 +56,7 @@ const webHandler = (
               bundleFile: () => Effect.die("bundleFile must not run"),
               ensure: Effect.die("ensure must not run"),
               awaitReplaced: () => Effect.die("awaitReplaced must not run"),
+              closeThread: () => Effect.die("closeThread must not run"),
             }),
           ),
           Layer.provideMerge(
