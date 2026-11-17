@@ -1066,7 +1066,7 @@ fn make_new_elements_menu_items(ctx: &AppContext) -> Vec<MenuItem> {
         },
         move |props, ctx| {
             let mut changes = reopen_session_action_updater(props, ctx);
-            changes.disabled = Some(UndoCloseStack::handle(ctx).as_ref(ctx).is_empty());
+            changes.disabled = Some(!UndoCloseStack::handle(ctx).as_ref(ctx).can_reopen());
             changes
         },
         Some(Keystroke::parse("cmd-shift-T").expect("Valid keystroke")),

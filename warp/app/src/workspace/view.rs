@@ -7228,7 +7228,7 @@ impl Workspace {
             MenuItemFields::new("Reopen closed session")
                 .with_on_select_action(WorkspaceAction::ReopenClosedSession)
                 .with_key_shortcut_label(reopen_closed_session_shortcut_label)
-                .with_disabled(UndoCloseStack::handle(ctx).as_ref(ctx).is_empty())
+                .with_disabled(!UndoCloseStack::handle(ctx).as_ref(ctx).can_reopen())
                 .into_item(),
         );
 
@@ -8903,8 +8903,7 @@ impl Workspace {
         ctx: &mut ViewContext<Self>,
     ) {
         // Ensure there is only one settings pane per window
-        let settings_pane_manager = SettingsPaneManager::handle(ctx);
-        if let Some(locator) = settings_pane_manager.as_ref(ctx).find_pane(ctx.window_id()) {
+        if let Some(locator) = self.settings_pane_to_focus(ctx) {
             // Update the page and/or search query if specified. The search query
             // must be applied even when no page is given (e.g. `warp://settings?q=`)
             // so an already-open settings tab reflects the new query.
@@ -12470,9 +12469,10 @@ impl Workspace {
         // live pane already moved back.
         if add_to_undo_stack && !re_adopted {
             let handle = ctx.handle();
+            let tab_set = self.tab_sets.shown_key().map(ToOwned::to_owned);
             UndoCloseStack::handle(ctx).update(ctx, |stack, ctx| {
                 log::info!("storing data for closed tab");
-                stack.handle_tab_closed(handle, index, tab_data, ctx);
+                stack.handle_tab_closed(handle, index, tab_data, tab_set, ctx);
             });
         }
 
@@ -16356,6 +16356,9 @@ impl Workspace {
         event: &pane_group::Event,
         ctx: &mut ViewContext<Self>,
     ) {
+        if self.handle_hidden_tab_set_event(&pane_group, event, ctx) {
+            return;
+        }
         match event {
             pane_group::Event::AppStateChanged => {
                 ctx.dispatch_global_action("workspace:save_app", ());
@@ -28347,8 +28350,11 @@ impl View for Workspace {
     }
 
     fn on_focus(&mut self, focus_ctx: &FocusContext, ctx: &mut ViewContext<Self>) {
-        if focus_ctx.is_self_focused() {
-            self.focus_active_tab(ctx);
+        match focus_ctx {
+            FocusContext::SelfFocused => self.focus_active_tab(ctx),
+            FocusContext::DescendentFocused(view_id) => {
+                self.refocus_if_hidden_tab_set_focused(*view_id, ctx);
+            }
         }
     }
 

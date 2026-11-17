@@ -22056,7 +22056,11 @@ impl TerminalView {
         }
     }
 
-    fn close_context_menu(&mut self, ctx: &mut ViewContext<Self>, should_redetermine_focus: bool) {
+    pub(crate) fn close_context_menu(
+        &mut self,
+        ctx: &mut ViewContext<Self>,
+        should_redetermine_focus: bool,
+    ) {
         if self.context_menu_state.is_some() {
             self.context_menu_state = None;
             ctx.notify();

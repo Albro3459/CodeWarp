@@ -31,6 +31,8 @@ impl ItemId {
 /// Data for an item in the undo close stack.
 struct UndoData {
     closed_item: ClosedItem,
+    /// The host's key for the tab set the item was closed in, if the host has tab sets.
+    tab_set: Option<String>,
     expiry_data: ExpiryData,
 }
 
@@ -161,6 +163,8 @@ pub enum UndoCloseStackEvent {
 /// A stack of closed items which can be re-opened in LIFO order.
 pub struct UndoCloseStack {
     stack: Vec<UndoData>,
+    /// The host's key for the shown tab set. Only items closed in it can be reopened.
+    shown_tab_set: Option<String>,
 }
 
 impl UndoCloseStack {
@@ -172,13 +176,29 @@ impl UndoCloseStack {
 
         Self {
             stack: Default::default(),
+            shown_tab_set: None,
         }
     }
 
-    /// Returns whether or not the stack is empty.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    pub fn is_empty(&self) -> bool {
-        self.stack.is_empty()
+    /// Returns whether anything closed in the shown tab set can be reopened.
+    pub fn can_reopen(&self) -> bool {
+        self.stack
+            .iter()
+            .any(|undo_data| undo_data.tab_set == self.shown_tab_set)
+    }
+
+    /// Scopes reopening to the tab set the host shows. Items closed in other sets stay until they
+    /// expire, since discarding them would end their shells.
+    pub fn set_shown_tab_set(&mut self, key: Option<String>) {
+        // The first key adopts the open tabs, so it takes the ones closed before it too
+        if self.shown_tab_set.is_none() {
+            for undo_data in &mut self.stack {
+                if undo_data.tab_set.is_none() {
+                    undo_data.tab_set.clone_from(&key);
+                }
+            }
+        }
+        self.shown_tab_set = key;
     }
 
     /// Returns true only if the pane group is present in the undo close stack as part of a closed tab.
@@ -209,10 +229,19 @@ impl UndoCloseStack {
         }
     }
 
+    /// Discards a closed pane's entry early, which ends the pane for good.
+    pub fn discard_closed_pane(&mut self, pane_id: PaneId, ctx: &mut ModelContext<Self>) {
+        if let Some(pos) = self.stack.iter().rposition(|undo_data| {
+            matches!(&undo_data.closed_item, ClosedItem::Pane { data } if data.pane_id == pane_id)
+        }) {
+            self.stack.remove(pos).closed_item.discard(ctx);
+        }
+    }
+
     /// Handles a window being closed, adding the necessary data to the undo
     /// stack.
     pub fn handle_window_closed(&mut self, data: ClosedWindowData, ctx: &mut ModelContext<Self>) {
-        self.push_item(ClosedItem::Window(Box::new(data)), ctx);
+        self.push_item(ClosedItem::Window(Box::new(data)), None, ctx);
     }
 
     /// Handles a tab being closed, adding the necessary data to the undo
@@ -222,6 +251,7 @@ impl UndoCloseStack {
         workspace: WeakViewHandle<Workspace>,
         tab_index: usize,
         data: TabData,
+        tab_set: Option<String>,
         ctx: &mut ModelContext<Self>,
     ) {
         self.push_item(
@@ -230,6 +260,7 @@ impl UndoCloseStack {
                 tab_index,
                 data,
             },
+            tab_set,
             ctx,
         );
     }
@@ -241,19 +272,29 @@ impl UndoCloseStack {
         pane_id: PaneId,
         ctx: &mut ModelContext<Self>,
     ) {
+        // The pane group is mid-update here, so its weak handle doesn't upgrade
+        let tab_set = pane_group
+            .window_id(ctx)
+            .and_then(|window_id| Workspace::hidden_tab_set_key(window_id, pane_group.id(), ctx))
+            .or_else(|| self.shown_tab_set.clone());
         let pane_data = PaneData {
             pane_id,
             pane_group,
         };
 
-        self.push_item(ClosedItem::Pane { data: pane_data }, ctx);
+        self.push_item(ClosedItem::Pane { data: pane_data }, tab_set, ctx);
     }
 
-    /// Undoes the last close action in the stack, if possible.
+    /// Undoes the last close action in the shown tab set, if possible.
     pub fn undo_close(&mut self, ctx: &mut AppContext) {
-        let Some(UndoData { closed_item, .. }) = self.stack.pop() else {
+        let Some(index) = self
+            .stack
+            .iter()
+            .rposition(|undo_data| undo_data.tab_set == self.shown_tab_set)
+        else {
             return;
         };
+        let UndoData { closed_item, .. } = self.stack.remove(index);
 
         match closed_item {
             ClosedItem::Window(data) => {
@@ -364,7 +405,12 @@ impl UndoCloseStack {
     }
 
     /// Pushes a new item onto the stack.
-    fn push_item(&mut self, closed_item: ClosedItem, ctx: &mut ModelContext<Self>) {
+    fn push_item(
+        &mut self,
+        closed_item: ClosedItem,
+        tab_set: Option<String>,
+        ctx: &mut ModelContext<Self>,
+    ) {
         let settings = UndoCloseSettings::as_ref(ctx);
         if !*settings.enabled {
             closed_item.discard(ctx);
@@ -395,6 +441,7 @@ impl UndoCloseStack {
 
         self.stack.push(UndoData {
             closed_item,
+            tab_set,
             expiry_data: ExpiryData { id, task_handle },
         })
     }

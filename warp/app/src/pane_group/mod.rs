@@ -6935,7 +6935,6 @@ impl PaneGroup {
     }
 
     /// Returns the count of visible panes (excluding hidden panes).
-    #[cfg(any(test, feature = "integration_tests"))]
     pub fn visible_pane_count(&self) -> usize {
         self.panes.visible_pane_count()
     }
