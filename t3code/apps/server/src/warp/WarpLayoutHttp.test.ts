@@ -55,6 +55,7 @@ const webHandler = (
               hostPage: Effect.succeed("<p>"),
               bundleFile: () => Effect.die("bundleFile must not run"),
               ensure: Effect.die("ensure must not run"),
+              awaitReplaced: () => Effect.die("awaitReplaced must not run"),
             }),
           ),
           Layer.provideMerge(

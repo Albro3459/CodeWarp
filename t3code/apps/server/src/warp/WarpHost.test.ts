@@ -39,7 +39,11 @@ it.layer(
       const starts: Array<PromiseWithResolvers<WarpHost.PtyHost>> = [];
       let called = Promise.withResolvers<void>();
       const host = yield* makeHost(
-        { T3CODE_WARP_BUNDLE_DIR: bundleDir, T3CODE_PANELWARP_DIR: panelwarpDir },
+        {
+          T3CODE_WARP_BUNDLE_DIR: bundleDir,
+          T3CODE_PANELWARP_DIR: panelwarpDir,
+          T3CODE_WARP_DETACH_TIMEOUT_MS: "30000",
+        },
         (dir, options) => {
           calls.push({ dir, options });
           const start = Promise.withResolvers<WarpHost.PtyHost>();
@@ -59,6 +63,7 @@ it.layer(
       expect(calls[0]!.dir).toBe(panelwarpDir);
       expect(calls[0]!.options.storageDir).toBe(`${stateDir}/warp/daemon`);
       expect(calls[0]!.options.bundleDir).toBe(bundleDir);
+      expect(calls[0]!.options.detachTimeoutMs).toBe(30000);
 
       called = Promise.withResolvers<void>();
       const failing = yield* Effect.forkChild(Effect.flip(host.ensure));
@@ -82,6 +87,41 @@ it.layer(
       starts[3]!.resolve({ ptyBaseUrl: "ws://127.0.0.1:3/create?token=c" });
       expect(yield* Fiber.join(staying)).toEqual({ ptyBaseUrl: "ws://127.0.0.1:3/create?token=c" });
       expect(calls).toHaveLength(4);
+    }),
+  );
+
+  it.effect("tells leases when ensure finds another daemon", () =>
+    Effect.gen(function* () {
+      const { bundleDir, panelwarpDir } = yield* makeDirs;
+      const hosts = [
+        "ws://127.0.0.1:1/create?token=a",
+        "ws://127.0.0.1:1/create?token=a",
+        "ws://127.0.0.1:2/create?token=b",
+        "ws://127.0.0.1:2/create?token=b",
+      ];
+      const calls: Array<WarpHost.PtyHostOptions> = [];
+      const host = yield* makeHost(
+        { T3CODE_WARP_BUNDLE_DIR: bundleDir, T3CODE_PANELWARP_DIR: panelwarpDir },
+        (_dir, options) => {
+          calls.push(options);
+          return Promise.resolve({ ptyBaseUrl: hosts[calls.length - 1]! });
+        },
+      );
+
+      const first = yield* host.ensure;
+      const onFirst = yield* Effect.forkChild(host.awaitReplaced(first));
+      // The same daemon again
+      yield* host.ensure;
+      expect(onFirst.pollUnsafe()).toBeUndefined();
+      const second = yield* host.ensure;
+      yield* Fiber.join(onFirst);
+      // A lease that connected to the old daemon after the switch closes right away
+      yield* host.awaitReplaced(first);
+      const onSecond = yield* Effect.forkChild(host.awaitReplaced(second));
+      yield* host.ensure;
+      expect(onSecond.pollUnsafe()).toBeUndefined();
+      yield* Fiber.interrupt(onSecond);
+      expect(calls[0]!.detachTimeoutMs).toBeUndefined();
     }),
   );
 

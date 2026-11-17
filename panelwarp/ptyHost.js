@@ -16,11 +16,12 @@ const LOG_MAX_BYTES = 1024 * 1024;
 const START_TIMEOUT_MS = 15 * 1000;
 
 /**
- * Identifies the PTY host's code and bundle: after an update (or a rebuild in development) a new
- * one starts, and the old one exits once its shells have ended.
+ * Identifies the PTY host's code, bundle and detach timeout: after an update (or a rebuild in
+ * development) a new one starts, and the old one exits once its shells have ended.
  */
-function buildKey(bundleDir) {
+function buildKey(bundleDir, detachTimeoutMs) {
   const hash = crypto.createHash('sha256').update(`${__dirname}\n${bundleDir}`);
+  if (detachTimeoutMs) hash.update(`\ndetach:${detachTimeoutMs}`);
   // The packaged extension bundles server.js and shellRecorder.js into daemon.js.
   for (const file of ['daemon.js', 'server.js', 'shellRecorder.js']) {
     try {
@@ -82,14 +83,15 @@ function openLog(file) {
 
 /**
  * `env` replaces process.env as the base of the PTY host's environment, which its shells inherit.
+ * `detachTimeoutMs` replaces the 10 minutes a detached shell waits for its page, for tests.
  * @param {{storageDir: string, bundleDir: string, staticPort?: number, log: (msg: string) => void,
- *          env?: NodeJS.ProcessEnv}} options
+ *          env?: NodeJS.ProcessEnv, detachTimeoutMs?: number}} options
  * @returns {Promise<{pid: number, pageUrl: string, staticOrigin: string, ptyBaseUrl: string}>}
  */
-async function ensurePtyHost({ storageDir, bundleDir, staticPort = 0, log, env = process.env }) {
+async function ensurePtyHost({ storageDir, bundleDir, staticPort = 0, log, env = process.env, detachTimeoutMs }) {
   fs.mkdirSync(storageDir, { recursive: true });
   const stateFile = path.join(storageDir, STATE_FILE);
-  const key = buildKey(bundleDir);
+  const key = buildKey(bundleDir, detachTimeoutMs);
   const existing = readState(stateFile);
   if (existing?.key === key && (await isRunning(existing))) return existing;
   // An update starts a new PTY host; the running one (and the ones it took over from) keep their
@@ -117,6 +119,7 @@ async function ensurePtyHost({ storageDir, bundleDir, staticPort = 0, log, env =
       WARP_PANEL_NONCE: nonce,
       WARP_PANEL_STATIC_PORT: String(staticPort || 0),
       WARP_PANEL_PREVIOUS: JSON.stringify(previousHosts),
+      WARP_PANEL_DETACH_TIMEOUT_MS: String(detachTimeoutMs || ''),
     },
   });
   child.unref();

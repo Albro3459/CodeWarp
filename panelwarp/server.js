@@ -11,6 +11,11 @@
 //     (the shell is ended)
 //   - text frames from the server are JSON control messages: {"session": id}, {"exited": code},
 //     "password_prompt" (see watchPasswordPrompts), and {"adopt": ...} / "adopted" (below)
+// Lease: a page connects to ws://127.0.0.1:<ptyPort>/lease?[token=T] and sends {"panes": [...]},
+// every pane id in its saved layout, again after every save. A detached shell whose pane an open
+// lease lists has no timeout, so a page keeps the shells of its threads that have no socket. `{}`
+// is a keepalive. Each list is also sent on to the previous builds' PTY hosts (docs/thread-tabs-plan.md,
+// "Lease")
 // Adoption: shells outlive the page (daemon.js keeps this server running across VS Code window
 // reloads). When a reloaded page asks for a pane whose shell is still running and detached, it
 // gets that shell instead of a new one: {"adopt": {"session", "session_ids"}}, the shell's
@@ -58,6 +63,7 @@ const FALLBACK_FONTS_DIR = path.join(__dirname, 'media', 'fallback-fonts');
 // A shell whose page disconnected (sleep, network change) waits this long for it to reattach,
 // buffering up to DETACHED_BUFFER_BYTES of output meanwhile.
 const DETACHED_TIMEOUT_MS = 10 * 60 * 1000;
+const PANE = /^[0-9a-f]{1,64}$/;
 // How long a page asking for a pane waits for the page that still has it to let go. A reloaded
 // page (T3's "Reload Warp", a page reload) can connect before its old socket has closed
 const DETACH_WAIT_MS = 1500;
@@ -330,7 +336,7 @@ function shellLaunch(shell) {
 /**
  * Starts the PTY WebSocket server and the static bundle server.
  * @param {{bundleDir: string, token?: string, ptyPort?: number, staticPort?: number,
- *          cwd?: string, shell?: string, log?: (msg: string) => void}} options
+ *          cwd?: string, shell?: string, log?: (msg: string) => void, detachTimeoutMs?: number}} options
  */
 async function startServer({
   bundleDir,
@@ -342,6 +348,7 @@ async function startServer({
   log = console.log,
   // PTY hosts of earlier extension builds ({pid, ptyBaseUrl}) whose shells a page may still want.
   previousHosts = [],
+  detachTimeoutMs = DETACHED_TIMEOUT_MS,
 }) {
   ensureSpawnHelperExecutable();
   const defaultLaunch = shellLaunch(shell);
@@ -360,14 +367,26 @@ async function startServer({
   };
 
   const ptyHttp = http.createServer();
-  const wss = new WebSocketServer({
-    server: ptyHttp,
-    path: '/create',
-    verifyClient: ({ req }, done) => {
-      if (isAuthorized(req)) return done(true);
-      log(`rejected PTY connection (origin: ${req.headers.origin || 'none'})`);
-      done(false, 401, 'Unauthorized');
-    },
+  const wss = new WebSocketServer({ noServer: true });
+  const leaseWss = new WebSocketServer({ noServer: true });
+  // One upgrade handler for every path: a ws server with a path refuses all the others, so two of
+  // them on one HTTP server would refuse each other's
+  const socketPaths = new Map([
+    ['/create', wss],
+    ['/lease', leaseWss],
+  ]);
+  ptyHttp.on('upgrade', (req, socket, head) => {
+    // A target URL can throw (`http://a:99999/`), and a throw here ends the daemon with its shells
+    const pathname = req.url.split('?')[0];
+    const target = socketPaths.get(pathname);
+    const status = !target ? 404 : isAuthorized(req) ? null : 401;
+    if (status) {
+      if (status === 401) log(`rejected ${pathname} connection (origin: ${req.headers.origin || 'none'})`);
+      socket.on('error', () => socket.destroy());
+      socket.end(`HTTP/1.1 ${status} ${http.STATUS_CODES[status]}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+      return;
+    }
+    target.handleUpgrade(req, socket, head, (ws) => target.emit('connection', ws, req));
   });
 
   wss.on('connection', (ws, req) => {
@@ -386,7 +405,7 @@ async function startServer({
       return;
     }
 
-    const pane = /^[0-9a-f]{1,64}$/.test(url.searchParams.get('pane') || '') ? url.searchParams.get('pane') : null;
+    const pane = PANE.test(url.searchParams.get('pane') || '') ? url.searchParams.get('pane') : null;
     const attached = pane && [...sessions.values()].find((s) => s.pane === pane && s.ws);
     if (attached) {
       // The page talks right away (its size); kept until the pane's shell is settled
@@ -642,6 +661,7 @@ async function startServer({
     if (session.ws && session.ws !== ws) session.ws.close(4000, 'replaced');
     session.ws = ws;
     clearTimeout(session.expiry);
+    session.expiry = null;
     // Output queued for a replaced page goes to this one, then what was kept while detached
     for (const chunk of session.pending) session.out.push(chunk);
     session.outBytes += session.pendingBytes;
@@ -676,12 +696,66 @@ async function startServer({
       // Keeps what the page didn't get and reads the PTY again
       flushOutput(session);
       log(`session ${session.term.pid} disconnected (${code}); waiting for the page to reattach`);
+      updateExpiry(session);
+    });
+  }
+
+  /** The pane ids each open lease lists */
+  const leases = new Map();
+  const isLeased = (pane) => [...leases.values()].some((panes) => panes.has(pane));
+
+  /** A detached shell times out unless an open lease lists its pane */
+  function updateExpiry(session) {
+    if (session.ws || !sessions.has(session.id)) return;
+    if (session.pane && isLeased(session.pane)) {
+      clearTimeout(session.expiry);
+      session.expiry = null;
+    } else if (!session.expiry) {
       session.expiry = setTimeout(() => {
         log(`session ${session.term.pid} not reattached; closing it`);
         session.term.kill();
-      }, DETACHED_TIMEOUT_MS);
-    });
+      }, detachTimeoutMs);
+    }
   }
+
+  leaseWss.on('connection', (ws) => {
+    lastActivity = Date.now();
+    leases.set(ws, new Set());
+    // Shells still in a previous build's PTY host get the list too. Stage 1 builds refuse /lease
+    // (their ws server takes only /create), and their shells keep the usual timeout
+    let list = null;
+    const forwards = previousHosts
+      .filter((host) => isAlive(host.pid))
+      .map((host) => {
+        const url = new URL(host.ptyBaseUrl);
+        url.pathname = '/lease';
+        const forward = new WebSocket(url);
+        forward.on('error', () => {});
+        forward.on('open', () => list && forward.send(list));
+        return forward;
+      });
+    ws.on('message', (data, isBinary) => {
+      if (isBinary) return;
+      let panes;
+      try {
+        ({ panes } = JSON.parse(data.toString()));
+      } catch {
+        return;
+      }
+      // `{}`, the page's keepalive
+      if (!Array.isArray(panes)) return;
+      const listed = new Set(panes.filter((pane) => typeof pane === 'string' && PANE.test(pane)));
+      leases.set(ws, listed);
+      for (const session of sessions.values()) updateExpiry(session);
+      list = JSON.stringify({ panes: [...listed] });
+      for (const forward of forwards) if (isOpen(forward)) forward.send(list);
+    });
+    ws.on('close', () => {
+      leases.delete(ws);
+      for (const session of sessions.values()) updateExpiry(session);
+      for (const forward of forwards) forward.terminate();
+    });
+  });
 
   const staticHttp = http.createServer((req, res) => {
     lastActivity = Date.now();
@@ -761,14 +835,15 @@ async function startServer({
     /** Without `shell`, for a page that picks its own shell (`shell`, `shell_path`). */
     ptyBaseUrl,
     wasmEtag: () => wasmEtag(bundleDir),
-    /** Running shells, how many pages show one, and when a page last made a request. */
+    /** Running shells, how many pages show one, and when a page last made a request. An open
+     * lease counts as a request now, so a page whose shells all ended doesn't see the daemon exit */
     stats() {
       const all = [...sessions.values()];
       // A passed-through shell counts as one of ours.
       return {
         sessions: all.length + proxies.size,
         attached: all.filter((s) => isOpen(s.ws)).length + proxies.size,
-        lastActivity,
+        lastActivity: leases.size ? Date.now() : lastActivity,
         /** Shell output held for pages, which pausing the reads keeps bounded */
         heldBytes: all.reduce((n, s) => n + backlog(s) + s.pendingBytes, 0) + [...proxies].reduce((n, p) => n + backlog(p), 0),
       };
@@ -783,7 +858,11 @@ async function startServer({
         clearTimeout(expiry);
         term.kill();
       }
+      // Leases that close now find no shell to give a timer
+      sessions.clear();
+      for (const ws of leases.keys()) ws.terminate();
       wss.close();
+      leaseWss.close();
       ptyHttp.close();
       staticHttp.close();
     },

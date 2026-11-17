@@ -40,6 +40,8 @@ export type PtyHostOptions = {
   readonly bundleDir: string;
   readonly log: (message: string) => void;
   readonly env: NodeJS.ProcessEnv;
+  /** Replaces the 10 minutes a detached shell waits for its page, for tests */
+  readonly detachTimeoutMs?: number;
 };
 
 export type PtyHost = { readonly ptyBaseUrl: string };
@@ -62,6 +64,8 @@ export class WarpHost extends Context.Service<
       acceptsBrotli: boolean,
     ) => Effect.Effect<BundleFile | undefined, WarpNotConfiguredError>;
     readonly ensure: Effect.Effect<PtyHost, WarpNotConfiguredError | WarpHostStartError>;
+    /** Resolves once `ensure` has found a daemon other than `host` */
+    readonly awaitReplaced: (host: PtyHost) => Effect.Effect<void>;
   }
 >()("t3/warp/WarpHost") {}
 
@@ -94,6 +98,7 @@ export const make = Effect.fn("WarpHost.make")(function* (
   const rawBundleDir = yield* Config.String("T3CODE_WARP_BUNDLE_DIR").pipe(Config.option);
   const rawPanelwarpDir = yield* Config.String("T3CODE_PANELWARP_DIR").pipe(Config.option);
   const shell = yield* Config.String("SHELL").pipe(Config.option);
+  const detachTimeoutMs = yield* Config.Int("T3CODE_WARP_DETACH_TIMEOUT_MS").pipe(Config.option);
   const pageConfig = hostPageConfig(Option.getOrUndefined(shell));
 
   const isDirectory = (dir: string) =>
@@ -162,6 +167,21 @@ export const make = Effect.fn("WarpHost.make")(function* (
       : { path: brotli.path, contentType, decodedLength: String(raw.info.size) };
   });
 
+  // The daemon `ensure` last found. A panelwarp change makes it start a new build, and the leases
+  // on the old one close so their pages reconnect to the new one
+  let current: { ptyBaseUrl: string; replaced: Deferred.Deferred<void> } | undefined;
+  const track = (host: PtyHost) =>
+    Effect.suspend(() => {
+      if (current?.ptyBaseUrl === host.ptyBaseUrl) return Effect.void;
+      const previous = current;
+      current = { ptyBaseUrl: host.ptyBaseUrl, replaced: Deferred.makeUnsafe<void>() };
+      return previous === undefined ? Effect.void : Deferred.succeed(previous.replaced, undefined);
+    });
+  const awaitReplaced = (host: PtyHost) =>
+    Effect.suspend(() =>
+      current?.ptyBaseUrl === host.ptyBaseUrl ? Deferred.await(current.replaced) : Effect.void,
+    );
+
   const start = Effect.fn("WarpHost.start")(function* () {
     const { bundleDir, panelwarpDir } = yield* paths;
     const env: NodeJS.ProcessEnv = {};
@@ -178,9 +198,10 @@ export const make = Effect.fn("WarpHost.make")(function* (
           bundleDir,
           env,
           log: (message) => Effect.runForkWith(context)(Effect.logInfo(message)),
+          ...(Option.isSome(detachTimeoutMs) && { detachTimeoutMs: detachTimeoutMs.value }),
         }),
       catch: (cause) => new WarpHostStartError({ cause }),
-    });
+    }).pipe(Effect.tap(track));
   });
 
   // ensurePtyHost has no lock, and a restored layout opens every pane at once. Nothing is cached:
@@ -205,7 +226,7 @@ export const make = Effect.fn("WarpHost.make")(function* (
     }),
   ).pipe(Effect.withSpan("WarpHost.ensure"));
 
-  return WarpHost.of({ hostPage, bundleFile, ensure });
+  return WarpHost.of({ hostPage, bundleFile, ensure, awaitReplaced });
 });
 
 export const layer = Layer.effect(WarpHost, make());
