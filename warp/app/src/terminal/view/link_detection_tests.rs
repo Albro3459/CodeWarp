@@ -6,6 +6,7 @@ use super::super::TerminalView;
 use super::{GridHighlightedLink, path_without_trailing_sentence_punctuation};
 use crate::terminal::model::grid::grid_handler::PossiblePath;
 use crate::terminal::model::index::Point;
+use crate::terminal::model::session::{SessionInfo, Sessions};
 use crate::terminal::model::terminal_model::WithinModel;
 
 #[test]
@@ -208,4 +209,43 @@ fn compute_valid_paths_keeps_trailing_fullwidth_punctuation_when_it_is_the_filen
             col: end_col,
         }
     );
+}
+
+#[test]
+fn sessions_on_another_host_than_the_first_session() {
+    let mut sessions = Sessions::new_for_test();
+    for (id, hostname, spawning_session_id) in [
+        (1u64, "laptop", None::<u64>),
+        (2, "laptop", Some(1)),
+        (3, "server", Some(2)),
+        (4, "server", Some(3)),
+        (5, "server", Some(5)),
+        (6, "server", Some(99)),
+        (7, "", None),
+        (8, "server", Some(7)),
+    ] {
+        sessions.register_session_for_test(SessionInfo {
+            spawning_session_id: spawning_session_id.map(Into::into),
+            ..SessionInfo::new_for_test()
+                .with_id(id)
+                .with_hostname(hostname.to_owned())
+        });
+    }
+    // A block's hostname, with the prompt in `active_id`
+    let is_on_other_host = |hostname: &str, active_id: u64| {
+        TerminalView::is_on_other_host(hostname, sessions.get(active_id.into()).unwrap(), &sessions)
+    };
+
+    // Blocks on the first session's machine, with the prompt in a local subshell or over SSH
+    assert!(!is_on_other_host("laptop", 2));
+    assert!(!is_on_other_host("Laptop", 4));
+    // Blocks from SSH, also after the SSH session ended
+    assert!(is_on_other_host("server", 4));
+    assert!(is_on_other_host("server", 1));
+    // Unknown hostnames, the block's or the first session's
+    assert!(!is_on_other_host("", 4));
+    assert!(!is_on_other_host("server", 8));
+    // A session that names itself as its spawner, or a spawner that isn't registered, ends the walk
+    assert!(!is_on_other_host("server", 5));
+    assert!(!is_on_other_host("server", 6));
 }

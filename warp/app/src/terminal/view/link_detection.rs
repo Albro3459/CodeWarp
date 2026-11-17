@@ -24,6 +24,12 @@ cfg_if::cfg_if! {
     }
 }
 
+#[cfg(all(feature = "file_links", any(test, not(feature = "local_fs"))))]
+use {
+    crate::terminal::model::session::{Session, Sessions},
+    std::{collections::HashSet, sync::Arc},
+};
+
 cfg_if::cfg_if! {
     if #[cfg(feature = "local_fs")] {
         use crate::{
@@ -614,22 +620,59 @@ impl super::TerminalView {
     }
 
     /// The directory relative paths at `position` are relative to. Every session counts as
-    /// remote over the remote PTY, so this skips the local-session checks; the host resolves
-    /// paths on the machine the shell runs on.
+    /// remote over the remote PTY, so this compares hostnames instead: the host resolves paths
+    /// on its own machine, so blocks from a Warpified SSH or container session get no file links.
     #[cfg(not(feature = "local_fs"))]
     fn file_link_working_directory(
         &self,
         position: WithinModel<Point>,
-        _ctx: &mut ViewContext<Self>,
+        ctx: &mut ViewContext<Self>,
     ) -> Option<String> {
         let model = self.model.lock();
         let block_list = model.block_list();
-        match position {
-            WithinModel::AltScreen(_) => block_list.active_block().pwd().map(String::from),
-            WithinModel::BlockList(inner) => block_list
-                .block_at(inner.block_index)
-                .and_then(|block| block.pwd().map(String::from)),
+        let block = match position {
+            WithinModel::AltScreen(_) => Some(block_list.active_block()),
+            WithinModel::BlockList(inner) => block_list.block_at(inner.block_index),
+        }?;
+        let sessions = self.sessions.as_ref(ctx);
+        // A restored block keeps its host, but its session may never be registered again
+        let hostname = block.shell_host().map(|host| host.hostname).or_else(|| {
+            let session = sessions.get(block.session_id()?)?;
+            Some(session.hostname().to_owned())
+        });
+        let active_session = block_list
+            .active_block()
+            .session_id()
+            .and_then(|id| sessions.get(id));
+        if let (Some(hostname), Some(active_session)) = (hostname, active_session)
+            && Self::is_on_other_host(&hostname, active_session, sessions)
+        {
+            return None;
         }
+        block.pwd().map(String::from)
+    }
+
+    /// Whether `hostname` is another machine than the pane's first session, found by following
+    /// spawning sessions up from `session`. An unknown hostname counts as the same machine.
+    #[cfg(any(test, not(feature = "local_fs")))]
+    pub(super) fn is_on_other_host(
+        hostname: &str,
+        session: Arc<Session>,
+        sessions: &Sessions,
+    ) -> bool {
+        let mut first_session = session;
+        let mut seen = HashSet::new();
+        while seen.insert(first_session.id())
+            && let Some(parent) = first_session
+                .spawning_session_id()
+                .and_then(|id| sessions.get(id))
+        {
+            first_session = parent;
+        }
+        let first_hostname = first_session.hostname();
+        !hostname.is_empty()
+            && !first_hostname.is_empty()
+            && !hostname.eq_ignore_ascii_case(first_hostname)
     }
 
     /// The paths to check, in order of preference, for each possible path (longest first): the
