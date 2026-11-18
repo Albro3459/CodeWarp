@@ -119,10 +119,25 @@ it.effect("sets the selected browser session cookies through the HTTP route", ()
           const devCookies = devResponse.headers.getSetCookie();
           const devCookie = devCookies.find((cookie) => cookie.startsWith("t3_dev_session_"));
           expect(devCookie).toContain("HttpOnly");
+          expect(devCookie).not.toContain("Secure");
           expect(devCookie).toContain(`=${DEV_TOKEN};`);
           expect(devCookies).toContainEqual(
             expect.stringMatching(/^t3_session_[^=]*=;.*Max-Age=0/),
           );
+          const proxiedResponse = await environmentA.handler(
+            postJson(
+              "/api/auth/browser-session",
+              { credential: DEV_TOKEN },
+              { host: "code.example.test", "x-forwarded-proto": "https" },
+            ),
+            requestContext,
+          );
+          expect(proxiedResponse.status).toBe(200);
+          expect(
+            proxiedResponse.headers
+              .getSetCookie()
+              .find((cookie) => cookie.startsWith("t3_dev_session_")),
+          ).toContain("Secure");
           const devCookieHeader = devCookie?.split(";", 1)[0] ?? "";
           const environmentBSession = await environmentB.handler(
             new Request("http://127.0.0.1/api/auth/session", {

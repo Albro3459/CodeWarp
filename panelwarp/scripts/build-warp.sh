@@ -48,8 +48,10 @@ if [ -z "$NOTE" ]; then
   NOTE="$(git log -1 --format=%s)"
   [ -n "$(git status --porcelain --untracked-files=no)" ] && NOTE="$NOTE + uncommitted"
 fi
-# Keep the patch backup in the extension folder current with every build.
-"$SCRIPT_DIR/export-warp-patches.sh" >/dev/null || echo "warning: patch export failed"
+# T3 builds use this checkout directly and do not export the extension's old patch set
+if [ -z "$T3_OUT" ]; then
+  "$SCRIPT_DIR/export-warp-patches.sh" >/dev/null || echo "warning: patch export failed"
+fi
 B="$WARP_TARGET_DIR/wasm32-unknown-unknown/$PROFILE/bundle"
 # Arguments go through argv, so quotes in the note can't break the AppleScript.
 notify() {
@@ -77,7 +79,7 @@ replace_file() {
 }
 package_t3() {
   local wasm_dir="$T3_OUT/assets/client/wasm" static_dir="$T3_OUT/assets/client/static" wasm_tmp
-  mkdir -p "$wasm_dir" "$static_dir" || return 1
+  mkdir -p "$wasm_dir" "$static_dir/fallback-fonts" || return 1
   wasm_tmp="$wasm_dir/warp_bg.wasm.new"
   if [ "$PROFILE" = wasm-fast ]; then
     cp "$B/wasm/warp_bg.wasm" "$wasm_tmp" || return 1

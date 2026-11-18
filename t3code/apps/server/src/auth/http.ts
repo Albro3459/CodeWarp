@@ -316,10 +316,13 @@ export const layer = HttpApiBuilder.group(
                 : undefined,
             );
             const cookieName = result.cookieName ?? sessions.cookieName;
+            const url = requestUrl(request);
+            const secure = url._tag === "Some" && url.value.protocol === "https:";
             const selectedCookie = yield* Effect.fromResult(
               Cookies.set(Cookies.empty, cookieName, result.sessionToken, {
                 expires: DateTime.toDate(result.response.expiresAt),
                 httpOnly: true,
+                secure,
                 path: "/",
                 sameSite: "lax",
               }),
@@ -328,6 +331,7 @@ export const layer = HttpApiBuilder.group(
               ? yield* Effect.fromResult(
                   Cookies.expireCookie(selectedCookie, sessions.cookieName, {
                     httpOnly: true,
+                    secure,
                     path: "/",
                     sameSite: "lax",
                   }),
