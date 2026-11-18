@@ -223,6 +223,17 @@ async function within(ms, check) {
   return null;
 }
 
+/** Waits for two of Warp's animation frames, so it has drawn what the last key changed. Throws
+ * after 2 s without them, as when the display sleeps or the frame is hidden */
+const nextFrames = (warp) =>
+  warp.frame.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        requestAnimationFrame(() => requestAnimationFrame(resolve));
+        setTimeout(() => reject(new Error("Warp's frame gets no animation frames. Wake the display and run again")), 2000);
+      }),
+  );
+
 /** Types a command into whichever Warp pane has the focus and returns once it runs, with the
  * socket it runs on */
 async function startInFocusedPane(t3, warp, command) {
@@ -476,7 +487,7 @@ async function visitWarpThreads(t3, enough) {
     if ((await within(5000, async () => (await threadMessages(warp)) > from)) === null) continue;
     const { key, cwd } = await warp.frame.evaluate(() => window.__threadMessages.at(-1));
     await within(10000, async () => (await openPtySockets(warp)) > threads.length);
-    threads.push({ row, key, cwd });
+    threads.push({ row, key, cwd, url: t3.page.url() });
   }
   return { threads, warp };
 }
@@ -777,6 +788,17 @@ const scenarios = {
     return unloadStateChecks(chrome);
   },
 
+  /** Keys typed right after a switch, before Warp draws it, go to the new tab's shell and none to
+   * the old one's editor: after a tab switch (Cmd+1 and Cmd+2), after a switch to a live or an
+   * unloaded thread, and after Cmd+Shift+[ and ] in a thread restored with a split tab. Each
+   * command is typed into Warp's canvas from inside its frame a few microtasks after the switch,
+   * and Enter follows 300 ms later. A kind whose rounds mostly came after Warp drew the switch fails as
+   * inconclusive. Needs 10 threads Warp runs on in the sidebar. Rounds per kind: BENCH_ROUNDS (10
+   * tab switches, 8 live threads, 8 split tab switches; always 4 unloaded threads) */
+  async fastkeys({ chrome }) {
+    return fastKeysChecks(chrome);
+  },
+
   /** Step 5: earlier output comes back with an unloaded thread and after a reload, once, on the
    * same shell. While an unloaded thread's blocks load, typing reaches no shell, a routed key
    * still reaches T3 and no modifier sticks. Blocks that take over 3 s are skipped. Prints the
@@ -841,6 +863,24 @@ const scenarios = {
    * later, which the bench reports too. Needs one thread Warp runs on in the sidebar */
   async archivehup({ chrome }) {
     return withBenchThreads(chrome, (made) => archiveHupChecks(chrome, made));
+  },
+
+  /** Step 7, drafts: a draft shown in Warp is listed and kept, and its shells close when it's
+   * discarded and the undo ends, after a reload during the undo, or when its project is removed.
+   * Undo, sending it, another browser tab and a duplicated tab close nothing they shouldn't.
+   * Creates two projects with a thread each and removes them at the end. Sends one draft, which
+   * starts an agent turn */
+  async drafts({ chrome }) {
+    return withDraftProjects(chrome, (made) => draftsChecks(chrome, made));
+  },
+
+  /** Step 7, what `drafts` leaves out. A tab duplicated with window.open, which copies its
+   * sessionStorage, posts one warp-thread-shown for its first thread, and "Reload Warp" on the
+   * same thread posts one more. A draft with text discarded from its row during Warp's 300 ms
+   * new-thread wait, at a few offsets into it: whether Warp still shows it, when its shell closes
+   * after that, and that no shell of it is left. Creates a project with a thread and removes them */
+  async draftshown({ chrome }) {
+    return withDraftProjects(chrome, (made) => draftShownChecks(chrome, made));
   },
 
   /** Step 4, item 8: a shell in the surface keeps running while T3's server restarts, and its pane
@@ -1979,6 +2019,8 @@ async function restoreChecks(chrome) {
       if ((await within(4000, async () => (await savedLayout(chrome, tabId))?.windows[0]?.activeTabIndex === 0)) !== null) break;
     }
     b.panes = await shownPanes(chrome, warp);
+    // Keys typed before Warp draws the switch are fastkeys' business
+    await nextFrames(warp);
     const first = await whereTyped(t3, warp, 'restore-B-first.txt');
     if (first?.pid !== b.pid) throw new Error(`B's first tab didn't take the focus back: typing ran in ${first?.pid ?? 'nothing'}`);
   }
@@ -2015,6 +2057,7 @@ async function restoreChecks(chrome) {
     await assertWarpFocused(t3);
     await t3.page.keyboard.press('Meta+Shift+BracketRight');
     await within(4000, async () => (await savedLayout(chrome, tabId))?.windows[0]?.activeTabIndex === 1);
+    await nextFrames(restored);
     const second = await whereTyped(t3, restored, 'restore-B-second.txt');
     expect('a restored thread brings back its splits', tabTrees(shownB) === tabTrees(savedB) && tabTrees(savedB).includes('('),
       `saved ${tabTrees(savedB)}, restored ${tabTrees(shownB)}`);
@@ -2057,13 +2100,14 @@ async function restoreChecks(chrome) {
   await other.addInitScript((id) => {
     if (window.parent === window && !sessionStorage.getItem('warp:tab-id')) sessionStorage.setItem('warp:tab-id', id);
   }, missingId);
-  const t3c = await openT3(chrome, '/', { page: other, init: recordThreadSwitches });
-  const shelf = await openSettledShelf(other);
-  await gotoRow(t3c, c.row);
+  // Opened on C's own route: a page opened on another one may start Warp there, and then C is a
+  // new thread and waits
+  const t3c = await openT3(chrome, new URL(c.url).pathname, { page: other, init: recordThreadSwitches });
   await showWarp(t3c);
   const warpC = await attachWarpFrame(t3c);
   await frameLocator(t3c).focus();
   const cWaits = await waitsOf(warpC);
+  const toldC = await warpC.frame.evaluate(() => window.__threadMessages.map((message) => message.key));
   const typedC = await whereTyped(t3c, warpC, 'restore-missing.txt');
   let after = null;
   await within(10000, async () => {
@@ -2075,8 +2119,7 @@ async function restoreChecks(chrome) {
   expect('a page that starts on a thread with no saved group gets no wait and keeps the other groups',
     cWaits === 0 && typedC?.thread === c.key && panesC.length === 1 && !others.includes(panesC[0]) &&
       samePanes(windowPanes(after?.groups?.[a.key]), windowPanes(groupA)) && samePanes(windowPanes(after?.groups?.[b.key]), windowPanes(groupB)),
-    `${waitText(cWaits)}, typing ran in ${typedC ? `a shell of ${nameOf(typedC.thread)}` : 'nothing'}. Saved after: shown ${nameOf(after?.activeGroup)}, C ${list(panesC)}, A ${list(windowPanes(after?.groups?.[a.key]))} (put ${list(windowPanes(groupA))}), B ${list(windowPanes(after?.groups?.[b.key]))} (put ${list(windowPanes(groupB))})`);
-  if (shelf) await other.locator('[data-testid=sidebar-settled-shelf-toggle]').click();
+    `${waitText(cWaits)}, Warp told ${toldC.map((key) => nameOf(key ?? 'no thread')).join(', ')}, typing ran in ${typedC ? `a shell of ${nameOf(typedC.thread)}` : 'nothing'}. Saved after: shown ${nameOf(after?.activeGroup)}, C ${list(panesC)}, A ${list(windowPanes(after?.groups?.[a.key]))} (put ${list(windowPanes(groupA))}), B ${list(windowPanes(after?.groups?.[b.key]))} (put ${list(windowPanes(groupB))})`);
   await other.close();
   if (openedShelf && (await page.locator('[data-testid=sidebar-settled-shelf-toggle]').getAttribute('aria-expanded')) === 'true') {
     await page.locator('[data-testid=sidebar-settled-shelf-toggle]').click();
@@ -2208,6 +2251,251 @@ async function unloadChecks(chrome) {
 /** The threads the saved layout marks unloaded */
 const unloadedIn = (layout, threads) => threads.filter((thread) => layout?.groups?.[thread.key]?.unloaded === true);
 
+/** Sets up typing into Warp's canvas as key events, from inside its frame, for fastkeys.
+ * `window.__fastType = { key, text }` types `text` once Warp's show-thread hook returns for `key`,
+ * and `window.__switchAndType({ key, code, shiftKey }, text)` presses Cmd with that key and types
+ * `text`. Either types a few microtasks after the switch: the hook only queues the switch, which
+ * runs in the first, and a tab key switches as it's handled. A key in the next task usually comes
+ * after Warp's next frame already ran, so it wouldn't show the bug. Each typing goes to
+ * `window.__fastTyped`, `raced` when no frame's callbacks ran since the switch, so Warp hadn't
+ * drawn it.
+ * `window.__pressEnter()` presses Enter. Shifted characters get a Shift press around them */
+const installFastTyper = (warp) =>
+  warp.frame.evaluate(() => {
+    const shifted = { '~': '`', '!': '1', '@': '2', '#': '3', $: '4', '%': '5', '^': '6', '&': '7', '*': '8', '(': '9', ')': '0', _: '-', '+': '=', '{': '[', '}': ']', '|': '\\', ':': ';', '"': "'", '<': ',', '>': '.', '?': '/' };
+    const codes = { '`': 'Backquote', '-': 'Minus', '=': 'Equal', '[': 'BracketLeft', ']': 'BracketRight', '\\': 'Backslash', ';': 'Semicolon', "'": 'Quote', ',': 'Comma', '.': 'Period', '/': 'Slash', ' ': 'Space' };
+    const send = (type, key, code, flags = {}) => {
+      const canvas = document.querySelector('canvas');
+      canvas.dispatchEvent(new KeyboardEvent(type, { key, code, bubbles: true, cancelable: true, ...flags }));
+    };
+    const typeKeys = (text) => {
+      document.querySelector('canvas').focus();
+      for (const char of text) {
+        const base = shifted[char] ?? (/[A-Z]/.test(char) ? char.toLowerCase() : char);
+        const shiftKey = base !== char;
+        const code = /[a-z]/.test(base) ? `Key${base.toUpperCase()}` : /[0-9]/.test(base) ? `Digit${base}` : codes[base];
+        if (shiftKey) send('keydown', 'Shift', 'ShiftLeft', { shiftKey });
+        send('keydown', char, code, { shiftKey });
+        send('keyup', char, code, { shiftKey });
+        if (shiftKey) send('keyup', 'Shift', 'ShiftLeft');
+      }
+    };
+    // After the microtasks the switch queued, before any other task
+    const typeSoon = (text, record) => {
+      const from = performance.now();
+      // A frame's timestamp is when it started, which can be before the switch even though its
+      // callbacks, Warp's drawing among them, run after. A callback asked for now runs in the
+      // next frame that runs any
+      let drew = false;
+      requestAnimationFrame(() => (drew = true));
+      const type = () => {
+        const t = performance.now();
+        const raced = !drew;
+        typeKeys(text);
+        window.__fastTyped.push({ ...record, ms: t - from, raced });
+      };
+      queueMicrotask(() => queueMicrotask(() => queueMicrotask(type)));
+    };
+    window.__fastType = null;
+    window.__fastTyped = [];
+    window.__pressEnter = () => {
+      send('keydown', 'Enter', 'Enter');
+      send('keyup', 'Enter', 'Enter');
+    };
+    // Each event's modifier flags match what's held at that moment, as the host page's
+    // warp-send-key does: Warp tracks modifiers from them
+    window.__switchAndType = ({ key, code, shiftKey = false }, text) => {
+      document.querySelector('canvas').focus();
+      send('keydown', 'Meta', 'MetaLeft', { metaKey: true });
+      if (shiftKey) send('keydown', 'Shift', 'ShiftLeft', { metaKey: true, shiftKey });
+      send('keydown', key, code, { metaKey: true, shiftKey });
+      send('keyup', key, code, { metaKey: true, shiftKey });
+      if (shiftKey) send('keyup', 'Shift', 'ShiftLeft', { metaKey: true });
+      send('keyup', 'Meta', 'MetaLeft');
+      typeSoon(text, { switch: key });
+    };
+    const hook = window.warpPanelShowThread;
+    window.warpPanelShowThread = (key, blocks) => {
+      const result = hook(key, blocks);
+      const plan = window.__fastType;
+      if (plan?.key === key) {
+        window.__fastType = null;
+        typeSoon(plan.text, { key });
+      }
+      return result;
+    };
+  });
+
+/** The fastkeys scenario's checks */
+async function fastKeysChecks(chrome) {
+  const rounds = Number(process.env.BENCH_ROUNDS || 0);
+  const tabRounds = rounds || 10;
+  const liveRounds = rounds || 8;
+  const splitRounds = rounds || 8;
+  const t3 = await openT3(chrome, '/', { init: recordThreadSwitches });
+  const { page } = t3;
+  await assertFrames(page);
+  const openedShelf = await openSettledShelf(page);
+  const { threads, warp } = await visitWarpThreads(t3, (threads) => threads.length >= 10);
+  if (threads.length < 10) throw new Error(`need 10 threads Warp runs on in the sidebar, found ${threads.length}`);
+  threads.forEach((thread, i) => (thread.name = String.fromCharCode(65 + i)));
+  const [a, b] = threads;
+  // Visited fourth, so unloaded by the time the unloaded rounds show it again
+  const g = threads[6];
+  const tabId = await tabIdOf(warp);
+  const run = Date.now().toString(36);
+  const fileOf = (tag) => path.join(OUT_DIR, `fastkeys-${run}-${tag}.txt`);
+  const commandFor = (tag) => `echo ${tag}:$$ > ${fileOf(tag)}`;
+  const typedCount = () => warp.frame.evaluate(() => window.__fastTyped.length);
+  // Presses Enter once the command is typed, again if nothing ran, as startInFocusedPane does:
+  // Warp can miss an Enter that comes while it still reacts to the typing. Returns what the
+  // round's command wrote, or null
+  const enterAndRead = async (tag) => {
+    const file = fileOf(tag);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await sleep(300);
+      await warp.frame.evaluate(() => window.__pressEnter());
+      if ((await within(3000, async () => fs.existsSync(file) && fs.readFileSync(file, 'utf8').endsWith('\n'))) !== null) break;
+    }
+    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim() : null;
+  };
+  // The last typing, and whether it came before Warp drew the switch
+  const lastTyped = () => warp.frame.evaluate(() => window.__fastTyped.at(-1));
+  const summary = (results) =>
+    results.filter((result) => !result.ok).map((result) => `${result.tag} to ${result.to}: wanted ${result.wanted}, got ${JSON.stringify(result.got)}`).join('; ');
+  // Each kind's check passes only when most of its rounds typed before Warp drew the switch:
+  // otherwise the keys went through a fresh layout anyway and the run shows nothing
+  const expectRounds = (name, results, what, extra = '') => {
+    const ran = results.filter((result) => result.ok).length;
+    const raced = results.filter((result) => result.raced).length;
+    const conclusive = raced * 2 > results.length;
+    expect(name, conclusive && ran === results.length,
+      `${conclusive ? '' : 'inconclusive, too few rounds typed before Warp drew the switch: '}${ran} of ${results.length} commands ran whole in ${what}${extra}, ${raced} of them typed before Warp's next frame. ${summary(results)}`);
+  };
+  // Presses Cmd with `combo`, types the round's command at once and presses Enter after
+  const switchAndType = async (combo, tag) => {
+    await frameLocator(t3).focus();
+    await nextFrames(warp);
+    await sleep(300);
+    const before = await typedCount();
+    await warp.frame.evaluate(([combo, text]) => window.__switchAndType(combo, text), [combo, commandFor(tag)]);
+    await within(3000, async () => (await typedCount()) > before);
+    const { raced } = await lastTyped();
+    return { got: await enterAndRead(tag), raced };
+  };
+
+  // A shell in each thread, ending on A. The last four visited first are unloaded by then, since
+  // Warp keeps six threads live
+  for (const thread of [...threads].reverse()) {
+    const panes = await showThreadTabs(chrome, t3, warp, thread.row);
+    thread.pid = (await focusedShell(t3, warp, `fastkeys-${run}-${thread.name}.txt`)).pid;
+    if (thread !== g) continue;
+    // G gets a second tab split in two with the new split focused, then goes back to its first
+    // tab, so its unload saves the split
+    await openWarpTab(t3, warp);
+    await openWarpTab(t3, warp, 'Meta+d');
+    g.splitPid = (await focusedShell(t3, warp, `fastkeys-${run}-G-split.txt`)).pid;
+    await panesOnceSaved(chrome, warp, (saved) => saved.length === panes.length + 2);
+    await assertWarpFocused(t3);
+    await t3.page.keyboard.press('Meta+1');
+    await within(4000, async () => (await savedLayout(chrome, tabId))?.windows[0]?.activeTabIndex === 0);
+    await nextFrames(warp);
+    const first = await whereTyped(t3, warp, `fastkeys-${run}-G-first.txt`);
+    if (first?.pid !== g.pid) throw new Error(`G's first tab didn't take the focus back: typing ran in ${first?.pid ?? 'nothing'}`);
+  }
+  await installFastTyper(warp);
+
+  // 1. Tab switches in A: a second tab, then Cmd+1 and Cmd+2 with the next command typed at once
+  await openWarpTab(t3, warp);
+  const aTabs = [a.pid, (await focusedShell(t3, warp, `fastkeys-${run}-A2.txt`)).pid];
+  let aTab = 1;
+  const tabResults = [];
+  for (let i = 0; i < tabRounds; i++) {
+    const tag = `tab${i}`;
+    const to = 1 - aTab;
+    const digit = String(to + 1);
+    const { got, raced } = await switchAndType({ key: digit, code: `Digit${digit}` }, tag);
+    aTab = to;
+    const wanted = `${tag}:${aTabs[to]}`;
+    tabResults.push({ tag, to: `A's tab ${to + 1}`, wanted, got, ok: got === wanted, raced });
+  }
+  expectRounds('keys typed right after a tab switch all go to the new tab', tabResults, "the new tab's shell");
+
+  // 2. and 3. Thread switches, each command typed right after Warp is told to show the thread
+  const toThread = async (thread, tag, wanted) => {
+    await frameLocator(t3).focus();
+    await nextFrames(warp);
+    await sleep(300);
+    const before = await typedCount();
+    await warp.frame.evaluate(([key, text]) => (window.__fastType = { key, text }), [thread.key, commandFor(tag)]);
+    await clickRow(t3, thread.row);
+    const typed = await within(10000, async () => (await typedCount()) > before);
+    await warp.frame.evaluate(() => (window.__fastType = null));
+    const raced = typed !== null && (await lastTyped()).raced;
+    const got = typed === null ? null : await enterAndRead(tag);
+    await sleep(500);
+    return { tag, to: thread.name, wanted: `${tag}:${wanted}`, got, ok: got === `${tag}:${wanted}`, raced };
+  };
+  const liveResults = [];
+  for (let i = 0; i < liveRounds; i++) {
+    const thread = i % 2 ? a : b;
+    liveResults.push(await toThread(thread, `live${i}`, thread === a ? aTabs[aTab] : b.pid));
+  }
+  expectRounds('keys typed right after a switch to a live thread all go to its shell', liveResults, "the shown thread's shell");
+
+  const unloaded = unloadedIn(await savedLayout(chrome, tabId), threads);
+  const unloadedResults = [];
+  for (const [i, thread] of unloaded.slice(0, 4).entries()) unloadedResults.push(await toThread(thread, `unloaded${i}`, thread.pid));
+  if (!unloaded.includes(g)) throw new Error(`G isn't unloaded (${unloaded.map((thread) => thread.name).join(', ') || 'none'} are)`);
+  expectRounds('keys typed right after a switch to an unloaded thread all go to its shell', unloadedResults,
+    "the shown thread's shell", ` (${unloaded.map((thread) => thread.name).join(', ')} unloaded)`);
+
+  // 3b. G came back from its saved layout. Its previous and next tab keys, the second tab split
+  const gTabs = [g.pid, g.splitPid];
+  let gTab = 0;
+  await showThreadTabs(chrome, t3, warp, g.row);
+  const splitResults = [];
+  for (let i = 0; i < splitRounds; i++) {
+    const tag = `split${i}`;
+    const to = 1 - gTab;
+    const combo = to ? { key: '}', code: 'BracketRight', shiftKey: true } : { key: '{', code: 'BracketLeft', shiftKey: true };
+    const { got, raced } = await switchAndType(combo, tag);
+    gTab = to;
+    const wanted = `${tag}:${gTabs[to]}`;
+    splitResults.push({ tag, to: to ? "G's split tab" : "G's first tab", wanted, got, ok: got === wanted, raced });
+  }
+  expectRounds('keys typed right after Cmd+Shift+[ or ] in a restored split layout all go to the focused pane', splitResults,
+    "the focused pane's shell");
+
+  // 4. No key was left in an old editor: each tab and thread used takes one more command whole,
+  // typed once Warp has drawn it
+  const left = [];
+  const check = async (name, pid, show) => {
+    await show();
+    await frameLocator(t3).focus();
+    await nextFrames(warp);
+    const typed = await whereTyped(t3, warp, `fastkeys-${run}-after-${name}.txt`);
+    if (typed?.pid !== pid) left.push(`${name} ran ${typed?.pid ?? 'nothing'} (wanted ${pid})`);
+  };
+  for (const thread of unloaded.slice(0, 4)) {
+    await check(thread.name, thread === g ? gTabs[gTab] : thread.pid, () => showThreadTabs(chrome, t3, warp, thread.row));
+  }
+  await check('B', b.pid, () => showThreadTabs(chrome, t3, warp, b.row));
+  await check(`A${aTab + 1}`, aTabs[aTab], () => showThreadTabs(chrome, t3, warp, a.row));
+  await check(`A${2 - aTab}`, aTabs[1 - aTab], async () => {
+    await assertWarpFocused(t3);
+    await t3.page.keyboard.press(`Meta+${2 - aTab}`);
+  });
+  expect("no key is left in the old tabs' editors", left.length === 0,
+    left.join('; ') || `${unloaded.slice(0, 4).length + 3} tabs each ran one more command whole`);
+
+  if (openedShelf && (await page.locator('[data-testid=sidebar-settled-shelf-toggle]').getAttribute('aria-expanded')) === 'true') {
+    await page.locator('[data-testid=sidebar-settled-shelf-toggle]').click();
+  }
+  await page.close();
+  return { tabId, tabs: tabResults, live: liveResults, unloaded: unloadedResults, split: splitResults, left };
+}
+
 /** The unloadstate scenario's checks */
 async function unloadStateChecks(chrome) {
   const cyclesWanted = Number(process.env.BENCH_CYCLES || 6);
@@ -2277,6 +2565,7 @@ async function unloadStateChecks(chrome) {
   await assertWarpFocused(t3);
   await t3.page.keyboard.press('Meta+Shift+BracketLeft');
   await within(4000, async () => (await savedLayout(chrome, tabId))?.windows[0]?.activeTabIndex === 0);
+  await nextFrames(warp);
   const firstB = await whereTyped(t3, warp, 'unloadstate-B-first.txt');
   expect('an unloaded thread comes back with its splits, active tab and focused pane',
     tabTrees(shownB, true) === tabTrees(savedB, true) && tabTrees(savedB).includes('(') && shownB?.activeTabIndex === 1 && firstB?.pid === b.pid,
@@ -3223,7 +3512,7 @@ const socketsSince = async (warp, from) => (await snapshot(warp)).sockets.slice(
 const daemonLog = path.join(T3_STATE_DIR, 'warp/daemon/pty-host.log');
 const logSize = () => fs.statSync(daemonLog).size;
 const closedInLog = (from) =>
-  fs.readFileSync(daemonLog, 'utf8').slice(from).split('\n').filter((line) => line.includes('closed') && line.includes('of thread'));
+  fs.readFileSync(daemonLog, 'utf8').slice(from).split('\n').filter((line) => line.includes('closing') && line.includes('of thread'));
 
 /** Typing in the focused pane, which should run nowhere: the pid it ran in, or 'nowhere' */
 async function typedIn(t3, warp, name) {
@@ -3706,6 +3995,734 @@ async function archiveOldChecks(chrome, made) {
   await closeShelf(page, openedShelf);
   await page.close();
   return { daemon: daemonPid(), x: x.key, y: y.key };
+}
+
+/** For addInitScript in T3's page: records the Warp frame's warp-ready and warp-thread-shown
+ * messages as T3 gets them */
+const recordFrameMessages = () => {
+  if (window.parent !== window) return;
+  window.__frameMessages = [];
+  window.addEventListener('message', (e) => {
+    if (!['warp-ready', 'warp-thread-shown'].includes(e.data?.type)) return;
+    const epoch = performance.timeOrigin + performance.now();
+    window.__frameMessages.push({ type: e.data.type, key: e.data.key ?? null, tabId: e.data.tabId ?? null, t: performance.now(), epoch });
+  });
+};
+const frameMessages = (t3) => t3.page.evaluate(() => window.__frameMessages);
+
+/** The page's draft list and tab id, from its sessionStorage */
+const draftList = (t3) => t3.page.evaluate(() => JSON.parse(sessionStorage.getItem('warp:drafts') ?? '[]'));
+const pageTabId = (t3) => t3.page.evaluate(() => sessionStorage.getItem('warp:tab-id'));
+
+/** Records each draft close the page asks T3's server for: the thread, the page it sends, when,
+ * and the answer's status */
+function watchCloses(page) {
+  const closes = [];
+  page.on('request', (request) => {
+    const match = /^\/api\/warp\/drafts\/([^/]+)\/close$/.exec(new URL(request.url()).pathname);
+    if (!match) return;
+    const close = { thread: decodeURIComponent(match[1]), page: JSON.parse(request.postData() ?? '{}').page, t: Date.now(), status: null };
+    closes.push(close);
+    request.response().then(
+      (response) => (close.status = response?.status() ?? 0),
+      () => (close.status = 0),
+    );
+  });
+  return closes;
+}
+
+/** Asks T3's server to close a draft's shells in one browser tab, as T3's client does */
+async function closeDraftRoute(chrome, key, page) {
+  const response = await fetch(`${T3_ORIGIN}/api/warp/drafts/${encodeURIComponent(key)}/close`, {
+    method: 'POST',
+    headers: { cookie: await t3Cookie(chrome), origin: T3_ORIGIN, 'content-type': 'application/json' },
+    body: JSON.stringify({ page }),
+  });
+  return response.status;
+}
+
+const COMPOSER_DRAFTS_KEY = 't3code:composer-drafts:v1';
+
+/** Opens a new draft with the chat header's "New thread in <project>" button, from a thread or
+ * draft in that project, and returns it with its thread id, which Warp keys it by */
+async function newDraft(t3, project) {
+  const before = t3.page.url();
+  await t3.page.getByLabel(`New thread in ${project.title}`, { exact: true }).click();
+  await t3.page.waitForURL((url) => url.toString() !== before && url.pathname.startsWith('/draft/'), { timeout: 10000 });
+  return draftAt(t3);
+}
+
+/** The draft the page shows, with its thread id from the saved draft store */
+async function draftAt(t3) {
+  const draftId = decodeURIComponent(new URL(t3.page.url()).pathname.split('/')[2]);
+  const key = await t3.page.evaluate(
+    async ([draftId, storeKey]) => {
+      for (let i = 0; i < 50; i++) {
+        const id = JSON.parse(localStorage.getItem(storeKey) ?? '{}').state?.draftThreadsByThreadKey?.[draftId]?.threadId;
+        if (id) return id;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      return null;
+    },
+    [draftId, COMPOSER_DRAFTS_KEY],
+  );
+  if (!key) throw new Error(`draft ${draftId} has no saved session`);
+  return { draftId, key, url: t3.page.url() };
+}
+
+/** Shows Warp on the draft the page shows and waits for the host page to report it shown.
+ * Returns the time from T3's warp-thread to warp-thread-shown, and from the latter to the draft
+ * being listed */
+async function showDraftWarp(t3, draft, { fresh = false } = {}) {
+  // A page opened on the draft may show it before Warp's tab is clicked
+  const from = fresh ? 0 : (await frameMessages(t3)).length;
+  await showWarp(t3);
+  const warp = await attachWarpFrame(t3, { prompt: false });
+  let shown = null;
+  await within(15000, async () => {
+    shown = (await frameMessages(t3)).slice(from).find((m) => m.type === 'warp-thread-shown' && m.key === draft.key) ?? null;
+    return shown !== null;
+  });
+  if (shown === null) throw new Error(`Warp never reported ${draft.name} shown`);
+  const listed = await within(5000, async () => (await draftList(t3)).includes(draft.key));
+  const told = await warp.frame.evaluate((key) => window.__threadMessages?.findLast((m) => m.key === key)?.epoch ?? null, draft.key);
+  return { wait: told === null ? null : Math.round(shown.epoch - told), listed };
+}
+
+/** Opens a draft from its sidebar row and shows Warp, focused */
+async function gotoDraft(t3, draft) {
+  await draftRow(t3, draft).click();
+  await t3.page.waitForURL((url) => url.pathname.includes(draft.draftId), { timeout: 10000 });
+  await showWarp(t3);
+  await refocusWarp(t3);
+}
+
+const draftRow = (t3, draft) => t3.page.locator(`[data-testid=sidebar-draft-row][data-sidebar-row="draft:${draft.draftId}"]`);
+/** The text a draft's sidebar row shows, or null with no row */
+const rowText = async (t3, draft) => ((await draftRow(t3, draft).count()) ? (await draftRow(t3, draft).innerText()).replace(/\s+/g, ' ').trim() : null);
+
+/** Discards a draft with its sidebar row's X, as a person would, and returns when */
+async function discardDraft(t3, draft) {
+  const row = draftRow(t3, draft);
+  await row.hover();
+  const at = Date.now();
+  await row.getByLabel('Discard draft').click();
+  return at;
+}
+
+const undoDiscard = (t3) => t3.page.locator('button', { hasText: /undo$/i }).first().click();
+
+/** Opens a page in the bench Chrome with T3's frame messages and Warp's thread messages recorded,
+ * and its draft closes watched */
+async function openDraftPage(chrome, route, { page: given, before } = {}) {
+  const page = given ?? (await openBackgroundPage(chrome, chrome.browser.contexts()[0]));
+  if (before) await page.addInitScript(before.fn, before.arg);
+  await page.addInitScript(recordFrameMessages);
+  const closes = watchCloses(page);
+  const t3 = await openT3(chrome, route, { page, init: recordThreadSwitches });
+  return { t3, closes };
+}
+
+/** The page's two warp-ready messages since `from`: the first without a tab id, the second with
+ * the one its sessionStorage holds */
+async function readyText(t3, from = 0) {
+  await within(10000, async () => (await frameMessages(t3)).slice(from).filter((m) => m.type === 'warp-ready').length >= 2);
+  const ready = (await frameMessages(t3)).slice(from).filter((m) => m.type === 'warp-ready');
+  const tabId = await pageTabId(t3);
+  return { ok: ready.length === 2 && ready[0].tabId === null && ready[1].tabId === tabId, text: `warp-ready ${ready.map((m) => m.tabId ?? 'without an id').join(', then ')}, sessionStorage ${tabId}`, tabId: ready[1]?.tabId ?? null };
+}
+
+/** Creates throwaway projects in folders under BENCH_OUT_DIR, with threads, and removes them and
+ * the bench Chrome's drafts in them at the end */
+async function withDraftProjects(chrome, run) {
+  const label = crypto.randomBytes(2).toString('hex');
+  const projects = [];
+  const threadIds = [];
+  const made = {
+    label,
+    async project(name) {
+      const project = { name, id: crypto.randomUUID(), title: `bench drafts ${label} ${name}`, root: path.join(OUT_DIR, `drafts-${label}-${name}`) };
+      await t3Rpc(chrome, 'projects.mutate', {
+        type: 'project.create',
+        commandId: crypto.randomUUID(),
+        projectId: project.id,
+        title: project.title,
+        workspaceRoot: project.root,
+        createWorkspaceRootIfMissing: true,
+      });
+      projects.push(project);
+      return project;
+    },
+    /** A thread in `project` with the model of the existing thread `from` */
+    async thread(project, name, from) {
+      const { thread } = await t3Rpc(chrome, 'orchestration.getThreadProjection', { threadId: from });
+      const id = crypto.randomUUID();
+      await t3Dispatch(chrome, {
+        type: 'thread.create',
+        createdBy: 'user',
+        creationSource: 'web',
+        threadId: id,
+        projectId: project.id,
+        title: `bench drafts ${label} ${name}`,
+        modelSelection: thread.modelSelection,
+        runtimeMode: thread.runtimeMode,
+        interactionMode: thread.interactionMode,
+        branch: null,
+        worktreePath: null,
+      });
+      threadIds.push(id);
+      return { name, id, key: id };
+    },
+    /** A thread made outside `thread`, like a sent draft, to delete at the end */
+    adopt: (id) => threadIds.push(id),
+  };
+  try {
+    return await run(made);
+  } finally {
+    for (const page of chrome.browser.contexts()[0].pages()) {
+      if (page.url().startsWith(T3_ORIGIN) || page.url() === 'about:blank') await page.close().catch(() => {});
+    }
+    for (const id of threadIds) await t3Dispatch(chrome, { type: 'thread.delete', threadId: id }).catch(() => {});
+    // Drafts the run left in the projects, from a static page on the origin so no T3 page saves
+    // its store meanwhile
+    const page = await openBackgroundPage(chrome, chrome.browser.contexts()[0]);
+    await page.goto(`${T3_ORIGIN}/api/warp/bundle/assets/client/wasm/warp.js`);
+    const left = await page.evaluate(
+      ([storeKey, projectIds]) => {
+        const saved = JSON.parse(localStorage.getItem(storeKey) ?? 'null');
+        if (!saved?.state) return [];
+        const { draftThreadsByThreadKey = {}, draftsByThreadKey = {}, logicalProjectDraftThreadKeyByLogicalProjectKey = {} } = saved.state;
+        const ours = Object.keys(draftThreadsByThreadKey).filter((key) => projectIds.includes(draftThreadsByThreadKey[key].projectId));
+        for (const key of ours) {
+          delete draftThreadsByThreadKey[key];
+          delete draftsByThreadKey[key];
+        }
+        for (const [logical, key] of Object.entries(logicalProjectDraftThreadKeyByLogicalProjectKey)) {
+          if (ours.includes(key)) delete logicalProjectDraftThreadKeyByLogicalProjectKey[logical];
+        }
+        if (ours.length) localStorage.setItem(storeKey, JSON.stringify(saved));
+        return ours;
+      },
+      [COMPOSER_DRAFTS_KEY, projects.map((project) => project.id)],
+    );
+    await page.close();
+    if (left.length) console.log(`removed ${left.length} draft(s) the run left in its projects: ${left.join(', ')}`);
+    for (const project of projects) {
+      await t3Rpc(chrome, 'projects.mutate', { type: 'project.delete', commandId: crypto.randomUUID(), projectId: project.id, force: true }).catch(() => {});
+    }
+  }
+}
+
+/** The drafts scenario's checks */
+async function draftsChecks(chrome, made) {
+  // Any thread on the dev server, for a model to copy
+  const probe = await openT3(chrome, '/');
+  const from = (await probe.page.locator(`${THREAD_ROW}[data-sidebar-row]`).evaluateAll((rows) => rows.map((row) => row.dataset.sidebarRow)))
+    .map((row) => row.split(':').at(-1))
+    .find((id) => /^[0-9a-f-]{36}$/.test(id));
+  await probe.page.close();
+  if (!from) throw new Error('need a thread on the dev server to copy a model from');
+  const p = await made.project('P');
+  const q = await made.project('Q');
+  const tp = await made.thread(p, 'TP', from);
+  const tq = await made.thread(q, 'TQ', from);
+  const list = (keys) => `[${keys.map((key) => names.get(key) ?? key.slice(0, 8)).join(', ')}]`;
+  const names = new Map([[tp.key, 'TP'], [tq.key, 'TQ']]);
+  const nameDraft = (draft, label) => {
+    draft.name = label;
+    names.set(draft.key, label);
+    return draft;
+  };
+
+  const a = await openDraftPage(chrome, `/${environmentId()}/${tp.id}`);
+  const { t3 } = a;
+  const { page } = t3;
+  await assertFrames(page);
+  await findRows(t3, [tp, tq]);
+  // The frame loads once Warp is first shown
+  await showWarp(t3);
+  let warp = await attachWarpFrame(t3);
+  const ready = await readyText(t3);
+  // Warp's first thread on a page, shown once
+  const startShown = async (t3) => {
+    await sleep(1000);
+    return (await frameMessages(t3)).filter((m) => m.type === 'warp-thread-shown').map((m) => names.get(m.key) ?? m.key.slice(0, 8));
+  };
+  const startups = [`load ${(await startShown(t3)).join(', ')}`];
+  await recordHookCalls(warp);
+  const tabId = await tabIdOf(warp);
+  tp.shell = await focusedPane(t3, warp, 'drafts-TP.txt');
+  await showFocused(chrome, t3, warp, tq.row);
+  tq.shell = await focusedPane(t3, warp, 'drafts-TQ.txt');
+  const memoryBefore = (await usage([t3.rendererPid]))[t3.rendererPid];
+  // Shells that no case may close: the threads', and listed drafts' while they're kept
+  const controls = [tp, tq];
+  const controlText = () => controls.map((c) => `${c.name} ${c.shell.pid} ${alive(c.shell.pid) ? 'alive' : 'gone'}`).join(', ');
+  const othersKept = (label) => expect(`${label}: other drafts and threads keep their shells`, controls.every((c) => alive(c.shell.pid)), controlText());
+  const closedLines = (from, key) => closedInLog(from).filter((line) => line.includes(key)).map((line) => line.replace(/^\S+ /, ''));
+
+  // 4, second half. A new draft in Q shown in Warp and left before the 300 ms wait ends
+  await gotoRow(t3, tq.row);
+  const c = nameDraft(await newDraft(t3, q), 'C');
+  await setPanelOpen(t3, true);
+  const quickFrom = (await frameMessages(t3)).length;
+  const quickSockets = (await snapshot(warp)).sockets.length;
+  const toldBefore = await warp.frame.evaluate(() => window.__threadMessages.length);
+  await showWarp(t3);
+  await clickRow(t3, tp.row);
+  await t3.page.waitForURL((url) => url.pathname.endsWith(tp.id), { timeout: 10000 });
+  await sleep(1500);
+  const told = await warp.frame.evaluate((from) => window.__threadMessages.slice(from), toldBefore);
+  const toldC = told.some((m) => m.key === c.key);
+  // From Warp being told C to being told the next thread
+  const toldAt = told.findIndex((m) => m.key === c.key);
+  const left = toldAt >= 0 && told[toldAt + 1] ? Math.round(told[toldAt + 1].epoch - told[toldAt].epoch) : null;
+  const shownC = (await frameMessages(t3)).slice(quickFrom).filter((m) => m.type === 'warp-thread-shown').map((m) => m.key);
+  const socketsC = (await socketsSince(warp, quickSockets)).filter((s) => s.thread === c.key).length;
+  expect('a draft shown and left within 300 ms is not listed and gets no row',
+    toldC && left !== null && left < 300 && !shownC.includes(c.key) && !(await draftList(t3)).includes(c.key) && (await rowText(t3, c)) === null && socketsC === 0,
+    `Warp told the next thread ${left} ms after C, Warp ${toldC ? 'was told C' : 'was never told C'}, shown since: ${list(shownC)}, list ${list(await draftList(t3))}, C's row ${(await rowText(t3, c)) ?? 'none'}, ${socketsC} sockets for C`);
+
+  // 1. A hidden draft discarded from its row: alive through the undo, closed after it
+  await refocusWarp(t3);
+  const showsFrom = (await frameMessages(t3)).length;
+  const d1 = nameDraft(await newDraft(t3, p), 'D1');
+  const shown1 = await showDraftWarp(t3, d1);
+  d1.shell = await focusedPane(t3, warp, 'drafts-D1.txt');
+  // The open draft's row is fixed when its route opens, before it's listed
+  const rowOpen = await rowText(t3, d1);
+  await showFocused(chrome, t3, warp, tp.row);
+  await within(5000, async () => (await rowText(t3, d1)) !== null);
+  const row1 = await rowText(t3, d1);
+  expect('a draft shown in Warp is listed after the new-thread wait and gets an "Empty draft" row once left',
+    shown1.listed !== null && /Empty draft/.test(row1 ?? ''),
+    `warp-thread to warp-thread-shown ${shown1.wait} ms, listed ${shown1.listed} ms after, row while open "${rowOpen}", after leaving "${row1}", shell ${d1.shell.pid} on ${d1.shell.thread === d1.key ? 'D1' : d1.shell.thread}`);
+  await gotoDraft(t3, d1);
+  await showFocused(chrome, t3, warp, tp.row);
+  await within(8000, () => fs.existsSync(blockFile(d1.shell.pane)));
+  const shows = (await frameMessages(t3)).slice(showsFrom).filter((m) => m.type === 'warp-thread-shown').map((m) => m.key);
+  expect('8. one warp-thread-shown per show', samePanes(shows, [d1.key, tp.key, d1.key, tp.key]), `shown ${list(shows)} for TP, D1, TP, D1, TP from TP`);
+  const sockets = (await snapshot(warp)).sockets.filter((s) => s.path === '/api/warp/pty');
+  expect('8. every pane asks for its shell with page=<tab id>', sockets.length > 0 && sockets.every((s) => s.page === tabId),
+    `${sockets.length} sockets, pages ${[...new Set(sockets.map((s) => s.page))].join(', ')}, tab id ${tabId}`);
+  const wrongLog = logSize();
+  const wrong = await closeDraftRoute(chrome, d1.key, 'benchnotthispage');
+  await sleep(500);
+  expect("8. the daemon's shells carry the page tag: a close for another page closes nothing",
+    wrong === 204 && alive(d1.shell.pid) && closedLines(wrongLog, d1.key).some((line) => line.includes('closing 0 shell')),
+    `route answered ${wrong}, D1's ${d1.shell.pid} ${alive(d1.shell.pid) ? 'alive' : 'gone'}, daemon: ${closedLines(wrongLog, d1.key).join('; ') || 'nothing'}`);
+  const log1 = logSize();
+  const at1 = await discardDraft(t3, d1);
+  await within(5000, async () => (await rowText(t3, d1)) === null);
+  await sleep(Math.max(0, at1 + 4600 - Date.now()));
+  const during1 = alive(d1.shell.pid);
+  const died1 = (await within(10000, async () => !alive(d1.shell.pid))) === null ? null : Date.now() - at1;
+  await within(5000, async () => !(await draftList(t3)).includes(d1.key));
+  const close1 = a.closes.filter((close) => close.thread === d1.key);
+  expect('1. a discarded draft keeps its shell through the 5 s undo and closes after it',
+    during1 && died1 !== null && died1 >= 5000 && close1.length === 1 && close1[0].page === tabId && close1[0].status === 204,
+    `shell ${d1.shell.pid} ${during1 ? 'alive' : 'gone'} at 4.6 s, ${died1 === null ? 'alive 15 s after' : `gone ${died1} ms after the click`}. Closes: ${close1.map((close) => `${close.t - at1} ms, page ${close.page === tabId ? 'this tab' : close.page}, ${close.status}`).join('; ') || 'none'}. Daemon: ${closedLines(log1, d1.key).join('; ') || 'nothing'}`);
+  expect('1. it leaves the list and its blocks are gone', !(await draftList(t3)).includes(d1.key) && !fs.existsSync(blockFile(d1.shell.pane)),
+    `list ${list(await draftList(t3))}, blocks file ${fs.existsSync(blockFile(d1.shell.pane)) ? 'still there' : 'gone'}`);
+  othersKept('1');
+
+  // The same for a draft discarded while Warp shows it
+  const d1b = nameDraft(await newDraft(t3, p), 'D1b');
+  await showDraftWarp(t3, d1b);
+  d1b.shell = await focusedPane(t3, warp, 'drafts-D1b.txt');
+  // Away and back, so the open draft has its row
+  await showFocused(chrome, t3, warp, tp.row);
+  await gotoDraft(t3, d1b);
+  const shownSockets = (await snapshot(warp)).sockets.length;
+  const at1b = await discardDraft(t3, d1b);
+  await sleep(Math.max(0, at1b + 4600 - Date.now()));
+  const during1b = alive(d1b.shell.pid);
+  const died1b = (await within(10000, async () => !alive(d1b.shell.pid))) === null ? null : Date.now() - at1b;
+  await sleep(3000);
+  const again1b = (await socketsSince(warp, shownSockets)).filter((s) => s.thread === d1b.key).length;
+  expect('1. a draft discarded while shown also closes after the undo, and no shell starts for it',
+    during1b && died1b !== null && died1b >= 5000 && again1b === 0 && !(await draftList(t3)).includes(d1b.key),
+    `shell ${d1b.shell.pid} ${during1b ? 'alive' : 'gone'} at 4.6 s, ${died1b === null ? 'alive 15 s after' : `gone ${died1b} ms after the click`}, ${again1b} sockets for it since, T3 went to ${new URL(page.url()).pathname.slice(0, 60)}`);
+  othersKept('1, shown');
+
+  // 2. Undo within 5 s
+  await gotoRow(t3, tp.row);
+  const d2 = nameDraft(await newDraft(t3, p), 'D2');
+  await showDraftWarp(t3, d2);
+  d2.shell = await focusedPane(t3, warp, 'drafts-D2.txt');
+  d2.panes = await shownPanes(chrome, warp);
+  await showFocused(chrome, t3, warp, tp.row);
+  const at2 = await discardDraft(t3, d2);
+  await sleep(1500);
+  await undoDiscard(t3);
+  const undone = Date.now() - at2;
+  await sleep(Math.max(0, at2 + 9000 - Date.now()));
+  const close2 = a.closes.filter((close) => close.thread === d2.key);
+  const row2 = await rowText(t3, d2);
+  await gotoDraft(t3, d2);
+  const back2 = await panesOnceSaved(chrome, warp, (panes) => samePanes(panes, d2.panes));
+  const typed2 = await focusedPane(t3, warp, 'drafts-D2-back.txt');
+  expect('2. undo within 5 s keeps the draft, its row, its Warp tabs and its shell, and nothing closes',
+    close2.length === 0 && alive(d2.shell.pid) && (await draftList(t3)).includes(d2.key) && /Empty draft/.test(row2 ?? '') && typed2.pid === d2.shell.pid && samePanes(back2, d2.panes),
+    `undone ${undone} ms after the click, ${close2.length} closes 9 s after, row "${row2}", list ${list(await draftList(t3))}, typing ran in ${typed2.pid} (was ${d2.shell.pid}), panes ${back2.length === d2.panes.length && samePanes(back2, d2.panes) ? 'same' : 'changed'}`);
+  othersKept('2');
+
+  // 4. The empty draft D2 survives a new draft in its project and a reload
+  controls.push(d2);
+  await gotoRow(t3, tp.row);
+  const reused = await newDraft(t3, p);
+  expect('4. "New thread" in its project reopens the empty listed draft', reused.draftId === d2.draftId && alive(d2.shell.pid),
+    `opened ${reused.draftId === d2.draftId ? 'D2' : reused.draftId}, D2's ${d2.shell.pid} ${alive(d2.shell.pid) ? 'alive' : 'gone'}`);
+  // A draft with text in Q moved to P takes P's draft slot, which drops an empty draft without
+  // Warp shells
+  await gotoRow(t3, tq.row);
+  const moved = nameDraft(await newDraft(t3, q), 'C2');
+  await page.locator('[data-testid=composer-editor]').click();
+  await page.keyboard.type('bench draft text');
+  await page.locator('[data-draft-project-trigger]').click();
+  await page.getByLabel('Search projects').fill(p.title);
+  await page.getByRole('option', { name: p.title }).first().click();
+  await sleep(1500);
+  const movedTo = await page.evaluate(
+    ([storeKey, draftId]) => JSON.parse(localStorage.getItem(storeKey) ?? '{}').state?.draftThreadsByThreadKey?.[draftId]?.projectId ?? null,
+    [COMPOSER_DRAFTS_KEY, moved.draftId],
+  );
+  const kept4 = await page.evaluate(
+    ([storeKey, draftId]) => Boolean(JSON.parse(localStorage.getItem(storeKey) ?? '{}').state?.draftThreadsByThreadKey?.[draftId]),
+    [COMPOSER_DRAFTS_KEY, d2.draftId],
+  );
+  expect("4. a draft moved into its project doesn't drop it", movedTo === p.id && kept4 && /Empty draft/.test((await rowText(t3, d2)) ?? '') && alive(d2.shell.pid),
+    `C2 ${movedTo === p.id ? 'moved to P' : `in ${movedTo}`}, D2 ${kept4 ? 'saved' : 'gone from the store'}, row "${await rowText(t3, d2)}", shell ${alive(d2.shell.pid) ? 'alive' : 'gone'}`);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.locator('[data-testid=composer-editor], [data-testid=sidebar-row-card]').first().waitFor({ timeout: 60000 });
+  const reloaded = await readyText(t3);
+  startups.push(`reload ${(await startShown(t3)).join(', ')}`);
+  await draftRow(t3, d2).waitFor({ timeout: 10000 }).catch(() => {});
+  const row4 = await rowText(t3, d2);
+  await gotoDraft(t3, d2);
+  warp = await attachWarpFrame(t3, { prompt: false });
+  const typed4 = await focusedPane(t3, warp, 'drafts-D2-reload.txt');
+  expect('4 and 7. after a reload the tab keeps its id and list, and D2 its row and shell',
+    reloaded.tabId === tabId && (await draftList(t3)).includes(d2.key) && /Empty draft/.test(row4 ?? '') && typed4.pid === d2.shell.pid,
+    `${reloaded.text} (was ${tabId}), list ${list(await draftList(t3))}, row "${row4}", typing ran in ${typed4.pid} (D2's ${d2.shell.pid})`);
+  expect('8. warp-ready comes without and then with the tab id, on load and on reload', ready.ok && reloaded.ok, `load: ${ready.text}. Reload: ${reloaded.text}`);
+
+  // 3. A reload during the undo closes the shell at startup
+  controls.splice(controls.indexOf(d2), 1);
+  await gotoRow(t3, tp.row);
+  const at3 = await discardDraft(t3, d2);
+  await sleep(1500);
+  const reloadAt = Date.now();
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  const died3 = (await within(15000, async () => !alive(d2.shell.pid))) === null ? null : Date.now() - reloadAt;
+  await page.locator('[data-testid=composer-editor], [data-testid=sidebar-row-card]').first().waitFor({ timeout: 60000 });
+  await within(5000, async () => !(await draftList(t3)).includes(d2.key));
+  const close3 = a.closes.filter((close) => close.thread === d2.key);
+  expect('3. a reload during the undo closes the shell at startup',
+    died3 !== null && close3.length === 1 && close3[0].t >= reloadAt && close3[0].status === 204 && !(await draftList(t3)).includes(d2.key),
+    `reloaded ${reloadAt - at3} ms after the click, shell ${d2.shell.pid} ${died3 === null ? 'alive 15 s after' : `gone ${died3} ms after the reload`}. Closes: ${close3.map((close) => `${close.t - reloadAt} ms after the reload, ${close.status}`).join('; ') || 'none'}`);
+  await showWarp(t3);
+  warp = await attachWarpFrame(t3, { prompt: false });
+  othersKept('3');
+
+  // 5. A sent draft keeps its shell, and leaves the list once T3's server knows its thread
+  await gotoRow(t3, tp.row);
+  const d5 = nameDraft(await newDraft(t3, p), 'D5');
+  await showDraftWarp(t3, d5);
+  d5.shell = await focusedPane(t3, warp, 'drafts-D5.txt');
+  made.adopt(d5.key);
+  const log5 = logSize();
+  await page.locator('[data-testid=composer-editor]').click();
+  await page.keyboard.type('Reply with the single word OK. Do not run any tools.');
+  await page.keyboard.press('Enter');
+  const sentAt = Date.now();
+  const promoted = await within(30000, async () => page.url().includes(d5.key));
+  await sleep(3000);
+  const aliveSent = alive(d5.shell.pid);
+  const reload5 = Date.now();
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.locator('[data-testid=composer-editor], [data-testid=sidebar-row-card]').first().waitFor({ timeout: 60000 });
+  const dropped5 = await within(15000, async () => !(await draftList(t3)).includes(d5.key));
+  const close5 = a.closes.filter((close) => close.thread === d5.key);
+  await showWarp(t3);
+  warp = await attachWarpFrame(t3, { prompt: false });
+  await refocusWarp(t3);
+  const typed5 = await focusedPane(t3, warp, 'drafts-D5-sent.txt');
+  expect('5. a sent draft becomes a thread and keeps its shell, and the sweep drops it from the list',
+    promoted !== null && aliveSent && dropped5 !== null && close5.some((close) => close.t >= reload5 && close.status === 204) && typed5.pid === d5.shell.pid && closedLines(log5, d5.key).every((line) => line.includes('closing 0 shell')),
+    `route became the thread ${promoted === null ? 'never' : `${promoted} ms after Enter`}, shell ${aliveSent ? 'alive' : 'gone'} 3 s after, ${dropped5 === null ? 'still listed' : `dropped ${dropped5} ms after the reload`}. Closes: ${close5.map((close) => `${close.t - sentAt} ms after the send, ${close.status}`).join('; ') || 'none'}. Typing ran in ${typed5.pid} (was ${d5.shell.pid}). Daemon: ${closedLines(log5, d5.key).join('; ') || 'nothing'}`);
+  othersKept('5');
+
+  // 6. One draft in two browser tabs, each with its own shell
+  await gotoRow(t3, tp.row);
+  const d6 = nameDraft(await newDraft(t3, p), 'D6');
+  await showDraftWarp(t3, d6);
+  d6.shell = await focusedPane(t3, warp, 'drafts-D6-a.txt');
+  await showFocused(chrome, t3, warp, tp.row);
+  await sleep(500);
+  const b = await openDraftPage(chrome, new URL(d6.url).pathname);
+  await showDraftWarp(b.t3, d6, { fresh: true });
+  const warpB = await attachWarpFrame(b.t3, { prompt: false });
+  startups.push(`second tab ${(await startShown(b.t3)).join(', ')}`);
+  await refocusWarp(b.t3);
+  const b6 = await focusedPane(b.t3, warpB, 'drafts-D6-b.txt');
+  const tabB = await pageTabId(b.t3);
+  const at6 = await discardDraft(t3, d6);
+  await sleep(Math.max(0, at6 + 4600 - Date.now()));
+  const during6 = alive(d6.shell.pid);
+  const died6 = (await within(10000, async () => !alive(d6.shell.pid))) === null ? null : Date.now() - at6;
+  await sleep(2000);
+  expect('6. discarding in one browser tab closes only that tab\'s shell',
+    b6.pid !== d6.shell.pid && tabB !== tabId && during6 && died6 !== null && alive(b6.pid) && (await draftList(b.t3)).includes(d6.key),
+    `shells ${d6.shell.pid} (this tab) and ${b6.pid} (tab ${tabB}), ${died6 === null ? 'this tab\'s alive 15 s after' : `this tab's gone ${died6} ms after the click`}, the other tab's ${alive(b6.pid) ? 'alive' : 'gone'} and its list ${list(await draftList(b.t3))}`);
+  // Opened on the draft, so its row shows once the tab leaves it
+  await gotoRow(b.t3, tp.row);
+  const atB = await discardDraft(b.t3, d6);
+  const diedB = (await within(15000, async () => !alive(b6.pid))) === null ? null : Date.now() - atB;
+  await within(3000, () => b.closes.every((close) => close.status !== null));
+  const closeB = b.closes.filter((close) => close.thread === d6.key);
+  expect('6. discarding it in the other tab then closes that one', diedB !== null && diedB >= 5000 && closeB.length === 1 && closeB[0].page === tabB,
+    `${b6.pid} ${diedB === null ? 'alive 15 s after' : `gone ${diedB} ms after the click`}, closes from that tab ${closeB.map((close) => `page ${close.page === tabB ? 'its own' : close.page}, ${close.status}`).join('; ') || 'none'}`);
+  await b.t3.page.close();
+  othersKept('6');
+
+  // 7. A duplicated tab: sessionStorage copied before load while this tab holds its lock
+  await gotoRow(t3, tp.row);
+  const d7 = nameDraft(await newDraft(t3, p), 'D7');
+  await showDraftWarp(t3, d7);
+  d7.shell = await focusedPane(t3, warp, 'drafts-D7.txt');
+  await showFocused(chrome, t3, warp, tp.row);
+  const copySession = (entries) => {
+    if (window.parent !== window || sessionStorage.length) return;
+    for (const [key, value] of entries) sessionStorage.setItem(key, value);
+  };
+  const sessionOf = (t3) => t3.page.evaluate(() => Object.entries(sessionStorage));
+  // Discarded here first, so the copy starts with D7 listed and gone from the saved store: a copy
+  // that closed with this tab's id would end D7's shell before the undo
+  const log7 = logSize();
+  const at7 = await discardDraft(t3, d7);
+  await sleep(500);
+  const copied = await sessionOf(t3);
+  const copiedList = JSON.parse(copied.find(([key]) => key === 'warp:drafts')?.[1] ?? '[]');
+  const dup = await openDraftPage(chrome, `/${environmentId()}/${tp.id}`, { before: { fn: copySession, arg: copied } });
+  const loaded7 = Date.now() - at7;
+  if (loaded7 < 4700) await undoDiscard(t3);
+  const dupReady = await readyText(dup.t3);
+  await sleep(Math.max(0, at7 + 9000 - Date.now()));
+  const dupList = await draftList(dup.t3);
+  expect('7. a duplicated tab gets a new tab id and drops the copied list',
+    dupReady.ok && dupReady.tabId !== tabId && copiedList.includes(d7.key) && !dupList.some((key) => copiedList.includes(key)),
+    `${dupReady.text} (original ${tabId}), copied list ${list(copiedList)}, its list now ${list(dupList)}`);
+  expect("7. it closes nothing of the original's, even for a draft gone from the store",
+    loaded7 < 4700 && alive(d7.shell.pid) && dup.closes.length === 0 && closedLines(log7, d7.key).length === 0 && a.closes.every((close) => close.thread !== d7.key),
+    `copy loaded ${loaded7} ms after the discard${loaded7 < 4700 ? ', then undone here' : ', too late to undo'}, D7's ${d7.shell.pid} ${alive(d7.shell.pid) ? 'alive' : 'gone'} 9 s after, ${dup.closes.length} closes from the copy, daemon: ${closedLines(log7, d7.key).join('; ') || 'nothing'}`);
+  await dup.t3.page.close();
+  // A second copy shows D7 with its own shell and discards it
+  const copied2 = await sessionOf(t3);
+  const dup2 = await openDraftPage(chrome, new URL(d7.url).pathname, { before: { fn: copySession, arg: copied2 } });
+  const dup2Ready = await readyText(dup2.t3);
+  const listed7 = await showDraftWarp(dup2.t3, d7, { fresh: true });
+  const warpDup = await attachWarpFrame(dup2.t3, { prompt: false });
+  startups.push(`copy ${(await startShown(dup2.t3)).join(', ')}`);
+  await refocusWarp(dup2.t3);
+  const c7 = await focusedPane(dup2.t3, warpDup, 'drafts-D7-copy.txt');
+  const c7Page = (await snapshot(warpDup)).sockets.filter((s) => s.pane === c7.pane).at(-1)?.page;
+  await gotoRow(dup2.t3, tp.row);
+  const atC = await discardDraft(dup2.t3, d7);
+  const diedC = (await within(15000, async () => !alive(c7.pid))) === null ? null : Date.now() - atC;
+  await sleep(2000);
+  const dupMessages = await frameMessages(dup2.t3);
+  expect("7. discarding the draft in a copy closes only the copy's shell",
+    dup2Ready.tabId !== tabId && c7Page === dup2Ready.tabId && diedC !== null && diedC >= 5000 && alive(d7.shell.pid) && dup2.closes.every((close) => close.page === dup2Ready.tabId),
+    `copy's messages ${dupMessages.map((m) => `${m.type.replace('warp-', '')} ${m.tabId ?? (m.key ? names.get(m.key) ?? m.key.slice(0, 8) : '')}`).join(', ')}, listed ${listed7.listed === null ? 'never' : `${listed7.listed} ms after shown`}. Copy's tab ${dup2Ready.tabId}, its shell ${c7.pid} on page ${c7Page} ${diedC === null ? 'alive 15 s after' : `gone ${diedC} ms after the click`}, the original's ${d7.shell.pid} ${alive(d7.shell.pid) ? 'alive' : 'gone'}, closes ${dup2.closes.map((close) => `page ${close.page}, ${close.status}`).join('; ') || 'none'}`);
+  await dup2.t3.page.close();
+  const atA7 = await discardDraft(t3, d7);
+  const diedA7 = (await within(15000, async () => !alive(d7.shell.pid))) === null ? null : Date.now() - atA7;
+  expect('7. the original then discards it and closes its own', diedA7 !== null, `${d7.shell.pid} ${diedA7 === null ? 'alive 15 s after' : `gone ${diedA7} ms after the click`}`);
+  othersKept('7');
+
+  // 9. Removing a project with a listed draft closes its shells right away
+  await gotoRow(t3, tq.row);
+  const d9 = nameDraft(await newDraft(t3, q), 'D9');
+  await showDraftWarp(t3, d9);
+  d9.shell = await focusedPane(t3, warp, 'drafts-D9.txt');
+  controls.splice(controls.indexOf(tq), 1);
+  await gotoRow(t3, tp.row);
+  await draftRow(t3, d9).click({ button: 'right' });
+  await page.locator('[data-testid=context-menu-item-project-settings]').click();
+  await page.getByRole('button', { name: 'Remove project' }).click();
+  const dialog = page.locator('[role=alertdialog]').last();
+  await dialog.waitFor({ timeout: 5000 });
+  const at9 = Date.now();
+  await dialog.getByRole('button', { name: /Confirm|Remove/ }).last().click();
+  const died9 = (await within(15000, async () => !alive(d9.shell.pid))) === null ? null : Date.now() - at9;
+  const tqDied = await within(15000, async () => !alive(tq.shell.pid));
+  await within(5000, async () => !(await draftList(t3)).includes(d9.key));
+  const close9 = a.closes.filter((close) => close.thread === d9.key);
+  expect("9. removing a project closes its listed draft's shells right away",
+    died9 !== null && died9 < 4000 && close9.length === 1 && close9[0].status === 204 && !(await draftList(t3)).includes(d9.key),
+    `D9's ${d9.shell.pid} ${died9 === null ? 'alive 15 s after' : `gone ${died9} ms after the confirm`}, closes ${close9.map((close) => `${close.t - at9} ms, ${close.status}`).join('; ') || 'none'}, TQ's ${tq.shell.pid} ${tqDied === null ? 'alive' : 'gone'} with its thread`);
+  othersKept('9');
+
+  expect('8. a page that starts on a thread reports it shown once', startups.every((text) => !text.includes(',')), startups.join('; '));
+
+  // Clean up C2, the draft with text
+  await page.goto(new URL(`/${environmentId()}/${tp.id}`, T3_ORIGIN).toString(), { waitUntil: 'domcontentloaded' });
+  await draftRow(t3, moved).waitFor({ timeout: 15000 }).catch(() => {});
+  if (await draftRow(t3, moved).count()) {
+    await discardDraft(t3, moved);
+    await sleep(6000);
+  }
+  const memoryAfter = (await usage([t3.rendererPid]))[t3.rendererPid];
+  console.log(`renderer ${t3.rendererPid}: ${round((memoryBefore?.footprint ?? 0) / MB)} MB before, ${round((memoryAfter?.footprint ?? 0) / MB)} MB after`);
+  await page.close();
+  return { tabId, drafts: [...names.entries()].map(([key, label]) => ({ label, key })) };
+}
+
+/** The draftshown scenario's checks */
+async function draftShownChecks(chrome, made) {
+  const probe = await openT3(chrome, '/');
+  const from = (await probe.page.locator(`${THREAD_ROW}[data-sidebar-row]`).evaluateAll((rows) => rows.map((row) => row.dataset.sidebarRow)))
+    .map((row) => row.split(':').at(-1))
+    .find((id) => /^[0-9a-f-]{36}$/.test(id));
+  await probe.page.close();
+  if (!from) throw new Error('need a thread on the dev server to copy a model from');
+  const p = await made.project('P');
+  const tp = await made.thread(p, 'TP', from);
+  const names = new Map([[tp.key, 'TP']]);
+  const nameOf = (key) => names.get(key) ?? key?.slice(0, 8) ?? 'none';
+  const list = (items) => `[${items.join(', ')}]`;
+  const shownKeys = async (t3, from = 0) =>
+    (await frameMessages(t3)).slice(from).filter((m) => m.type === 'warp-thread-shown').map((m) => nameOf(m.key));
+
+  // 1. A duplicated tab, its first thread shown once
+  const a = await openDraftPage(chrome, `/${environmentId()}/${tp.id}`);
+  const { t3 } = a;
+  const { page } = t3;
+  await assertFrames(page);
+  await findRows(t3, [tp]);
+  await showWarp(t3);
+  let warp = await attachWarpFrame(t3);
+  await readyText(t3);
+  await sleep(1000);
+  const tabId = await pageTabId(t3);
+  const context = chrome.browser.contexts()[0];
+  await context.addInitScript(recordFrameMessages);
+  const [duplicate] = await Promise.all([context.waitForEvent('page'), page.evaluate(() => window.open(location.href))]);
+  await duplicate.waitForLoadState('domcontentloaded');
+  const copiedId = await duplicate.evaluate(() => sessionStorage.getItem('warp:tab-id'));
+  const dup = { page: duplicate, cdp: await context.newCDPSession(duplicate), chrome, rendererPid: t3.rendererPid };
+  await duplicate.locator('[data-testid=warp-slot]').waitFor({ timeout: 30000 }).catch(() => {});
+  if (!(await duplicate.locator('[data-testid=warp-slot]').isVisible())) await showWarp(dup);
+  const dupReady = await readyText(dup);
+  await sleep(3000);
+  const dupShown = await shownKeys(dup);
+  expect('a duplicated tab posts one warp-thread-shown for its first thread',
+    copiedId === tabId && dupReady.tabId !== tabId && dupShown.length === 1 && dupShown[0] === 'TP',
+    `copied ${copiedId === tabId ? "the original's id" : copiedId}, ${dupReady.text}, shown ${dupShown.join(', ') || 'nothing'}`);
+  await duplicate.close();
+
+  // 2. Reload Warp on the same thread posts it once more
+  const beforeReload = (await frameMessages(t3)).length;
+  const shownBefore = await shownKeys(t3);
+  const oldFrame = warp.frame;
+  await warpTabMenu(t3, 'reload-warp');
+  await within(10000, () => oldFrame.isDetached());
+  warp = await attachWarpFrame(t3, { prompt: false });
+  await waitAdopted(warp, 1);
+  await sleep(3000);
+  const shownAfter = await shownKeys(t3, beforeReload);
+  expect('Reload Warp on the same thread posts warp-thread-shown once more',
+    shownAfter.length === 1 && shownAfter[0] === 'TP', `before ${shownBefore.join(', ')}, after the reload ${shownAfter.join(', ') || 'nothing'}`);
+
+  // 3. A draft with text discarded during the 300 ms wait
+  await refocusWarp(t3);
+  tp.shell = await focusedPane(t3, warp, 'draftshown-TP.txt');
+  const rounds = [];
+  // Ms into the wait, BENCH_OFFSETS as a comma-separated list. T3's route change reaches the host
+  // page within a few ms of the click, so only a click at about 300 ms races Warp's show
+  const offsets = (process.env.BENCH_OFFSETS || '200,298,299,300,300,300,301,301').split(',').map(Number);
+  for (const offset of offsets) {
+    await gotoRow(t3, tp.row);
+    await setPanelOpen(t3, false);
+    const d = await newDraft(t3, p);
+    names.set(d.key, `D@${offset}`);
+    await setPanelOpen(t3, false);
+    await page.locator('[data-testid=composer-editor]').click();
+    await page.keyboard.type(`bench draft ${offset}`);
+    // The open draft's row is fixed when its route opens, so it gets one only when opened again
+    await gotoRow(t3, tp.row);
+    await draftRow(t3, d).waitFor({ timeout: 10000 });
+    await draftRow(t3, d).click();
+    await page.waitForURL((url) => url.pathname.includes(d.draftId), { timeout: 10000 });
+    await setPanelOpen(t3, false);
+    await sleep(500);
+    const log = logSize();
+    const msgFrom = (await frameMessages(t3)).length;
+    const socketsFrom = (await snapshot(warp)).sockets.length;
+    const closesFrom = a.closes.length;
+    // Clicks the row's discard button `offset` ms after the frame gets the draft's key
+    const clicked = page.evaluate(
+      async ([key, draftId, offset]) => {
+        const frame = [...document.querySelectorAll('iframe')].find((f) => new URL(f.src, location.href).pathname.startsWith('/api/warp/'));
+        const now = () => performance.timeOrigin + performance.now();
+        const started = now();
+        let told = null;
+        while (told === null && now() - started < 10000) {
+          told = frame?.contentWindow?.__threadMessages?.findLast((m) => m.key === key)?.epoch ?? null;
+          if (told === null) await new Promise((resolve) => setTimeout(resolve, 0));
+        }
+        if (told === null) return null;
+        await new Promise((resolve) => setTimeout(resolve, Math.max(0, told + offset - now())));
+        const button = document.querySelector(`[data-testid=sidebar-draft-row][data-sidebar-row="draft:${draftId}"] [aria-label="Discard draft"]`);
+        if (!button) return { told, at: null };
+        button.click();
+        return { told, at: now() };
+      },
+      [d.key, d.draftId, offset],
+    );
+    await showWarp(t3);
+    const click = await clicked;
+    if (!click?.at) {
+      rounds.push({ offset, error: click ? 'no discard button' : 'Warp never got the key' });
+      continue;
+    }
+    await sleep(9000);
+    const shown = (await frameMessages(t3)).slice(msgFrom).find((m) => m.type === 'warp-thread-shown' && m.key === d.key) ?? null;
+    const sockets = (await snapshot(warp)).sockets.slice(socketsFrom).filter((s) => s.path === '/api/warp/pty');
+    const dSockets = sockets.filter((s) => s.thread === d.key);
+    const lines = fs.readFileSync(daemonLog, 'utf8').slice(log).split('\n').filter(Boolean);
+    const closing = lines.filter((line) => line.includes(`of thread ${d.key}`)).map((line) => line.replace(/^\S+ /, ''));
+    const closedAt = lines.find((line) => line.includes(`of thread ${d.key}`) && !line.includes('closing 0 '))?.split(' ')[0] ?? null;
+    const spawned = lines.map((line) => / session (\d+): /.exec(line)?.[1]).filter(Boolean).map(Number);
+    const closes = a.closes.slice(closesFrom).filter((close) => close.thread === d.key);
+    const others = [...new Set(sockets.filter((s) => s.thread !== d.key).map((s) => s.pane))];
+    rounds.push({
+      offset,
+      clickMs: Math.round(click.at - click.told),
+      shownMs: shown ? Math.round(shown.epoch - click.told) : null,
+      closedAfterShownMs: shown && closedAt ? Math.round(Date.parse(closedAt) - shown.epoch) : null,
+      closedAfterClickMs: closedAt ? Math.round(Date.parse(closedAt) - click.at) : null,
+      dSockets: dSockets.length,
+      closing,
+      closes: closes.map((close) => `${Math.round(close.t - click.at)} ms, ${close.status}`),
+      spawned,
+      alive: spawned.filter(alive),
+      others: others.length,
+      listed: (await draftList(t3)).includes(d.key),
+      route: new URL(page.url()).pathname,
+    });
+    console.log(`  discard ${offset} ms into the wait: ${JSON.stringify(rounds.at(-1))}`);
+  }
+  const raced = rounds.filter((round) => round.shownMs != null && round.shownMs >= round.clickMs);
+  // A shell spawned since and still alive is fine only for another draft T3 moved to after the discard
+  const leaks = rounds.filter((round) => round.dSockets > 0 && round.alive.length > round.others);
+  expect('a draft discarded during the 300 ms wait and shown anyway has no shell left once it closes',
+    raced.length > 0 && raced.every((round) => round.closedAfterShownMs !== null) && leaks.length === 0 && rounds.every((round) => !round.listed),
+    `${raced.length ? '' : 'inconclusive, no round was shown after its discard: '}${raced.length} of ${rounds.length} rounds shown after the discard. ${rounds.map((round) => round.error ? `${round.offset}: ${round.error}` : `${round.offset}: clicked ${round.clickMs} ms after the key, shown ${round.shownMs ?? 'never'}, closed ${round.closedAfterShownMs ?? '-'} ms after shown (${round.closedAfterClickMs ?? '-'} after the click), ${round.dSockets} sockets for it, alive since ${list(round.alive)}, listed ${round.listed}`).join('; ')}`);
+  expect('other threads keep their shells', alive(tp.shell.pid), `TP ${tp.shell.pid} ${alive(tp.shell.pid) ? 'alive' : 'gone'}`);
+  await page.close();
+  return { tabId, rounds };
 }
 
 const [name] = process.argv.slice(2);
