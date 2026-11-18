@@ -176,8 +176,16 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     requestWarpFocus();
   });
   const restoreWarpStable = useStableCallback((tabId: string) => {
-    restoreWarpLayout(tabId);
-    requestWarpFocus();
+    void restoreWarpLayout(tabId)
+      .then(requestWarpFocus)
+      .catch((error: unknown) => {
+        toastManager.add({
+          type: "error",
+          title: "Unable to restore Warp tabs",
+          description:
+            error instanceof Error ? error.message : "Try again when the server is available.",
+        });
+      });
   });
   const openFileSurface = (relativePath: string) => {
     if (!activeThreadRef || !activeProject) return;

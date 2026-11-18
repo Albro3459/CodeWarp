@@ -805,7 +805,7 @@ const layerMakeRoutes = Layer.mergeAll(
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,
     WarpHttp.layer.pipe(Layer.provide(WarpHost.layer)),
-    WarpLayoutHttp.layer.pipe(Layer.provide(WarpLayout.layer)),
+    WarpLayoutHttp.layer.pipe(Layer.provide([WarpLayout.layer, WarpHost.layer])),
     WarpSettingsHttp.layer.pipe(Layer.provide(WarpSettings.layer)),
     ServerHttp.layerStaticAndDevRoute,
     Ws.layer,

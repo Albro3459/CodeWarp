@@ -4,10 +4,12 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
+import type * as HttpServerError from "effect/http/HttpServerError";
 
 import { authenticateMediaRequest } from "../auth/http.ts";
 import { requestUrl } from "../requestUrl.ts";
 import * as WarpLayout from "./WarpLayout.ts";
+import * as WarpHost from "./WarpHost.ts";
 
 const LAYOUT_ROUTE_PREFIX = "/api/warp/layout/";
 const MAX_LAYOUT_BYTES = 4 * 1024 * 1024;
@@ -38,28 +40,52 @@ const getHandler = Effect.gen(function* () {
     : HttpServerResponse.text(layout, { contentType: "application/json", headers: NO_STORE });
 }).pipe(Effect.catchTags({ WarpLayoutInvalidError: badRequest }));
 
-const putHandler = Effect.gen(function* () {
-  yield* authenticateMediaRequest(AuthTerminalOperateScope);
+const readBody = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
-  const body = yield* request.text.pipe(
+  return yield* request.text.pipe(
     Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(MAX_LAYOUT_BYTES)),
     Effect.result,
   );
-  if (body._tag === "Failure") {
-    return body.failure.reason._tag === "RequestParseError" &&
-      body.failure.reason.reason === "BodyTooLarge"
-      ? HttpServerResponse.text("Layout is larger than 4 MiB", { status: 413 })
-      : HttpServerResponse.text("Bad Request", { status: 400 });
-  }
+});
+
+const bodyError = (error: HttpServerError.HttpServerError) =>
+  error.reason._tag === "RequestParseError" && error.reason.reason === "BodyTooLarge"
+    ? HttpServerResponse.text("Layout is larger than 4 MiB", { status: 413 })
+    : HttpServerResponse.text("Bad Request", { status: 400 });
+
+const putHandler = Effect.gen(function* () {
+  yield* authenticateMediaRequest(AuthTerminalOperateScope);
+  const body = yield* readBody;
+  if (body._tag === "Failure") return bodyError(body.failure);
   yield* (yield* WarpLayout.WarpLayout).put(yield* tabIdFromRequest, body.success);
   return HttpServerResponse.empty({ status: 204 });
+}).pipe(Effect.catchTags({ WarpLayoutInvalidError: badRequest }));
+
+const restoreHandler = Effect.gen(function* () {
+  yield* authenticateMediaRequest(AuthTerminalOperateScope);
+  const path = yield* tabIdFromRequest;
+  if (!path.endsWith("/restore")) return yield* badRequest();
+  const body = yield* readBody;
+  if (body._tag === "Failure") return bodyError(body.failure);
+  if (body.success !== "") return yield* badRequest();
+  const restored = yield* (yield* WarpLayout.WarpLayout).restore(path.slice(0, -"/restore".length));
+  if (restored === undefined)
+    return HttpServerResponse.text("Not Found", { status: 404, headers: NO_STORE });
+  yield* WarpHost.transferPanes(restored.transfers);
+  return HttpServerResponse.jsonUnsafe({ tabId: restored.tabId }, { headers: NO_STORE });
 }).pipe(Effect.catchTags({ WarpLayoutInvalidError: badRequest }));
 
 export const layer = HttpRouter.use((router) =>
   Effect.gen(function* () {
     const layouts = yield* WarpLayout.WarpLayout;
+    const host = yield* WarpHost.WarpHost;
     const provide = Effect.provideService(WarpLayout.WarpLayout, layouts);
     yield* router.add("GET", `${LAYOUT_ROUTE_PREFIX}*`, provide(getHandler));
     yield* router.add("PUT", `${LAYOUT_ROUTE_PREFIX}*`, provide(putHandler));
+    yield* router.add(
+      "POST",
+      `${LAYOUT_ROUTE_PREFIX}*`,
+      provide(restoreHandler).pipe(Effect.provideService(WarpHost.WarpHost, host)),
+    );
   }),
 );
