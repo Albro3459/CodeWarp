@@ -1,6 +1,6 @@
 # Warp tabs per thread: plan
 
-Plan from Nov 16, 2026, for branch `warp-tab-isolation` (from `warp-improvements` at `1f89afe8`). Nothing is built. It replaces design D in [per-thread-tabs.md](per-thread-tabs.md), whose paths point at the old standalone checkouts and whose undo-close fix ("clear them on switch") would kill shells. The facts below were checked against this tree, and independent reviews checked the drafts against the code. Their fixes are folded in (see "Changes from review").
+Plan from Nov 16, 2026, for branch `warp-tab-isolation` (from `warp-improvements` at `1f89afe8`). All eight steps were built and committed by Nov 17, 2026 (see "Results"). It replaces design D in [per-thread-tabs.md](per-thread-tabs.md), whose paths point at the old standalone checkouts and whose undo-close fix ("clear them on switch") would kill shells. The facts below were checked against this tree, and independent reviews checked the drafts against the code. Their fixes are folded in (see "Changes from review").
 
 ## Goal
 
@@ -99,6 +99,9 @@ Panes in hidden live sets keep their subscriptions, but the Workspace handlers l
 - **Shell exits** (`view.rs:16388`). Today nothing happens, and a dead tab would stay hidden. Remove the tab from its own set. If that empties the set, the next show opens a fresh tab. Shells closed with their thread are handled in "Archive and delete".
 - **Focus.** When a split pane's shell exits, `close_pane` focuses the previous pane, and that reaches global focus even in a hidden set (`warp/app/src/pane_group/mod.rs:4603-4627`, `mod.rs:7019`). Refocus the shown set's active tab after a focus change from a hidden set, so keystrokes never land in another thread.
 - **Notifications** (`view.rs:16422`), including password prompts. The notification shows. A click maps the pane to its set key and calls the host's `warpPanelOpenThread(key)`, and T3 opens that thread with Warp shown.
+  - As built in step 8: OSC 9 and 777 output shows a browser notification while Warp's frame doesn't have focus, and a toast while it does. On the web, browser notifications had no click handler at all; one shared handler now passes the click to Warp's desktop click path.
+  - The hook is called only from the notification and toast click paths, never from `focus_pane`, which a thread switch calls on the shown set. It's called for the shown thread too, so a click brings T3 back to it from a thread without Warp. A pane in a hidden set is focused at the next switch to that thread, and a pane unloaded since still opens its thread.
+  - T3 opens only a non-archived thread on this page's environment, or a draft in this page's list on that environment. It hands focus to Warp once Warp has the thread, and the composer skips its focus for that route change, so a password typed for a prompt can't go to the agent.
 - **Session and title updates** (`view.rs:16357`). Ignore them for hidden sets.
 
 ### Saving and restoring
@@ -393,6 +396,20 @@ A discarded draft's Warp shells close when T3's undo ends, and a draft with Warp
   - Most new panes start two shells within a few ms, and the first closes at once (1005). Older daemon logs show it too.
   - `bootfocus` missed 2 of 50 tries, typing into nothing even after a second Enter, as step 6 missed 1 of 32.
   - The sidebar browser test can't run until Playwright's Chromium revision is installed (`npx playwright install` in `t3code`).
+
+### Step 8 (Nov 17, 2026)
+
+A click on a Warp notification or toast opens its thread in T3 with Warp shown and the notified pane focused. With a 60 s detach timer and T3 on Node 26, on the step 8b bundle: the new `notify` 8 of 8 in two runs, `drafts` 31, `draftshown` passing, `fastkeys` 5, `archive` 15, `archivetabs` 4, `archiveoffline` 3, `archivehup` 3, `archiveold` 3 (step 5 bundle), `blocks` 11, `blockreload` 5, `unload` 6, `unloadstate` 6, `threads` 6 (22 ms median switch), `waits` 8, `hidden` 9, `lease` 9, `restore` 7, `leaseclient` 6, `surface` 19, `layout` 6, `restart` 3, `terminal.mjs` 7, `check` 15, `bootfocus` 10 of 10.
+
+- **Clicks:** a hidden thread's notification opened it in 153–166 ms, and typing ran in the notified pane rather than the split that had the thread's focus. A toast click did the same. A click from a thread without Warp came back to the shown thread in 124–137 ms. An archived thread's click did nothing. An unloaded thread's click opened it with the same shell.
+- **Focus:** the composer never took focus. A review found it did before the fix, and the bench now logs every focus move after the click instead of refocusing Warp before typing.
+- **The bench clicks** browser notifications with a synthetic event after granting permission over CDP, and toasts with the mouse on Warp's canvas. A real system notification click, and Chrome's focus allowance for it, were checked by hand only through that path.
+- **Memory** went from 38.9 to 39.9 MB over 10 cycles with blocks, in steps of 0.3–0.4 MB, where step 7 stayed flat. Worth watching.
+- **Left as is:**
+  - After a click that changes the route, a T3 button ("Toggle right panel", or "Close Warp" when the panel reopens) holds focus for 25–40 ms before Warp gets it.
+  - Any toast that carries a pane, like the share-block one, now asks T3 for its thread. T3 is already on it, so it only opens the panel and focuses Warp.
+  - The 3 s settle timer for a shown draft doesn't check whether the draft was just sent. The server answers 204 without closing for a thread it knows, which covers it as long as the server owns the thread before the client finalizes the promotion.
+  - Password prompts and long-running command alerts notify only when notifications are on in Warp's settings, so the bench didn't cover them.
 
 ## Testing
 
