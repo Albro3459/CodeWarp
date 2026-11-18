@@ -237,7 +237,10 @@ A draft has its own thread id before it's sent (decision 1), so its shells carry
 - **Other paths:** removing a project (`t3code/apps/web/src/components/settings/ProjectSettingsPanel.tsx:394`, `t3code/apps/web/src/hooks/useRemoveClonedProject.ts:46`), and another browser tab overwriting the saved store.
 
 The pieces:
-- **The page's draft list.** The T3 client keeps the draft thread ids it sent in `warp-thread` in `sessionStorage`, so the list is per browser tab and survives a reload, like the layout id.
+- **The page's draft list.** The T3 client keeps in `sessionStorage` the draft thread ids whose Warp tabs this page showed, so the list is per browser tab and survives a reload, like the layout id.
+  - A draft is listed when the host page posts `warp-thread-shown {key}` for a key T3 sent as a draft's, which it does each time it calls `warpPanelShowThread` (built in step 7). Listing on `warp-thread` instead kept a row for every draft passed through within the 300 ms wait, or opened while Warp failed to load.
+  - Whether a key is a draft's comes from the route. The composer target is also a string while a server thread's queued message is being edited.
+  - After a frame reload, T3 doesn't send the key of a draft that's gone, which would start a shell for it.
 - **Drafts in the list are kept and shown.** Every check that keeps a draft with an open preview (`draftThreadHasOpenPreview`, `composerDraftStore.ts:1450`) also keeps one in the list:
   - the silent replacement;
   - the save filter;
@@ -253,7 +256,9 @@ The pieces:
 - **Only this page's shells close.** Drafts aren't synced live between browser tabs (the store has no `storage` listener), so another tab may still show the draft and use its own shells.
   - The host page also tags each shell with `page=<tab id>` in `#pty_url`, and the daemon moves the tag to whichever page adopts the pane.
   - The T3 client reads the tab id from `sessionStorage` (`warp:tab-id`, `t3code/apps/web/src/components/warp/warpFrameHost.ts:247`).
-  - Chrome's "Duplicate tab" copies `sessionStorage`, including the tab id and the draft list, and the copy gets its own tab id only once its Warp starts (`panelwarp/media/t3-host.html:306`). So the T3 client checks the `warp-tab:<id>` Web Lock, as `listSavedWarpLayouts` does (`warpFrameHost.ts:226-243`). If another page holds it, the copy starts with an empty list and closes nothing until its Warp has a tab id. Without Web Locks (plain HTTP on another host), the copy can close the original's shells for a draft it discards.
+  - Chrome's "Duplicate tab" copies `sessionStorage`, including the tab id and the draft list, and the copy gets its own tab id only once its Warp starts (`panelwarp/media/t3-host.html:306`). So the T3 client asks for the `warp-tab:<id>` Web Lock and waits up to 1.5 s, as the host page does. A plain `locks.query()` would see a reloading page's old lock and take a reload for a copy.
+  - If the wait times out, the page may be a copy. It keeps its list and closes nothing until the host page reports the id it claimed, in a second `warp-ready` with `tabId` (the first one goes out at once, since T3's reply to it picks the startup blocks). The same id means a slow reload; a new id means a copy, which drops the ids it copied and closes under its own id. Until then, a copy shows the original's listed drafts as rows.
+  - Without Web Locks (plain HTTP on another host), the copy can close the original's shells for a draft it discards.
   - A draft leaves the list only when the route returns 2xx.
 - **The route.** `POST /api/warp/drafts/<thread id>/close` with body `{page}`, auth `terminal:operate`.
   - It checks the id against the `ThreadId` schema and `page` against the tab id pattern (`^[a-z0-9_-]{8,64}$`), then calls `ProjectionStore.getThread`. Only `ProjectionStoreThreadNotFoundError` lets it close (`t3code/apps/server/src/orchestration-v2/ProjectionStore.ts:5049-5066`).
@@ -263,6 +268,8 @@ The pieces:
 - **Accepted gaps:**
   - **Another browser tab's save.** Each tab saves its whole draft store to one `localStorage` key, with no merge and no sync between tabs (`composerDraftStore.ts:4217-4246`). A tab opened before a draft existed drops it on its next save, with or without content. That's T3's own behavior. If the page that had Warp shells for the draft reloads after that, the draft is gone and the sweep closes its shells. A marker on the draft session would help only when the other tab loaded after the draft was saved, which isn't worth stale markers showing empty rows in every tab. Restoring the draft from the page's list instead would keep the shells reachable, and can come later.
   - **"Restore Warp tabs"** brings back the closed tab's groups but not its draft list, so those drafts' shells stay leased by this page until it closes.
+  - **Shells in a step 6 daemon.** A draft shown before the upgrade to step 7, on a page that stays open across it, keeps its shell in the step 6 build, which refuses `page`. The route answers 2xx and the draft leaves the list, and the shell ends 10 minutes after the page closes. Closing without `page` would reach other tabs' shells. Once per upgrade.
+  - **A step 6 daemon as T3's own.** The route answers 503 until a page reconnects and starts a step 7 daemon, and the client retries.
 
 ## Steps
 
@@ -367,6 +374,25 @@ Archiving or deleting a thread closes its Warp shells in every browser tab and d
   - A shell ended by a signal reports 128 + the signal, so step 6's SIGKILL shows as 137.
   - The user's daily checkout has the same leak until it takes this branch.
 - **Found, older than this branch:** keys typed in the ~13 ms between a tab or thread switch and Warp's next frame go to the old tab's editor, since keys are dispatched through the last laid-out tree. `restore` failed 5 of 10 runs on the step 5 bundle and 5 of 11 on step 6 because the bench types 10–25 ms after the switch.
+  - **Fixed before step 7.** Before a key, typed text or marked text reaches a window whose focus moved since its last build and that has pending changes, warpui builds the scene, and the next frame draws that scene instead of building again (`warp/crates/warpui_core/src/core/app.rs`). Every platform's keys pass through that callback, so desktop builds get it too. It costs at most one build per focus change, and only when a key beats the frame.
+  - `ClearMarkedText` doesn't trigger it. On macOS, a focus change queues it before the next frame for the input that lost focus, and a terminal clears its marked text only while focused.
+  - Mouse events still hit the last built scene, which is what's on screen.
+  - The new `fastkeys` scenario types in the microtasks right after each switch: on the step 6 bundle 0 of 30 rounds ran in the right shell, with text left in old editors; on the fixed one 30 of 30, every round before a frame. `restore` and `unloadstate` now wait two frames before typing, so `fastkeys` is what covers this.
+
+### Step 7 (Nov 17, 2026)
+
+A discarded draft's Warp shells close when T3's undo ends, and a draft with Warp shells is kept and listed. With a 60 s detach timer and T3 on Node 26, on the step 6c bundle (step 6 plus the key fix): the new `drafts` 31 of 31 and `draftshown` passing, `fastkeys` 5 of 5, `archive` 15, `archivetabs` 4, `archiveoffline` 3, `archivehup` 3, `archiveold` 3 (step 5 bundle), `blocks` 11, `blockreload` 5, `unload` 6, `unloadstate` 6, `threads` 6 (21.1 ms median switch), `waits` 8, `hidden` 9, `lease` 9, `restore` 7, `leaseclient` 6, `surface` 19, `layout` 6, `restart` 3, `terminal.mjs` 7, `check` 15, `bootfocus` 48 of 50 tries over five runs.
+
+- **Discard:** the shell stayed up during the undo and ended 5.1 s after the click; its blocks were removed. An undo kept the same shell. A reload during the undo closed it at startup, 0.4 s after the reload.
+- **Kept and listed:** an empty draft with Warp survives a new draft and a reload, and its row shows as soon as it's listed. A draft left within 300 ms gets no row. A sent draft keeps its shell and leaves the list at the next sweep.
+- **Only this page's shells:** two browser tabs on one draft each closed only their own. A duplicated tab got its own tab id, dropped the copied list, closed nothing of the original's, and reported its first thread once. Removing a project closed its draft's shell in 0.8 s.
+- **A draft discarded during the 300 ms wait** that Warp still showed: its shell spawned within 150 ms of being shown, so the 3 s settle is enough, and it closed when the undo ended.
+- **Memory** stayed at 40.3 MB over 10 cycles with blocks. The daemon's ptmx count matched its live shells and fell to 0.
+- **Reviews found, and fixed before commit:** listing on post instead of on show, a duplicate-tab decision that couldn't be undone, a queued message edit counting as a draft, a stored list that could stop T3 from starting, a draft discarded while Warp loads never coming back to that frame, and a close on show that could beat the spawn.
+- **Not fixed:**
+  - Most new panes start two shells within a few ms, and the first closes at once (1005). Older daemon logs show it too.
+  - `bootfocus` missed 2 of 50 tries, typing into nothing even after a second Enter, as step 6 missed 1 of 32.
+  - The sidebar browser test can't run until Playwright's Chromium revision is installed (`npx playwright install` in `t3code`).
 
 ## Testing
 
@@ -401,7 +427,7 @@ Agents test against the dev home, `~/.t3/dev`. A run on real data happens only w
 - **T3 client tests:**
   - A discarded draft closes once the undo notice ends, and never after an undo. The watcher leaves a draft being discarded alone.
   - The startup sweep closes listed drafts that are gone and keeps those whose close failed. A failed close retries while the page stays open.
-  - A duplicated tab whose original still holds the Web Lock starts with an empty list.
+  - A duplicated tab whose original still holds the Web Lock closes nothing until its Warp reports a new tab id, then drops the copied list.
   - An empty draft with Warp shells survives a new draft and a reload, and has a sidebar row.
   - Removing a project closes its draft's shells. A draft being sent is never closed.
 - **Bench (`bench/surface.mjs`, new `threads` scenario):**
