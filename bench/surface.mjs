@@ -883,6 +883,17 @@ const scenarios = {
     return withDraftProjects(chrome, (made) => draftShownChecks(chrome, made));
   },
 
+  /** Step 8: a hidden thread's OSC 9 notification shows, as a browser notification while Warp
+   * isn't focused and a toast while it is, and a click on either opens that thread in T3 with Warp
+   * shown and the notified pane focused. A click on the shown thread's notification only focuses
+   * its pane. After an archive a click does nothing, and after an unload it opens the thread with
+   * the same shell. Browser notifications are clicked with a synthetic click event, since CDP can't
+   * reach the system's. Creates its own threads and deletes them at the end. Needs one thread Warp
+   * runs on in the sidebar */
+  async notify({ chrome }) {
+    return withBenchThreads(chrome, (made) => notifyChecks(chrome, made));
+  },
+
   /** Step 4, item 8: a shell in the surface keeps running while T3's server restarts, and its pane
    * reconnects to it. Prints when to restart the server, then waits for it. Restart only the server
    * (`touch t3code/apps/server/src/bin.ts`, which node --watch picks up): a restart of all of
@@ -4429,11 +4440,15 @@ async function draftsChecks(chrome, made) {
   await gotoRow(t3, tp.row);
   const d5 = nameDraft(await newDraft(t3, p), 'D5');
   await showDraftWarp(t3, d5);
+  const shown5 = Date.now();
   d5.shell = await focusedPane(t3, warp, 'drafts-D5.txt');
   made.adopt(d5.key);
   const log5 = logSize();
   await page.locator('[data-testid=composer-editor]').click();
   await page.keyboard.type('Reply with the single word OK. Do not run any tools.');
+  // Sent within 3 s of its show, the draft is closed by the show's settle timer (SHOWN_SETTLE_MS
+  // in warpDraftCleanup.ts) instead of the sweep this checks
+  await sleep(Math.max(0, 3300 - (Date.now() - shown5)));
   await page.keyboard.press('Enter');
   const sentAt = Date.now();
   const promoted = await within(30000, async () => page.url().includes(d5.key));
@@ -4724,6 +4739,254 @@ async function draftShownChecks(chrome, made) {
   await page.close();
   return { tabId, rounds };
 }
+
+/** Records the frame's browser notifications and the warp-open-thread messages T3 gets */
+async function recordNotifications(t3, warp) {
+  await warp.frame.evaluate(() => {
+    window.__benchNotes = [];
+    const Native = window.Notification;
+    window.Notification = class extends Native {
+      constructor(title, options) {
+        super(title, options);
+        window.__benchNotes.push(this);
+      }
+    };
+  });
+  await t3.page.evaluate(() => {
+    window.__benchOpened = [];
+    window.__benchFocus = [];
+    window.addEventListener('message', (event) => {
+      if (event.data?.type === 'warp-open-thread') window.__benchOpened.push(event.data.key);
+    });
+    // Where T3's focus went, for the checks' details: each focusin with its ms since the log was
+    // cleared, and with ~ a change of the active element seen with no focusin
+    window.__benchFocusStart = performance.now();
+    const describe = (target) => {
+      const testid = target?.closest?.('[data-testid]')?.dataset.testid;
+      if (testid) return testid;
+      const label = target?.getAttribute?.('aria-label') || target?.title || target?.textContent?.trim().slice(0, 24);
+      return `${target?.tagName ?? 'nothing'}${label ? `[${label}]` : ''}`;
+    };
+    const at = () => Math.round(performance.now() - window.__benchFocusStart);
+    let seen = document.activeElement;
+    document.addEventListener('focusin', (event) => {
+      seen = event.target;
+      window.__benchFocus.push(`${describe(event.target)}@${at()}`);
+    });
+    setInterval(() => {
+      if (document.activeElement === seen) return;
+      seen = document.activeElement;
+      window.__benchFocus.push(`~${describe(seen)}@${at()}`);
+    }, 20);
+  });
+}
+
+const openedKeys = (t3) => t3.page.evaluate(() => [...window.__benchOpened]);
+
+/** Starts a command in the focused pane that prints an OSC 9 notification with `body` once the
+ * bench creates its trigger file. Returns `notify()`, which creates it */
+async function armNotification(t3, warp, body) {
+  const trigger = path.join(OUT_DIR, `notify-${crypto.randomBytes(3).toString('hex')}`);
+  await startInFocusedPane(t3, warp, `until [ -e ${trigger} ]; do sleep 0.1; done; printf '\\e]9;${body}\\a'`);
+  return () => fs.writeFileSync(trigger, '');
+}
+
+/** Takes the focus from Warp, so its window isn't the active one and it sends browser
+ * notifications instead of toasts */
+async function blurWarp(t3) {
+  await t3.page.evaluate(() => document.activeElement?.blur());
+  await sleep(300);
+}
+
+/** Waits for the browser notification with `body` and returns its index, or -1 */
+async function browserNote(warp, body, ms = 15000) {
+  let index = -1;
+  await within(ms, async () => {
+    index = await warp.frame.evaluate((body) => window.__benchNotes.findIndex((note) => note.body === body), body);
+    return index >= 0;
+  });
+  return index;
+}
+
+/** Clears the log of T3's focus moves, right before a click */
+const clearFocusLog = (t3) =>
+  t3.page.evaluate(() => {
+    window.__benchFocus = [];
+    window.__benchFocusStart = performance.now();
+  });
+
+async function clickNote(t3, warp, index) {
+  await clearFocusLog(t3);
+  await warp.frame.evaluate((index) => window.__benchNotes[index].dispatchEvent(new Event('click')), index);
+}
+
+/** Where T3 is and what Warp shows: the route's thread, whether Warp's slot shows, and the shown
+ * thread in the saved layout */
+async function whereShown(chrome, t3, warp) {
+  const layout = await savedLayout(chrome, await tabIdOf(warp));
+  return {
+    route: new URL(t3.page.url()).pathname.split('/').at(-1),
+    slot: await t3.page.locator('[data-testid=warp-slot]').isVisible(),
+    shown: layout?.activeGroup ?? null,
+  };
+}
+
+/** What has T3's focus a second after a notification click, before the bench gives Warp any focus
+ * back, and where it moved since the click: 'Warp' when its frame has it and the composer never
+ * did. T3 focuses the composer of a thread with no messages a frame after its route opens, unless
+ * the click asked for Warp's focus */
+async function focusAfterClick(t3) {
+  await sleep(1000);
+  const moves = await t3.page.evaluate(() => window.__benchFocus.join(' > '));
+  // Typing meant for the notified shell, like a password, must never reach the composer
+  if (moves.includes('composer-editor')) return `the composer for a while (moves: ${moves})`;
+  if ((await frameState(t3))?.focused) return `Warp (moves: ${moves || 'none'})`;
+  return t3.page.evaluate((moves) => {
+    const active = document.activeElement;
+    return `${active?.closest('[data-testid]')?.dataset.testid ?? active?.tagName ?? 'nothing'} (moves: ${moves || 'none'})`;
+  }, moves);
+}
+
+/** The notify scenario's checks */
+async function notifyChecks(chrome, made) {
+  await chrome.system.send('Browser.grantPermissions', { origin: T3_ORIGIN, permissions: ['notifications'] });
+  const { t3, warp, e, openedShelf } = await openWithControl(chrome);
+  const { page } = t3;
+  await recordNotifications(t3, warp);
+  const threads = await made.create(e.key, ['N', 'W', 'A', 'U', 'U1', 'U2', 'U3', 'U4', 'U5', 'U6']);
+  await findRows(t3, threads);
+  const [n, w, a, u, ...fillers] = threads;
+  const show = (thread) => showFocused(chrome, t3, warp, thread.row);
+  const names = new Map([e, ...threads].map((thread) => [thread.key, thread.name]));
+  const named = (key) => names.get(key) ?? key;
+  const place = (where) => `route ${named(where.route)}, Warp ${where.slot ? 'shown' : 'not shown'} on ${named(where.shown)}`;
+  const landedOn = (where, thread) => where.route === thread.key && where.slot && where.shown === thread.key;
+
+  // 1. A browser notification from a hidden thread. N's command runs in its first pane, and a
+  // split then takes N's focus
+  await show(n);
+  n.shell = await focusedPane(t3, warp, 'notify-N.txt');
+  let notify = await armNotification(t3, warp, 'bench-notify-hidden');
+  await openWarpTab(t3, warp, 'Meta+d');
+  const split = await focusedPane(t3, warp, 'notify-N-split.txt');
+  await show(e);
+  await blurWarp(t3);
+  notify();
+  let index = await browserNote(warp, 'bench-notify-hidden');
+  const before = await whereShown(chrome, t3, warp);
+  expect("a hidden thread's notification shows while another thread is shown",
+    index >= 0 && before.shown === e.key && (await openedKeys(t3)).length === 0,
+    `${index >= 0 ? 'a browser notification' : 'no browser notification in 15 s'}, ${place(before)}`);
+  if (index >= 0) {
+    await clickNote(t3, warp, index);
+    let where = null;
+    const took = await within(10000, async () => landedOn((where = await whereShown(chrome, t3, warp)), n));
+    const focus = await focusAfterClick(t3);
+    const typed = focus.startsWith('Warp') ? await whereTyped(t3, warp, 'notify-N-after.txt') : null;
+    expect('its click opens the thread in T3 with Warp shown, focused, and the notified pane focused in it',
+      took !== null && (await openedKeys(t3)).join() === n.key && focus.startsWith('Warp') && typed?.pid === n.shell.pid,
+      `${took === null ? 'not there in 10 s' : `there ${took} ms after the click`}: ${place(where)}, T3 got ${(await openedKeys(t3)).map(named).join(', ') || 'nothing'}, focus in ${focus}, typing ran in ${typed?.pid ?? 'nothing'} (notified pane ${n.shell.pid}, split ${split.pid})`);
+  }
+
+  // 2. The shown thread's own notification asks T3 for its thread too, which T3 is already on
+  notify = await armNotification(t3, warp, 'bench-notify-shown');
+  await openWarpTab(t3, warp);
+  let opensBefore = (await openedKeys(t3)).length;
+  const urlBefore = page.url();
+  await blurWarp(t3);
+  notify();
+  index = await browserNote(warp, 'bench-notify-shown');
+  if (index >= 0) await clickNote(t3, warp, index);
+  const shownFocus = await focusAfterClick(t3);
+  const shownWhere = await whereShown(chrome, t3, warp);
+  const shownTyped = shownFocus.startsWith('Warp') ? await whereTyped(t3, warp, 'notify-N-shown.txt') : null;
+  expect("the shown thread's notification click focuses its pane, and T3 stays on the thread",
+    index >= 0 && (await openedKeys(t3)).slice(opensBefore).join() === n.key && page.url() === urlBefore && landedOn(shownWhere, n) && shownFocus.startsWith('Warp') && shownTyped?.pid === n.shell.pid,
+    `${index >= 0 ? 'clicked' : 'no browser notification in 15 s'}, ${place(shownWhere)}, T3 got ${(await openedKeys(t3)).slice(opensBefore).map(named).join(', ') || 'nothing'}, URL ${page.url() === urlBefore ? 'unchanged' : 'changed'}, focus in ${shownFocus}, typing ran in ${shownTyped?.pid ?? 'nothing'} (notified pane ${n.shell.pid})`);
+
+  // 2b. The same while T3 is on a thread without Warp: T3 goes back to the shown thread
+  notify = await armNotification(t3, warp, 'bench-notify-back');
+  await openWarpTab(t3, warp);
+  await gotoRow(t3, w.row);
+  const awayShown = (await frameState(t3))?.shown;
+  opensBefore = (await openedKeys(t3)).length;
+  notify();
+  index = await browserNote(warp, 'bench-notify-back');
+  if (index >= 0) await clickNote(t3, warp, index);
+  let backWhere = null;
+  const backTook = await within(10000, async () => landedOn((backWhere = await whereShown(chrome, t3, warp)), n));
+  const backFocus = await focusAfterClick(t3);
+  const backTyped = backFocus.startsWith('Warp') ? await whereTyped(t3, warp, 'notify-N-back.txt') : null;
+  expect('from a thread without Warp, the shown thread\'s notification click goes back to it with Warp focused',
+    awayShown === false && index >= 0 && backTook !== null && (await openedKeys(t3)).slice(opensBefore).join() === n.key && backFocus.startsWith('Warp') && backTyped?.pid === n.shell.pid,
+    `Warp ${awayShown ? 'still showed' : 'hidden'} on W, ${index >= 0 ? 'clicked' : 'no browser notification in 15 s'}, ${place(backWhere)} ${backTook === null ? 'after 10 s' : `${backTook} ms after the click`}, T3 got ${(await openedKeys(t3)).slice(opensBefore).map(named).join(', ') || 'nothing'}, focus in ${backFocus}, typing ran in ${backTyped?.pid ?? 'nothing'} (notified pane ${n.shell.pid})`);
+
+  // 3. A toast from a hidden thread while Warp has the focus, clicked on Warp's canvas, where
+  // Warp draws toasts at the top middle of its tab content
+  notify = await armNotification(t3, warp, 'bench-notify-toast');
+  await show(e);
+  notify();
+  await sleep(1500);
+  const frame = (await frameState(t3)).rect;
+  const toastShot = path.join(OUT_DIR, 'notify-toast.png');
+  await page.screenshot({ path: toastShot, clip: frame });
+  const toastNotes = await warp.frame.evaluate(() => window.__benchNotes.filter((note) => note.body === 'bench-notify-toast').length);
+  await clearFocusLog(t3);
+  await page.mouse.click(frame.x + frame.width / 2, frame.y + TOAST_Y);
+  let toastWhere = null;
+  const toastTook = await within(10000, async () => landedOn((toastWhere = await whereShown(chrome, t3, warp)), n));
+  const toastFocus = await focusAfterClick(t3);
+  const toastTyped = toastFocus.startsWith('Warp') ? await whereTyped(t3, warp, 'notify-N-toast.txt') : null;
+  expect('a toast from a hidden thread opens it when clicked, with Warp and the notified pane focused',
+    toastNotes === 0 && toastTook !== null && (await openedKeys(t3)).at(-1) === n.key && toastFocus.startsWith('Warp') && toastTyped?.pid === n.shell.pid,
+    `${toastNotes} browser notifications for it, ${place(toastWhere)} ${toastTook === null ? 'after 10 s' : `${toastTook} ms after the click`}, focus in ${toastFocus}, typing ran in ${toastTyped?.pid ?? 'nothing'} (notified pane ${n.shell.pid}). Toast in ${toastShot}`);
+
+  // 4. A notification from a thread archived since
+  await show(a);
+  a.shell = await focusedPane(t3, warp, 'notify-A.txt');
+  notify = await armNotification(t3, warp, 'bench-notify-archived');
+  await show(e);
+  await blurWarp(t3);
+  notify();
+  index = await browserNote(warp, 'bench-notify-archived');
+  await t3Dispatch(chrome, { type: 'thread.archive', threadId: a.id });
+  await within(10000, async () => !alive(a.shell.pid));
+  const opensArchived = (await openedKeys(t3)).length;
+  if (index >= 0) await clickNote(t3, warp, index);
+  await sleep(2000);
+  const archivedWhere = await whereShown(chrome, t3, warp);
+  expect("an archived thread's notification click does nothing",
+    index >= 0 && !alive(a.shell.pid) && (await openedKeys(t3)).length === opensArchived && landedOn(archivedWhere, e),
+    `${index >= 0 ? 'clicked' : 'no browser notification in 15 s'} after A's shell ${alive(a.shell.pid) ? 'stayed up' : 'ended'}, ${place(archivedWhere)}, T3 got ${(await openedKeys(t3)).slice(opensArchived).map(named).join(', ') || 'nothing'}`);
+
+  // 5. A notification from a thread unloaded since, whose panel T3 had closed
+  await show(u);
+  u.shell = await focusedPane(t3, warp, 'notify-U.txt');
+  notify = await armNotification(t3, warp, 'bench-notify-unloaded');
+  await setPanelOpen(t3, false);
+  await show(e);
+  await blurWarp(t3);
+  notify();
+  index = await browserNote(warp, 'bench-notify-unloaded');
+  for (const filler of fillers) await show(filler);
+  const unloaded = (await savedLayout(chrome, await tabIdOf(warp)))?.groups?.[u.key]?.unloaded === true;
+  await blurWarp(t3);
+  if (index >= 0) await clickNote(t3, warp, index);
+  let unloadedWhere = null;
+  const unloadedTook = await within(10000, async () => landedOn((unloadedWhere = await whereShown(chrome, t3, warp)), u));
+  const unloadedFocus = await focusAfterClick(t3);
+  const unloadedTyped = unloadedFocus.startsWith('Warp') ? await whereTyped(t3, warp, 'notify-U-after.txt') : null;
+  expect("an unloaded thread's notification click opens it with its panel, focused, and the same shell",
+    index >= 0 && unloaded && unloadedTook !== null && (await openedKeys(t3)).at(-1) === u.key && unloadedFocus.startsWith('Warp') && unloadedTyped?.pid === u.shell.pid,
+    `${index >= 0 ? 'clicked' : 'no browser notification in 15 s'} with U ${unloaded ? 'unloaded' : 'not unloaded'}, ${place(unloadedWhere)}, focus in ${unloadedFocus}, typing ran in ${unloadedTyped?.pid ?? 'nothing'} (U's ${u.shell.pid})`);
+
+  expect('other threads keep their shells', alive(e.shell.pid) && alive(n.shell.pid), `E ${e.shell.pid} ${alive(e.shell.pid) ? 'alive' : 'gone'}, N ${n.shell.pid} ${alive(n.shell.pid) ? 'alive' : 'gone'}`);
+  await closeShelf(page, openedShelf);
+  await page.close();
+}
+
+/** Warp's toast, from the top of its frame: below the tab bar, 16 px into the tab content */
+const TOAST_Y = 70;
 
 const [name] = process.argv.slice(2);
 if (!scenarios[name]) {
