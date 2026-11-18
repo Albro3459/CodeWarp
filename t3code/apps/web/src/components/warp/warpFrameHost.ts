@@ -51,9 +51,15 @@ interface WarpFrameState {
   hidden: boolean;
   size: { width: number; height: number } | null;
   focusPending: boolean;
+  /** When set, the pending focus waits until Warp is told to show this thread */
+  focusThreadKey: string | null;
+  /** The thread whose composer leaves the focus to Warp once its route opens */
+  composerYieldKey: string | null;
   owners: Map<symbol, { presentation: WarpPresentation; order: number }>;
   nextOrder: number;
   listeners: Set<() => void>;
+  /** Opens the thread whose Warp tabs have the key, for a click on one of its notifications */
+  openThread: ((key: string) => void) | null;
   onMessage: ((event: MessageEvent) => void) | null;
   onBlur: (() => void) | null;
 }
@@ -73,9 +79,12 @@ const state: WarpFrameState = ((globalThis as { [STATE_KEY]?: WarpFrameState })[
   hidden: true,
   size: null,
   focusPending: false,
+  focusThreadKey: null,
+  composerYieldKey: null,
   owners: new Map(),
   nextOrder: 0,
   listeners: new Set(),
+  openThread: null,
   onMessage: null,
   onBlur: null,
 });
@@ -140,6 +149,9 @@ function onMessage(event: MessageEvent) {
       if (typeof message.key === "string" && state.postedKeys.get(message.key)) {
         listWarpDraft(message.key);
       }
+      break;
+    case "warp-open-thread":
+      if (typeof message.key === "string") state.openThread?.(message.key);
       break;
     case "warp-loaded":
       if (document.activeElement === frame) post({ type: "warp-focus" });
@@ -286,6 +298,7 @@ export function setWarpThread(threadKey: string, cwd: string | null, isDraft: bo
   state.threadKey = threadKey;
   state.cwd = cwd;
   postThread();
+  if (state.focusPending) apply();
 }
 
 export function setWarpRoutedKeys(routed: Map<string, KeybindingShortcut>) {
@@ -295,10 +308,35 @@ export function setWarpRoutedKeys(routed: Map<string, KeybindingShortcut>) {
   postRoutedKeys();
 }
 
+export function setWarpOpenThreadHandler(openThread: ((key: string) => void) | null) {
+  state.openThread = openThread;
+}
+
 /** Focuses Warp the next time it shows, or now if it shows already. */
 export function requestWarpFocus() {
   state.focusPending = true;
+  state.focusThreadKey = null;
+  state.composerYieldKey = null;
   apply();
+}
+
+/**
+ * Focuses Warp once it shows the thread's tabs, for a click on one of its notifications. With
+ * `opensRoute`, the thread's composer leaves the focus to Warp when its route opens, so typing
+ * meant for the notified shell, like a password, never reaches the agent.
+ */
+export function requestWarpFocusForThread(threadKey: string, opensRoute: boolean) {
+  state.focusPending = true;
+  state.focusThreadKey = threadKey;
+  state.composerYieldKey = opensRoute ? threadKey : null;
+  apply();
+}
+
+/** Whether the thread's composer should leave the focus to Warp as its route opens. Once only. */
+export function takeWarpComposerYield(threadKey: string): boolean {
+  if (state.composerYieldKey !== threadKey) return false;
+  state.composerYieldKey = null;
+  return true;
 }
 
 export function presentWarpFrame(owner: symbol, presentation: WarpPresentation | null) {
@@ -361,8 +399,11 @@ function apply() {
   style.visibility = "visible";
   style.pointerEvents = "auto";
   setHidden(false);
-  if (state.focusPending) {
+  // A focus for a thread waits until Warp is told that thread. Until then the frame can still sit
+  // in the old route's slot, which moves the focus out when it goes
+  if (state.focusPending && (state.focusThreadKey ?? state.threadKey) === state.threadKey) {
     state.focusPending = false;
+    state.focusThreadKey = null;
     frame.focus({ preventScroll: true });
     post({ type: "warp-focus" });
   }

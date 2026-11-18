@@ -39,7 +39,7 @@ import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnviron
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
 import { RightPanelSurfaceContent } from "./chat/RightPanelSurfaceContent";
-import { listSavedWarpLayouts } from "./warp/warpFrameHost";
+import { listSavedWarpLayouts, takeWarpComposerYield } from "./warp/warpFrameHost";
 import { warpDisabledReason } from "./warp/warpSurface.logic";
 import { usePendingThreadRequests } from "./chat/usePendingThreadRequests";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
@@ -2122,8 +2122,11 @@ export default function ChatView(props: ChatViewProps) {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- schedules a frame to focus the composer DOM element when a thread opens with the terminal closed
   useEffect(() => {
-    if (embedded || !activeThread?.id || terminalUiState.terminalOpen) return;
+    const threadId = activeThread?.id;
+    if (embedded || !threadId || terminalUiState.terminalOpen) return;
     const frame = window.requestAnimationFrame(() => {
+      // Opened from one of its Warp notifications, Warp keeps the focus
+      if (takeWarpComposerYield(threadId)) return;
       focusComposerStable();
     });
     return () => {

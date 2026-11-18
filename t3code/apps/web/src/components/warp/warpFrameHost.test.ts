@@ -74,7 +74,13 @@ describe("Warp drafts on the host page", () => {
     const { DraftId, useComposerDraftStore } = await import("../../composerDraftStore");
     const posted: Array<{ type: string; key?: string }> = [];
     const contentWindow = { postMessage: (message: { type: string }) => posted.push(message) };
-    const frame = { style: {}, contentWindow, setAttribute: () => {} };
+    const focuses: string[] = [];
+    const frame = {
+      style: {},
+      contentWindow,
+      setAttribute: () => {},
+      focus: () => focuses.push(String(posted.findLast((m) => m.type === "warp-thread")?.key)),
+    };
     let onMessage: (event: object) => void = () => {};
     vi.stubGlobal("location", { origin: ORIGIN });
     vi.stubGlobal("window", {
@@ -107,6 +113,7 @@ describe("Warp drafts on the host page", () => {
       store: useComposerDraftStore,
       session,
       closes,
+      focuses,
       addDraft: (draftId: string, threadId: string) =>
         useComposerDraftStore
           .getState()
@@ -143,6 +150,36 @@ describe("Warp drafts on the host page", () => {
     expect(page.listed()).toEqual([]);
     page.send({ type: "warp-thread-shown", key: "thread-draft" });
     expect(page.listed()).toEqual(["thread-draft"]);
+  });
+
+  it("hands the key of a clicked hidden thread's notification to the open handler", async () => {
+    const page = await loadPage();
+    const opened: string[] = [];
+    page.host.setWarpOpenThreadHandler((key) => opened.push(key));
+
+    page.send({ type: "warp-open-thread", key: "thread-hidden" });
+    page.send({ type: "warp-open-thread", key: 7 });
+    expect(opened).toEqual(["thread-hidden"]);
+  });
+
+  it("focuses Warp for a notified thread only once it's told that thread, and its composer yields once", async () => {
+    const page = await loadPage();
+    const rect = { x: 0, y: 0, width: 800, height: 600 };
+    page.host.setWarpThread("thread-shown", "/repo", false);
+    page.host.presentWarpFrame(Symbol("slot"), { rect, clip: rect, zIndex: 30, keepSize: false });
+
+    page.host.requestWarpFocusForThread("thread-notified", true);
+    expect(page.focuses).toEqual([]);
+    page.host.setWarpThread("thread-notified", "/repo", false);
+    expect(page.focuses).toEqual(["thread-notified"]);
+    expect(page.host.takeWarpComposerYield("thread-shown")).toBe(false);
+    expect(page.host.takeWarpComposerYield("thread-notified")).toBe(true);
+    expect(page.host.takeWarpComposerYield("thread-notified")).toBe(false);
+
+    // Already shown, it focuses right away, and no route opens for a composer to yield in
+    page.host.requestWarpFocusForThread("thread-notified", false);
+    expect(page.focuses).toEqual(["thread-notified", "thread-notified"]);
+    expect(page.host.takeWarpComposerYield("thread-notified")).toBe(false);
   });
 
   it("doesn't show a gone draft again on warp-ready, and still shows one that exists", async () => {
