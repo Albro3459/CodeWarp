@@ -2507,44 +2507,57 @@ impl SettingsView {
 
     /// Shown instead of the settings in embedded builds when the panel is narrower than
     /// [`MIN_SETTINGS_WIDTH_EMBEDDED`].
-    fn render_too_narrow(appearance: &Appearance) -> Box<dyn Element> {
+    fn render_too_narrow(&self, appearance: &Appearance) -> Box<dyn Element> {
         let theme = appearance.theme();
-        Align::new(
-            Container::new(
-                Flex::column()
-                    .with_cross_axis_alignment(CrossAxisAlignment::Center)
-                    .with_children([
-                        Text::new(
-                            "Make the Warp panel wider to use settings",
-                            appearance.ui_font_family(),
-                            appearance.ui_font_size() + 2.,
-                        )
-                        .with_style(Properties::default().weight(Weight::Semibold))
-                        .with_color(theme.active_ui_text_color().into_solid())
-                        .finish(),
-                        Container::new(
-                            Text::new(
-                                format!(
-                                    "Settings need the panel to be at least {} px wide. Drag the \
-                                     panel's edge, maximize the panel, or move Warp to the editor \
-                                     area. To change settings without widening it, run \"Warp: Open \
-                                     Settings File\" from VS Code's Command Palette.",
-                                    MIN_SETTINGS_WIDTH_EMBEDDED as u32
-                                ),
-                                appearance.ui_font_family(),
-                                appearance.ui_font_size(),
-                            )
-                            .with_color(theme.sub_text_color(theme.background()).into_solid())
-                            .finish(),
-                        )
-                        .with_margin_top(8.)
-                        .finish(),
-                    ])
+        let message = Flex::column()
+            .with_cross_axis_alignment(CrossAxisAlignment::Center)
+            .with_children([
+                Text::new(
+                    "Make the Warp panel wider to use settings",
+                    appearance.ui_font_family(),
+                    appearance.ui_font_size() + 2.,
+                )
+                .with_style(Properties::default().weight(Weight::Semibold))
+                .with_color(theme.active_ui_text_color().into_solid())
+                .finish(),
+                Container::new(
+                    Text::new(
+                        format!(
+                            "Settings need the panel to be at least {} px wide. Drag the \
+                             panel's edge, maximize the panel, or move Warp to the editor \
+                             area. To change settings without widening it, open the settings \
+                             file below.",
+                            MIN_SETTINGS_WIDTH_EMBEDDED as u32
+                        ),
+                        appearance.ui_font_family(),
+                        appearance.ui_font_size(),
+                    )
+                    .with_color(theme.sub_text_color(theme.background()).into_solid())
                     .finish(),
-            )
-            .with_uniform_padding(24.)
-            .finish(),
+                )
+                .with_margin_top(8.)
+                .finish(),
+            ])
+            .finish();
+        let button = ConstrainedBox::new(settings_file_footer::render_open_settings_file_button(
+            appearance,
+            self.footer_mouse_states
+                .too_narrow_open_settings_file_button
+                .clone(),
+        ))
+        .with_width(200.)
+        .finish();
+        Container::new(
+            Flex::column()
+                .with_main_axis_size(MainAxisSize::Max)
+                .with_cross_axis_alignment(CrossAxisAlignment::Center)
+                .with_children([
+                    Expanded::new(1., Align::new(message).finish()).finish(),
+                    Container::new(button).with_margin_top(16.).finish(),
+                ])
+                .finish(),
         )
+        .with_uniform_padding(24.)
         .finish()
     }
 
@@ -2782,7 +2795,7 @@ impl View for SettingsView {
                 row,
                 vec![(
                     SizeConstraintCondition::WidthLessThan(MIN_SETTINGS_WIDTH_EMBEDDED),
-                    Self::render_too_narrow(appearance),
+                    self.render_too_narrow(appearance),
                 )],
             )
             .finish()

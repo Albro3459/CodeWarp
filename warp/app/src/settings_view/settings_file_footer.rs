@@ -88,6 +88,9 @@ pub struct SettingsFooterMouseStates {
     pub open_settings_file_button: MouseStateHandle,
     pub alert_open_file_button: MouseStateHandle,
     pub alert_fix_with_oz_button: MouseStateHandle,
+    /// The "Open settings file" button shown while the embedded panel is too narrow for
+    /// settings.
+    pub too_narrow_open_settings_file_button: MouseStateHandle,
     /// Scroll state for the error alert's text region (heading +
     /// description), so scroll position survives renders.
     pub alert_text_scroll_state: ClippedScrollStateHandle,
