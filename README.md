@@ -8,13 +8,15 @@ Warp as a surface in T3 Code. This repo holds the three codebases the work chang
 | `warp/` | Warp, the terminal app that builds to wasm | `warpdotdev/warp` at `c75f182`, with the 67 panelwarp patches applied on top as commits | AGPL-3.0, some crates MIT |
 | `panelwarp/` | PTY host, page host and VS Code extension | `Albro3459/panelwarp`, branch `dev` (`1c57c6a`) | AGPL-3.0 |
 | `bench/` | Harness that measures Warp in a browser page | | |
-| `docs/` | Research from Nov 9 to 10, 2026, the first measurements and what the fixes changed. The T3 integration is not built yet | | |
+| `docs/` | Research and the Stage 1 and Stage 2 checkpoints | | |
 
 Each folder keeps its own licence file. This project is not affiliated with Warp or T3.
 
 `warp/` is the only copy of the Warp changes. Upstream panelwarp ships them as patch files in `warp-patches/`, and this repo deletes that folder.
 
 File paths inside `docs/` still point at the old separate checkouts.
+
+Stage 1 works locally. [Stage 2 checkpoint](docs/stage-2-checkpoint.md) records the custom-domain deployment, isolated validation and remaining operator checks.
 
 ## Remotes
 

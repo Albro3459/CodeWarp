@@ -79,6 +79,100 @@ The probe adds a frame clock that costs about 2.5% of a core. The `idle` scenari
 
 ## Warp in T3 Code
 
+### Stage 2 isolated production runner
+
+Use this runner for the custom frontend/proxy pass in the committed Stage 2 plan. It starts the source CLI with Node 26.12.1 and the built web client, not Vite. It creates a private fresh sandbox outside Git, an explicit `--base-dir <sandbox>/t3`, synthetic home/project, and two free high loopback ports. Results, server logs, browser pairing links and browser profile paths stay in that sandbox. It does not call CodeLaunch, cloud login, Connect setup, Tunnel or live lifecycle scripts.
+
+The source launcher normally loads repository env files. A runner-only preload suppresses those two reads and observes lazy daemon spawns. The child gets a small explicit environment with its sandbox home, empty zsh config and telemetry disabled. No live env, credentials or real T3 data are copied. The preload captures each daemon PID and nonce at spawn, while the runner captures the source server PID directly. Cleanup signals only captured processes after identity checks. A daemon is never selected for cleanup just because its PID appeared in a state file. The runner preserves lazy startup and records `lazyBeforeUse` before any Warp request.
+
+Build prerequisites, for the primary agent or operator:
+
+```sh
+cd /Users/alexbrodsky/GitHub/t3-code-warp/t3code
+VITE_HTTP_URL= VITE_WS_URL= fnm exec --using 26.12.1 vp run --filter @t3tools/web build
+
+# Keep both native build output and logs private and separate from the normal Warp profile
+stage2_build="$(python3 -c 'import tempfile; print(tempfile.mkdtemp(prefix="warp-stage2-build-"))')"
+WARP_SRC=/Users/alexbrodsky/GitHub/t3-code-warp/warp \
+WARP_TARGET_DIR="$stage2_build/target" LOG="$stage2_build/build.log" \
+fnm exec --using 26.12.1 bash /Users/alexbrodsky/GitHub/t3-code-warp/panelwarp/scripts/build-warp.sh \
+  --release --t3 "$stage2_build/bundle"
+```
+
+The T3 build skips the obsolete patch exporter before invocation. Packaging moves the native profile's `warp.js`, so do not reuse the normal target directory. `--thin` can be used for an intermediate functional pass, but record that choice. This machine's M3 Air 24 GB measurements cannot be compared directly with the Stage 1 M4 Pro 48 GB measurements.
+
+Run the focused fixtures without T3 or a browser:
+
+```sh
+cd /Users/alexbrodsky/GitHub/t3-code-warp
+fnm exec --using 26.12.1 node --test /Users/alexbrodsky/GitHub/t3-code-warp/bench/stage2.test.mjs
+```
+
+They cover canonical sandbox paths, safe `userdata`, PID/start identity, rejected live ports/home, HTTP/WS Host and Origin forwarding, forwarded HTTPS in the actual T3 request URL helper, PTY-only downstream throttling, responsive input/settings/T3 streams, controlled disconnect/reconnect, lazy spawn capture and a real node-pty shell. Only disposable local fixture servers are started. Fixture directories stay outside Git for inspection.
+
+Prepare checks assets, installed dependencies and the actual loaded node-pty spawn helper without starting any runtime. It reports a narrow execute-bit repair if needed and never applies it. Serve keeps the isolated app available for the primary's Browser panel pass:
+
+```sh
+fnm exec --using 26.12.1 node /Users/alexbrodsky/GitHub/t3-code-warp/bench/stage2.mjs \
+  prepare --bundle "$stage2_build/bundle"
+fnm exec --using 26.12.1 node /Users/alexbrodsky/GitHub/t3-code-warp/bench/stage2.mjs \
+  serve --bundle "$stage2_build/bundle" --timeout-minutes 30
+```
+
+Serve prints one JSON line containing `runFile`, `proxyOrigin`, `fixtureDir`, the private pairing file path and deadline. Copy its absolute `runFile` into `stage2_run`. Read the pairing file privately when opening the browser. Never paste its URL into checkpoints. The pairing link expires, and `pair` replaces the private file with a fresh link. Use a fresh browser context/profile and record the browser/version. The Browser panel is preferred for the one integrated pass, and this runner opens no browser itself.
+
+```sh
+stage2_run=/absolute/path/from/serve/run.json
+fnm exec --using 26.12.1 node /Users/alexbrodsky/GitHub/t3-code-warp/bench/stage2.mjs \
+  control --run-file "$stage2_run" --command status
+fnm exec --using 26.12.1 node /Users/alexbrodsky/GitHub/t3-code-warp/bench/stage2.mjs \
+  control --run-file "$stage2_run" --command check
+```
+
+The runtime check uses the proxy origin and its own paired session. It checks anonymous routes/upgrades, scoped denial, browser-session pairing, revocation closing live PTY/settings sockets, custom web/JS/brotli wasm MIME/decoded length/ETag revalidation, compression disabled, shell input, proxy reconnect, bounded output/Ctrl-C while T3 stays responsive, and shell survival across a runner-owned source server restart. The T3 socket protocol version comes from that isolated environment's descriptor. Results go to `functional-results.json`, including partial results on failure. Run this before the manual browser pass. It consumes one of the three allowed server restarts. A new serve run resets the budget with a fresh sandbox.
+
+| Control command | Effect |
+| --- | --- |
+| `status` | Captured identities, origin, machine and proxy byte counters |
+| `pair` | Mint a new browser pairing link into the private pairing file |
+| `check` | Bounded HTTP/WS/PTY checks, including one owned restart |
+| `check --idle-ten-minutes` | Also leave an attached pane idle for a real 600 seconds and confirm the same shell |
+| `restart` | Stop only the captured source server, then start its replacement on the same private port; at most three restarts |
+| `disconnect` | Drop proxy WebSocket connections so clients reconnect |
+| `disconnect --pty-only` | Drop only PTY upgrades |
+| `slow --bytes-per-second 32768 --duration-ms 15000` | Throttle only PTY downstream for at most 120 seconds; input, T3 and settings traffic remain independent |
+| `slow --bytes-per-second 0 --duration-ms 0` | Remove the throttle |
+| `stop` | Close the proxy and stop captured test processes, keeping private artifacts |
+
+Pass controls after `--command`, for example:
+
+```sh
+fnm exec --using 26.12.1 node /Users/alexbrodsky/GitHub/t3-code-warp/bench/stage2.mjs \
+  control --run-file "$stage2_run" --command check --idle-ten-minutes
+fnm exec --using 26.12.1 node /Users/alexbrodsky/GitHub/t3-code-warp/bench/stage2.mjs \
+  control --run-file "$stage2_run" --command slow --bytes-per-second 32768 --duration-ms 15000
+fnm exec --using 26.12.1 node /Users/alexbrodsky/GitHub/t3-code-warp/bench/stage2.mjs \
+  control --run-file "$stage2_run" --command stop
+```
+
+The control surface is a private Unix socket inside the sandbox, separate from proxied HTTP. Startup has a 120-second deadline, HTTP requests 15 seconds, upgrades 10 seconds, and teardown escalates only captured processes after five seconds. Serve expires after 30 minutes by default (1–60 allowed). It never waits for an indefinite manual restart. `--out-dir` must be outside every Git checkout and outside the real T3 home.
+
+For existing T3 bench scenarios, use all three explicit values from `bench-env.private.json`: `BENCH_STAGE2_RUN_FILE`, `BENCH_T3_STATE_DIR`, and `BENCH_T3_ORIGIN`. The helper checks canonical paths, the manifest's captured server PID/start time, the runtime file and the explicit proxy origin. A safe sandbox ending in `userdata` is accepted. Set `BENCH_OUT_DIR` and `BENCH_PROFILE_DIR` to the private paths in that file too. These scenarios use their own Chrome automation, so the primary should prefer the Browser panel manual pass unless additional measurements are needed. The legacy `pty restart` and `surface restart` scenarios still wait for a manual restart and are not Stage 2 restart checks.
+
+The primary's browser pass still needs these checks, recorded separately from fixture/runtime checks:
+
+- Before W, no Warp daemon/WASM request. Create a synthetic project using `fixtureDir` and at least two threads without starting a paid provider turn
+- W opens a usable shell in that thread's directory. Typing, bounded output/Ctrl-C, tabs/splits, thread switches and the T3 composer remain usable
+- Ordinary reload, Reload Warp, `restart`, and proxy `disconnect` keep the expected shells. Run the real ten-minute attached idle option at least once. Detached expiry belongs to the focused daemon timer checks
+- Independent browser contexts keep distinct layouts. Restore a detached layout into a new tab identity, reload it, and check live/attached source, reconnect ordering, ambiguity and repeated restore behavior using the Step 2 implementation's focused tests and the browser UI
+- Settings and keybindings reach another browser. A read-only session cannot operate Warp, and revoking a paired test browser closes its sockets
+- One Warp runtime per T3 browser tab, no hidden drawing, cold/cached usable-prompt timing and wasm transfer size. Record server memory/backlog and T3 responsiveness under `slow`, and browser/version alongside the machine info from `status`
+- Network requests stay on the runner proxy origin. No localhost URL is baked into the build, and no request uses the official hosted frontend
+
+The proxy models transport and headers. Actual Cloudflare Access/TLS, tunnel behavior, direct VPN/Wi-Fi phone pairing and publish-only notifications remain operator checks. No real tunnel authentication is needed for this local pass.
+
+### Earlier dev-server scenarios
+
 These scripts check the Warp surface in the T3 Code dev server ([docs/warp-surface-plan.md](../docs/warp-surface-plan.md)). Start the dev server with `T3CODE_WARP_BUNDLE_DIR` (a folder built with `panelwarp/scripts/build-warp.sh --t3`) and `T3CODE_PANELWARP_DIR` set. The first run needs `BENCH_T3_PAIRING_URL`, a pairing link from the dev page's Settings, after which the bench Chrome keeps the cookie. The link and the cookie are never printed or saved.
 
 | Script | Checks |
