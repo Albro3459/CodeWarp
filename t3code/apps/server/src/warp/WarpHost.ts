@@ -83,10 +83,11 @@ export class WarpHost extends Context.Service<
     readonly awaitReplaced: (host: PtyHost) => Effect.Effect<void>;
     /**
      * Kills the thread's shells in a running daemon and every previous build, and returns their
-     * pane ids. Starts no daemon
+     * pane ids. With a page, only that browser tab's shells. Starts no daemon
      */
     readonly closeThread: (
       threadId: string,
+      page?: string,
     ) => Effect.Effect<ReadonlyArray<string>, WarpControlError>;
   }
 >()("t3/warp/WarpHost") {}
@@ -107,7 +108,11 @@ const requireFindPtyHost: FindPtyHost = (panelwarpDir, options) => {
 
 // The daemon's /control protocol (panelwarp/server.js, "Control")
 const encodeControlMessage = Schema.encodeEffect(
-  Schema.fromJsonString(Schema.Struct({ closeThread: Schema.Struct({ thread: Schema.String }) })),
+  Schema.fromJsonString(
+    Schema.Struct({
+      closeThread: Schema.Struct({ thread: Schema.String, page: Schema.optional(Schema.String) }),
+    }),
+  ),
 );
 const decodeControlAnswer = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ closed: Schema.Array(Schema.String) })),
@@ -292,9 +297,13 @@ export const make = Effect.fn("WarpHost.make")(function* (
     }),
   ).pipe(Effect.withSpan("WarpHost.ensure"));
 
-  // The step after T3's own terminal cleanup on archive and delete (docs/thread-tabs-plan.md,
-  // "Archive and delete"). `ensure` would start a daemon just to find nothing in it
-  const closeThread = Effect.fn("WarpHost.closeThread")(function* (threadId: string) {
+  // The step after T3's own terminal cleanup on archive and delete, and the draft route
+  // (docs/thread-tabs-plan.md, "Archive and delete" and "Drafts"). `ensure` would start a daemon
+  // just to find nothing in it
+  const closeThread = Effect.fn("WarpHost.closeThread")(function* (
+    threadId: string,
+    page?: string,
+  ) {
     const configured = yield* paths.pipe(Effect.option);
     if (Option.isNone(configured)) return [];
     const host = yield* Effect.tryPromise({
@@ -304,9 +313,9 @@ export const make = Effect.fn("WarpHost.make")(function* (
     if (host === null) return [];
     const url = new URL(host.ptyBaseUrl);
     url.pathname = "/control";
-    const message = yield* encodeControlMessage({ closeThread: { thread: threadId } }).pipe(
-      Effect.mapError((cause) => new WarpControlError({ cause })),
-    );
+    const message = yield* encodeControlMessage({
+      closeThread: { thread: threadId, ...(page !== undefined && { page }) },
+    }).pipe(Effect.mapError((cause) => new WarpControlError({ cause })));
     const { closed } = yield* sendControl(url, message).pipe(
       Effect.flatMap((answer) =>
         decodeControlAnswer(answer).pipe(
