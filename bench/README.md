@@ -40,7 +40,7 @@ Raw results are written as JSON outside the repo, to `$BENCH_OUT_DIR` or the sys
 | `BENCH_SERVER` | `panelwarp/server.js`. Point it at another copy to compare two versions of the PTY host |
 | `BENCH_TARGET` | unset. `t3` runs the scenarios against T3's host page |
 | `BENCH_T3_ORIGIN` | `http://localhost:5733`, the dev page's origin from the `[dev-runner]` line |
-| `BENCH_T3_STATE_DIR` | `~/.t3/dev`, the dev server's state folder |
+| `BENCH_T3_STATE_DIR` | `~/.t3/dev`, the dev server's state folder. A dev server started in a linked worktree keeps it in `<worktree>/.t3/userdata` |
 | `BENCH_T3_PAIRING_URL` | none. Needed once, to give the bench Chrome a session on the dev origin |
 
 ## Scenarios
