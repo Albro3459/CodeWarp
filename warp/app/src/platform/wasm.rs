@@ -106,6 +106,10 @@ mod ffi {
 
         #[wasm_bindgen(js_name = "warpPanelBell", catch)]
         pub fn bell() -> Result<(), JsValue>;
+
+        #[cfg(feature = "remote_tty")]
+        #[wasm_bindgen(js_name = "warpPanelOpenThread", catch)]
+        pub fn open_thread(key: &str) -> Result<(), JsValue>;
     }
 }
 
@@ -696,6 +700,13 @@ pub mod host_threads {
 
     /// How often a key that came before the Workspace existed is tried again.
     const RETRY_INTERVAL: Duration = Duration::from_millis(50);
+
+    /// Asks the host to show the thread `key` through `window.warpPanelOpenThread(key)`, which
+    /// answers by showing it with `warpPanelShowThread` if it still can. Returns false if the
+    /// host doesn't provide the hook.
+    pub fn open_thread(key: &str) -> bool {
+        super::ffi::open_thread(key).is_ok()
+    }
 
     pub struct ShowThread {
         /// The latest key not shown yet, with its blocks. Calls made before the switch runs only

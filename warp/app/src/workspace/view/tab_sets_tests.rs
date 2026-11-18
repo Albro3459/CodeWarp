@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -528,6 +529,198 @@ fn test_hidden_set_title_and_session_updates_are_ignored() {
     });
 }
 
+thread_local! {
+    /// Keys the host was asked to show, or None for a host without `warpPanelOpenThread`.
+    static OPENED_THREADS: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+}
+
+/// Stands in for the host's `warpPanelOpenThread` hook.
+pub(super) fn open_thread_in_host(key: &str) -> bool {
+    OPENED_THREADS.with(|opened| match opened.borrow_mut().as_mut() {
+        Some(keys) => {
+            keys.push(key.to_owned());
+            true
+        }
+        None => false,
+    })
+}
+
+/// Gives the host the open thread hook, for the rest of the test's thread.
+fn add_open_thread_hook() {
+    OPENED_THREADS.with(|opened| *opened.borrow_mut() = Some(Vec::new()));
+}
+
+fn opened_threads() -> Vec<String> {
+    OPENED_THREADS.with(|opened| opened.borrow().clone().unwrap_or_default())
+}
+
+/// Opens threads "a", with a split whose new right pane has focus, and "b", which is shown.
+/// Returns the split and its left pane.
+fn hide_split_thread(
+    workspace: &mut Workspace,
+    ctx: &mut ViewContext<Workspace>,
+) -> (ViewHandle<PaneGroup>, PaneId) {
+    workspace.switch_tab_set("a".to_string(), Default::default(), ctx);
+    let split = workspace.active_tab_pane_group().clone();
+    let left_pane = split.read(ctx, |pane_group, ctx| pane_group.focused_pane_id(ctx));
+    split.update(ctx, |pane_group, ctx| {
+        pane_group.add_terminal_pane(Direction::Right, None, ctx);
+    });
+    workspace.switch_tab_set("b".to_string(), Default::default(), ctx);
+    (split, left_pane)
+}
+
+fn focused_pane(app: &App, pane_group: &ViewHandle<PaneGroup>) -> PaneId {
+    pane_group.read(app, |pane_group, ctx| pane_group.focused_pane_id(ctx))
+}
+
+#[test]
+fn test_hidden_set_notification_click_asks_host_to_open_its_thread() {
+    App::test((), |mut app| async move {
+        add_open_thread_hook();
+        initialize_app(&mut app);
+        let workspace = mock_workspace(&mut app);
+
+        let (notified, notified_pane, shown_tabs) = workspace.update(&mut app, |workspace, ctx| {
+            let (split, left_pane) = hide_split_thread(workspace, ctx);
+            open_tabs(workspace, 2, ctx);
+            workspace.activate_tab(0, ctx);
+            (split, left_pane, tab_ids(workspace))
+        });
+        assert_ne!(focused_pane(&app, &notified), notified_pane);
+        let locator = PaneViewLocator {
+            pane_group_id: notified.id(),
+            pane_id: notified_pane,
+        };
+
+        // Other ways to a pane leave the host alone
+        workspace.update(&mut app, |workspace, ctx| {
+            workspace.focus_pane(locator, ctx);
+            workspace.handle_action(&WorkspaceAction::FocusPane(locator), ctx);
+        });
+        assert!(opened_threads().is_empty());
+
+        // What a click on the toast dispatches. A browser notification's click reaches
+        // `focus_notified_pane` through the root view
+        workspace.update(&mut app, |workspace, ctx| {
+            workspace.handle_action(&WorkspaceAction::FocusNotifiedPane(locator), ctx);
+            assert_eq!(tab_ids(workspace), shown_tabs);
+            assert_eq!(workspace.active_tab_index, 0);
+        });
+        assert_eq!(opened_threads(), ["a"]);
+
+        // A notification from the shown thread focuses its pane, and the host shows its thread
+        // again in case it went to one without Warp
+        workspace.update(&mut app, |workspace, ctx| {
+            let pane_group = workspace.tabs[1].pane_group.clone();
+            let pane_id = pane_group.as_ref(ctx).focused_pane_id(ctx);
+            workspace.handle_action(
+                &WorkspaceAction::FocusNotifiedPane(PaneViewLocator {
+                    pane_group_id: pane_group.id(),
+                    pane_id,
+                }),
+                ctx,
+            );
+            assert_eq!(workspace.active_tab_index, 1);
+            assert!(workspace.tab_sets.pane_to_focus.is_none());
+        });
+        assert_eq!(opened_threads(), ["a", "b"]);
+
+        workspace.update(&mut app, |workspace, ctx| {
+            workspace.handle_action(&WorkspaceAction::FocusNotifiedPane(locator), ctx);
+        });
+        assert_eq!(opened_threads(), ["a", "b", "a"]);
+
+        // The host answers by showing the thread, which focuses the notified pane
+        workspace.update(&mut app, |workspace, ctx| {
+            workspace.switch_tab_set("a".to_string(), Default::default(), ctx);
+            assert_eq!(workspace.active_tab_pane_group().id(), notified.id());
+            assert!(workspace.tab_sets.pane_to_focus.is_none());
+        });
+        assert_eq!(focused_pane(&app, &notified), notified_pane);
+        let notified_terminal = notified.read(&app, |pane_group, ctx| {
+            pane_group
+                .terminal_view_from_pane_id(notified_pane, ctx)
+                .expect("notified pane is a terminal")
+                .id()
+        });
+        let focused = focused_view(&app, &workspace).expect("a view has focus");
+        let window_id = app.read(|ctx| workspace.window_id(ctx));
+        app.read(|ctx| {
+            assert!(
+                focused == notified_terminal
+                    || ctx
+                        .view_ancestors(window_id, focused)
+                        .contains(&notified_terminal)
+            );
+        });
+    });
+}
+
+#[test]
+fn test_notified_pane_is_focused_only_if_its_thread_is_shown_next() {
+    App::test((), |mut app| async move {
+        add_open_thread_hook();
+        initialize_app(&mut app);
+        let workspace = mock_workspace(&mut app);
+
+        let (notified, notified_pane) = workspace.update(&mut app, hide_split_thread);
+        let right_pane = focused_pane(&app, &notified);
+
+        // The host shows another thread instead, as T3 does for a thread it doesn't know
+        workspace.update(&mut app, |workspace, ctx| {
+            workspace.focus_notified_pane(
+                PaneViewLocator {
+                    pane_group_id: notified.id(),
+                    pane_id: notified_pane,
+                },
+                ctx,
+            );
+            workspace.switch_tab_set("c".to_string(), Default::default(), ctx);
+            assert!(workspace.tab_sets.pane_to_focus.is_none());
+            workspace.switch_tab_set("a".to_string(), Default::default(), ctx);
+        });
+        assert_eq!(opened_threads(), ["a"]);
+        assert_eq!(focused_pane(&app, &notified), right_pane);
+    });
+}
+
+#[test]
+fn test_notification_click_for_an_unloaded_pane_opens_its_thread() {
+    App::test((), |mut app| async move {
+        add_open_thread_hook();
+        initialize_app(&mut app);
+        let workspace = mock_workspace(&mut app);
+
+        workspace.update(&mut app, |workspace, ctx| {
+            show(workspace, &SEVEN_THREADS[..2], ctx);
+            let pane_group = hidden_pane_group(workspace, "t0", 0);
+            let locator = PaneViewLocator {
+                pane_group_id: pane_group.id(),
+                pane_id: pane_group.as_ref(ctx).focused_pane_id(ctx),
+            };
+            show(workspace, &SEVEN_THREADS[2..], ctx);
+            assert_eq!(unloaded_keys(workspace), ["t0"]);
+
+            workspace.focus_notified_pane(locator, ctx);
+            assert_eq!(workspace.tab_sets.shown_key(), Some("t6"));
+
+            // Restored, the thread has new pane groups, and the old one belongs to none
+            show(workspace, &["t0", "t1"], ctx);
+            assert!(
+                !workspace
+                    .tab_sets
+                    .unloaded_pane_groups
+                    .values()
+                    .any(|key| key == "t0")
+            );
+            workspace.focus_notified_pane(locator, ctx);
+            assert_eq!(workspace.tab_sets.shown_key(), Some("t1"));
+        });
+        assert_eq!(opened_threads(), ["t0"]);
+    });
+}
+
 #[test]
 fn test_hidden_set_notification_shows_and_its_click_leaves_shown_tabs_alone() {
     App::test((), |mut app| async move {
@@ -561,10 +754,10 @@ fn test_hidden_set_notification_shows_and_its_click_leaves_shown_tabs_alone() {
             assert!(workspace.toast_stack.as_ref(ctx).has_toasts());
         });
 
-        // What a click on the toast dispatches
+        // What a click on the toast dispatches, in a host without `warpPanelOpenThread`
         workspace.update(&mut app, |workspace, ctx| {
             workspace.handle_action(
-                &WorkspaceAction::FocusPane(PaneViewLocator {
+                &WorkspaceAction::FocusNotifiedPane(PaneViewLocator {
                     pane_group_id: hidden.id(),
                     pane_id,
                 }),
@@ -573,7 +766,9 @@ fn test_hidden_set_notification_shows_and_its_click_leaves_shown_tabs_alone() {
             assert_eq!(tab_ids(workspace), shown_tabs);
             assert_eq!(workspace.active_tab_index, 1);
             assert_eq!(hidden_tab_ids(workspace, "a"), [hidden.id()]);
+            assert!(workspace.tab_sets.pane_to_focus.is_none());
         });
+        assert!(opened_threads().is_empty());
     });
 }
 

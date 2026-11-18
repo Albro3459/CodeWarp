@@ -37,6 +37,12 @@ pub(super) struct TabSets {
     /// Threads with no views or sockets of their own, restored when shown. At startup that's
     /// every thread but the shown one.
     unloaded: HashMap<String, TabSetSnapshot>,
+    /// The thread of each pane group an unload dropped, so a click on a notification it sent still
+    /// opens its thread
+    unloaded_pane_groups: HashMap<EntityId, String>,
+    /// A hidden pane the user asked to see, as by clicking its notification, with its thread's
+    /// key. The host shows the thread, and the next switch focuses the pane if it goes there.
+    pane_to_focus: Option<(String, PaneViewLocator)>,
 }
 
 impl TabSets {
@@ -259,6 +265,9 @@ impl Workspace {
         }
 
         if let Some(snapshot) = self.tab_sets.unloaded.remove(&key) {
+            self.tab_sets
+                .unloaded_pane_groups
+                .retain(|_, unloaded_key| *unloaded_key != key);
             self.restore_tab_set(&snapshot, blocks, ctx);
         }
         // Same as startup: a new tab added to an empty list goes first, with no group, color or
@@ -270,7 +279,52 @@ impl Workspace {
         // open, so keys never stay with the hidden thread's pane
         ctx.focus_self();
         self.activate_tab(self.active_tab_index, ctx);
+        // Only for the next switch, so a host that doesn't show the thread leaves nothing behind.
+        // A pane unloaded since is gone, and `focus_pane` finds nothing
+        if let Some((pane_key, locator)) = self.tab_sets.pane_to_focus.take()
+            && pane_key == key
+        {
+            self.focus_pane(locator, ctx);
+        }
         ctx.dispatch_global_action("workspace:save_app", ());
+    }
+
+    /// Focuses the pane a clicked notification came from, and asks the host to show its thread,
+    /// since the host may show another one without Warp. A pane in a hidden set is focused once
+    /// its thread is shown, and a pane unloaded since only gets its thread shown. Hosts without
+    /// the hook ignore it, like the VS Code panel, which has no threads.
+    pub(crate) fn focus_notified_pane(
+        &mut self,
+        locator: PaneViewLocator,
+        ctx: &mut ViewContext<Self>,
+    ) {
+        let hidden_key = self
+            .tab_sets
+            .hidden_key_of(locator.pane_group_id)
+            .or_else(|| {
+                self.tab_sets
+                    .unloaded_pane_groups
+                    .get(&locator.pane_group_id)
+                    .map(String::as_str)
+            })
+            .map(ToOwned::to_owned);
+        let Some(key) = hidden_key else {
+            // Not for a pane that's gone, like one of a thread restored since its unload
+            let is_shown = self
+                .tabs
+                .iter()
+                .any(|tab| tab.pane_group.id() == locator.pane_group_id);
+            if is_shown && let Some(key) = self.tab_sets.shown_key.clone() {
+                open_thread_in_host(&key);
+            }
+            // The latest click wins over an earlier one for a hidden thread
+            self.tab_sets.pane_to_focus = None;
+            self.focus_pane(locator, ctx);
+            return;
+        };
+        if open_thread_in_host(&key) {
+            self.tab_sets.pane_to_focus = Some((key, locator));
+        }
     }
 
     /// Opens an unloaded thread's tabs in the empty shown set. Its panes connect with their saved
@@ -300,6 +354,12 @@ impl Workspace {
         // would be the window's second
         if let Some(snapshot) = host_layout::terminal_tabs(&set.snapshot(ctx)) {
             self.tab_sets.unloaded.insert(key.clone(), snapshot);
+            // Kept as long as the snapshot, which showing the thread removes
+            for tab in &set.tabs {
+                self.tab_sets
+                    .unloaded_pane_groups
+                    .insert(tab.pane_group.id(), key.clone());
+            }
         }
         // Includes panes closed while their close can be undone, before the discard below
         // removes them from their pane groups
@@ -479,8 +539,8 @@ impl Workspace {
             }
             // `handle_thread_closed` handles shown and hidden panes alike
             pane_group::Event::ThreadClosed { .. } => return false,
-            // A notification shows. A click on one focuses its pane through `self.tabs`, which
-            // finds nothing
+            // A notification shows, and a click on it asks the host to show its thread
+            // (`focus_notified_pane`)
             pane_group::Event::SendNotification { .. } | pane_group::Event::ShowToast { .. } => {
                 return false;
             }
@@ -639,6 +699,20 @@ impl Workspace {
         }
     }
 }
+
+/// Asks the host to show the thread `key`. Returns false when the host can't.
+#[cfg(all(target_family = "wasm", feature = "remote_tty", not(test)))]
+fn open_thread_in_host(key: &str) -> bool {
+    crate::platform::wasm::host_threads::open_thread(key)
+}
+
+#[cfg(not(any(all(target_family = "wasm", feature = "remote_tty"), test)))]
+fn open_thread_in_host(_key: &str) -> bool {
+    false
+}
+
+#[cfg(test)]
+use tests::open_thread_in_host;
 
 #[path = "host_layout.rs"]
 pub(crate) mod host_layout;

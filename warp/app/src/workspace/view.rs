@@ -17399,7 +17399,7 @@ impl Workspace {
                             pane_id: *pane_id,
                         };
                         toast = toast.with_on_body_click(move |ctx| {
-                            ctx.dispatch_typed_action(&WorkspaceAction::FocusPane(locator));
+                            ctx.dispatch_typed_action(&WorkspaceAction::FocusNotifiedPane(locator));
                         });
                     }
                     toast_stack.add_ephemeral_toast(toast, ctx);
@@ -25855,6 +25855,9 @@ impl TypedActionView for Workspace {
             }
             FocusPane(locator) => {
                 self.focus_pane(*locator, ctx);
+            }
+            FocusNotifiedPane(locator) => {
+                self.focus_notified_pane(*locator, ctx);
             }
             StartNewConversation { terminal_view_id } => {
                 Self::set_pending_query_state_for_terminal_view(
