@@ -2790,7 +2790,8 @@ impl View for SettingsView {
             .with_child(Shrinkable::new(1., sidebar).finish())
             .with_child(Shrinkable::new(1., page).finish())
             .finish();
-        let row = if cfg!(feature = "remote_tty") {
+        // T3's panel starts at 540 px, so its settings stay up below the minimum instead
+        let row = if cfg!(feature = "remote_tty") && !cfg!(feature = "terminal_only") {
             SizeConstraintSwitch::new(
                 row,
                 vec![(
