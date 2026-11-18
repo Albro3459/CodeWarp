@@ -263,6 +263,7 @@ import {
   type SidebarSweepAction,
 } from "./sidebar/SidebarThreadRow";
 import { SidebarDraftBlock } from "./sidebar/SidebarDraftBlock";
+import { useWarpDraftList } from "./warp/warpDrafts";
 import {
   SidebarProjectFolderHeader,
   sidebarFolderRowId,
@@ -1198,13 +1199,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       : { projectIds: scopedProjectRefs.map((projectRef) => projectRef.projectId) },
   );
   const routeDraftIdForRows = routeTarget?.kind === "draft" ? routeTarget.draftId : null;
+  const warpDraftIds = useWarpDraftList((state) => state.threadIds);
   const visibleDraftSessionCount = useComposerDraftStore((store) => {
     let count = 0;
     for (const [draftKey, session] of Object.entries(store.draftThreadsByThreadKey)) {
       if (session.promotedTo != null) {
         continue;
       }
-      if (!composerDraftHasUserContent(store.draftsByThreadKey[draftKey])) {
+      if (
+        !composerDraftHasUserContent(store.draftsByThreadKey[draftKey]) &&
+        !warpDraftIds.has(session.threadId)
+      ) {
         continue;
       }
       if (

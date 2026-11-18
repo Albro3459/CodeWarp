@@ -1,5 +1,6 @@
 import type { KeybindingShortcut } from "@t3tools/contracts";
 
+import { hasDraftSession, listWarpDraft, reportWarpTabId } from "./warpDraftCleanup";
 import { warpRoutedKeyEvent } from "./warpSurface.logic";
 
 // One Warp runtime per T3 tab: a single iframe on document.body, never moved, so moving it would
@@ -40,6 +41,11 @@ interface WarpFrameState {
   status: WarpFrameStatus;
   checkId: number;
   threadKey: string | null;
+  threadIsDraft: boolean;
+  /** Whether this frame got the current key. A `warp-thread` with no key would start Warp */
+  threadPosted: boolean;
+  /** Every key posted, and whether it was a draft's, so `warp-thread-shown` knows what to list */
+  postedKeys: Map<string, boolean>;
   cwd: string | null;
   routed: Map<string, KeybindingShortcut>;
   hidden: boolean;
@@ -59,6 +65,9 @@ const state: WarpFrameState = ((globalThis as { [STATE_KEY]?: WarpFrameState })[
   status: "idle",
   checkId: 0,
   threadKey: null,
+  threadIsDraft: false,
+  threadPosted: false,
+  postedKeys: new Map(),
   cwd: null,
   routed: new Map(),
   hidden: true,
@@ -92,6 +101,8 @@ function post(message: object) {
 
 function postThread() {
   post({ type: "warp-thread", key: state.threadKey, cwd: state.cwd });
+  state.threadPosted = true;
+  if (state.threadKey) state.postedKeys.set(state.threadKey, state.threadIsDraft);
 }
 
 function postRoutedKeys() {
@@ -105,13 +116,30 @@ function postVisibility() {
 function onMessage(event: MessageEvent) {
   const frame = state.frame;
   if (!frame || event.source !== frame.contentWindow || event.origin !== location.origin) return;
-  const message = event.data as { type?: unknown; spec?: unknown } | null;
+  const message = event.data as {
+    type?: unknown;
+    spec?: unknown;
+    key?: unknown;
+    tabId?: unknown;
+  } | null;
   switch (message?.type) {
     case "warp-ready":
-      // Sent again after any reload inside the frame
-      postThread();
+      if (typeof message.tabId === "string") reportWarpTabId(message.tabId);
+      // Sent again after any reload inside the frame. The key outlives its surface, and showing a
+      // discarded draft again would start a shell for it
+      if (!state.threadIsDraft || !state.threadKey || hasDraftSession(state.threadKey)) {
+        postThread();
+      } else {
+        state.threadPosted = false;
+      }
       postRoutedKeys();
       postVisibility();
+      break;
+    case "warp-thread-shown":
+      // The host page made a set for the key, so its draft now has shells to close
+      if (typeof message.key === "string" && state.postedKeys.get(message.key)) {
+        listWarpDraft(message.key);
+      }
       break;
     case "warp-loaded":
       if (document.activeElement === frame) post({ type: "warp-focus" });
@@ -172,6 +200,7 @@ function createFrame() {
     pointerEvents: "none",
   });
   state.frame = frame;
+  state.threadPosted = false;
   state.hidden = true;
   state.size = null;
   document.body.append(frame);
@@ -250,9 +279,10 @@ export function restoreWarpLayout(tabId: string) {
   reloadWarpFrame();
 }
 
-/** Shows the thread's own Warp tabs. New tabs start in cwd. */
-export function setWarpThread(threadKey: string, cwd: string | null) {
-  if (state.threadKey === threadKey && state.cwd === cwd) return;
+/** Shows the thread's own Warp tabs. New tabs start in cwd. A draft's shells close when it goes. */
+export function setWarpThread(threadKey: string, cwd: string | null, isDraft: boolean) {
+  state.threadIsDraft = isDraft;
+  if (state.threadKey === threadKey && state.cwd === cwd && state.threadPosted) return;
   state.threadKey = threadKey;
   state.cwd = cwd;
   postThread();

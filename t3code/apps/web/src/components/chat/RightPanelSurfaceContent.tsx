@@ -67,6 +67,8 @@ export function RightPanelSurfaceContent(props: {
   readonly environmentId: EnvironmentId;
   readonly visible: boolean;
   readonly composerDraftTarget: ScopedThreadRef | DraftId;
+  /** The route is an unsent draft. A queued-run edit's composer target is a DraftId too */
+  readonly draftRoute: boolean;
   readonly keybindings: ResolvedKeybindingsConfig;
   readonly configuredPreviewUrls: ReadonlyArray<string>;
   readonly workspaceMutationId: string | null;
@@ -210,6 +212,7 @@ export function RightPanelSurfaceContent(props: {
         <Suspense fallback={null}>
           <WarpSurface
             threadKey={threadRef.threadId}
+            isDraft={props.draftRoute}
             cwd={props.files.workspaceRoot ?? null}
             visible={visible}
             keybindings={props.keybindings}

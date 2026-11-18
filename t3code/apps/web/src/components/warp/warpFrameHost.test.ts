@@ -1,3 +1,5 @@
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -40,10 +42,10 @@ describe("setWarpThread", () => {
     ensureWarpFrame();
     await ready;
 
-    setWarpThread("thread-a", "/repo");
-    setWarpThread("thread-b", "/repo");
-    setWarpThread("thread-b", "/repo");
-    setWarpThread("thread-b", "/repo/worktree");
+    setWarpThread("thread-a", "/repo", false);
+    setWarpThread("thread-b", "/repo", false);
+    setWarpThread("thread-b", "/repo", false);
+    setWarpThread("thread-b", "/repo/worktree", false);
     onMessage({ source: contentWindow, origin: ORIGIN, data: { type: "warp-ready" } });
 
     expect(posted.filter((message) => message.type === "warp-thread")).toEqual([
@@ -52,5 +54,184 @@ describe("setWarpThread", () => {
       { type: "warp-thread", key: "thread-b", cwd: "/repo/worktree" },
       { type: "warp-thread", key: "thread-b", cwd: "/repo/worktree" },
     ]);
+  });
+});
+
+describe("Warp drafts on the host page", () => {
+  // A fresh frame host, store and draft list, as on a new page
+  async function loadPage() {
+    delete (globalThis as Record<symbol, unknown>)[Symbol.for("t3code.warpFrameHost")];
+    // Node 26 has its own sessionStorage, which would carry the list over from earlier tests
+    const session = new Map<string, string>();
+    vi.stubGlobal("sessionStorage", {
+      getItem: (key: string) => session.get(key) ?? null,
+      setItem: (key: string, value: string) => session.set(key, value),
+    });
+    vi.resetModules();
+    const host = await import("./warpFrameHost");
+    const drafts = await import("./warpDrafts");
+    const cleanup = await import("./warpDraftCleanup");
+    const { DraftId, useComposerDraftStore } = await import("../../composerDraftStore");
+    const posted: Array<{ type: string; key?: string }> = [];
+    const contentWindow = { postMessage: (message: { type: string }) => posted.push(message) };
+    const frame = { style: {}, contentWindow, setAttribute: () => {} };
+    let onMessage: (event: object) => void = () => {};
+    vi.stubGlobal("location", { origin: ORIGIN });
+    vi.stubGlobal("window", {
+      addEventListener: (type: string, listener: (event: object) => void) => {
+        if (type === "message") onMessage = listener;
+      },
+      removeEventListener: () => {},
+    });
+    vi.stubGlobal("document", {
+      createElement: () => frame,
+      body: { append: () => {} },
+      activeElement: null,
+    });
+    vi.stubGlobal("fetch", async () => ({ status: 200 }));
+    const ready = new Promise<void>((resolve) =>
+      host.subscribeWarpFrame(() => {
+        if (host.getWarpFrameStatus() === "ready") resolve();
+      }),
+    );
+    host.ensureWarpFrame();
+    await ready;
+    const projectRef = scopeProjectRef(
+      EnvironmentId.make("environment-local"),
+      ProjectId.make("project-1"),
+    );
+    const closes: string[] = [];
+    return {
+      host,
+      cleanup,
+      store: useComposerDraftStore,
+      session,
+      closes,
+      addDraft: (draftId: string, threadId: string) =>
+        useComposerDraftStore
+          .getState()
+          .setProjectDraftThreadId(projectRef, DraftId.make(draftId), {
+            threadId: ThreadId.make(threadId),
+          }),
+      removeDraft: (draftId: string) =>
+        useComposerDraftStore.getState().clearDraftThread(DraftId.make(draftId)),
+      // A Warp tab id, no Web Locks, and a server that closes every draft it's asked to
+      stubServer: () => {
+        session.set("warp:tab-id", "tab-original");
+        vi.stubGlobal("navigator", {});
+        vi.stubGlobal("fetch", async (url: string) => {
+          closes.push(url);
+          return new Response(null, { status: 204 });
+        });
+      },
+      listed: () => [...drafts.useWarpDraftList.getState().threadIds],
+      threadPosts: () => posted.filter((message) => message.type === "warp-thread"),
+      send: (data: object) => onMessage({ source: contentWindow, origin: ORIGIN, data }),
+    };
+  }
+
+  it("lists a draft once the host page shows it, and never a thread", async () => {
+    const page = await loadPage();
+
+    page.host.setWarpThread("thread-draft", "/repo", true);
+    page.host.setWarpThread("thread-server", "/repo", false);
+    expect(page.threadPosts()).toHaveLength(2);
+    expect(page.listed()).toEqual([]);
+
+    page.send({ type: "warp-thread-shown", key: "thread-server" });
+    page.send({ type: "warp-thread-shown", key: "thread-never-posted" });
+    expect(page.listed()).toEqual([]);
+    page.send({ type: "warp-thread-shown", key: "thread-draft" });
+    expect(page.listed()).toEqual(["thread-draft"]);
+  });
+
+  it("doesn't show a gone draft again on warp-ready, and still shows one that exists", async () => {
+    const page = await loadPage();
+    page.addDraft("draft-1", "thread-draft");
+    page.host.setWarpThread("thread-draft", "/repo", true);
+
+    page.send({ type: "warp-ready" });
+    expect(page.threadPosts()).toHaveLength(2);
+    page.removeDraft("draft-1");
+    page.send({ type: "warp-ready" });
+    expect(page.threadPosts()).toHaveLength(2);
+  });
+
+  it("sends a draft again to a frame that loaded while it was gone", async () => {
+    const page = await loadPage();
+    page.addDraft("draft-1", "thread-draft");
+    page.host.setWarpThread("thread-draft", "/repo", true);
+    page.removeDraft("draft-1");
+    page.send({ type: "warp-ready" });
+    expect(page.threadPosts()).toHaveLength(1);
+
+    page.addDraft("draft-1", "thread-draft");
+    page.host.setWarpThread("thread-draft", "/repo", true);
+    page.host.setWarpThread("thread-draft", "/repo", true);
+    expect(page.threadPosts()).toHaveLength(2);
+  });
+
+  it("closes a draft discarded before Warp showed it once its shell has had time to spawn", async () => {
+    const page = await loadPage();
+    page.stubServer();
+    vi.useFakeTimers();
+    using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
+    using _cleanup = { [Symbol.dispose]: page.cleanup.startWarpDraftCleanup() };
+    const closed = () => page.closes.map((url) => url.split("/").at(-2)).toSorted();
+    for (const id of ["gone", "undo-early", "undo-late"]) {
+      page.addDraft(`draft-${id}`, `thread-${id}`);
+      page.host.setWarpThread(`thread-${id}`, "/repo", true);
+    }
+    page.cleanup.beginWarpDraftDiscard("thread-undo-early");
+    page.cleanup.beginWarpDraftDiscard("thread-undo-late");
+    for (const id of ["gone", "undo-early", "undo-late"]) page.removeDraft(`draft-${id}`);
+    for (const id of ["gone", "undo-early", "undo-late"]) {
+      page.send({ type: "warp-thread-shown", key: `thread-${id}` });
+    }
+
+    // An undo that ends before the shell spawns still waits for it
+    await vi.advanceTimersByTimeAsync(1_000);
+    page.cleanup.endWarpDraftDiscard("thread-undo-early", true);
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(page.closes).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(1);
+    await vi.waitFor(() => expect(closed()).toEqual(["thread-gone", "thread-undo-early"]));
+    expect(page.listed()).toEqual(["thread-undo-late"]);
+
+    page.cleanup.endWarpDraftDiscard("thread-undo-late", true);
+    await vi.waitFor(() => expect(page.listed()).toEqual([]));
+    expect(closed()).toEqual(["thread-gone", "thread-undo-early", "thread-undo-late"]);
+  });
+
+  it("hands the host page's claimed tab id to the draft cleanup", async () => {
+    const page = await loadPage();
+    vi.useFakeTimers();
+    using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
+    const closes: string[] = [];
+    vi.stubGlobal("sessionStorage", {
+      getItem: (key: string) => (key === "warp:tab-id" ? "tab-original" : null),
+      setItem: () => {},
+    });
+    vi.stubGlobal("navigator", {
+      locks: {
+        request: async () => {
+          throw new DOMException("The lock wait timed out", "TimeoutError");
+        },
+      },
+    });
+    vi.stubGlobal("fetch", async (_url: string, init: { body: string }) => {
+      closes.push((JSON.parse(init.body) as { page: string }).page);
+      return new Response(null, { status: 204 });
+    });
+    using _cleanup = { [Symbol.dispose]: page.cleanup.startWarpDraftCleanup() };
+    page.host.setWarpThread("thread-gone", "/repo", true);
+    page.send({ type: "warp-thread-shown", key: "thread-gone" });
+
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(closes).toEqual([]);
+    page.send({ type: "warp-ready", tabId: "tab-original" });
+    await vi.waitFor(() => expect(page.listed()).toEqual([]));
+    expect(closes).toEqual(["tab-original"]);
   });
 });
