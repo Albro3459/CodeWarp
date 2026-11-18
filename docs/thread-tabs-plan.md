@@ -395,7 +395,7 @@ A discarded draft's Warp shells close when T3's undo ends, and a draft with Warp
 - **Not fixed:**
   - Most new panes start two shells within a few ms, and the first closes at once (1005). Older daemon logs show it too.
   - `bootfocus` missed 2 of 50 tries, typing into nothing even after a second Enter, as step 6 missed 1 of 32.
-  - The sidebar browser test can't run until Playwright's Chromium revision is installed (`npx playwright install` in `t3code`).
+- **The sidebar browser test** couldn't run until Playwright's Chromium was installed. It passed after step 8 (see there).
 
 ### Step 8 (Nov 17, 2026)
 
@@ -405,6 +405,7 @@ A click on a Warp notification or toast opens its thread in T3 with Warp shown a
 - **Focus:** the composer never took focus. A review found it did before the fix, and the bench now logs every focus move after the click instead of refocusing Warp before typing.
 - **The bench clicks** browser notifications with a synthetic event after granting permission over CDP, and toasts with the mouse on Warp's canvas. A real system notification click, and Chrome's focus allowance for it, were checked by hand only through that path.
 - **Memory** went from 38.9 to 39.9 MB over 10 cycles with blocks, in steps of 0.3–0.4 MB, where step 7 stayed flat. Worth watching.
+- **Web browser tests** passed on Nov 18 once Playwright's Chromium was installed: the sidebar draft tests 3 of 3, and all 966 tests in 199 files. They cover the branch's changes to the sidebar, `ChatView`, the right panel and the draft store.
 - **Left as is:**
   - After a click that changes the route, a T3 button ("Toggle right panel", or "Close Warp" when the panel reopens) holds focus for 25–40 ms before Warp gets it.
   - Any toast that carries a pane, like the share-block one, now asks T3 for its thread. T3 is already on it, so it only opens the panel and focuses Warp.
@@ -419,6 +420,7 @@ Agents test against the dev home, `~/.t3/dev`. A run on real data happens only w
   - On its first start, T3's dev runner seeds that home from the real `~/.t3/userdata/statev2.sqlite` when it's under 500 MiB (`t3code/scripts/dev-runner.ts:615-660`). It skipped this time because the real database is larger. The worktree home was filled from the dev home instead, with `apps/server/scripts/migrate-dev-db.ts --source ~/.t3/dev/statev2.sqlite`.
   - Agents start the dev server with `T3CODE_DEV_SEED=0`, so a missing database never gets seeded from real data.
   - T3 runs on Node 26 like the daily setup, with `fnm exec --using=26.12.1 -- vp …`. Plain `vp` picks up the shell's Node 22.
+  - The web browser tests (`*.browser.test.tsx`) need Playwright's Chromium, installed with `npx playwright install chromium` in `t3code/apps/web`. They run there with `fnm exec --using=26.12.1 -- vp test run --project browser`.
   - A running PTY daemon is reused when the bundle, detach timeout and panelwarp files match, whatever the `ZDOTDIR`. `bootfocus` needs its slow `.zshrc`, so it runs on a server with a different detach timeout (60001), which starts its own daemon.
   - The bench takes `BENCH_T3_ORIGIN` and `BENCH_T3_STATE_DIR` for that home.
 

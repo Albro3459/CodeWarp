@@ -413,7 +413,7 @@ Renderer memory:
 - **Done-when item 8:** in dev it needs a server-only restart, as noted in the table.
 
 **Open after stage 1**
-- T3's 5 browser test files didn't run, because Playwright's Chromium 1248 isn't installed (`pnpm exec playwright install` needs the user's approval). Every other check in `check:changed` passes.
+- T3's 5 browser test files didn't run, because Playwright's Chromium 1248 wasn't installed. Every other check in `check:changed` passes. They passed on Nov 18, after the install, with the rest of the web browser tests on the per-thread tabs branch (966 tests in 199 files).
 - The by-hand list in `bench/README.md`.
 - A full-speed flood in a hidden Warp keeps T3's main thread 97% busy. T3 stays responsive through it, as the tables show. This is a candidate for the evaluation.
 
