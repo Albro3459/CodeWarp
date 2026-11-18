@@ -618,8 +618,10 @@ impl LocalOnlyIconState {
         mouse_states: &mut HashMap<String, MouseStateHandle>,
         app: &AppContext,
     ) -> Self {
-        if !*CloudPreferencesSettings::as_ref(app).settings_sync_enabled {
-            // Only show the local-only icon if settings sync is enabled.
+        if cfg!(feature = "terminal_only")
+            || !*CloudPreferencesSettings::as_ref(app).settings_sync_enabled
+        {
+            // Only show the local-only icon if settings sync is enabled. T3 has no settings sync
             return Self::Hidden;
         }
 

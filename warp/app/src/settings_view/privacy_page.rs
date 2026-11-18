@@ -224,16 +224,15 @@ impl PrivacyPageView {
     fn build_page() -> PageType<Self> {
         // Embedded (`remote_tty`) builds have no Warp account, cloud or telemetry (forced off in
         // `PrivacySettings`): only the local secret redaction is left, plus the host app's settings
-        // sync and opt-in command history sync.
+        // sync and opt-in command history sync. T3 (`terminal_only`) has neither sync.
         if cfg!(feature = "remote_tty") {
-            return PageType::new_uncategorized(
-                vec![
-                    Box::new(SecretRedactionWidget::default()),
-                    Box::new(HostSettingsSyncWidget::default()),
-                    Box::new(HostHistorySyncWidget::default()),
-                ],
-                Some(PageTitle::new("Privacy")),
-            );
+            let mut widgets: Vec<Box<dyn SettingsWidget<View = Self>>> =
+                vec![Box::new(SecretRedactionWidget::default())];
+            if !cfg!(feature = "terminal_only") {
+                widgets.push(Box::new(HostSettingsSyncWidget::default()));
+                widgets.push(Box::new(HostHistorySyncWidget::default()));
+            }
+            return PageType::new_uncategorized(widgets, Some(PageTitle::new("Privacy")));
         }
         let mut widgets: Vec<Box<dyn SettingsWidget<View = Self>>> = vec![
             Box::new(SecretRedactionWidget::default()),

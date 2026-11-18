@@ -1170,6 +1170,7 @@ impl SettingsWidget for KeybindingsWidget {
         app: &AppContext,
     ) -> Box<dyn Element> {
         let local_only_icon_state = if *CloudPreferencesSettings::as_ref(app).settings_sync_enabled
+            && !cfg!(feature = "terminal_only")
         {
             Some(LocalOnlyIconState::Visible {
                 mouse_state: self.local_only_icon_mouse_state.clone(),
