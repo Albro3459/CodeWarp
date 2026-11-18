@@ -64,10 +64,12 @@ test("a shell that ignores SIGHUP gets SIGKILL, and the answer waits for it", { 
 
 test('a field this build does not know is refused instead of ignored, at either level', { timeout: 10000 }, async (t) => {
   const { server, detached } = await fakeShellSetup(t);
-  await detached('pane=aa&thread=t1');
-  assert.equal(await refusal(server, { closeThread: { thread: 't1', page: 'abcdefgh' } }), 1008);
+  await detached('pane=aa&thread=t1&page=abcdefgh');
+  assert.equal(await refusal(server, { closeThread: { thread: 't1', project: 'p1' } }), 1008);
   assert.equal(await refusal(server, { closeThread: { thread: 't1' }, page: 'abcdefgh' }), 1008);
   assert.equal(await refusal(server, { closeThread: 't1' }), 1008);
+  assert.equal(await refusal(server, { closeThread: { thread: 't1', page: '' } }), 1008);
+  assert.equal(await refusal(server, { closeThread: { thread: 't1', page: null } }), 1008);
   await new Promise((resolve) => setTimeout(resolve, 200));
   assert.equal(server.stats().sessions, 1);
 });
@@ -83,6 +85,45 @@ test('a shell is tagged at spawn, keeps its tag on adoption and gets one on adop
   assert.deepEqual(await control({ closeThread: { thread: 't3' } }), { closed: [] });
   assert.deepEqual(await control({ closeThread: { thread: 't1' } }), { closed: ['aa'] });
   assert.deepEqual(await control({ closeThread: { thread: 't2' } }), { closed: ['bb'] });
+  await until(() => server.stats().sessions === 0, 'both shells to end');
+});
+
+test('closeThread with a page closes only the shells whose thread and page both match', { timeout: 10000 }, async (t) => {
+  const { server, open, detached, control } = await fakeShellSetup(t);
+  const shown = await open('pane=aa&thread=t1&page=p1');
+  await until(() => shown.got.output.includes('fake % '), 'the prompt');
+  const otherPage = await open('pane=bb&thread=t1&page=p2');
+  await detached('pane=cc&thread=t2&page=p1');
+  // Spawned by a host page from before page tags
+  await detached('pane=dd&thread=t1');
+  await until(() => server.stats().sessions === 4, 'four shells');
+
+  assert.deepEqual(await control({ closeThread: { thread: 't1', page: 'p1' } }), { closed: ['aa'] });
+  assert.equal(server.stats().sessions, 3);
+  await until(() => shown.got.closeCode !== null, 'the shown pane to close');
+  assert.deepEqual(shown.got.control.slice(-2), ['thread_closed', { exited: 129 }]);
+  assert.ok(!otherPage.got.control.includes('thread_closed'));
+  assert.deepEqual(await control({ closeThread: { thread: 't1', page: 'p1' } }), { closed: [] });
+  assert.deepEqual(await control({ closeThread: { thread: 't3', page: 'p2' } }), { closed: [] });
+
+  // Without a page, every page's shells of the thread
+  const { closed } = await control({ closeThread: { thread: 't1' } });
+  assert.deepEqual(closed.sort(), ['bb', 'dd']);
+  assert.equal(server.stats().sessions, 1);
+  assert.deepEqual(await control({ closeThread: { thread: 't2', page: 'p1' } }), { closed: ['cc'] });
+});
+
+test('the page tag moves to the page that adopts the shell', { timeout: 10000 }, async (t) => {
+  const { server, detached, adopt, leave, control } = await fakeShellSetup(t);
+  await detached('pane=aa&thread=t1&page=p1');
+  await leave(await adopt('pane=aa&thread=t1&page=p2'));
+  // A host page from before page tags takes the shell with no page
+  await detached('pane=bb&thread=t1&page=p1');
+  await adopt('pane=bb&thread=t1');
+
+  assert.deepEqual(await control({ closeThread: { thread: 't1', page: 'p1' } }), { closed: [] });
+  assert.deepEqual(await control({ closeThread: { thread: 't1', page: 'p2' } }), { closed: ['aa'] });
+  assert.deepEqual(await control({ closeThread: { thread: 't1' } }), { closed: ['bb'] });
   await until(() => server.stats().sessions === 0, 'both shells to end');
 });
 

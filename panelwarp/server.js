@@ -2,10 +2,10 @@
 //
 // PTY protocol (see warp app/src/terminal/remote_tty/event_loop.rs):
 //   - client connects to ws://127.0.0.1:<ptyPort>/create?[token=T&]shell=S&num_rows=R&num_cols=C
-//     [&shell_path=P][&default_cwd=D][&cwd=C][&pane=U][&thread=K] (`shell` tells Warp which
-//     bootstrap to use; the server runs `shell_path`, else its default shell; a restored tab asks
-//     for `cwd`; `pane` is Warp's pane uuid, see "Adoption" below; `thread` is T3's thread, see
-//     "Control")
+//     [&shell_path=P][&default_cwd=D][&cwd=C][&pane=U][&thread=K][&page=G] (`shell` tells Warp
+//     which bootstrap to use; the server runs `shell_path`, else its default shell; a restored tab
+//     asks for `cwd`; `pane` is Warp's pane uuid, see "Adoption" below; `thread` is T3's thread and
+//     `page` the browser tab showing it, see "Control")
 //   - binary frames carry raw PTY bytes in both directions
 //   - text frames from the client are JSON resize events: {width, height, width_px, height_px}
 //     where width/height are columns/rows, or {"close": true} when the pane was closed for good
@@ -20,10 +20,12 @@
 // is a keepalive. Each list is also sent on to the previous builds' PTY hosts (docs/thread-tabs-plan.md,
 // "Lease")
 // Control: only T3's server connects to ws://127.0.0.1:<ptyPort>/control?token=T, never a page, and
-// never without the token. It sends {"closeThread": {"thread": key}} and gets {"closed": [pane, ...]}
-// back once those shells have exited: every shell spawned or adopted with `thread=<key>` is killed,
-// and its page gets "thread_closed" after the shell's last output, then the usual {"exited": code}.
-// Previous builds get the same message, and their panes are in the answer. A page reattaching with `session=` to a shell that ended in the last
+// never without the token. It sends {"closeThread": {"thread": key, "page"?: id}} and gets
+// {"closed": [pane, ...]} back once those shells have exited: every shell spawned or adopted with
+// `thread=<key>` is killed, only those last spawned or adopted with `page=<id>` when `page` is given
+// (a discarded draft), and its page gets "thread_closed" after the shell's last output, then the
+// usual {"exited": code}. Previous builds get the same message, and their panes are in the answer.
+// A build from before `page` refuses it, so it closes nothing there. A page reattaching with `session=` to a shell that ended in the last
 // ENDED_SESSION_MS gets those last messages instead of a 404 (docs/thread-tabs-plan.md, "Archive
 // and delete")
 // Adoption: shells outlive the page (daemon.js keeps this server running across VS Code window
@@ -119,6 +121,8 @@ const isOpen = (ws) => ws?.readyState === 1; // WebSocket.OPEN
 
 /** The T3 thread a page's pane belongs to (`thread=` in its URL), or null */
 const threadTag = (url) => url.searchParams.get('thread') || null;
+/** The browser tab a page's pane is in (`page=` in its URL), or null */
+const pageTag = (url) => url.searchParams.get('page') || null;
 
 /** Sends shell output in frames of up to MAX_FRAME_BYTES */
 function sendFrames(ws, data, onSent) {
@@ -374,7 +378,7 @@ async function startServer({
   ensureSpawnHelperExecutable();
   const defaultLaunch = shellLaunch(shell);
   if (defaultLaunch.file !== shell) log(`${shell} isn't supported (zsh, bash or fish); using ${defaultLaunch.file}`);
-  /** @type {Map<string, any>} id -> {id, pane, thread, term, ws, recorder, pending, pendingBytes, expiry, debug} */
+  /** @type {Map<string, any>} id -> {id, pane, thread, page, term, ws, recorder, pending, pendingBytes, expiry, debug} */
   const sessions = new Map();
   /** @type {Map<string, {exitCode: number, threadClosed: boolean}>} sessions that ended in the last endedSessionMs */
   const ended = new Map();
@@ -470,8 +474,10 @@ async function startServer({
       // Another page (window) may show the same restored pane; only a detached shell is taken.
       const previous = [...sessions.values()].find((s) => s.pane === pane && !s.ws);
       if (previous && adopt(previous, ws)) {
-        // Shells from before thread tags get their thread once it's shown
+        // Shells from before thread tags get their thread once it's shown. The shell now belongs
+        // to the adopting page, whose discarded draft closes it
         previous.thread ??= threadTag(url);
+        previous.page = pageTag(url);
         return;
       }
       if (previous) {
@@ -546,6 +552,7 @@ async function startServer({
       id: crypto.randomBytes(16).toString('hex'),
       pane,
       thread: threadTag(url),
+      page: pageTag(url),
       threadClosed: false,
       term,
       ws: null,
@@ -824,11 +831,13 @@ async function startServer({
     });
   });
 
-  /** Kills every shell tagged with `thread`, as T3's own terminals are: SIGHUP, then SIGKILL after
-   * CLOSE_GRACE_MS. Resolves to their pane ids once they have all exited */
-  async function closeThread(thread) {
-    const closing = [...sessions.values()].filter((session) => session.thread === thread);
-    log(`closing ${closing.length} shell(s) of thread ${thread}`);
+  /** Kills every shell tagged with `thread`, and with `page` if given, as T3's own terminals are:
+   * SIGHUP, then SIGKILL after CLOSE_GRACE_MS. Resolves to their pane ids once they have all exited */
+  async function closeThread(thread, page) {
+    const closing = [...sessions.values()].filter(
+      (session) => session.thread === thread && (page === undefined || session.page === page),
+    );
+    log(`closing ${closing.length} shell(s) of thread ${thread}${page === undefined ? '' : ` in page ${page}`}`);
     await Promise.all(
       closing.map(
         (session) =>
@@ -876,22 +885,29 @@ async function startServer({
   controlWss.on('connection', (ws) => {
     ws.on('message', async (data, isBinary) => {
       let thread;
+      let page;
       let unknownKeys = [];
       try {
         const { closeThread: args, ...others } = JSON.parse(data.toString());
-        const { thread: key, ...rest } = args;
-        thread = key;
+        let rest;
+        ({ thread, page, ...rest } = args);
         unknownKeys = [...Object.keys(others), ...Object.keys(rest)];
       } catch {}
-      // A field this build doesn't know (a later build's `page`) would narrow the close, so ignoring
-      // it would close too much. Refused, it counts as nothing closed here
-      if (isBinary || typeof thread !== 'string' || !thread || unknownKeys.length) {
+      // A field this build doesn't know (a later build's) would narrow the close, so ignoring it
+      // would close too much. Refused, it counts as nothing closed here
+      if (
+        isBinary ||
+        typeof thread !== 'string' ||
+        !thread ||
+        (page !== undefined && (typeof page !== 'string' || !page)) ||
+        unknownKeys.length
+      ) {
         ws.close(1008, 'unknown message');
         return;
       }
       // A build forwards to every older one it knows, so a pane can come back twice
       const [closed, older] = await Promise.all([
-        closeThread(thread),
+        closeThread(thread, page),
         Promise.all(
           previousHosts.filter((host) => isAlive(host.pid)).map((host) => forwardControl(host, data.toString())),
         ),
