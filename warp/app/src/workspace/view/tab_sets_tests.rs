@@ -1716,3 +1716,83 @@ fn test_switching_away_from_a_closed_thread_drops_it_without_starting_a_shell() 
         assert!(!can_reopen(&app));
     });
 }
+
+/// Types `chars` the way the platform does, through the window's event callback, so the keys go
+/// through the elements Warp last laid out.
+fn type_chars(app: &mut App, workspace: &ViewHandle<Workspace>, chars: &str) {
+    let window_id = app.read(|ctx| workspace.window_id(ctx));
+    app.update(|ctx| {
+        let window = ctx
+            .windows()
+            .platform_window(window_id)
+            .expect("window should exist");
+        (window.callbacks().event_callback)(
+            warpui::event::Event::TypedCharacters {
+                chars: chars.to_owned(),
+            },
+            ctx,
+        );
+    });
+}
+
+fn active_input_text(app: &App, workspace: &ViewHandle<Workspace>) -> String {
+    workspace.read(app, |workspace, ctx| {
+        workspace
+            .get_active_input_view_handle(ctx)
+            .expect("there should be an active input")
+            .as_ref(ctx)
+            .buffer_text(ctx)
+    })
+}
+
+#[test]
+fn test_keys_typed_before_the_next_frame_go_to_the_shown_thread() {
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        let workspace = mock_workspace(&mut app);
+        workspace.update(&mut app, |workspace, ctx| {
+            workspace.switch_tab_set("a".to_string(), Default::default(), ctx);
+            workspace.switch_tab_set("b".to_string(), Default::default(), ctx);
+        });
+        type_chars(&mut app, &workspace, "b");
+        assert_eq!(active_input_text(&app, &workspace), "b");
+
+        // From here, the window lays out only when it's built, like a real one on its next frame.
+        app.update(|ctx| ctx.defer_unit_test_scene_builds());
+        for (key, typed) in [("a", "a"), ("b", "bb"), ("a", "aa")] {
+            workspace.update(&mut app, |workspace, ctx| {
+                workspace.switch_tab_set(key.to_string(), Default::default(), ctx);
+            });
+            type_chars(&mut app, &workspace, key);
+            assert_eq!(
+                active_input_text(&app, &workspace),
+                typed,
+                "a key right after showing {key} goes to its input"
+            );
+        }
+    });
+}
+
+#[test]
+fn test_keys_typed_before_the_next_frame_go_to_the_new_tab() {
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        let workspace = mock_workspace(&mut app);
+        workspace.update(&mut app, |workspace, ctx| {
+            open_tabs(workspace, 2, ctx);
+            workspace.activate_tab(0, ctx);
+        });
+        type_chars(&mut app, &workspace, "0");
+
+        app.update(|ctx| ctx.defer_unit_test_scene_builds());
+        for (tab, typed) in [(1, "1"), (0, "00"), (1, "11")] {
+            workspace.update(&mut app, |workspace, ctx| workspace.activate_tab(tab, ctx));
+            type_chars(&mut app, &workspace, &tab.to_string());
+            assert_eq!(
+                active_input_text(&app, &workspace),
+                typed,
+                "a key right after activating tab {tab} goes to its input"
+            );
+        }
+    });
+}

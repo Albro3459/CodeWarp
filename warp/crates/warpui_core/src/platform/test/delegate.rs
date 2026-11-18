@@ -1,4 +1,5 @@
 use std::any::Any;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
@@ -42,6 +43,24 @@ pub struct IntegrationTestDelegate {
 
 pub struct Window {
     callbacks: WindowCallbacks,
+    /// Each `render_scene` and `request_redraw` since the last [`Window::take_draw_calls`].
+    draw_calls: RefCell<Vec<DrawCall>>,
+}
+
+/// A call that hands a window a scene or asks it to draw.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DrawCall {
+    /// A scene to draw on the next frame instead of building one.
+    RenderScene,
+    /// A request to build and draw a new scene on the next frame, dropping one handed over.
+    RequestRedraw,
+}
+
+impl Window {
+    #[cfg(test)]
+    pub fn take_draw_calls(&self) -> Vec<DrawCall> {
+        std::mem::take(&mut self.draw_calls.borrow_mut())
+    }
 }
 
 impl AppDelegate {
@@ -81,8 +100,13 @@ impl platform::WindowManager for WindowManager {
         _window_options: WindowOptions,
         callbacks: WindowCallbacks,
     ) -> Result<()> {
-        self.windows
-            .insert(window_id, Rc::new(Window { callbacks }));
+        self.windows.insert(
+            window_id,
+            Rc::new(Window {
+                callbacks,
+                draw_calls: Default::default(),
+            }),
+        );
         Ok(())
     }
 
@@ -470,9 +494,13 @@ impl platform::WindowContext for Window {
         Some(2048)
     }
 
-    fn render_scene(&self, _scene: Rc<Scene>) {}
+    fn render_scene(&self, _scene: Rc<Scene>) {
+        self.draw_calls.borrow_mut().push(DrawCall::RenderScene);
+    }
 
-    fn request_redraw(&self) {}
+    fn request_redraw(&self) {
+        self.draw_calls.borrow_mut().push(DrawCall::RequestRedraw);
+    }
 
     fn request_frame_capture(
         &self,

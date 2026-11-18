@@ -702,6 +702,9 @@ pub struct AppContext {
     /// cursor if that view goes away.
     pub(crate) cursor_updated_for_view: Option<(WindowId, EntityId)>,
     is_unit_test: bool,
+    /// Unit tests normally build a window's scene as soon as it's invalidated. When this is set,
+    /// test windows wait for an explicit build, as real windows wait for their next frame.
+    defer_unit_test_scene_builds: bool,
 
     termination_result: OnceLock<TerminationResult>,
 
@@ -842,6 +845,7 @@ impl AppContext {
             on_draw_frame_error_callback: None,
             cursor_updated_for_view: None,
             is_unit_test,
+            defer_unit_test_scene_builds: false,
             termination_result: Default::default(),
             zoom_factor: ZoomFactor::default(),
             view_to_window: Default::default(),
@@ -2537,6 +2541,9 @@ impl AppContext {
                 }
             }),
             event_callback: Box::new(move |event, ctx| {
+                if event.targets_current_focus() {
+                    ctx.build_scene_if_focus_moved(window_id);
+                }
                 let last_mouse_moved_event: Rc<RefCell<Option<Event>>> =
                     ctx.get_last_mouse_moved_event(window_id);
                 match event {
@@ -2694,7 +2701,7 @@ impl AppContext {
                         // invalidation → build_scene → synthetic MouseMoved → invalidation
                         // loop that pins the main thread and starves the async executor. Those
                         // builds rely on the normal platform redraw path instead.
-                        if ctx.is_unit_test
+                        if (ctx.is_unit_test && !ctx.defer_unit_test_scene_builds)
                             || (cfg!(feature = "integration_tests")
                                 && !cfg!(feature = "defer_scene_build"))
                         {
@@ -2914,6 +2921,56 @@ impl AppContext {
             // And finally fall back to using the default window position.
             (_, _) => (WindowBounds::Default, WindowStyle::Normal),
         }
+    }
+
+    /// Builds a window's scene before an event for the focused view (see
+    /// [`Event::targets_current_focus`]) if focus moved since its last build.
+    ///
+    /// Elements decide whether to take keys from the focus they saw when the window was last laid
+    /// out, and platforms lay a window out on its next frame. Without this, a key that arrives
+    /// between a focus change and that frame, such as one typed right after switching tabs, goes
+    /// to the view that had focus before. The new scene goes to the platform window, so the next
+    /// frame draws it instead of building another one, unless something changes in between.
+    ///
+    /// Mouse events don't build: they're tested against the last built scene, which is usually
+    /// the one on screen, so a click lands where it was aimed. After a build here, the new scene
+    /// isn't on screen until the next frame, so a click in between is tested against a layout
+    /// that isn't drawn yet.
+    fn build_scene_if_focus_moved(&mut self, window_id: WindowId) {
+        let Some(presenter) = self.presenter(window_id) else {
+            return;
+        };
+        // A presenter that's borrowed is in the middle of building or dispatching, so it can't be
+        // rebuilt here.
+        let Ok(focused_view_at_build) = presenter
+            .try_borrow_mut()
+            .map(|presenter| presenter.focused_view_at_build())
+        else {
+            return;
+        };
+        if focused_view_at_build == self.focused_view_id(window_id)
+            || !self.has_pending_window_invalidations(window_id)
+        {
+            return;
+        }
+        let Some(window) = self.windows().platform_window(window_id) else {
+            return;
+        };
+        let scene = self.build_scene(window_id, window.as_ctx());
+        window.render_scene(scene);
+    }
+
+    /// Whether anything in the window changed since its scene was last built.
+    fn has_pending_window_invalidations(&self, window_id: WindowId) -> bool {
+        self.window_invalidations.contains_key(&window_id)
+            || autotracking::windows_with_invalidations().contains(&window_id)
+    }
+
+    /// Makes unit test windows wait for an explicit build instead of building their scene as soon
+    /// as they're invalidated, as real windows wait for their next frame.
+    #[cfg(any(test, feature = "test-util"))]
+    pub fn defer_unit_test_scene_builds(&mut self) {
+        self.defer_unit_test_scene_builds = true;
     }
 
     /// Builds a new scene for the given window.
