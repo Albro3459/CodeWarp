@@ -108,11 +108,15 @@
     // and the latest thread is shown then
     let thread = null;
     let showThreadHook;
+    // The key last passed to the hook. T3 sends the thread again on every warp-ready, and showing
+    // it again would tell T3 twice
+    let shownKey = null;
     Object.defineProperty(window, 'warpPanelShowThread', {
       configurable: true,
       get: () => showThreadHook,
       set(hook) {
         showThreadHook = hook;
+        shownKey = null;
         // Warp sets the hook while it starts, so call it after that returns
         queueMicrotask(showThread);
       },
@@ -227,13 +231,16 @@
       // Every pane reads the hash when it connects, so it changes right before the tabs do. Without
       // the hook, Warp hasn't started yet or is a build with one tab list for every thread
       setPtyParam('default_cwd', thread.cwd);
-      if (!thread.key) return;
+      if (!thread.key || thread.key === shownKey) return;
       setPtyParam('thread', thread.key);
       if (typeof showThreadHook === 'function') {
         showThreadHook(thread.key, blocks ?? undefined);
+        shownKey = thread.key;
         knownThreads.add(thread.key);
         unloadedThreads.delete(thread.key);
         startupAdopted = true;
+        // T3 keeps a draft for its Warp shells only once Warp has shown it
+        if (embedded) toParent({ type: 'warp-thread-shown', key: thread.key });
       }
     }
 
@@ -523,6 +530,9 @@
         tabId = await takeTabId(newTabId());
         json = null;
       }
+      // Shells are tagged with the page whose layout lists them, so T3 closes only this page's
+      // shells of a discarded draft. Warp starts after this, so its first pane has the tag
+      setPtyParam('page', tabId);
       phase('layoutLoaded');
       return { tabId, json };
     })();
@@ -1058,6 +1068,10 @@
       // The only message the parent can count on being heard: it answers each one, including after
       // a reload inside the frame, with warp-thread, warp-routed-keys and warp-visibility
       toParent({ type: 'warp-ready' });
+      // Again with the tab id this page holds the lock for, which may differ from the one in a
+      // duplicated tab's copied sessionStorage. The first can't wait for it, since T3 answers it
+      // with the thread whose blocks Warp starts with
+      layout.then(({ tabId }) => toParent({ type: 'warp-ready', tabId }));
     }
   </script>
 </body>
