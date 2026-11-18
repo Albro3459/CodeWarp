@@ -244,6 +244,17 @@
       }
     }
 
+    // Warp calls it when one of a thread's notifications is clicked (focus_notified_pane in
+    // app/src/workspace/view/tab_sets.rs), the shown thread's too, since T3 may be on a thread
+    // without Warp. T3 opens the thread and sends it back like any thread, and Warp focuses the
+    // notified pane once it shows the thread. Without T3 there's no thread to open, and Warp leaves
+    // the click alone
+    if (embedded) {
+      window.warpPanelOpenThread = (key) => {
+        if (typeof key === 'string' && key) toParent({ type: 'warp-open-thread', key });
+      };
+    }
+
     // Finished blocks of the panes, as Warp reads them (`{ "<pane>": [block, ...] }`), or null when
     // there are none or they can't be read in time
     async function fetchBlocks(panes) {
