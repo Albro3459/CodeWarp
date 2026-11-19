@@ -71,3 +71,19 @@ As in PR #4 (`4b68b3de`, then `048a67ae` and its drop in `74f5310b`), the Rust c
 - Warp: remote host detection for wrapper SSH, nested SSH, docker-like sessions and local sessions, beside the existing link tests.
 - Web: remote path helpers, the store's `openRemoteFile`, the frame host's message handling.
 - Bench: `surface.mjs links` gains an SSH part that runs only when `BENCH_SSH_HOST` names a host.
+
+## Results
+
+Built Nov 19, 2026. `surface.mjs links` with `BENCH_SSH_HOST=cloudgateway-chi` passes 22 of 22 on a release bundle: the 13 local checks plus the 9 SSH ones. Warp reported the host as `ubuntu@cloudlaunch` (the remote `hostname`, not the alias typed after `ssh`), and the label shows that.
+
+Found while testing:
+
+- **Cmd+click left a text selection open.** The click's mouse-down starts a selection, and its mouse-up only ends one the last layout saw starting. The host took the focus first, so the next click back in Warp stretched the selection from the link, and Warp underlined no paths until another click cleared it. Local links had it too. Warp now ends the selection when it hands a link to the host.
+- **Between commands the prompt's block has no session**, and a remote block's paths fell through to the local resolver, as before this change. The block's own session now stands in.
+- **The test host drops bursts of new SSH connections.** Feature traffic rides Warp's one connection, and the bench's own checks share one more.
+
+Open:
+
+- A tab whose session ended re-reads on show and replaces the editor with the error. Unsaved edits stay in the client and come back in a tab from a new session, since a reconnect takes over the same tab.
+- fish as the remote login shell is untested.
+- The Warp change needs a matching patch in panelwarp's `warp-patches/` when it goes upstream.
