@@ -112,6 +112,7 @@ export const REMOTE_COMMAND = `sh -c 'eval "$(dd bs=1 count=${SCRIPT_BYTES.byteL
 const WarpSshErrorReason = Schema.Literals([
   "invalid-socket",
   "ended",
+  "moved",
   "missing",
   "not-file",
   "denied",
@@ -134,7 +135,13 @@ const fail = (reason: WarpSshErrorReason, message: string) =>
 type RemoteFolderEntry = { readonly name: string; readonly isDir: boolean };
 
 export type RemoteRead =
-  | { readonly kind: "file"; readonly contents: string; readonly version: string }
+  | {
+      readonly kind: "file";
+      readonly contents: string;
+      readonly version: string;
+      /** The SSH connection it was read through, which a save must still go through */
+      readonly connection: string;
+    }
   | { readonly kind: "folder"; readonly entries: ReadonlyArray<RemoteFolderEntry> };
 
 export type RemoteWrite =
@@ -215,6 +222,9 @@ export class WarpSsh extends Context.Service<
       readonly socketPath: string;
       readonly path: string;
       readonly version: string;
+      /** The connection the file was read through. Another one, like a new master at the same
+       * socket path after an ssh to a host with the same user and hostname, refuses the save */
+      readonly connection: string;
       readonly contents: string;
     }) => Effect.Effect<RemoteWrite, WarpSshError>;
   }
@@ -229,7 +239,8 @@ const make = Effect.gen(function* () {
 
   /**
    * A ControlMaster socket Warp's SSH wrapper made: `~/.ssh/<session id>`, a socket owned by
-   * this server's user. A missing one means the SSH session ended
+   * this server's user. A missing one means the SSH session ended. Returns an id for the master
+   * behind it: a new one makes a new socket file, also at the same path
    */
   const checkSocket = Effect.fnUntraced(function* (socketPath: string) {
     if (posix.dirname(socketPath) !== sshFolder || !SESSION_NAME.test(posix.basename(socketPath))) {
@@ -243,6 +254,8 @@ const make = Effect.gen(function* () {
     if (info.value.type !== "Socket" || (uid !== null && owner !== uid)) {
       return yield* fail("invalid-socket", "That isn't a Warp SSH session.");
     }
+    const born = Option.getOrNull(info.value.birthtime) ?? Option.getOrNull(info.value.mtime);
+    return `${info.value.dev}:${Option.getOrNull(info.value.ino)}:${born?.getTime()}`;
   });
 
   const runInScope = Effect.fnUntraced(function* (
@@ -325,8 +338,15 @@ const make = Effect.gen(function* () {
     socketPath: string,
     data: Uint8Array,
     timeout: Duration.Duration,
+    expectedConnection?: string,
   ) {
-    yield* checkSocket(socketPath);
+    const connection = yield* checkSocket(socketPath);
+    if (expectedConnection !== undefined && connection !== expectedConnection) {
+      return yield* fail(
+        "moved",
+        "This file was read over an earlier SSH session. Choose whether to save it over this one.",
+      );
+    }
     const input = new Uint8Array(SCRIPT_BYTES.byteLength + data.byteLength);
     input.set(SCRIPT_BYTES);
     input.set(data, SCRIPT_BYTES.byteLength);
@@ -341,7 +361,7 @@ const make = Effect.gen(function* () {
     if (Option.isNone(output)) {
       return yield* fail("failed", "The remote machine didn't answer in time.");
     }
-    return output.value;
+    return { output: output.value, connection };
   });
 
   const resolvePaths: WarpSsh["Service"]["resolvePaths"] = Effect.fn("WarpSsh.resolvePaths")(
@@ -349,7 +369,7 @@ const make = Effect.gen(function* () {
       const absolutePaths = candidates.map((candidate) => remoteAbsolutePath(cwd, home, candidate));
       const unique = [...new Set(absolutePaths.filter((path) => path !== null))];
       if (unique.length === 0) return absolutePaths.map(() => null);
-      const output = yield* run(
+      const { output } = yield* run(
         socketPath,
         encoder.encode(`stat\n${unique.length}\n${unique.map((path) => `${path}\n`).join("")}`),
         RESOLVE_TIMEOUT,
@@ -366,7 +386,11 @@ const make = Effect.gen(function* () {
   );
 
   const read: WarpSsh["Service"]["read"] = Effect.fn("WarpSsh.read")(function* (socketPath, path) {
-    const output = yield* run(socketPath, encoder.encode(`read\n${path}\n`), TRANSFER_TIMEOUT);
+    const { output, connection } = yield* run(
+      socketPath,
+      encoder.encode(`read\n${path}\n`),
+      TRANSFER_TIMEOUT,
+    );
     const { header, body } = splitHeader(output);
     if (header === "dir") {
       const entries = new TextDecoder()
@@ -383,7 +407,12 @@ const make = Effect.gen(function* () {
     if (header.startsWith("file ")) {
       const contents = decodeText(body);
       if (contents === null) return yield* fail("binary", `${path} isn't a text file.`);
-      return { kind: "file", contents, version: header.slice("file ".length) } satisfies RemoteRead;
+      return {
+        kind: "file",
+        contents,
+        version: header.slice("file ".length),
+        connection,
+      } satisfies RemoteRead;
     }
     return yield* scriptError(header, path);
   });
@@ -392,6 +421,7 @@ const make = Effect.gen(function* () {
     socketPath,
     path,
     version,
+    connection,
     contents,
   }) {
     const bytes = encoder.encode(contents);
@@ -399,7 +429,7 @@ const make = Effect.gen(function* () {
     const data = new Uint8Array(head.byteLength + bytes.byteLength);
     data.set(head);
     data.set(bytes, head.byteLength);
-    const output = yield* run(socketPath, data, TRANSFER_TIMEOUT);
+    const { output } = yield* run(socketPath, data, TRANSFER_TIMEOUT, connection);
     const { header, body } = splitHeader(output);
     if (header.startsWith("saved ")) {
       return { status: "saved", version: header.slice("saved ".length) } satisfies RemoteWrite;

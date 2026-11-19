@@ -46,6 +46,7 @@ const decodeWrite = Schema.decodeUnknownEffect(
         Schema.isMaxLength(256),
         Schema.makeFilter((version) => version !== "" && !version.includes("\n")),
       ),
+      connection: Schema.String.check(Schema.isMaxLength(256)),
       contents: Schema.String,
     }),
   ),
@@ -74,6 +75,7 @@ const readBody = Effect.gen(function* () {
 const STATUS_BY_REASON = {
   "invalid-socket": 400,
   ended: 410,
+  moved: 412,
   missing: 404,
   "not-file": 422,
   denied: 403,

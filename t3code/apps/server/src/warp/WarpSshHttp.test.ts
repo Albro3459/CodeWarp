@@ -120,14 +120,19 @@ const makeHome = Effect.gen(function* () {
   const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3ssh" });
   yield* fs.makeDirectory(path.join(home, ".ssh"));
   const socketPath = path.join(home, ".ssh", "4242");
-  const server = NodeNet.createServer((connection) => connection.destroy());
-  yield* Effect.acquireRelease(
-    Effect.callback<void>((resume) => {
-      server.listen(socketPath, () => resume(Effect.void));
-    }),
-    () => Effect.callback<void>((resume) => void server.close(() => resume(Effect.void))),
-  );
-  return { home, socketPath };
+  let server = NodeNet.createServer((connection) => connection.destroy());
+  const listen = Effect.callback<void>((resume) => {
+    server.listen(socketPath, () => resume(Effect.void));
+  });
+  const close = Effect.callback<void>((resume) => void server.close(() => resume(Effect.void)));
+  yield* Effect.acquireRelease(listen, () => close);
+  /** A new master at the same path, as after `ssh` to another host from the same Warp pane */
+  const replaceMaster = Effect.gen(function* () {
+    yield* close;
+    server = NodeNet.createServer((connection) => connection.destroy());
+    yield* listen;
+  });
+  return { home, socketPath, replaceMaster };
 });
 
 const sshLayer = (home: string, shell: string | null, shFolder: string | null = null) =>
@@ -164,6 +169,7 @@ it.effect("refuses bodies over 6 MiB and requests outside the limits", () =>
         socketPath,
         path: "/a",
         version: "1 1",
+        connection: "1",
         contents: "a".repeat(5 * 1024 * 1024 + 1),
       })).status,
     ).toBe(413);
@@ -181,9 +187,10 @@ it.effect("refuses bodies over 6 MiB and requests outside the limits", () =>
       ["read", { socketPath, path: "a.txt" }],
       ["read", { socketPath, path: "/a\0" }],
       ["read", { socketPath, path: `/${longest}` }],
-      ["file", { socketPath, path: "/a", contents: "" }],
-      ["file", { socketPath, path: "/a", version: "", contents: "" }],
-      ["file", { socketPath, path: "/a", version: "1\n2", contents: "" }],
+      ["file", { socketPath, path: "/a", connection: "1", contents: "" }],
+      ["file", { socketPath, path: "/a", version: "1 1", contents: "" }],
+      ["file", { socketPath, path: "/a", version: "", connection: "1", contents: "" }],
+      ["file", { socketPath, path: "/a", version: "1\n2", connection: "1", contents: "" }],
     ] as const) {
       expect((yield* request(route, body)).status).toBe(400);
     }
@@ -239,7 +246,7 @@ it.layer(NodeServices.layer)("Warp SSH routes", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const { home, socketPath } = yield* makeHome;
+      const { home, socketPath, replaceMaster } = yield* makeHome;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-warp-ssh-remote-" });
       const folder = path.join(root, "a b");
       const hostile = path.join(folder, "it's $(touch pwned); `touch pwned`.txt");
@@ -330,6 +337,8 @@ it.layer(NodeServices.layer)("Warp SSH routes", (it) => {
         expect(read.body.kind).toBe("file");
         expect(read.body.contents).toBe("Hello, World\n");
         const version = read.body.version as string;
+        const connection = read.body.connection as string;
+        expect(connection).toMatch(/^\d+:\d+:\d+$/);
 
         for (const [file, status, reason] of [
           [path.join(folder, "missing.txt"), 404, "missing"],
@@ -345,6 +354,7 @@ it.layer(NodeServices.layer)("Warp SSH routes", (it) => {
           socketPath,
           path: path.join(folder, "link.txt"),
           version,
+          connection,
           contents: "Hello, edited\n",
         });
         expect(saved.status).toBe(200);
@@ -357,6 +367,7 @@ it.layer(NodeServices.layer)("Warp SSH routes", (it) => {
           socketPath,
           path: hostile,
           version,
+          connection,
           contents: "Mine\n",
         });
         expect(conflict).toEqual({
@@ -368,10 +379,26 @@ it.layer(NodeServices.layer)("Warp SSH routes", (it) => {
           socketPath,
           path: hostile,
           version: conflict.body.version,
+          connection,
           contents: "Mine\n",
         });
         expect(overwritten.status).toBe(200);
         expect(yield* fs.readFileString(hostile)).toBe("Mine\n");
+
+        // A new master at the same path is another connection, maybe to another host with the
+        // same user and hostname, so a save read over the old one is refused
+        yield* replaceMaster;
+        const moved = yield* request("file", {
+          socketPath,
+          path: hostile,
+          version: overwritten.body.version,
+          connection,
+          contents: "Elsewhere\n",
+        });
+        expect([moved.status, moved.body.reason]).toEqual([412, "moved"]);
+        expect(yield* fs.readFileString(hostile)).toBe("Mine\n");
+        const reread = yield* request("read", { socketPath, path: hostile });
+        expect(reread.body.connection).not.toBe(connection);
 
         // Saves never create files or write folders, and leave no staging file behind
         for (const [file, status] of [
@@ -379,7 +406,13 @@ it.layer(NodeServices.layer)("Warp SSH routes", (it) => {
           [path.join(folder, "sub"), 422],
         ] as const) {
           expect(
-            (yield* request("file", { socketPath, path: file, version, contents: "" })).status,
+            (yield* request("file", {
+              socketPath,
+              path: file,
+              version,
+              connection: reread.body.connection,
+              contents: "",
+            })).status,
           ).toBe(status);
         }
         expect(yield* fs.exists(path.join(folder, "new.txt"))).toBe(false);
