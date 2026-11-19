@@ -39,7 +39,7 @@ const resolvePathsHandler = Effect.gen(function* () {
   if (body._tag === "Failure") {
     return body.failure.reason._tag === "RequestParseError" &&
       body.failure.reason.reason === "BodyTooLarge"
-      ? HttpServerResponse.text("Request is larger than 2.5 MiB", { status: 413 })
+      ? HttpServerResponse.text("Request is larger than 5 MiB", { status: 413 })
       : HttpServerResponse.text("Bad Request", { status: 400 });
   }
   const input = yield* decodeRequest(body.success).pipe(Effect.option);
