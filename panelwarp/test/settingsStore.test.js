@@ -247,3 +247,73 @@ test('entries.json values that are not strings are dropped', async (t) => {
   await f.store.load();
   assert.deepEqual(f.events, [{ changes: { SomeState: '"two"' }, origin: undefined }]);
 });
+
+test('writeFile replaces a settings file the editor read and hands subscribers the change at once', async (t) => {
+  const f = fixture(t);
+  await f.store.save({ FontSize: '"14"' });
+  const read = f.readFile('settings.toml');
+  f.events.length = 0;
+  const edited = '[appearance.text]\nfont_size = 19\n';
+  assert.deepEqual(await f.store.writeFile('settings.toml', edited, read), { status: 'saved' });
+  assert.equal(f.readFile('settings.toml'), edited);
+  assert.deepEqual(f.events, [{ changes: { FontSize: '"19"' }, origin: undefined }]);
+  const header = f.readFile('keybindings.yaml');
+  assert.deepEqual(await f.store.writeFile('keybindings.yaml', bindings, header), { status: 'saved' });
+  assert.deepEqual(f.events.at(-1), { changes: { CustomKeybindings: JSON.stringify(bindings) }, origin: undefined });
+  // A retry whose first answer was lost finds its own text there
+  const count = f.events.length;
+  assert.deepEqual(await f.store.writeFile('keybindings.yaml', bindings, header), { status: 'saved' });
+  assert.equal(f.events.length, count);
+});
+
+test('writeFile compares the file without a leading BOM, which T3 drops when it reads', async (t) => {
+  const f = fixture(t);
+  await f.store.load();
+  f.writeFile('keybindings.yaml', `\uFEFF${bindings}`);
+  const edited = `${bindings}"workspace:toggle_command_palette": none\n`;
+  assert.deepEqual(await f.store.writeFile('keybindings.yaml', edited, bindings), { status: 'saved' });
+  assert.equal(f.readFile('keybindings.yaml'), edited);
+  assert.deepEqual(await f.store.writeFile('keybindings.yaml', bindings, `\uFEFF${edited}`), {
+    status: 'conflict',
+    current: edited,
+  });
+});
+
+test('writeFile refuses a file that takes the entries over 2 MiB', async (t) => {
+  const f = fixture(t);
+  await f.store.load();
+  const large = `# ${'x'.repeat(2 * 1024 * 1024)}\n${bindings}`;
+  const refused = await f.store.writeFile('keybindings.yaml', large, '');
+  assert.equal(refused.status, 'invalid');
+  assert.match(refused.message, /2 MiB/);
+  assert.equal(fs.existsSync(f.file('keybindings.yaml')), false);
+});
+
+test('writeFile reads a missing file as empty', async (t) => {
+  const f = fixture(t);
+  await f.store.load();
+  assert.deepEqual(await f.store.writeFile('keybindings.yaml', bindings, ''), { status: 'saved' });
+  assert.equal(f.readFile('keybindings.yaml'), bindings);
+});
+
+test('writeFile refuses a file that changed since the editor read it, and TOML that does not parse', async (t) => {
+  const f = fixture(t);
+  await f.store.save({ FontSize: '"14"' });
+  const read = f.readFile('settings.toml');
+  await f.store.save({ FontSize: '"16"' });
+  const current = f.readFile('settings.toml');
+  f.events.length = 0;
+  assert.deepEqual(await f.store.writeFile('settings.toml', '[appearance.text]\nfont_size = 19\n', read), {
+    status: 'conflict',
+    current,
+  });
+  const invalid = await f.store.writeFile('settings.toml', '[broken', current);
+  assert.equal(invalid.status, 'invalid');
+  assert.match(invalid.message, /./);
+  // Warp parses keybindings.yaml itself
+  const header = f.readFile('keybindings.yaml');
+  assert.deepEqual(await f.store.writeFile('keybindings.yaml', ': [', header), { status: 'saved' });
+  assert.equal(f.readFile('settings.toml'), current);
+  assert.throws(() => f.store.writeFile('entries.json', '{}', ''), /not a settings file/);
+  assert.throws(() => f.store.writeFile('../settings.toml', '', ''), /not a settings file/);
+});

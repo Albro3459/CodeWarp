@@ -9,6 +9,7 @@ import {
   isMacPlatform,
   US_SHIFTED_TO_UNSHIFTED_KEYS,
 } from "@t3tools/shared/keybindings";
+import { isAbsolutePath, workspaceRelativeFilePath } from "@t3tools/shared/path";
 
 import { effectiveShortcutsForCommand } from "../../keybindings";
 
@@ -120,5 +121,46 @@ export function warpRoutedKeyEvent(
     altKey: shortcut.altKey,
     bubbles: true,
     cancelable: true,
+  };
+}
+
+const MAX_FILE_PATH_LENGTH = 4096;
+
+// Warp passes whatever digits it found, and some tools count from 0 (pylint's `a.py:1:0`)
+const isLineNumber = (value: unknown): value is number | null =>
+  value === null || (Number.isSafeInteger(value) && (value as number) >= 0);
+
+// The folder holding a `/` or `\` separated path. A root is its own folder
+function parentFolder(path: string): string {
+  const trimmed = path.replace(/[\\/]+$/, "");
+  const separator = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  if (separator < 0) return path;
+  const parent = trimmed.slice(0, separator + 1);
+  return /^([A-Za-z]:)?[\\/]$/.test(parent) ? parent : parent.slice(0, -1);
+}
+
+/**
+ * Where the file surface opens a path from Warp's page: workspace-relative inside the thread's
+ * workspace, the host path elsewhere. Reveal opens the folder holding it. The path comes from
+ * terminal output, so a malformed message gives null. T3 takes no column, so it is only checked
+ */
+export function warpFileTarget(
+  message: unknown,
+  workspaceRoot: string | null,
+): { readonly path: string; readonly line: number | undefined } | null {
+  if (typeof message !== "object" || message === null) return null;
+  const { type, path, line, column } = message as Record<string, unknown>;
+  if (type !== "warp-open-file" && type !== "warp-reveal-file") return null;
+  if (typeof path !== "string" || path.length > MAX_FILE_PATH_LENGTH || !isAbsolutePath(path)) {
+    return null;
+  }
+  if (type === "warp-reveal-file") {
+    const folder = parentFolder(path);
+    return { path: workspaceRelativeFilePath(folder, workspaceRoot) ?? folder, line: undefined };
+  }
+  if (!isLineNumber(line) || !isLineNumber(column)) return null;
+  return {
+    path: workspaceRelativeFilePath(path, workspaceRoot) ?? path,
+    line: line !== null && line > 0 ? line : undefined,
   };
 }

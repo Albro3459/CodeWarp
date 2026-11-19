@@ -995,6 +995,10 @@ impl Session {
         self.info.hostname.as_str()
     }
 
+    pub fn spawning_session_id(&self) -> Option<SessionId> {
+        self.info.spawning_session_id
+    }
+
     pub fn session_type(&self) -> SessionType {
         self.session_type.lock().clone()
     }
