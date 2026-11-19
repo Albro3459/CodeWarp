@@ -469,16 +469,38 @@ async function openSettledShelf(page) {
 
 /** Opens a sidebar row's thread by its row id, which stays put when the sidebar reorders */
 async function gotoRow(t3, row) {
-  const before = t3.page.url();
+  const threadPath = `/${row.split(':').at(-1)}`;
   const locator = t3.page.locator(`${THREAD_ROW}[data-sidebar-row="${row}"]`);
-  const moved = (timeout) =>
-    t3.page.waitForURL((url) => url.toString() !== before, { timeout }).then(() => true, () => false);
+  const opened = (timeout) =>
+    t3.page.waitForURL((url) => url.pathname.endsWith(threadPath), { timeout }).then(() => true, () => false);
+  // What the page saw of the click, for the log when it opens nothing
+  const watchClick = () =>
+    locator.evaluate((element) => {
+      window.__benchRowClick = { element, events: [] };
+      for (const type of ['pointerdown', 'pointerup', 'click']) {
+        document.addEventListener(type, (event) => {
+          const watched = window.__benchRowClick;
+          if (watched?.element !== element) return;
+          watched.events.push(`${type} ${element.contains(event.target) ? 'on the row' : `on ${event.target.tagName}`}, row ${element.isConnected ? 'attached' : 'detached'}`);
+        }, { capture: true, once: true });
+      }
+    });
+  const clickSeen = () =>
+    t3.page.evaluate(() => {
+      const { element, events } = window.__benchRowClick;
+      return `${events.join('; ') || 'no pointer events'}, row now ${element.isConnected ? 'attached' : 'detached'}`;
+    });
+  await watchClick();
   await locator.click();
-  // T3 0.1.10's page drops input for under a second after the bench creates a thread, so a click
-  // on its new row can do nothing. Only clicks again when the route didn't already show the row
-  const alreadyThere = new URL(before).pathname.endsWith(`/${row.split(':').at(-1)}`);
-  if (!alreadyThere && !(await moved(2000))) await locator.click();
-  await moved(10000);
+  // T3's sidebar drops presses on a row for 500 ms after something other than the user moved it
+  // (t3code/apps/web/src/components/Sidebar.shiftGuard.ts), like a thread the bench just created
+  // over RPC, so it clicks again once that has passed
+  if (!(await opened(2000))) {
+    console.log(`  the click on row ${row} opened nothing (${await clickSeen()}), clicking again`);
+    await watchClick();
+    await locator.click();
+    if (!(await opened(10000))) console.log(`  the second click on row ${row} opened nothing either (${await clickSeen()})`);
+  }
   await sleep(800);
 }
 
