@@ -1,6 +1,6 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { useMemo, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, fakeTimers, render } from "../../../test/render";
@@ -17,7 +17,8 @@ function ThreadProbe(props: {
 }) {
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
-  const ref = useMemo(() => threadRef(props.threadId), [props.threadId]);
+  // The React Compiler keeps this ref while the thread stays the same
+  const ref = threadRef(props.threadId);
   useFocusComposerOnThreadOpen(
     ref,
     root,
