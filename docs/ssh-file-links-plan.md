@@ -1,0 +1,73 @@
+# File links in SSH sessions: plan
+
+Plan from Nov 19, 2026, for branch `warp-ssh-file-links` (from `warp-stage-1` at `c6ce1656`). It builds on the file links from PR #4 (see "File links" in [warp-surface-plan.md](warp-surface-plan.md)).
+
+## Goal
+
+In a Warpified `ssh <host>` session, Cmd+click on a path the remote shell printed opens that remote file in T3's file surface. The file is editable and saves back over SSH. A remote folder opens in a folder view listed over SSH, and its entries open the same way.
+
+Out of scope, unchanged from today:
+- Docker exec and other remote sessions that Warp's SSH wrapper didn't start get no links.
+- Plain `ssh` without the wrapper links local paths, as in desktop Warp, since its output belongs to the local shell.
+- Local links work as before.
+
+## Decisions
+
+1. **Reuse Warp's own SSH connection.** The wrapper runs `ssh -o ControlMaster=yes -o ControlPath=$HOME/.ssh/<session id>` on T3's machine (`warp/app/assets/bundled/bootstrap/bash_body.sh:1244`, `SSH_SOCKET_DIR` from `warp/app/src/terminal/remote_tty/event_loop.rs:189`). T3's server runs beside the PTYs, so it can multiplex commands through that socket. That means no new login, no prompt and no second authentication. A new connection from the server was rejected: the typed destination isn't stored, `user@hostname` from the shell may not resolve from here, and it could prompt or use other keys.
+2. **Only Warp-owned masters.** The socket must be `<server home>/.ssh/<digits>`, a socket, owned by the server's user. A session that attached to the user's own ControlMaster (`WARP_SSH_REUSE_CONTROL_MASTER=1`, off by default) has a socket elsewhere and gets no links.
+3. **No new connection when the session ended.** The server runs `ssh -F none -o ControlMaster=no -o ControlPath=<socket> -o ProxyCommand=/usr/bin/false -o BatchMode=yes -o ConnectTimeout=5 -T t3-warp-ssh <command>`. `-F none` keeps the user's config out (no `RemoteCommand`, `Match exec` or `ProxyJump`). If the master is gone, ssh falls back to a normal connection, and the failing `ProxyCommand` ends that in about 10 ms with exit 255. The fixed destination `t3-warp-ssh` is never resolved: the master ignores it, and a `ProxyCommand` skips DNS. A missing socket is caught before ssh runs. Both give "The SSH session to `<host>` ended".
+4. **Warp sends the remote host with the link.** A file link carries an optional remote host: socket path, user, hostname and remote home. Warp finds it by walking from the block's session up its spawning sessions while the hostname matches the block's. The first SSH wrapper session found is used only if the session that spawned it is on T3's machine. Nested SSH (`ssh a`, then `ssh b` from `a`) has its socket on `a`, so it gets no links. New host hooks (`warpPanelResolveRemotePaths`, `warpPanelOpenRemoteFile`) carry it. A host page without them, like VS Code's, leaves remote output unlinked as today.
+5. **A remote file is a file surface with a `remote` field**, like `attachment`. The tab title is the file name. The panel header reads `user@hostname:/abs/path`. Persisted tabs come back after a reload, and fail with the "session ended" error once the SSH session is gone. Re-clicking in the new session opens it again.
+6. **Its own small panel.** `WarpRemoteFilePanel` reads through the new routes and reuses `EditableFileSurface` with save sessions, like Warp's settings files. FilePreviewPanel's reads, previews and folder tree all go through the workspace RPC, so threading a remote source through it would touch most of its 1,900 lines. The remote panel has a plain list for folders (folders first, then files, plus the parent folder) and no previews. Binary files and files over 5 MiB show an error.
+7. **Saves keep the file in place.** A save stages the new text in a temp file on the remote, checks the version, then copies the temp file into the opened path with `cat tmp > path`. This keeps the file's mode, owner, ACLs, hard links and symlinks (the link's target gets the text). An atomic rename would replace a symlink with a regular file, give the file our owner, and need write access to the folder. The cost: a reader at the same moment can see a partly written file, and a full disk can leave it short. Staging first means a dropped connection never touches the file. Only existing regular files are written. A save never creates, renames or deletes anything.
+8. **Conflicts work like Warp's settings files.** A read returns a version, the output of POSIX `cksum` (CRC and byte count). A save sends it back, and the remote compares it with the file's current `cksum` in the same invocation, right before the copy. A mismatch refuses the save and returns the current text, and the panel offers "Discard my edits" and "Save mine over it". The check and the copy are a few milliseconds apart in one remote shell, not one atomic step. CRC is enough to notice someone else's edit. It's no defence against a remote that wants to fool us, and a remote that wants to change the file can do so anyway.
+
+## Remote protocol
+
+Every invocation runs the same constant command, so nothing from terminal output ever reaches a shell command line:
+
+```
+sh -c 'eval "$(dd bs=1 count=<script length> 2>/dev/null)"'
+```
+
+sshd hands it to the remote login shell. It has no backslash, newline, `!` or nested single quote, so bash, zsh, fish, sh and csh all pass the single-quoted part to `sh` unchanged. `dd bs=1` reads exactly the script from stdin and nothing more. The script is a constant POSIX `sh` program kept in `t3code/apps/server/src/warp/WarpSsh.ts`. The rest of stdin is data: the operation, then one value per line. Paths are absolute and can't contain a newline or NUL (the server refuses them). Script and data both go on stdin, and the server writes all of it in one go.
+
+| Operation | Input after the op line | Output |
+| --- | --- | --- |
+| `stat` | count, then that many paths | One line per path: `d` folder, `f` other existing file, `-` missing |
+| `read` | path | `dir`, then `d <name>` or `f <name>` per entry (names with a newline left out, at most 5,000). Or `file <version>`, then the bytes. Or `error <code>` |
+| `write` | path, version, byte count, then the bytes to EOF | `saved <version>`, `conflict <version>` then the current bytes, or `error <code>` |
+
+Error codes: `missing`, `not-file`, `denied`, `too-large`, `staging`, `short`, `write-failed`. The server maps them to messages. Relative paths and `~` are resolved by the server with POSIX path rules, against the block's remote cwd and the remote home Warp reported, so the script only ever sees absolute paths.
+
+## Server
+
+`t3code/apps/server/src/warp/WarpSsh.ts` (service) and `WarpSshHttp.ts` (routes), registered beside `WarpFilesHttp` in `server.ts`:
+
+- `POST /api/warp/ssh/resolve-paths` `{ socketPath, cwd, home, candidates }` returns `[{ absolutePath, isDir } | null]`
+- `POST /api/warp/ssh/read` `{ socketPath, path }` returns `{ kind: "file", contents, version }` or `{ kind: "folder", entries }`
+- `PUT /api/warp/ssh/file` `{ socketPath, path, version, contents }` returns `{ version }`, or 409 `{ current, version }` on a conflict
+
+Each needs terminal:operate through `authenticateMediaRequest`, like the other Warp routes, and the same origin checks. Request bodies are capped at 5 MiB plus room for JSON. ssh's stdout is capped at 5 MiB plus a header (the process is killed past it). Timeouts are 10 s to resolve and 30 s to read or save. ssh's own spawn helpers in `@t3tools/ssh` collect output without a cap, so the service spawns `ssh` itself with `resolveSshCommand` and `baseSshArgs` (BatchMode, no TTY, no `RemoteCommand`).
+
+## Security model
+
+Terminal output from a remote machine is hostile input, and so is everything a Warpified shell reports about itself, including the socket path in its SSH hook.
+
+- **Paths and text are data.** The remote command is constant. Paths, versions and file text travel on stdin, so they're safe whatever the remote shell is and whatever the path contains.
+- **The socket path is checked on every request.** It must resolve to exactly `<server home>/.ssh/<1–20 digits>`, `lstat` must say socket (no symlinks), and its owner must be the server's user. Anything else is a 400 before ssh runs.
+- **ssh can't be steered.** `-F none` ignores config files. The destination is a fixed word. Options come before it, and nothing from the request becomes an ssh argument except the checked socket path.
+- **Routes** need terminal:operate, which already lets the caller type into the same SSH session, so they add no new power. They use the existing cookie and origin checks.
+- **Bounds:** 512 candidates of up to 4,096 characters, 5 MiB bodies and files, 5,000 folder entries, capped ssh output, timeouts.
+- **Known limit.** A hostile remote can print a fake SSH hook naming another live Warp session's socket. A click in its output would then open that path on the other session's host, under a label the remote also chose. It needs the user to click, reaches nothing the user's own terminal can't, and no check on T3's side can tell which host a master socket leads to.
+
+## Where the Warp change lives
+
+As in PR #4 (`4b68b3de`, then `048a67ae` and its drop in `74f5310b`), the Rust change is a commit in `warp/`. panelwarp's matching `warp-patches/` patch goes upstream separately and is dropped when a panelwarp pull brings it in, so this repo gains no patch file. No panelwarp PR is opened from this branch.
+
+## Tests
+
+- Server: the script against real `sh` with temp files (stat, read, write, conflict, short input, paths with spaces, quotes, `$()` and leading dashes), socket validation, route auth and limits.
+- Warp: remote host detection for wrapper SSH, nested SSH, docker-like sessions and local sessions, beside the existing link tests.
+- Web: remote path helpers, the store's `openRemoteFile`, the frame host's message handling.
+- Bench: `surface.mjs links` gains an SSH part that runs only when `BENCH_SSH_HOST` names a host.

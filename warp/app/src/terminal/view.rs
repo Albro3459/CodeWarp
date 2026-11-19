@@ -17420,17 +17420,24 @@ impl TerminalView {
                     #[cfg(all(feature = "file_links", not(feature = "local_fs")))]
                     GridHighlightedLink::File(file_link) => {
                         let path = file_link.get_inner().absolute_path.clone();
-                        vec![
+                        let mut items = vec![
                             MenuItemFields::new("Open in editor")
                                 .with_on_select_action(TerminalAction::OpenGridLink(
                                     highlighted_link.clone(),
                                 ))
                                 .into_item(),
-                            MenuItemFields::new("Reveal in Explorer")
-                                .with_on_select_action(TerminalAction::ShowInFileExplorer(
-                                    path.clone(),
-                                ))
-                                .into_item(),
+                        ];
+                        // The host reveals paths on its own machine
+                        if file_link.get_inner().remote.is_none() {
+                            items.push(
+                                MenuItemFields::new("Reveal in Explorer")
+                                    .with_on_select_action(TerminalAction::ShowInFileExplorer(
+                                        path.clone(),
+                                    ))
+                                    .into_item(),
+                            );
+                        }
+                        items.push(
                             MenuItemFields::new("Copy path")
                                 .with_on_select_action(TerminalAction::ContextMenu(
                                     ContextMenuAction::CopyUrl {
@@ -17438,7 +17445,8 @@ impl TerminalView {
                                     },
                                 ))
                                 .into_item(),
-                        ]
+                        );
+                        items
                     }
                     GridHighlightedLink::Hyperlink { uri, .. } => {
                         // OSC 8 hyperlink right-click. "Copy link" copies the

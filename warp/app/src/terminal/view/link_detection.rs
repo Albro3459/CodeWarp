@@ -14,7 +14,7 @@ cfg_if::cfg_if! {
     if #[cfg(feature = "file_links")] {
         use crate::{
             terminal::model::grid::grid_handler,
-            util::file_link::FileLink,
+            util::file_link::{FileLink, RemoteFileHost},
         };
         use std::path::PathBuf;
         use unicode_general_category::{get_general_category, GeneralCategory};
@@ -26,7 +26,7 @@ cfg_if::cfg_if! {
 
 #[cfg(all(feature = "file_links", any(test, not(feature = "local_fs"))))]
 use {
-    crate::terminal::model::session::{Session, Sessions},
+    crate::terminal::model::session::{IsSSHWrapperSession, Session, Sessions},
     std::{collections::HashSet, sync::Arc},
 };
 
@@ -556,6 +556,15 @@ impl super::TerminalView {
     }
 }
 
+/// Where the paths in a block are: the folder relative paths start from, and the machine when
+/// it isn't this one.
+#[cfg(feature = "file_links")]
+struct FileLinkScope {
+    cwd: String,
+    #[cfg(not(feature = "local_fs"))]
+    remote: Option<RemoteFileHost>,
+}
+
 /// A path to check for a possible file link, with the grid range it would highlight.
 #[cfg(feature = "file_links")]
 struct PathCandidate {
@@ -577,10 +586,10 @@ impl super::TerminalView {
         from_editor: TerminalEditor,
         ctx: &mut ViewContext<Self>,
     ) {
-        match self.file_link_working_directory(position, ctx) {
+        match self.file_link_scope(position, ctx) {
             // Check if we are hovering on any file path. Don't scan for file path
             // if user is hovering from an editor like vim or nano.
-            Some(path) if matches!(from_editor, TerminalEditor::No) => {
+            Some(scope) if matches!(from_editor, TerminalEditor::No) => {
                 let possible_paths: Vec<_> = self
                     .model
                     .lock()
@@ -588,7 +597,7 @@ impl super::TerminalView {
                     .collect();
                 let max_columns = self.size_info.columns;
                 let candidates = Self::path_candidates(&possible_paths, max_columns);
-                self.validate_path_candidates(path, possible_paths, candidates, ctx);
+                self.validate_path_candidates(scope, possible_paths, candidates, ctx);
             }
             _ if self.highlighted_link.take(&mut self.model.lock()).is_some() => {
                 ctx.reset_cursor();
@@ -600,14 +609,14 @@ impl super::TerminalView {
 
     /// The directory relative paths at `position` are relative to.
     #[cfg(feature = "local_fs")]
-    fn file_link_working_directory(
+    fn file_link_scope(
         &self,
         position: WithinModel<Point>,
         ctx: &mut ViewContext<Self>,
-    ) -> Option<String> {
+    ) -> Option<FileLinkScope> {
         // For AltScreen we scan for relative path with the current working directory.
         // For BlockList we scan for relative path with the pwd of the hovered block.
-        match position {
+        let cwd = match position {
             WithinModel::AltScreen(_) => self.pwd_if_local(ctx),
             WithinModel::BlockList(inner) => self
                 .model
@@ -616,18 +625,20 @@ impl super::TerminalView {
                 .block_at(inner.block_index)
                 .filter(|block| !self.is_block_considered_remote(block.session_id(), None, ctx)) // Don't scan for file links if the block is on remote sessions
                 .and_then(|block| block.pwd().map(String::from)),
-        }
+        }?;
+        Some(FileLinkScope { cwd })
     }
 
-    /// The directory relative paths at `position` are relative to. Every session counts as
-    /// remote over the remote PTY, so this compares hostnames instead: the host resolves paths
-    /// on its own machine, so blocks from a Warpified SSH or container session get no file links.
+    /// The directory relative paths at `position` are relative to, and their machine. Every
+    /// session counts as remote over the remote PTY, so this compares hostnames instead. Blocks
+    /// from a session Warp's SSH wrapper started on this machine link through its SSH connection,
+    /// and blocks from other remote sessions, like containers, get no file links.
     #[cfg(not(feature = "local_fs"))]
-    fn file_link_working_directory(
+    fn file_link_scope(
         &self,
         position: WithinModel<Point>,
         ctx: &mut ViewContext<Self>,
-    ) -> Option<String> {
+    ) -> Option<FileLinkScope> {
         let model = self.model.lock();
         let block_list = model.block_list();
         let block = match position {
@@ -644,12 +655,58 @@ impl super::TerminalView {
             .active_block()
             .session_id()
             .and_then(|id| sessions.get(id));
-        if let (Some(hostname), Some(active_session)) = (hostname, active_session)
-            && Self::is_on_other_host(&hostname, active_session, sessions)
-        {
-            return None;
+        let remote = match (hostname, active_session) {
+            (Some(hostname), Some(active_session))
+                if Self::is_on_other_host(&hostname, active_session.clone(), sessions) =>
+            {
+                let block_session = sessions.get(block.session_id()?)?;
+                Some(Self::remote_file_host(&hostname, block_session, sessions)?)
+            }
+            _ => None,
+        };
+        Some(FileLinkScope {
+            cwd: block.pwd()?.to_owned(),
+            remote,
+        })
+    }
+
+    /// The SSH connection a block on `hostname` can reach its files through: the first session
+    /// Warp's SSH wrapper started, walking up from `session` while the hostname stays the same.
+    /// Only a wrapper run on this machine has its ControlMaster socket here, and only one Warp
+    /// owns gives a socket the host accepts. None for anything else, like a container.
+    #[cfg(any(test, not(feature = "local_fs")))]
+    pub(super) fn remote_file_host(
+        hostname: &str,
+        session: Arc<Session>,
+        sessions: &Sessions,
+    ) -> Option<RemoteFileHost> {
+        let mut session = session;
+        let mut seen = HashSet::new();
+        while seen.insert(session.id()) && session.hostname().eq_ignore_ascii_case(hostname) {
+            let parent = session
+                .spawning_session_id()
+                .and_then(|id| sessions.get(id));
+            if let IsSSHWrapperSession::Yes {
+                socket_path,
+                external_control_master,
+            } = session.ssh_wrapper_session()
+            {
+                let parent = parent?;
+                if *external_control_master
+                    || Self::is_on_other_host(parent.hostname(), parent.clone(), sessions)
+                {
+                    return None;
+                }
+                return Some(RemoteFileHost {
+                    socket_path: socket_path.to_string_lossy().into_owned(),
+                    user: session.user().to_owned(),
+                    hostname: session.hostname().to_owned(),
+                    home: session.home_dir().map(String::from),
+                });
+            }
+            session = parent?;
         }
-        block.pwd().map(String::from)
+        None
     }
 
     /// Whether `hostname` is another machine than the pane's first session, found by following
@@ -766,6 +823,7 @@ impl super::TerminalView {
             Some(Self::create_valid_link(
                 absolute_path,
                 is_dir,
+                None,
                 candidate,
                 possible_paths,
             ))
@@ -795,7 +853,7 @@ impl super::TerminalView {
     #[cfg(feature = "local_fs")]
     fn validate_path_candidates(
         &mut self,
-        working_directory: String,
+        scope: FileLinkScope,
         possible_paths: Vec<WithinModel<grid_handler::PossiblePath>>,
         candidates: Vec<PathCandidate>,
         ctx: &mut ViewContext<Self>,
@@ -812,7 +870,7 @@ impl super::TerminalView {
             .name("Compute file paths".into())
             .spawn(move || {
                 let link = Self::first_existing_candidate(
-                    &working_directory,
+                    &scope.cwd,
                     candidates,
                     &possible_paths,
                     shell_launch_data.as_ref(),
@@ -830,12 +888,12 @@ impl super::TerminalView {
         );
     }
 
-    /// Highlights the first candidate that exists, as checked by the host app. A newer scan
-    /// aborts the previous one.
+    /// Highlights the first candidate that exists, as checked by the host app, on the remote
+    /// machine for a remote scope. A newer scan aborts the previous one.
     #[cfg(not(feature = "local_fs"))]
     fn validate_path_candidates(
         &mut self,
-        working_directory: String,
+        scope: FileLinkScope,
         possible_paths: Vec<WithinModel<grid_handler::PossiblePath>>,
         candidates: Vec<PathCandidate>,
         ctx: &mut ViewContext<Self>,
@@ -847,8 +905,13 @@ impl super::TerminalView {
             .iter()
             .map(|candidate| candidate.path.path.clone())
             .collect();
+        let remote_json = scope
+            .remote
+            .as_ref()
+            .and_then(|remote| serde_json::to_string(remote).ok());
+        let remote = scope.remote;
         self.file_link_scan_handle = Some(ctx.spawn(
-            crate::platform::wasm::resolve_paths_in_host(working_directory, paths),
+            crate::platform::wasm::resolve_paths_in_host(scope.cwd, paths, remote_json),
             move |me, resolved, ctx| {
                 let link =
                     candidates
@@ -859,6 +922,7 @@ impl super::TerminalView {
                             Some(Self::create_valid_link(
                                 PathBuf::from(resolved.absolute_path),
                                 resolved.is_dir,
+                                remote.clone(),
                                 candidate,
                                 &possible_paths,
                             ))
@@ -871,6 +935,7 @@ impl super::TerminalView {
     fn create_valid_link(
         absolute_path: PathBuf,
         is_dir: bool,
+        remote: Option<RemoteFileHost>,
         candidate: PathCandidate,
         possible_paths: &[WithinModel<grid_handler::PossiblePath>],
     ) -> WithinModel<FileLink> {
@@ -882,6 +947,7 @@ impl super::TerminalView {
             absolute_path,
             is_dir,
             line_and_column_num: candidate.path.line_and_column_num,
+            remote,
         };
 
         match &possible_paths[candidate.possible_path_index] {
@@ -922,11 +988,22 @@ impl super::TerminalView {
                 .line_and_column_num
                 .map(|arg| (Some(arg.line_num as u32), arg.column_num.map(|c| c as u32)))
                 .unwrap_or((None, None));
-            crate::platform::wasm::open_file_in_host(
-                &link.absolute_path.to_string_lossy(),
-                line,
-                column,
-            );
+            let path = link.absolute_path.to_string_lossy();
+            match &link.remote {
+                Some(remote) => {
+                    if let Ok(remote_json) = serde_json::to_string(remote) {
+                        crate::platform::wasm::open_remote_file_in_host(
+                            &remote_json,
+                            &path,
+                            line,
+                            column,
+                        );
+                    }
+                }
+                None => {
+                    crate::platform::wasm::open_file_in_host(&path, line, column);
+                }
+            }
         }
     }
 }
