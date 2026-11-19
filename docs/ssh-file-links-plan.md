@@ -74,7 +74,7 @@ As in PR #4 (`4b68b3de`, then `048a67ae` and its drop in `74f5310b`), the Rust c
 
 ## Results
 
-Built Nov 19, 2026. `surface.mjs links` with `BENCH_SSH_HOST=cloudgateway-chi` passes 22 of 22 on a release bundle: the 13 local checks plus the 9 SSH ones. Warp reported the host as `ubuntu@cloudlaunch` (the remote `hostname`, not the alias typed after `ssh`), and the label shows that.
+Built Nov 19, 2026. `surface.mjs links` with `BENCH_SSH_HOST=cloudgateway-chi` passes 24 of 24 on a release bundle: the 13 local checks plus the 11 SSH ones, among them unsaved edits surviving `exit` and a reconnect from a new tab. Warp reported the host as `ubuntu@cloudlaunch` (the remote `hostname`, not the alias typed after `ssh`), and the label shows that.
 
 Found while testing:
 

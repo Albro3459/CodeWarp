@@ -1561,7 +1561,8 @@ const sshFileHas = async (file, text) => {
  * entries over SSH, and after `exit` a save says the session ended. Writes only in BENCH_SSH_DIR,
  * and leaves its hello.txt holding "Hello, World" */
 async function sshLinksChecks(t3, warp, shot) {
-  const reset = () => onSshHost(`mkdir -p ${SSH_DIR} && printf 'Hello, World\\n' > ${SSH_DIR}/hello.txt`);
+  const reset = () =>
+    onSshHost(`mkdir -p ${SSH_DIR} && printf 'Hello, World\\n' > ${SSH_DIR}/hello.txt && chmod 664 ${SSH_DIR}/hello.txt`);
   reset();
   try {
     return await sshLinksSteps(t3, warp, shot);
@@ -1678,10 +1679,37 @@ async function sshLinksSteps(t3, warp, shot) {
     expect('an entry in the remote folder opens the remote file', opened !== null, `editor ${JSON.stringify(await editorText(t3))}`);
   }
 
+  // Unsaved edits outlive a dropped session: an edit the host refuses stays unsaved, the tab keeps
+  // it beside the error after `exit`, and a click from a new session saves it
+  const fileTab = page.locator('[data-right-panel-tab-list] [data-active-tab]', { hasText: 'hello.txt' }).first();
+  onSshHost(`chmod a-w ${file}`);
+  await typeAtEnd(t3, ' kept');
+  const refused = await within(10000, async () => (await saveStatus(t3))?.text.includes('Permission denied'));
+  await backToWarp();
+  await runInFocusedPane(t3, warp, 'exit');
+  await fileTab.click();
+  const kept = await within(10000, async () =>
+    (await surface()).alert.includes('SSH session ended') && (await editorText(t3))?.includes('again kept'));
+  await shot('ssh-dropped');
+  expect('after the session ends, unsaved edits stay on screen beside the error', refused !== null && kept !== null,
+    `refused ${refused !== null}, alert ${JSON.stringify((await surface()).alert)}, editor ${JSON.stringify(await editorText(t3))}`);
+  onSshHost(`chmod 664 ${file}`);
+  await backToWarp();
+  // The wrapper names its socket after the local shell, so a new Warp tab gives a new one
+  await openWarpTab(t3, warp);
+  await runInFocusedPane(t3, warp, `ssh ${SSH_HOST}`);
+  await runInFocusedPane(t3, warp, `cd ${SSH_DIR}`);
+  const reconnect = await openRemote('reconnect', file, file, 'hello.txt');
+  const newSocket = reconnect.sent[0]?.[3]?.socketPath;
+  const savedAfter = await within(15000, () => sshFileHas(file, 'again kept'));
+  expect('a click from a new session saves the edits the old one couldn\'t',
+    reconnect.took != null && newSocket !== undefined && newSocket !== host?.socketPath && savedAfter !== null,
+    `sent ${JSON.stringify(reconnect.sent)}, host has ${JSON.stringify(onSshHost(`cat ${file}`))}, editor ${JSON.stringify(await editorText(t3))}, status ${JSON.stringify(await saveStatus(t3))}`);
+
   // After exit, a save says the session ended
   await backToWarp();
   await runInFocusedPane(t3, warp, 'exit');
-  await page.locator('[data-right-panel-tab-list] [data-active-tab]', { hasText: 'hello.txt' }).first().click();
+  await fileTab.click();
   await sleep(1000);
   const ended = await within(10000, async () => (await surface()).alert.includes('SSH session ended'));
   if (ended === null && (await editorText(t3)) !== null) await typeAtEnd(t3, ' after exit');
@@ -1698,6 +1726,10 @@ async function sshLinksSteps(t3, warp, shot) {
   const local = await hoverUntil(t3, warp, (answer) => !answer.remote && answer.result.some((r) => r?.absolutePath === localFile));
   expect('after exit, a local path resolves on this machine again', local !== null, `${localFile}`);
   await clickInput();
+  // The tab the reconnect opened
+  await assertWarpFocused(t3);
+  await page.keyboard.press('Meta+w');
+  await sleep(700);
 
   return results;
 }
