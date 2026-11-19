@@ -136,14 +136,14 @@ export function keepFocusOnNavigation(threadRef: ScopedThreadRef): void {
 
 /**
  * Restores composer, terminal or Warp focus; explicit terminal navigation takes precedence.
- * `focusWarp` is unset where Warp can't run.
+ * `focusWarp` returns false where Warp can't take the focus.
  */
 export function restoreFocusOnThreadEnter(
   threadRef: ScopedThreadRef,
   content: {
     readonly root: HTMLElement;
     readonly focusComposer: () => void;
-    readonly focusWarp?: (() => void) | null;
+    readonly focusWarp?: (() => boolean) | null;
   },
 ): () => void {
   const threadKey = scopedThreadKey(threadRef);
@@ -193,8 +193,8 @@ export function restoreFocusOnThreadEnter(
       : null;
     if (previous === "composer") {
       content.focusComposer();
-    } else if (previous === "warp" && panelSurface?.kind === "warp" && content.focusWarp) {
-      content.focusWarp();
+    } else if (previous === "warp" && panelSurface?.kind === "warp" && content.focusWarp?.()) {
+      // Warp takes it once it shows this thread's tabs
     } else if (
       typeof previous === "object" &&
       ((drawer.terminalOpen &&

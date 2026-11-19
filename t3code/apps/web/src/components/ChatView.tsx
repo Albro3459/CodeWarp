@@ -2179,7 +2179,8 @@ export default function ChatView(props: ChatViewProps) {
     !embedded,
     terminalUiState.terminalOpen,
     isCoarsePointer ? ignoreComposerFocus : focusComposerStable,
-    isCoarsePointer || warpUnavailableReason !== null ? null : focusWarpOnThreadOpen,
+    focusWarpOnThreadOpen,
+    !isCoarsePointer && warpUnavailableReason === null,
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window focus listener that refocuses the composer after the window regains focus on a fine pointer

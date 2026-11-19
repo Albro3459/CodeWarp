@@ -110,7 +110,7 @@ function mountThread(threadId: string, environmentId = "env") {
     composer,
     drawerState,
     mountTerminal,
-    enter: (focusWarp: (() => void) | null = null) =>
+    enter: (focusWarp: (() => boolean) | null = null) =>
       restoreFocusOnThreadEnter(ref, { root, focusComposer: () => composer.focus(), focusWarp }),
     [Symbol.dispose]: () => root.remove(),
   };
@@ -196,7 +196,9 @@ describe("thread focus restoration", () => {
     const frame = document.createElement("iframe");
     frame.setAttribute("data-warp-frame", "");
     frame.srcdoc = '<textarea style="width:100%;height:100%"></textarea>';
-    const loaded = new Promise((resolve) => frame.addEventListener("load", resolve, { once: true }));
+    const loaded = new Promise((resolve) =>
+      frame.addEventListener("load", resolve, { once: true }),
+    );
     document.body.append(frame);
     await loaded;
     return { frame, [Symbol.dispose]: () => frame.remove() };
@@ -216,7 +218,11 @@ describe("thread focus restoration", () => {
     thread.composer.focus();
 
     let warpRequests = 0;
-    using _leave = { [Symbol.dispose]: thread.enter(() => warpRequests++) };
+    const requestWarp = () => {
+      warpRequests++;
+      return true;
+    };
+    using _leave = { [Symbol.dispose]: thread.enter(requestWarp) };
 
     expect(warpRequests).toBe(1);
     expect(document.activeElement).toBe(thread.composer);
@@ -237,8 +243,13 @@ describe("thread focus restoration", () => {
       if (reason === "hidden") useRightPanelStore.getState().close(thread.ref);
 
       let warpRequests = 0;
+      const requestWarp = () => {
+        warpRequests++;
+        return true;
+      };
       using _leave = {
-        [Symbol.dispose]: thread.enter(reason === "hidden" ? () => warpRequests++ : null),
+        // An unavailable Warp turns the request down
+        [Symbol.dispose]: thread.enter(reason === "hidden" ? requestWarp : () => false),
       };
 
       expect(warpRequests).toBe(0);
