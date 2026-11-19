@@ -61,7 +61,7 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   const preview =
     promptPreview.length > 0
       ? promptPreview
-      : attachmentCount > 0
+      : composerDraftHasUserContent(composer)
         ? `${attachmentCount} attachment${attachmentCount === 1 ? "" : "s"}`
         : "Empty draft";
   const accessibility = resolveSidebarRowAccessibility({
