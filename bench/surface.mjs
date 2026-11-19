@@ -470,8 +470,15 @@ async function openSettledShelf(page) {
 /** Opens a sidebar row's thread by its row id, which stays put when the sidebar reorders */
 async function gotoRow(t3, row) {
   const before = t3.page.url();
-  await t3.page.locator(`${THREAD_ROW}[data-sidebar-row="${row}"]`).click();
-  await t3.page.waitForURL((url) => url.toString() !== before, { timeout: 10000 }).catch(() => {});
+  const locator = t3.page.locator(`${THREAD_ROW}[data-sidebar-row="${row}"]`);
+  const moved = (timeout) =>
+    t3.page.waitForURL((url) => url.toString() !== before, { timeout }).then(() => true, () => false);
+  await locator.click();
+  // T3 0.1.10's page drops input for under a second after the bench creates a thread, so a click
+  // on its new row can do nothing. Only clicks again when the route didn't already show the row
+  const alreadyThere = new URL(before).pathname.endsWith(`/${row.split(':').at(-1)}`);
+  if (!alreadyThere && !(await moved(2000))) await locator.click();
+  await moved(10000);
   await sleep(800);
 }
 
