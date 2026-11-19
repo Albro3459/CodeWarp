@@ -207,6 +207,7 @@ export function RightPanelSurfaceContent(props: {
       return (
         <Suspense fallback={null}>
           <WarpSurface
+            threadRef={threadRef}
             cwd={props.files.workspaceRoot ?? null}
             visible={visible}
             keybindings={props.keybindings}

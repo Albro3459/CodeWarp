@@ -132,7 +132,14 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
   };
 }
 
-function fileSaveKey({ environmentId, cwd, relativePath }: FileSaveTarget): string {
+/** Save sessions for files that persist somewhere other than the workspace, like Warp's settings */
+export type FileSaveSessions = {
+  readonly acquire: (target: FileSaveTarget, onPendingChange: FilePendingListener) => () => void;
+  /** `previous` is the text the editor showed before this change */
+  readonly change: (target: FileSaveTarget, contents: string, previous: string) => void;
+};
+
+export function fileSaveKey({ environmentId, cwd, relativePath }: FileSaveTarget): string {
   return `${environmentId}\u0000${cwd}\u0000${relativePath}`;
 }
 
@@ -165,11 +172,12 @@ const fileSaveSessions = createFileSaveSessions({
 export function useFileSaveSession(
   { environmentId, cwd, relativePath }: FileSaveTarget,
   onPendingChange: FilePendingListener,
+  sessions: FileSaveSessions = fileSaveSessions,
 ): void {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the lease is a mount-scoped external resource; React runs every unmount cleanup before mount setups, so a surface switch flushes before the next surface recovers.
   useEffect(
-    () => fileSaveSessions.acquire({ environmentId, cwd, relativePath }, onPendingChange),
-    [environmentId, cwd, relativePath, onPendingChange],
+    () => sessions.acquire({ environmentId, cwd, relativePath }, onPendingChange),
+    [environmentId, cwd, relativePath, onPendingChange, sessions],
   );
 }
 

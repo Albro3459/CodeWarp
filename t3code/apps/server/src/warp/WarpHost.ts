@@ -13,6 +13,7 @@ import * as Mime from "effect/http/Mime";
 
 import * as ServerConfig from "../config.ts";
 import { shouldExcludeTerminalEnvKey } from "../terminal/Manager.ts";
+import { type SettingsFileName, settingsFilePath } from "./WarpSettings.ts";
 
 const CONFIG_TOKEN = "__WARP_T3_CONFIG__";
 const requireFromHere = NodeModule.createRequire(import.meta.url);
@@ -72,13 +73,21 @@ const requirePtyHost: StartPtyHost = (panelwarpDir, options) => {
   return ensurePtyHost(options);
 };
 
-/** Mirrors panelwarp's `shellLaunch`: Warp supports zsh, bash and fish */
-const hostPageConfig = (shell: string | undefined) => {
+/**
+ * The shell mirrors panelwarp's `shellLaunch`: Warp supports zsh, bash and fish. The settings
+ * files' paths go with the page's requests to open them in T3's file editor.
+ */
+const hostPageConfig = (
+  shell: string | undefined,
+  settingsFiles: Record<SettingsFileName, string>,
+) => {
   const name = (shell ?? "").replace(/^.*\//, "").replace(/^-/, "");
-  const config =
-    shell && (name === "zsh" || name === "bash" || name === "fish")
+  const config = {
+    ...(shell && (name === "zsh" || name === "bash" || name === "fish")
       ? { shell: name, shellPath: shell }
-      : { shell: "zsh", shellPath: "/bin/zsh" };
+      : { shell: "zsh", shellPath: "/bin/zsh" }),
+    settingsFiles,
+  };
   // Sits inside a <script> element
   return JSON.stringify(config).replaceAll("<", "\\u003c");
 };
@@ -94,7 +103,10 @@ export const make = Effect.fn("WarpHost.make")(function* (
   const rawBundleDir = yield* Config.String("T3CODE_WARP_BUNDLE_DIR").pipe(Config.option);
   const rawPanelwarpDir = yield* Config.String("T3CODE_PANELWARP_DIR").pipe(Config.option);
   const shell = yield* Config.String("SHELL").pipe(Config.option);
-  const pageConfig = hostPageConfig(Option.getOrUndefined(shell));
+  const pageConfig = hostPageConfig(Option.getOrUndefined(shell), {
+    "settings.toml": settingsFilePath(path, stateDir, "settings.toml"),
+    "keybindings.yaml": settingsFilePath(path, stateDir, "keybindings.yaml"),
+  });
 
   const isDirectory = (dir: string) =>
     fileSystem.stat(dir).pipe(

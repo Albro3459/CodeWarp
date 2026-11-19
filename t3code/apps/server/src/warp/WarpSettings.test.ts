@@ -47,6 +47,7 @@ it.layer(
       const store: WarpSettings.SettingsStore = {
         load: async () => null,
         save: async () => undefined,
+        writeFile: async () => ({ status: "saved" }),
         subscribe: () => () => undefined,
         close: () => {
           closes++;
@@ -86,6 +87,7 @@ it.layer(
           return load.promise;
         },
         save: async () => undefined,
+        writeFile: async () => ({ status: "saved" }),
         subscribe: (listener) => {
           listeners.add(listener);
           return () => listeners.delete(listener);
@@ -150,6 +152,24 @@ it.layer(
 
       const third = yield* settings.connect;
       expect(third.snapshot).toEqual({ FontSize: '"14"', SomeState: '{"a":1}' });
+
+      // An edit from T3's file editor reaches every connection, the editor having none
+      const settingsPath = path.join(settingsDir, "settings.toml");
+      const expected = yield* fs.readFileString(settingsPath);
+      const edit = { name: "settings.toml", path: settingsPath, expected } as const;
+      expect(
+        yield* settings.writeFile({ ...edit, contents: "[appearance.text]\nfont_size = 19\n" }),
+      ).toEqual({ status: "saved" });
+      expect(yield* Queue.take(first.changes)).toEqual({ FontSize: '"19"' });
+      expect(yield* Queue.take(second.changes)).toEqual({ FontSize: '"19"' });
+      const written = yield* fs.readFileString(settingsPath);
+      expect(yield* settings.writeFile({ ...edit, contents: "[x]\n" })).toEqual({
+        status: "conflict",
+        current: written,
+      });
+      const invalid = yield* settings.writeFile({ ...edit, expected: written, contents: "[x" });
+      expect(invalid.status).toBe("invalid");
+      expect(yield* fs.readFileString(settingsPath)).toBe(written);
     }),
   );
 });

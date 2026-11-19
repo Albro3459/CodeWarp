@@ -181,6 +181,14 @@ The next startup loads these on any browser or device. One copy per T3 install, 
 
 Known limits, from step 6's reviews: a save into a `settings.toml` with a syntax error is dropped, but the page that made it keeps its value until it reloads, since the store doesn't tell it what it kept. A batch resent after a lost `saved` can revert another browser's change made in between (the last writer wins). On Linux, a settings folder deleted and recreated by another tool within 100 ms can leave the store without a watcher until T3 restarts; this machine is macOS.
 
+**Editing the files in T3 (Nov 16).** Warp's "Open settings file" and a new "Open keybindings file" button on its keyboard shortcuts page open the two files in T3's file surface, editable. T3's editor writes only inside known workspaces, on purpose, and these files are outside every one, so they save through Warp's own route instead of widening that guard:
+- `PUT /api/warp/settings/file {name, path, expected, contents}` needs `terminal:operate` and `settings:write`. It takes only the two file names, and `path` must be the server's own file, so no client path is ever written. It writes through the settings store's queue, so every open Warp applies the change at once.
+- It refuses TOML that doesn't parse (422, shown in the editor) and refuses a save when the file isn't `expected` (409), the text the editor showed before the edit. So an old copy can't silently undo a change made in Warp, in another tab or on disk. The editor keeps the user's text, pauses autosave and offers "Discard my edits" or "Save mine over it".
+- The host page reports the server's two paths with `warp-ready`, and only those exact paths are editable, only in the environment serving the page. Before Warp loads in the tab, the files show read-only with "Open Warp in this tab to edit this file."
+- The host page posts `warp-settings-changed` when the settings socket reports a change or confirms a save, and T3 re-reads the open files, also when a file is opened again. A file without unsaved edits shows the change.
+- Accepted limits: a change made in Warp still rewrites settings.toml without comments, valid half-typed TOML applies live while typing, and comment-only edits don't reach other tabs until their next save.
+- Checked by `surface.mjs settings-file`.
+
 Later: the one-time import from `~/.warp`, and deciding what the VS Code panel settings (`host.keys_to_host`, `host.memory_warning_gb`, history sync) mean in T3 or hiding them.
 
 ### 11. Saved layout, so a reload keeps its shells
@@ -234,7 +242,7 @@ Stage 1 work (about 20 files and 250 to 400 lines of small gates):
 
 **As built in step 7.** Every gate above landed, plus what the reviews found missing:
 - the changelog check and the free-model list fetch
-- the settings sidebar's "Open settings file", which opened a code editor tab because T3's host page doesn't take it
+- the settings sidebar's "Open settings file", which opened a code editor tab because T3's host page doesn't take it. It came back on Nov 16, shown when the host page defines its hook, and opens the file in T3's file surface (decision 10)
 - the resource center binding, which appears once the tab bar avatar is off
 - the tab bar's toolbar editor
 - the palette toggles of the AI, agent, code review and Drive settings pages, which have no names, so the hidden-bindings list couldn't catch them
@@ -253,7 +261,11 @@ Later, after the evaluation:
 - **Not building hidden views.** The opt-in lazy element trees from measurements.md took a fresh page from 30.3 to 24.3 MB and a tab from 2.8 to 2.1 MB in a scratch build, and cover AI and other views without touching them. The hazard found then, agent blocks locking the model during layout, does not arise with the Agent view off. The allocation probe prices it first.
 - **Compiling out leaves**, chosen from a size profile of the wasm: the host AI path, the agents panel, the AI and account settings pages, the cloud agent views, and the code editor, file tree and global search under `local_fs`. An estimated 1 to 4 MB of wasm over one to three weeks, unverified until the profile runs.
 
-**File links.** With the host hooks gone from T3's page, paths in output are not clickable, at no cost. URLs still open. Later, file links can open in T3's file surface with no Rust change: a `POST /api/warp/resolve-paths` that stats candidates on the environment (porting `panelwarp/filePaths.js` and its limits), then the parent maps the absolute path to the thread's workspace and calls T3's `openFile(ref, relativePath, line)`. T3 takes no column, and paths outside the workspace need a fallback such as Copy path.
+**File links.** Stage 1 left paths in output unclickable, since T3's page had none of the host hooks. Built after stage 1 (Nov 16): Cmd+click on a path opens it in T3's file surface.
+- `POST /api/warp/resolve-paths` (`terminal:operate`, 5 MiB body) stats the candidates under the mouse on the environment, ported from `panelwarp/filePaths.js` with its limits: 512 paths of 4,096 characters, an absolute `cwd`, `~` to home. Paths T3 refuses to read and network paths answer null. The host page dedupes, drops what the route would refuse, aborts a superseded scan and gives up after 5 s.
+- Cmd+click posts `warp-open-file` to the parent, which maps the path into the thread's workspace and calls `openFile(ref, path, line)`. Workspace files open editable at their line, files elsewhere open read-only, folders open in the folder view, and "Reveal in Explorer" opens the folder holding the path. T3 takes no column. Opening a file switches the panel away from Warp, which keeps running.
+- The claim that this needed no Rust change was wrong for remote sessions. Under `remote_tty` every session counts as remote, so a Warpified SSH or container session's paths were checked on T3's machine, and files that also exist there (`/etc/hosts`, `~/.zshrc`) linked to the wrong machine's copy. Warp now gives a block no file links when its host differs from the pane's first shell. Plain `ssh` without Warpify still links local files, as in desktop Warp. That change also went upstream as its own panelwarp PR.
+- Checked by `surface.mjs links`.
 
 ### 14. Not in the PoC
 

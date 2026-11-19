@@ -13,7 +13,10 @@ export const T3_ORIGIN = new URL(process.env.BENCH_T3_ORIGIN || 'http://localhos
 /** The dev server's state folder. A linked worktree keeps it in `<worktree>/.t3/userdata`. Never
  * the live install's userdata */
 export const T3_STATE_DIR = process.env.BENCH_T3_STATE_DIR || path.join(os.homedir(), '.t3/dev');
-if (path.resolve(T3_STATE_DIR) === path.join(os.homedir(), '.t3/userdata')) throw new Error('BENCH_T3_STATE_DIR must not be the live userdata folder');
+const realPath = (dir) => (fs.existsSync(dir) ? fs.realpathSync(dir) : path.resolve(dir));
+if (realPath(T3_STATE_DIR) === realPath(path.join(os.homedir(), '.t3/userdata'))) {
+  throw new Error('BENCH_T3_STATE_DIR must not be the live userdata folder');
+}
 
 /** panelwarp's copy of `ws`, so the bench needs no install of its own */
 export const WebSocket = createRequire(path.join(REPO, 'panelwarp/package.json'))('ws');
