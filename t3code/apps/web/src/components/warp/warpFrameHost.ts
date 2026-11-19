@@ -195,6 +195,8 @@ function createFrame() {
   frame.src = WARP_URL;
   frame.title = "Warp";
   frame.setAttribute("data-testid", "warp-frame");
+  // Lets T3 remember Warp as a thread's last focus
+  frame.setAttribute("data-warp-frame", "");
   Object.assign(frame.style, {
     position: "fixed",
     left: `${HIDDEN_OFFSET}px`,

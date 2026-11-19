@@ -45,7 +45,7 @@ import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnviron
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
 import { RightPanelSurfaceContent } from "./chat/RightPanelSurfaceContent";
-import { listSavedWarpLayouts } from "./warp/warpFrameHost";
+import { listSavedWarpLayouts, requestWarpFocusForThread } from "./warp/warpFrameHost";
 import { warpDisabledReason } from "./warp/warpSurface.logic";
 import { usePendingThreadRequests } from "./chat/usePendingThreadRequests";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
@@ -441,6 +441,9 @@ type ChatViewProps =
 const DismissedFallbackWindowSchema = Schema.NullOr(Schema.String);
 
 const ignoreComposerFocus = () => {};
+// Waits for Warp to show the thread's own tabs, so typing never reaches another thread's shell
+const focusWarpOnThreadOpen = (threadRef: ScopedThreadRef) =>
+  requestWarpFocusForThread(threadRef.threadId);
 
 export default function ChatView(props: ChatViewProps) {
   const {
@@ -2176,6 +2179,7 @@ export default function ChatView(props: ChatViewProps) {
     !embedded,
     terminalUiState.terminalOpen,
     isCoarsePointer ? ignoreComposerFocus : focusComposerStable,
+    isCoarsePointer || warpUnavailableReason !== null ? null : focusWarpOnThreadOpen,
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window focus listener that refocuses the composer after the window regains focus on a fine pointer

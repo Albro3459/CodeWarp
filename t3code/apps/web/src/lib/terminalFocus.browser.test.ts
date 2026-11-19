@@ -109,7 +109,8 @@ function mountThread(threadId: string, environmentId = "env") {
     composer,
     drawerState,
     mountTerminal,
-    enter: () => restoreFocusOnThreadEnter(ref, { root, focusComposer: () => composer.focus() }),
+    enter: (focusWarp: (() => void) | null = null) =>
+      restoreFocusOnThreadEnter(ref, { root, focusComposer: () => composer.focus(), focusWarp }),
     [Symbol.dispose]: () => root.remove(),
   };
 }
@@ -188,6 +189,56 @@ describe("thread focus restoration", () => {
 
     expect(document.activeElement).toBe(drawer.input);
   });
+
+  // Warp's iframe sits on document.body, outside the thread's root
+  function mountWarpFrame() {
+    const frame = document.createElement("iframe");
+    frame.setAttribute("data-warp-frame", "");
+    document.body.append(frame);
+    return { frame, [Symbol.dispose]: () => frame.remove() };
+  }
+
+  it("asks Warp for the focus when returning to a thread that was typing in it", () => {
+    using thread = mountThread("return-warp");
+    using _drawer = thread.mountTerminal("drawer");
+    using warp = mountWarpFrame();
+    useRightPanelStore.getState().open(thread.ref, "warp");
+    const leave = thread.enter();
+    warp.frame.focus();
+    expect(document.activeElement).toBe(warp.frame);
+    leave();
+    enterOtherThread("away-from-warp");
+    thread.composer.focus();
+
+    let warpRequests = 0;
+    using _leave = { [Symbol.dispose]: thread.enter(() => warpRequests++) };
+
+    expect(warpRequests).toBe(1);
+    expect(document.activeElement).toBe(thread.composer);
+  });
+
+  it.each(["hidden", "unavailable"] as const)(
+    "focuses the drawer instead when Warp was last focused but is %s",
+    (reason) => {
+      using thread = mountThread(`return-warp-${reason}`);
+      using drawer = thread.mountTerminal("drawer");
+      using warp = mountWarpFrame();
+      useRightPanelStore.getState().open(thread.ref, "warp");
+      const leave = thread.enter();
+      warp.frame.focus();
+      leave();
+      enterOtherThread(`away-from-warp-${reason}`);
+      if (reason === "hidden") useRightPanelStore.getState().close(thread.ref);
+
+      let warpRequests = 0;
+      using _leave = {
+        [Symbol.dispose]: thread.enter(reason === "hidden" ? () => warpRequests++ : null),
+      };
+
+      expect(warpRequests).toBe(0);
+      expect(document.activeElement).toBe(drawer.input);
+    },
+  );
 
   it("falls back to the composer when the remembered drawer terminal was closed", () => {
     using thread = mountThread("closed-remembered");

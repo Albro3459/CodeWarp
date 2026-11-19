@@ -37,7 +37,7 @@ interface TerminalFocusTarget {
 }
 
 const focusTargets = new Set<TerminalFocusTarget>();
-const lastThreadFocus = new Map<string, "composer" | { terminalId: string }>();
+const lastThreadFocus = new Map<string, "composer" | "warp" | { terminalId: string }>();
 // One request at a time: the newest terminal the user asked for wins, so an
 // older request never fires later and steals focus.
 let pendingFocus: { readonly threadKey: string; readonly terminalId: string } | null = null;
@@ -134,10 +134,17 @@ export function keepFocusOnNavigation(threadRef: ScopedThreadRef): void {
   navigationRequestThreadKey = threadKey === enteredThreadKey ? null : threadKey;
 }
 
-/** Restores composer or terminal focus; explicit terminal navigation takes precedence. */
+/**
+ * Restores composer, terminal or Warp focus; explicit terminal navigation takes precedence.
+ * `focusWarp` is unset where Warp can't run.
+ */
 export function restoreFocusOnThreadEnter(
   threadRef: ScopedThreadRef,
-  content: { readonly root: HTMLElement; readonly focusComposer: () => void },
+  content: {
+    readonly root: HTMLElement;
+    readonly focusComposer: () => void;
+    readonly focusWarp?: (() => void) | null;
+  },
 ): () => void {
   const threadKey = scopedThreadKey(threadRef);
   const requestedByHandler =
@@ -156,6 +163,9 @@ export function restoreFocusOnThreadEnter(
     if (terminal) {
       if (scopedThreadKey(terminal.threadRef) === threadKey)
         lastThreadFocus.set(threadKey, { terminalId: terminal.terminalId });
+    } else if (element.matches("[data-warp-frame]")) {
+      // Warp's one iframe sits on document.body and shows the entered thread's tabs
+      lastThreadFocus.set(threadKey, "warp");
     } else if (
       content.root.contains(element) &&
       element.closest('[data-workspace-area="composer"]')
@@ -170,19 +180,21 @@ export function restoreFocusOnThreadEnter(
       threadRef,
     );
     const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef);
-    const panelTerminal = panel.isOpen
+    const panelSurface = panel.isOpen
       ? panel.surfaces.find((surface) => surface.id === panel.activeSurfaceId)
       : null;
     if (previous === "composer") {
       content.focusComposer();
+    } else if (previous === "warp" && panelSurface?.kind === "warp" && content.focusWarp) {
+      content.focusWarp();
     } else if (
-      previous &&
+      typeof previous === "object" &&
       ((drawer.terminalOpen &&
         drawer.terminalGroups
           .find((group) => group.id === drawer.activeTerminalGroupId)
           ?.terminalIds.includes(previous.terminalId)) ||
-        (panelTerminal?.kind === "terminal" &&
-          panelTerminal.terminalIds.includes(previous.terminalId)))
+        (panelSurface?.kind === "terminal" &&
+          panelSurface.terminalIds.includes(previous.terminalId)))
     ) {
       focusTerminal(threadRef, previous.terminalId);
     } else if (drawer.terminalOpen && drawer.activeTerminalId) {

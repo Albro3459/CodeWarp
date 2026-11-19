@@ -15,6 +15,7 @@ function ThreadProbe(props: { threadId: string }) {
     true,
     false,
     () => composerRef.current?.focus(),
+    null,
   );
   return (
     <div ref={setRoot}>
