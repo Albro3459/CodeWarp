@@ -46,6 +46,10 @@ const FLOOD = path.join(REPO, 'bench/flood.py');
 const SERVER_ENTRY = path.join(REPO, 't3code/apps/server/src/bin.ts');
 // What the dev server set T3CODE_WARP_DETACH_TIMEOUT_MS to, for the lease scenario
 const DETACH_TIMEOUT_MS = Number(process.env.BENCH_DETACH_TIMEOUT_MS || 60000);
+// The links scenario's SSH part runs only with a host, so a normal run never connects anywhere
+const SSH_HOST = process.env.BENCH_SSH_HOST || null;
+const SSH_DIR = process.env.BENCH_SSH_DIR || '/tmp/t3-ssh-links';
+if (!/^\/[\w./-]+$/.test(SSH_DIR)) throw new Error(`BENCH_SSH_DIR must be a plain absolute path: ${SSH_DIR}`);
 
 const checks = [];
 function expect(name, ok, detail) {
@@ -646,6 +650,25 @@ const recordFileLinks = (warp) =>
     window.warpPanelOpenFile = (...args) => {
       links.opens.push(args);
       return open(...args);
+    };
+    // Paths in a Warpified SSH session's output go to the remote hooks, marked `remote`
+    const resolveRemote = window.warpPanelResolveRemotePaths;
+    window.warpPanelResolveRemotePaths = async (remote, cwd, json) => {
+      const entry = { remote: JSON.parse(remote), cwd, candidates: JSON.parse(json), t: performance.now() };
+      links.resolves.push(entry);
+      try {
+        const answer = await resolveRemote(remote, cwd, json);
+        entry.result = JSON.parse(answer);
+        return answer;
+      } catch (error) {
+        entry.error = String(error);
+        throw error;
+      }
+    };
+    const openRemote = window.warpPanelOpenRemoteFile;
+    window.warpPanelOpenRemoteFile = (remote, ...args) => {
+      links.opens.push([...args, JSON.parse(remote)]);
+      return openRemote(remote, ...args);
     };
     const reveal = window.warpPanelRevealFile;
     window.warpPanelRevealFile = (...args) => {
@@ -1443,7 +1466,7 @@ async function linksChecks(t3, { cwd }) {
 
   // Every answer lists each candidate in order: what the file system says about it
   const { resolves } = await fileLinks(warp);
-  const answered = resolves.filter((e) => e.result);
+  const answered = resolves.filter((e) => e.result && !e.remote);
   const wrong = [];
   for (const entry of answered) {
     if (entry.result.length !== entry.candidates.length) wrong.push(`${entry.result.length} answers for ${entry.candidates.length}`);
@@ -1504,6 +1527,8 @@ async function linksChecks(t3, { cwd }) {
     expect('"Reveal in Explorer" on a link opens its folder', false, `${nested} never resolved`);
   }
 
+  if (SSH_HOST) results.ssh = await sshLinksChecks(t3, warp, shot);
+
   // Warp still runs commands
   await frameLocator(t3).focus();
   await runInFocusedPane(t3, warp, `echo links-done > ${OUT_DIR}/links-done.txt`);
@@ -1513,6 +1538,168 @@ async function linksChecks(t3, { cwd }) {
   await warpTabMenu(t3, 'close-others').catch(() => {});
   console.log(`screenshots:\n${shots.join('\n')}`);
   return { cwd, results, shots, resolves: resolves.length };
+}
+
+/** Runs `command` on BENCH_SSH_HOST over a connection of its own, kept open between calls so the
+ * checks don't open a new connection each time */
+const SSH_CONTROL = ['-o', 'ControlPath=/tmp/warp-bench-ssh-%C'];
+const onSshHost = (command) =>
+  execFileSync(
+    'ssh',
+    ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'ControlMaster=auto', '-o', 'ControlPersist=120', ...SSH_CONTROL, SSH_HOST, command],
+    { encoding: 'utf8' },
+  );
+/** Whether the host's copy of `file` includes `text`, checked at most twice a second */
+const sshFileHas = async (file, text) => {
+  await sleep(500);
+  return onSshHost(`cat ${file}`).includes(text);
+};
+
+/** The links scenario's SSH part, run only when BENCH_SSH_HOST names a host. Inside `ssh <host>`,
+ * Cmd+click opens the remote file by absolute and relative path, editable, labeled with the host.
+ * An edit saves over SSH, a change on the host behind an edit is a conflict, a folder lists its
+ * entries over SSH, and after `exit` a save says the session ended. Writes only in BENCH_SSH_DIR,
+ * and leaves its hello.txt holding "Hello, World" */
+async function sshLinksChecks(t3, warp, shot) {
+  const reset = () => onSshHost(`mkdir -p ${SSH_DIR} && printf 'Hello, World\\n' > ${SSH_DIR}/hello.txt`);
+  reset();
+  try {
+    return await sshLinksSteps(t3, warp, shot);
+  } finally {
+    reset();
+    try {
+      execFileSync('ssh', ['-O', 'exit', ...SSH_CONTROL, SSH_HOST], { stdio: 'ignore' });
+    } catch {
+      // The connection already closed
+    }
+  }
+}
+
+async function sshLinksSteps(t3, warp, shot) {
+  const { page } = t3;
+  const file = `${SSH_DIR}/hello.txt`;
+  const surface = () =>
+    page.evaluate(() => {
+      const visible = (el) => el.getClientRects().length > 0;
+      const panel = [...document.querySelectorAll('[role=list]')].find(visible);
+      return {
+        labels: [...document.querySelectorAll('.font-mono')].filter(visible).map((el) => el.textContent.trim()),
+        entries: panel ? [...panel.querySelectorAll('button')].map((el) => el.textContent.trim()) : null,
+        alert: [...document.querySelectorAll('[role=alert]')].filter(visible).map((el) => el.textContent.trim()).join(' '),
+      };
+    });
+  const remoteOpens = async () => (await fileLinks(warp)).opens.filter((open) => open.length === 4);
+  const clickInput = async () => {
+    await page.keyboard.press('Escape');
+    const box = await frameLocator(t3).boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height - 35);
+    await sleep(300);
+  };
+  const backToWarp = async () => {
+    await warpTab(t3).click();
+    await sleep(700);
+    await clickInput();
+    await frameLocator(t3).focus();
+  };
+  /** Prints `text`, hovers it until the host answers `abs`, Cmd+clicks it, and waits for its tab */
+  const openRemote = async (name, text, abs, tab) => {
+    await printPath(t3, warp, text);
+    const point = await hoverUntil(t3, warp, (answer) => answer.remote && answer.result.some((r) => r?.absolutePath === abs));
+    if (!point) {
+      await shot(`ssh-${name}-hover-failed`);
+      const asked = (await fileLinks(warp)).resolves.slice(-4);
+      return {
+        point,
+        sent: [],
+        asked: asked.map(({ remote, cwd, candidates, result, error }) => ({ remote: Boolean(remote), cwd, candidates, result, error })),
+      };
+    }
+    const before = (await remoteOpens()).length;
+    await cmdClick(t3, point);
+    const took = await within(10000, async () => (await fileSurfaceState(t3)).active === tab);
+    await shot(`ssh-${name}`);
+    return { point, took, sent: (await remoteOpens()).slice(before) };
+  };
+
+  console.log(`ssh: ${SSH_HOST}`);
+  await runInFocusedPane(t3, warp, `ssh ${SSH_HOST}`);
+  await runInFocusedPane(t3, warp, `cd ${SSH_DIR}`);
+  const results = {};
+
+  // By absolute path, editable, showing the host's text under a label naming the host
+  const absolute = await openRemote('absolute', file, file, 'hello.txt');
+  const shownAbs = await within(10000, async () => sameText(await editorText(t3), 'Hello, World'));
+  const host = absolute.sent[0]?.[3];
+  const label = host ? `${host.user ? `${host.user}@` : ''}${host.hostname}:${file}` : null;
+  const labeled = (await surface()).labels.includes(label);
+  expect('in ssh, Cmd+click on an absolute remote path opens the remote file editable, labeled with the host',
+    absolute.took != null && shownAbs !== null && labeled && (await fileSurfaceState(t3)).editable,
+    `sent ${JSON.stringify(absolute.sent)}, label ${label} shown ${labeled}, editor ${JSON.stringify(await editorText(t3))}`);
+  results.absolute = absolute;
+
+  // By a path relative to the remote folder
+  await backToWarp();
+  const relative = await openRemote('relative', 'hello.txt', file, 'hello.txt');
+  expect('in ssh, Cmd+click on a relative path opens it against the remote folder',
+    relative.took != null && relative.sent.length === 1 && relative.sent[0][0] === file,
+    `sent ${JSON.stringify(relative.sent)}${relative.asked ? `, never resolved; last asked ${JSON.stringify(relative.asked)}` : ''}`);
+
+  // An edit saves over SSH
+  await typeAtEnd(t3, 'Edited from T3');
+  const saved = await within(10000, () => sshFileHas(file, 'Edited from T3'));
+  expect('an edit saves to the remote file', saved !== null && !(await saveStatus(t3)),
+    `host has ${JSON.stringify(onSshHost(`cat ${file}`))}, status ${JSON.stringify(await saveStatus(t3))}`);
+
+  // A change on the host behind an edit is a conflict, and "Save mine over it" wins
+  onSshHost(`printf 'Changed on the host\\n' > ${file}`);
+  await typeAtEnd(t3, ' again');
+  const conflict = await within(10000, async () => (await saveStatus(t3))?.conflict);
+  await shot('ssh-conflict');
+  const keptHost = onSshHost(`cat ${file}`) === 'Changed on the host\n';
+  expect('a save over a change on the host is refused as a conflict', conflict !== null && keptHost,
+    `status ${JSON.stringify(await saveStatus(t3))}, host kept its change ${keptHost}`);
+  if (conflict !== null) {
+    await clickBanner(t3, 'Save mine over it');
+    const overwritten = await within(10000, () => sshFileHas(file, 'Edited from T3 again'));
+    expect('"Save mine over it" saves the edits over the host\'s change', overwritten !== null && !(await saveStatus(t3)),
+      `host has ${JSON.stringify(onSshHost(`cat ${file}`))}`);
+  }
+
+  // A folder lists its entries over SSH, and an entry opens
+  await backToWarp();
+  const folderName = SSH_DIR.split('/').at(-1);
+  const folder = await openRemote('folder', SSH_DIR, SSH_DIR, folderName);
+  const listed = await within(10000, async () => (await surface()).entries?.includes('hello.txt'));
+  expect('Cmd+click on a remote folder lists it over SSH', folder.took != null && listed !== null,
+    `sent ${JSON.stringify(folder.sent)}, entries ${JSON.stringify((await surface()).entries)}`);
+  if (listed !== null) {
+    await page.locator('[role=list] button', { hasText: 'hello.txt' }).click();
+    const opened = await within(10000, async () => (await editorText(t3))?.includes('Edited from T3 again'));
+    expect('an entry in the remote folder opens the remote file', opened !== null, `editor ${JSON.stringify(await editorText(t3))}`);
+  }
+
+  // After exit, a save says the session ended
+  await backToWarp();
+  await runInFocusedPane(t3, warp, 'exit');
+  await page.locator('[data-right-panel-tab-list] [data-active-tab]', { hasText: 'hello.txt' }).first().click();
+  await sleep(1000);
+  const ended = await within(10000, async () => (await surface()).alert.includes('SSH session ended'));
+  if (ended === null && (await editorText(t3)) !== null) await typeAtEnd(t3, ' after exit');
+  const endedStatus = await within(10000, async () =>
+    (await surface()).alert.includes('SSH session ended') || (await saveStatus(t3))?.text.includes('SSH session ended'));
+  await shot('ssh-ended');
+  expect('after exit, the remote file says the SSH session ended', endedStatus !== null,
+    `alert ${JSON.stringify((await surface()).alert)}, status ${JSON.stringify(await saveStatus(t3))}`);
+
+  // Back in the local shell, a local path opens locally
+  await backToWarp();
+  const localFile = path.join(await frameCwd(warp), 'package.json');
+  await printPath(t3, warp, 'package.json');
+  const local = await hoverUntil(t3, warp, (answer) => !answer.remote && answer.result.some((r) => r?.absolutePath === localFile));
+  expect('after exit, a local path resolves on this machine again', local !== null, `${localFile}`);
+  await clickInput();
+
+  return results;
 }
 
 /** Records, in Warp's frame, each call to the host's settings file openers */
