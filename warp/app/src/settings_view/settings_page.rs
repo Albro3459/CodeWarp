@@ -618,6 +618,10 @@ impl LocalOnlyIconState {
         mouse_states: &mut HashMap<String, MouseStateHandle>,
         app: &AppContext,
     ) -> Self {
+        // Embedded builds' host syncs every setting to the user's other machines
+        if cfg!(feature = "remote_tty") {
+            return Self::Hidden;
+        }
         if cfg!(feature = "terminal_only")
             || !*CloudPreferencesSettings::as_ref(app).settings_sync_enabled
         {
