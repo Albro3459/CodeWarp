@@ -152,8 +152,9 @@ test('a page reattaching to a shell that ended while it was away gets the exit, 
   await new Promise((resolve) => setTimeout(resolve, ENDED_SESSION_MS + 200));
   const late = await open(`session=${exitingSession}`);
   await until(() => late.got.closeCode !== null, 'the late reattach to close');
+  // Once forgotten it's an unknown session, whose terminal ends like any stale reconnect's
   assert.equal(late.got.closeCode, 4404);
-  assert.deepEqual(late.got.control, []);
+  assert.deepEqual(late.got.control, [{ exited: 0 }]);
 });
 
 test('closeThread goes on to previous builds and returns their panes, and a build that refuses /control has none', { timeout: 10000 }, async (t) => {
