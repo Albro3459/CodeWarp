@@ -20,7 +20,8 @@ const writeJson = (file, value) => {
 };
 
 export function preflight(bundleDir) {
-  if (process.versions.node !== '26.12.1') throw new Error('use fnm exec --using 26.12.1 node');
+  const node = fs.readFileSync(path.join(REPO, '.nvmrc'), 'utf8').trim();
+  if (process.versions.node !== node) throw new Error(`use fnm exec --using ${node} node`);
   const bundle = canonical(bundleDir);
   for (const file of [
     path.join(T3, 'scripts/warp-cli.ts'),
