@@ -6,6 +6,7 @@
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {
   MB,
@@ -570,6 +571,117 @@ async function mainThreadLoad(t3, ms) {
   };
 }
 
+/** A thread whose workspace folder exists and holds a package.json and a subfolder, preferring one
+ * in this checkout. Read from the dev server's database, so sidebar order doesn't matter */
+async function workspaceThread() {
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(path.join(T3_STATE_DIR, 'statev2.sqlite'), { readOnly: true });
+  let rows;
+  try {
+    rows = db
+      .prepare(
+        `select t.thread_id as threadId, t.payload_json as payload, p.workspace_root as root
+         from orchestration_v2_projection_threads t join projection_projects p on p.project_id = t.project_id
+         where t.deleted_at is null and t.archived_at is null and p.deleted_at is null
+         order by t.updated_at desc`,
+      )
+      .all();
+  } finally {
+    db.close();
+  }
+  const usable = rows
+    .map(({ threadId, payload, root }) => ({ threadId, cwd: JSON.parse(payload).worktreePath ?? root }))
+    .filter(({ cwd }) => cwd && fs.existsSync(path.join(cwd, 'package.json')) && subfolderOf(cwd));
+  const thread = usable.find(({ cwd }) => real(cwd).startsWith(`${real(REPO)}/`)) ?? usable[0];
+  if (!thread) throw new Error('no thread whose workspace folder holds a package.json and a subfolder');
+  const environmentId = fs.readFileSync(path.join(T3_STATE_DIR, 'environment-id'), 'utf8').trim();
+  return { ...thread, route: `/${environmentId}/${encodeURIComponent(thread.threadId)}` };
+}
+
+/** The first subfolder that holds a file, for the folder and Reveal in Explorer links */
+const subfolderOf = (dir) =>
+  fs
+    .readdirSync(dir, { withFileTypes: true })
+    .find((entry) => entry.isDirectory() && !entry.name.startsWith('.') && entry.name !== 'node_modules' && fileIn(path.join(dir, entry.name)))?.name;
+const fileIn = (dir) => {
+  try {
+    return fs.readdirSync(dir, { withFileTypes: true }).find((entry) => entry.isFile() && !/\s/.test(entry.name))?.name;
+  } catch {
+    return undefined;
+  }
+};
+
+/** What the server's resolve-paths should answer for one candidate (WarpFiles.ts) */
+function expectedResolve(cwd, candidate) {
+  if (!candidate) return null;
+  const expanded = candidate === '~' || candidate.startsWith('~/') ? path.join(os.homedir(), candidate.slice(1)) : candidate;
+  const absolutePath = path.resolve(cwd, expanded);
+  try {
+    return { absolutePath, isDir: fs.statSync(absolutePath).isDirectory() };
+  } catch {
+    return null;
+  }
+}
+
+/** Records, in Warp's frame, every resolve-paths call with its answer and every file Warp opens or
+ * reveals */
+const recordFileLinks = (warp) =>
+  warp.frame.evaluate(() => {
+    if (window.__links) return;
+    const links = (window.__links = { resolves: [], opens: [], reveals: [] });
+    const resolve = window.warpPanelResolvePaths;
+    window.warpPanelResolvePaths = async (cwd, json) => {
+      const entry = { cwd, candidates: JSON.parse(json), t: performance.now() };
+      links.resolves.push(entry);
+      try {
+        const answer = await resolve(cwd, json);
+        entry.result = JSON.parse(answer);
+        return answer;
+      } catch (error) {
+        entry.error = String(error);
+        throw error;
+      }
+    };
+    const open = window.warpPanelOpenFile;
+    window.warpPanelOpenFile = (...args) => {
+      links.opens.push(args);
+      return open(...args);
+    };
+    const reveal = window.warpPanelRevealFile;
+    window.warpPanelRevealFile = (...args) => {
+      links.reveals.push(args);
+      return reveal(...args);
+    };
+  });
+const fileLinks = (warp) => warp.frame.evaluate(() => window.__links);
+
+/** The right panel's tabs and what the file surface shows: the editor (contenteditable) or the
+ * read-only view, the line a link revealed, and the folder view */
+const fileSurfaceState = (t3) =>
+  t3.page.evaluate(() => {
+    const visible = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+    const tabs = [...document.querySelectorAll('[data-right-panel-tab-list] [data-active-tab]')];
+    const views = [...document.querySelectorAll('diffs-container')].filter((el) => visible(el) && el.shadowRoot);
+    const frame = document.querySelector('[data-testid=warp-frame]');
+    return {
+      tabs: tabs.map((tab) => tab.innerText.trim()),
+      active: tabs.find((tab) => tab.getAttribute('data-active-tab') === 'true')?.innerText.trim() ?? null,
+      crumbs: [...document.querySelectorAll('[data-file-crumb]')].filter(visible).map((crumb) => crumb.innerText.trim()),
+      views: views.length,
+      lines: views.reduce((n, el) => n + el.shadowRoot.querySelectorAll('[data-line]').length, 0),
+      editable: views.some((el) => el.shadowRoot.querySelector('[contenteditable=true]')),
+      revealed: [
+        ...new Set(
+          views.flatMap((el) =>
+            [...el.shadowRoot.querySelectorAll('[data-file-link-reveal][data-line]')].map((line) => Number(line.getAttribute('data-line'))),
+          ),
+        ),
+      ],
+      explorer: [...document.querySelectorAll('[data-file-browser-panel]')].filter(visible).length,
+      warpShown: Boolean(frame) && getComputedStyle(frame).visibility === 'visible' && frame.getBoundingClientRect().left > -1000,
+    };
+  });
+
 const scenarios = {
   /** Step 2: the host page alone at /api/warp/ reaches a prompt, writes only `warp:` keys, and
    * sends nothing off the dev origin, including after 65 s, past Warp's 30 s telemetry flush and
@@ -934,6 +1046,59 @@ const scenarios = {
     return withBenchThreads(chrome, (made) => notifyChecks(chrome, made));
   },
 
+  /** Cmd+click on a path in Warp's output opens it in T3's file surface: a workspace file editable
+   * at its line, by relative and absolute path, a file outside the workspace read-only, a folder in
+   * the folder view. A path that doesn't exist never resolves, a plain click opens nothing, and
+   * "Reveal in Explorer" opens the containing folder. Runs on a thread whose workspace has a
+   * package.json, and closes the panel's other tabs */
+  async links({ chrome }) {
+    const thread = await workspaceThread();
+    const t3 = await openT3(chrome, thread.route);
+    try {
+      return await linksChecks(t3, thread);
+    } finally {
+      await t3.page.close().catch(() => {});
+    }
+  },
+
+  /** Warp's "Open settings file" and "Open keybindings file" buttons open the files in T3's file
+   * surface, editable. An edit autosaves and reaches Warp, a change from Warp shows in a clean
+   * buffer, a change on disk behind an edit is a conflict, and TOML that doesn't parse isn't
+   * saved. Writes the settings files back as they were at the end, which resets every open Warp
+   * on that T3 */
+  async 'settings-file'({ chrome }) {
+    const dir = path.join(T3_STATE_DIR, 'warp/settings');
+    const names = ['settings.toml', 'keybindings.yaml', 'entries.json'];
+    const backup = path.join(OUT_DIR, 'settings-file-backup');
+    fs.mkdirSync(backup, { recursive: true });
+    const saved = new Map();
+    for (const name of names) {
+      const file = path.join(dir, name);
+      saved.set(name, fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null);
+      if (fs.existsSync(file)) fs.copyFileSync(file, path.join(backup, name));
+    }
+    // Only the header, so the run's edits land in a file with no other settings and Warp starts at
+    // its default zoom
+    const original = saved.get('settings.toml');
+    if (original !== null) {
+      const header = original.split('\n').filter((line, i, lines) => lines.slice(0, i + 1).every((l) => l.startsWith('#')));
+      fs.writeFileSync(path.join(dir, 'settings.toml'), `${header.join('\n')}\n`);
+    }
+    const thread = await workspaceThread();
+    const t3 = await openT3(chrome, thread.route);
+    try {
+      return await settingsFileChecks(t3, dir);
+    } finally {
+      await t3.page.close().catch(() => {});
+      // Files the run made go aside, as there were none
+      for (const [name, text] of saved) {
+        const file = path.join(dir, name);
+        if (text !== null) fs.writeFileSync(file, text);
+        else if (fs.existsSync(file)) fs.renameSync(file, path.join(backup, `${name}.run-${Date.now()}`));
+      }
+    }
+  },
+
   /** Step 4, item 8: a shell in the surface keeps running while T3's server restarts, and its pane
    * reconnects to it. Prints when to restart the server, then waits for it. Restart only the server
    * (`touch t3code/apps/server/src/bin.ts`, which node --watch picks up): a restart of all of
@@ -1113,6 +1278,533 @@ async function settingsChecks(chrome, dir, opened) {
   }, [zoomBefore]);
   await sleep(1000);
   return { zoomBefore, zoom, edited, inFile, sameBrowser, otherPicked, started };
+}
+
+/** Prints `text` on many lines in the focused pane, so most rows of the output hold it */
+async function printPath(t3, warp, text) {
+  await frameLocator(t3).focus();
+  await runInFocusedPane(t3, warp, `for i in {1..60}; do echo "${text}"; done`);
+  await sleep(500);
+}
+
+/** Moves the mouse down the output until a resolve-paths answer for the word under it satisfies
+ * `found`. Each row starts with the path, so the mouse stays near the left edge. Returns the point,
+ * or null after `limit` hovers */
+async function hoverUntil(t3, warp, found, { limit = Infinity } = {}) {
+  const box = await frameLocator(t3).boundingBox();
+  let hovers = 0;
+  for (const x of [box.x + 28, box.x + 22, box.x + 36]) {
+    for (let y = box.y + box.height * 0.2; y < box.y + box.height - 130 && hovers < limit; y += 7, hovers++) {
+      const before = (await fileLinks(warp)).resolves.length;
+      await t3.page.mouse.move(x, y);
+      // Warp asks again only when the word under the mouse changes. A slow answer is waited for,
+      // so the point is the one it was asked for
+      const answer = await warp.frame.evaluate(async (before) => {
+        const started = performance.now();
+        const asked = () => window.__links.resolves.slice(before).at(-1);
+        while (!asked() && performance.now() - started < 400) await new Promise((resolve) => setTimeout(resolve, 30));
+        while (asked() && !asked().result && !asked().error && performance.now() - started < 4000) {
+          await new Promise((resolve) => setTimeout(resolve, 30));
+        }
+        return asked() ?? null;
+      }, before);
+      if (answer?.result && found(answer)) {
+        // Warp underlines once the answer is in
+        await sleep(300);
+        return { x, y };
+      }
+    }
+  }
+  return null;
+}
+
+/** Cmd+click, the way a person does it: Meta held through the click */
+async function cmdClick(t3, { x, y }) {
+  await t3.page.keyboard.down('Meta');
+  await t3.page.mouse.move(x, y);
+  await sleep(150);
+  await t3.page.mouse.click(x, y);
+  await t3.page.keyboard.up('Meta');
+}
+
+/** The links scenario's checks */
+async function linksChecks(t3, { cwd }) {
+  const { page } = t3;
+  const shot = (name) => {
+    const file = path.join(OUT_DIR, `links-${name}.png`);
+    shots.push(file);
+    return page.screenshot({ path: file });
+  };
+  const shots = [];
+  await showWarp(t3);
+  // File tabs a run before left
+  if ((await fileSurfaceState(t3)).tabs.length > 1) await warpTabMenu(t3, 'close-others');
+  const warp = await attachWarpFrame(t3);
+  await frameLocator(t3).focus();
+  const frameFolder = await frameCwd(warp);
+  if (real(frameFolder) !== real(cwd)) throw new Error(`Warp opened in ${frameFolder}, not the thread's ${cwd}`);
+  // Room for an absolute path on one row. A run cut short leaves it maximized
+  const maximize = page.locator('[aria-label="Maximize panel"]');
+  if (await maximize.isVisible()) await maximize.click();
+  await sleep(800);
+  await recordFileLinks(warp);
+  await warp.frame.evaluate(() => {
+    window.__benchDoc = Math.random();
+  });
+  const doc = await warp.frame.evaluate(() => window.__benchDoc);
+
+  const packageJson = path.join(cwd, 'package.json');
+  const folder = subfolderOf(cwd);
+  const targets = [
+    { name: 'workspace', text: 'package.json:3', abs: packageJson, line: 3, tab: 'package.json', kind: 'editor', label: 'a workspace path' },
+    { name: 'absolute', text: `${packageJson}:7`, abs: packageJson, line: 7, tab: 'package.json', kind: 'editor', label: 'an absolute path' },
+    { name: 'outside', text: '/etc/hosts', abs: '/etc/hosts', tab: 'hosts', kind: 'read-only', label: 'a file outside the workspace' },
+    { name: 'folder', text: folder, abs: path.join(cwd, folder), tab: folder, kind: 'folder', label: 'a folder' },
+  ];
+  const results = {};
+  for (const target of targets) {
+    console.log(`link: ${target.text}`);
+    await printPath(t3, warp, target.text);
+    const point = await hoverUntil(t3, warp, (answer) => answer.result.some((r) => r?.absolutePath === target.abs));
+    if (!point) {
+      await shot(`hover-${target.name}-failed`);
+      expect(`hovering ${target.name} path resolves it`, false, `${target.text} never resolved to ${target.abs}`);
+      continue;
+    }
+    await shot(`hover-${target.name}`);
+    const opensBefore = (await fileLinks(warp)).opens.length;
+    if (target.name === 'workspace') {
+      // A plain click only shows the tooltip
+      const tabsBefore = (await fileSurfaceState(t3)).tabs;
+      await page.mouse.click(point.x, point.y);
+      await sleep(1500);
+      const after = await fileSurfaceState(t3);
+      const opened = (await fileLinks(warp)).opens.length - opensBefore;
+      expect('a plain click on a link opens nothing', opened === 0 && after.tabs.join() === tabsBefore.join() && after.warpShown,
+        `${opened} opens, tabs ${after.tabs.join(', ')}, Warp shown ${after.warpShown}`);
+    }
+    await cmdClick(t3, point);
+    const ready = (state) =>
+      state.active === target.tab &&
+      (target.kind === 'folder'
+        ? state.explorer > 0 && state.views === 0
+        : state.lines > 0 && (target.kind !== 'editor' || (state.editable && state.revealed.includes(target.line))));
+    const took = await within(10000, async () => ready(await fileSurfaceState(t3)));
+    // The read-only view could still turn into the editor
+    if (target.kind === 'read-only') await sleep(1000);
+    const state = await fileSurfaceState(t3);
+    const open = (await fileLinks(warp)).opens.slice(opensBefore);
+    const sent = open.at(-1) ?? [];
+    const sentOk = open.length === 1 && sent[0] === target.abs && (sent[1] ?? null) === (target.line ?? null);
+    const shows = {
+      editor: state.editable && state.revealed.includes(target.line),
+      'read-only': state.lines > 0 && !state.editable,
+      folder: state.explorer > 0 && state.views === 0,
+    }[target.kind];
+    expect(`Cmd+click on ${target.label} opens it ${target.kind === 'folder' ? 'in the folder view' : target.kind === 'editor' ? `editable at line ${target.line}` : 'read-only'}`,
+      took !== null && sentOk && state.active === target.tab && shows,
+      `${target.text}: Warp sent ${JSON.stringify(open)}, tab "${state.active}", crumbs ${state.crumbs.join('/')}, ${state.views} file views, editable ${state.editable}, line ${state.revealed.join(',') || 'none'} revealed, folder view ${state.explorer > 0}${took === null ? ', not ready in 10 s' : `, after ${took} ms`}`);
+    results[target.name] = { point, took, open, state };
+    await shot(`open-${target.name}`);
+    // Back to Warp, which kept running
+    await warpTab(t3).click();
+    await sleep(700);
+    const back = await frameState(t3);
+    expect(`the panel switches back to Warp after the ${target.name} link`, back.shown && back.doc === doc,
+      `shown ${back.shown}, same page ${back.doc === doc}`);
+    await frameLocator(t3).focus();
+  }
+
+  // A path that doesn't exist never resolves, and Cmd+click on it opens nothing
+  let missing = 'no-such-bench-file.txt';
+  for (let i = 2; fs.existsSync(path.join(cwd, missing)); i++) missing = `no-such-bench-file-${i}.txt`;
+  await printPath(t3, warp, `${missing}:4`);
+  const missingFrom = (await fileLinks(warp)).resolves.length;
+  const asked = await hoverUntil(t3, warp, (answer) => answer.candidates.includes(missing), { limit: 60 });
+  await hoverUntil(t3, warp, () => false, { limit: 20 });
+  const missingAnswers = (await fileLinks(warp)).resolves.slice(missingFrom).filter((e) => e.result);
+  const missingResolved = missingAnswers.some((e) => e.candidates.some((c, i) => c.includes(missing) && e.result[i] !== null));
+  const tabsBeforeMissing = (await fileSurfaceState(t3)).tabs;
+  const opensBeforeMissing = (await fileLinks(warp)).opens.length;
+  if (asked) {
+    await cmdClick(t3, asked);
+    await sleep(1500);
+    // A click on the output selects its block, so typing goes back to the input by a click there
+    await page.keyboard.press('Escape');
+    const box = await frameLocator(t3).boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height - 35);
+    await sleep(300);
+  }
+  const afterMissing = await fileSurfaceState(t3);
+  const missingOpens = (await fileLinks(warp)).opens.length - opensBeforeMissing;
+  expect('a path that doesn\'t exist never resolves, and Cmd+click on it opens nothing',
+    asked !== null && !missingResolved && missingOpens === 0 && afterMissing.tabs.join() === tabsBeforeMissing.join(),
+    `asked about it ${asked ? 'yes' : 'never'}, ${missingAnswers.length} answers, resolved ${missingResolved}, ${missingOpens} opens, tabs ${afterMissing.tabs.join(', ')}`);
+
+  // Every answer lists each candidate in order: what the file system says about it
+  const { resolves } = await fileLinks(warp);
+  const answered = resolves.filter((e) => e.result);
+  const wrong = [];
+  for (const entry of answered) {
+    if (entry.result.length !== entry.candidates.length) wrong.push(`${entry.result.length} answers for ${entry.candidates.length}`);
+    entry.candidates.forEach((candidate, i) => {
+      const want = expectedResolve(entry.cwd, candidate);
+      const got = entry.result[i];
+      const same = want === null ? got === null : got?.absolutePath === want.absolutePath && got?.isDir === want.isDir;
+      if (!same) wrong.push(`${JSON.stringify(candidate)}: ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+    });
+  }
+  const candidates = answered.reduce((n, e) => n + e.candidates.length, 0);
+  const otherCwd = answered.filter((e) => real(e.cwd) !== real(cwd)).length;
+  expect('resolve-paths answers each candidate in order', answered.length > 0 && wrong.length === 0 && otherCwd === 0,
+    `${answered.length} answers, ${candidates} candidates, ${resolves.length - answered.length} dropped or failed, ${otherCwd} from another folder${wrong.length ? `; wrong: ${wrong.slice(0, 3).join('; ')}` : ''}`);
+
+  // "Reveal in Explorer" from a link's right-click menu opens the containing folder
+  const nested = path.join(cwd, folder, fileIn(path.join(cwd, folder)));
+  await printPath(t3, warp, path.relative(cwd, nested));
+  const linkPoint = await hoverUntil(t3, warp, (answer) => answer.result.some((r) => r?.absolutePath === nested));
+  if (linkPoint) {
+    const revealsBefore = (await fileLinks(warp)).reveals.length;
+    const revealed = () => within(1500, async () => (await fileLinks(warp)).reveals.length > revealsBefore);
+    await page.mouse.click(linkPoint.x, linkPoint.y, { button: 'right' });
+    await sleep(800);
+    await shot('menu');
+    // The link's items come first: "Open in editor", "Reveal in Explorer", "Copy path". By keys,
+    // else by a click on the second row, 44 px below the point the menu opened at
+    let via = 'keys';
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    if ((await revealed()) === null) {
+      via = 'click';
+      await page.keyboard.press('Escape');
+      await page.mouse.click(linkPoint.x, linkPoint.y, { button: 'right' });
+      await sleep(800);
+      await page.mouse.click(linkPoint.x + 60, linkPoint.y + 44);
+      await revealed();
+    }
+    const sent = (await fileLinks(warp)).reveals.slice(revealsBefore);
+    const folderTab = folder;
+    await within(10000, async () => {
+      const s = await fileSurfaceState(t3);
+      return s.active === folderTab && s.explorer > 0;
+    });
+    const state = await fileSurfaceState(t3);
+    expect('"Reveal in Explorer" on a link opens its folder', sent.length === 1 && sent[0][0] === nested && state.active === folderTab && state.explorer > 0 && state.views === 0,
+      `picked by ${via}, Warp sent ${JSON.stringify(sent)}, tab "${state.active}", crumbs ${state.crumbs.join('/')}, folder view ${state.explorer > 0}, ${state.views} file views`);
+    await shot('reveal');
+    results.reveal = { via, sent, state };
+    await warpTab(t3).click();
+    await sleep(700);
+    // The folder view's search box can take the focus as it closes
+    const box = await frameLocator(t3).boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height - 35);
+    await sleep(300);
+  } else {
+    expect('"Reveal in Explorer" on a link opens its folder', false, `${nested} never resolved`);
+  }
+
+  // Warp still runs commands
+  await frameLocator(t3).focus();
+  await runInFocusedPane(t3, warp, `echo links-done > ${OUT_DIR}/links-done.txt`);
+  const end = await frameState(t3);
+  expect('Warp keeps running', shellOutput('links-done.txt') === 'links-done' && end.doc === doc, `same page ${end.doc === doc}`);
+  await page.locator('[aria-label="Restore panel size"]').click().catch(() => {});
+  await warpTabMenu(t3, 'close-others').catch(() => {});
+  console.log(`screenshots:\n${shots.join('\n')}`);
+  return { cwd, results, shots, resolves: resolves.length };
+}
+
+/** Records, in Warp's frame, each call to the host's settings file openers */
+const recordSettingsOpens = (warp) =>
+  warp.frame.evaluate(() => {
+    window.__settingsOpens = [];
+    for (const name of ['warpPanelOpenSettingsFile', 'warpPanelOpenKeybindingsFile']) {
+      const open = window[name];
+      if (typeof open !== 'function') continue;
+      window[name] = (...args) => {
+        window.__settingsOpens.push(name);
+        return open(...args);
+      };
+    }
+  });
+
+/** Clicks points on Warp's canvas until the host's `opener` is called. Returns the point or null */
+async function clickUntilOpened(t3, warp, opener, points) {
+  for (const point of points) {
+    const before = await warp.frame.evaluate((name) => window.__settingsOpens.filter((n) => n === name).length, opener);
+    await t3.page.mouse.click(point.x, point.y);
+    const called = await within(400, () =>
+      warp.frame.evaluate(([name, before]) => window.__settingsOpens.filter((n) => n === name).length > before, [opener, before]),
+    );
+    if (called !== null) return point;
+  }
+  return null;
+}
+
+/** The text in the visible editor, null without one */
+const editorText = (t3) =>
+  t3.page.evaluate(() => {
+    const view = [...document.querySelectorAll('diffs-container')].find(
+      (el) => el.getClientRects().length > 0 && el.shadowRoot?.querySelector('[contenteditable=true]'),
+    );
+    if (!view) return null;
+    return [...view.shadowRoot.querySelectorAll('[data-line]')].map((line) => line.textContent.replace(/\n$/, '')).join('\n');
+  });
+/** Text without trailing spaces or blank lines at the end, to compare the editor with a file */
+const sameText = (a, b) => {
+  const norm = (text) => (text ?? '').split('\n').map((line) => line.trimEnd()).join('\n').trimEnd();
+  return norm(a) === norm(b);
+};
+
+/** Never type unless the file editor has the focus: an Enter in T3's composer would start an agent
+ * turn */
+async function assertEditorFocused(t3) {
+  const focused = await t3.page.evaluate(() => {
+    const host = document.activeElement;
+    let el = host;
+    while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+    return host?.tagName === 'DIFFS-CONTAINER' && el?.isContentEditable === true;
+  });
+  if (!focused) throw new Error('the file editor does not have the focus');
+}
+
+/** Types into the focused file editor, a key at a time, checking the focus before each line */
+async function typeInEditor(t3, text) {
+  const lines = text.split('\n');
+  for (const [i, line] of lines.entries()) {
+    await assertEditorFocused(t3);
+    if (i > 0) await t3.page.keyboard.press('Enter');
+    if (line) await t3.page.keyboard.type(line, { delay: 10 });
+  }
+}
+
+/** Sets `key = value` in the visible editor: on the key's line if there is one, else at the end
+ * under `table` */
+async function setValueInEditor(t3, key, value, table) {
+  const lines = (await editorText(t3)).split('\n');
+  const index = lines.findIndex((line) => line.startsWith(`${key} = `));
+  if (index < 0) return typeAtEnd(t3, `\n${table}\n${key} = ${value}`);
+  await t3.page.locator(`diffs-container [data-line="${index + 1}"]:visible`).click();
+  await assertEditorFocused(t3);
+  // The whole line is selected and typed over: a run of Backspaces can lose one
+  await t3.page.keyboard.press('End');
+  await t3.page.keyboard.press('Shift+Home');
+  await typeInEditor(t3, `${key} = ${value}`);
+}
+
+/** Types `text` at the end of the visible editor */
+async function typeAtEnd(t3, text) {
+  await t3.page.locator('diffs-container [data-line]:visible').last().click();
+  await assertEditorFocused(t3);
+  await t3.page.keyboard.press('Meta+ArrowDown');
+  await t3.page.keyboard.press('End');
+  await typeInEditor(t3, text);
+}
+
+/** The save status above the editor: a conflict (with its two buttons), another refusal, or none */
+const saveStatus = (t3) =>
+  t3.page.evaluate(() => {
+    const banner = [...document.querySelectorAll('[role=status]')].find(
+      (el) => el.getClientRects().length > 0 && el.textContent.includes('Not saved'),
+    );
+    if (!banner) return null;
+    const buttons = [...banner.querySelectorAll('button')].map((button) => button.textContent.trim());
+    return {
+      text: banner.textContent.trim(),
+      conflict: buttons.includes('Discard my edits') && buttons.includes('Save mine over it'),
+    };
+  });
+
+async function clickBanner(t3, label) {
+  await t3.page.locator('[role=status] button', { hasText: label }).click();
+}
+
+/** The settings-file scenario's checks */
+async function settingsFileChecks(t3, dir) {
+  const { page } = t3;
+  const shots = [];
+  const shot = (name) => {
+    const file = path.join(OUT_DIR, `settings-file-${name}.png`);
+    shots.push(file);
+    return page.screenshot({ path: file });
+  };
+  const settingsFile = path.join(dir, 'settings.toml');
+  const keybindingsFile = path.join(dir, 'keybindings.yaml');
+  const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '');
+  const fileTab = (name) => page.locator('[data-right-panel-tab-list] [data-active-tab]', { hasText: name });
+
+  await showWarp(t3);
+  // File tabs a run before left, and its maximized panel
+  if ((await fileSurfaceState(t3)).tabs.length > 1) await warpTabMenu(t3, 'close-others');
+  const restore = page.locator('[aria-label="Restore panel size"]');
+  if (await restore.isVisible()) await restore.click();
+  const warp = await attachWarpFrame(t3);
+  await frameLocator(t3).focus();
+  const hooks = await warp.frame.evaluate(() => ({
+    settings: typeof window.warpPanelOpenSettingsFile,
+    keybindings: typeof window.warpPanelOpenKeybindingsFile,
+  }));
+  await recordSettingsOpens(warp);
+
+  // The settings sidebar's footer button
+  await assertWarpFocused(t3);
+  await page.keyboard.press('Meta+Comma');
+  await sleep(1500);
+  await shot('footer-button');
+  let box = await frameLocator(t3).boundingBox();
+  const footerPoints = [];
+  for (const dx of [90, 60, 120]) for (let dy = 20; dy <= 70; dy += 8) footerPoints.push({ x: box.x + dx, y: box.y + box.height - dy });
+  const footer = await clickUntilOpened(t3, warp, 'warpPanelOpenSettingsFile', footerPoints);
+  expect('Warp\'s settings show "Open settings file"', hooks.settings === 'function' && footer !== null,
+    `opener ${hooks.settings}, ${footer ? `clicked at ${round(footer.x - box.x)},${round(footer.y - box.y)} in the frame` : 'no click reached it'}`);
+  const opened = await within(10000, async () => {
+    const state = await fileSurfaceState(t3);
+    return state.active === 'settings.toml' && state.editable;
+  });
+  let state = await fileSurfaceState(t3);
+  let text = await editorText(t3);
+  expect('it opens settings.toml in T3\'s file surface, editable', opened !== null && sameText(text, read(settingsFile)),
+    `tab "${state.active}", crumbs ${state.crumbs.join('/')}, editable ${state.editable}, ${state.views} views, text ${sameText(text, read(settingsFile)) ? 'matches the file' : JSON.stringify(text)}`);
+  await shot('settings-toml');
+  if (opened === null) return { shots };
+
+  // The keyboard shortcuts page's button opens keybindings.yaml. Before the edits below, which
+  // move Warp's settings pages with the zoom
+  await warpTab(t3).click();
+  await sleep(800);
+  await frameLocator(t3).focus();
+  box = await frameLocator(t3).boundingBox();
+  await page.mouse.click(box.x + 83, box.y + 191);
+  await sleep(1200);
+  await shot('keybindings-button');
+  const keyPoints = [];
+  // On its own row under the page description, left-aligned with the page past the settings sidebar
+  for (const dy of [192, 186, 198, 180, 204]) for (const dx of [290, 250, 330]) keyPoints.push({ x: box.x + dx, y: box.y + dy });
+  const keyButton = await clickUntilOpened(t3, warp, 'warpPanelOpenKeybindingsFile', keyPoints);
+  expect('the keyboard shortcuts page shows "Open keybindings file"', hooks.keybindings === 'function' && keyButton !== null,
+    `opener ${hooks.keybindings}, ${keyButton ? `clicked at ${round(keyButton.x - box.x)},${round(keyButton.y - box.y)} in the frame` : 'no click reached it'}`);
+  const keysOpened = await within(10000, async () => {
+    const s = await fileSurfaceState(t3);
+    return s.active === 'keybindings.yaml' && s.editable;
+  });
+  state = await fileSurfaceState(t3);
+  expect('it opens keybindings.yaml editable', keysOpened !== null && sameText(await editorText(t3), read(keybindingsFile)),
+    `tab "${state.active}", editable ${state.editable}`);
+  await shot('keybindings-yaml');
+  if (keysOpened !== null) {
+    const binding = 'workspace:toggle_command_palette: cmd-shift-k';
+    await typeAtEnd(t3, `\n${binding}`);
+    const keySaved = await within(5000, () => read(keybindingsFile).includes(binding));
+    const keyApplied = await within(5000, async () => (await storedIn(warp, 'warp:CustomKeybindings'))?.includes('cmd-shift-k'));
+    expect('a saved edit reaches keybindings.yaml', keySaved !== null,
+      `on disk after ${keySaved} ms, in Warp's keybindings after ${keyApplied} ms, status ${JSON.stringify(await saveStatus(t3))}`);
+  }
+  // Back to settings.toml for the edits, once its re-read has landed
+  await fileTab('settings.toml').click();
+  await within(5000, async () => {
+    const s = await fileSurfaceState(t3);
+    return s.active === 'settings.toml' && s.editable && sameText(await editorText(t3), read(settingsFile));
+  });
+  await sleep(500);
+
+  // An edit autosaves and reaches the running Warp. Warp writes its font size on load, so the
+  // line is usually there
+  await setValueInEditor(t3, 'font_size', '17', '[appearance.text]');
+  const savedIn = await within(5000, () => read(settingsFile).includes('font_size = 17'));
+  const appliedIn = await within(5000, async () => settingValue(await storedIn(warp, 'warp:FontSize')) === 17);
+  expect('an edit autosaves to settings.toml and reaches Warp', savedIn !== null && appliedIn !== null,
+    `on disk after ${savedIn} ms, warp:FontSize ${await storedIn(warp, 'warp:FontSize')} after ${appliedIn} ms, status ${JSON.stringify(await saveStatus(t3))}${savedIn === null ? `; editor ${JSON.stringify(await editorText(t3))}, file ${JSON.stringify(read(settingsFile))}` : ''}`);
+
+  // A change from Warp's side shows in the clean buffer. Written the way Warp writes it, since
+  // Warp is hidden behind the file
+  await sleep(1000);
+  const zoom = settingValue(await storedIn(warp, 'warp:ZoomLevel')) === 150 ? 140 : 150;
+  await warp.frame.evaluate((value) => localStorage.setItem('warp:ZoomLevel', JSON.stringify(JSON.stringify(value))), zoom);
+  const fileHas = await within(5000, () => read(settingsFile).includes(`zoom_level = ${zoom}`));
+  const shown = await within(5000, async () => (await editorText(t3))?.includes(`zoom_level = ${zoom}`));
+  text = await editorText(t3);
+  expect('a change from Warp shows in the open file', fileHas !== null && shown !== null && sameText(text, read(settingsFile)),
+    `zoom_level = ${zoom} on disk after ${fileHas} ms, in the editor after ${shown} ms`);
+
+  // Switching back to the open file re-reads it: a zoom changed in Warp's own UI meanwhile
+  await warpTab(t3).click();
+  await sleep(700);
+  await frameLocator(t3).focus();
+  await assertWarpFocused(t3);
+  const zoomBefore = await storedIn(warp, 'warp:ZoomLevel');
+  await page.keyboard.press('Meta+Equal');
+  await within(3000, async () => (await storedIn(warp, 'warp:ZoomLevel')) !== zoomBefore);
+  const zoomed = settingValue(await storedIn(warp, 'warp:ZoomLevel'));
+  const zoomOnDisk = await within(5000, () => read(settingsFile).includes(`zoom_level = ${zoomed}`));
+  await fileTab('settings.toml').click();
+  const reread = await within(5000, async () => (await editorText(t3))?.includes(`zoom_level = ${zoomed}`));
+  expect('switching back to settings.toml shows a change Warp made meanwhile', zoomed !== settingValue(zoomBefore) && zoomOnDisk !== null && reread !== null && sameText(await editorText(t3), read(settingsFile)),
+    `Cmd+= in Warp: zoom ${zoomBefore} -> ${zoomed}, on disk after ${zoomOnDisk} ms, in the editor ${reread === null ? 'never' : `${reread} ms after switching back`}`);
+
+  // Conflict: the file changes on disk behind an unsaved edit
+  const conflictRound = async (mine, value) => {
+    await sleep(1000);
+    await typeAtEnd(t3, `\n${mine}`);
+    const outside = read(settingsFile).replace(/^font_size = .*$/m, `font_size = ${value}`);
+    fs.writeFileSync(settingsFile, outside);
+    const shownIn = await within(5000, async () => (await saveStatus(t3))?.conflict);
+    return { outside, shownIn };
+  };
+  const first = await conflictRound('# bench-mine-1', 18);
+  await sleep(500);
+  const kept = read(settingsFile);
+  expect('a change on disk behind an edit shows the conflict and keeps the change on disk',
+    first.shownIn !== null && kept.includes('font_size = 18') && !kept.includes('bench-mine-1'),
+    `banner ${JSON.stringify(await saveStatus(t3))} after ${first.shownIn} ms, disk ${kept.includes('bench-mine-1') ? 'took the edit' : 'kept the outside change'}`);
+  await shot('conflict');
+  if (first.shownIn !== null) {
+    await clickBanner(t3, 'Discard my edits');
+    const discarded = await within(5000, async () => sameText(await editorText(t3), read(settingsFile)) && !(await saveStatus(t3)));
+    await sleep(800);
+    expect('"Discard my edits" shows the file on disk', discarded !== null && read(settingsFile).includes('font_size = 18') && !read(settingsFile).includes('bench-mine-1'),
+      `editor ${sameText(await editorText(t3), read(settingsFile)) ? 'matches' : 'differs from'} the file, status ${JSON.stringify(await saveStatus(t3))}`);
+  }
+  const second = await conflictRound('# bench-mine-2', 19);
+  if (second.shownIn !== null) {
+    const buffer = await editorText(t3);
+    await clickBanner(t3, 'Save mine over it');
+    const overwritten = await within(5000, () => read(settingsFile).includes('bench-mine-2'));
+    await sleep(800);
+    expect('"Save mine over it" writes the buffer', overwritten !== null && sameText(read(settingsFile), buffer) && !(await saveStatus(t3)),
+      `on disk after ${overwritten} ms, file ${sameText(read(settingsFile), buffer) ? 'matches' : 'differs from'} the buffer, status ${JSON.stringify(await saveStatus(t3))}`);
+  } else {
+    expect('"Save mine over it" writes the buffer', false, `no conflict in the second round, status ${JSON.stringify(await saveStatus(t3))}`);
+  }
+
+  // TOML that doesn't parse isn't saved, and a fix saves
+  await sleep(1000);
+  const beforeInvalid = read(settingsFile);
+  const invalid = 'not valid toml [';
+  await typeAtEnd(t3, `\n${invalid}`);
+  const refusedIn = await within(5000, async () => {
+    const status = await saveStatus(t3);
+    return status && !status.conflict;
+  });
+  await sleep(500);
+  const refused = await saveStatus(t3);
+  expect('TOML that doesn\'t parse shows "Not saved" and leaves the file alone', refusedIn !== null && read(settingsFile) === beforeInvalid,
+    `${JSON.stringify(refused?.text)} after ${refusedIn} ms, file ${read(settingsFile) === beforeInvalid ? 'unchanged' : 'changed'}`);
+  await shot('invalid');
+  // The invalid line is the last: selected from its end and typed over. The focus can leave the
+  // editor while the banner shows, so a click puts it back
+  await page.locator('diffs-container [data-line]:visible').last().click();
+  await assertEditorFocused(t3);
+  await page.keyboard.press('End');
+  await page.keyboard.press('Shift+Home');
+  await typeInEditor(t3, '# fixed');
+  const fixedIn = await within(5000, () => read(settingsFile).includes('# fixed'));
+  await sleep(800);
+  expect('a fix saves', fixedIn !== null && !(await saveStatus(t3)) && sameText(read(settingsFile), await editorText(t3)),
+    `on disk after ${fixedIn} ms, status ${JSON.stringify(await saveStatus(t3))}`);
+
+  console.log(`screenshots:\n${shots.join('\n')}`);
+  return { shots };
 }
 
 /** The surface scenario's checks, which run with panel animations on */

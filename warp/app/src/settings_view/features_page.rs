@@ -6881,7 +6881,10 @@ impl SettingsWidget for TabKeyBehaviorWidget {
                     .build()
                     .finish(),
             );
-        if *CloudPreferencesSettings::as_ref(app).settings_sync_enabled {
+        // Embedded builds' host syncs this setting to the user's other machines
+        if !cfg!(feature = "remote_tty")
+            && *CloudPreferencesSettings::as_ref(app).settings_sync_enabled
+        {
             tab_key_span.add_child(render_local_only_icon(
                 appearance,
                 view.button_mouse_states

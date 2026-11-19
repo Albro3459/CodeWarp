@@ -1,10 +1,13 @@
 import { AuthSettingsWriteScope, AuthTerminalOperateScope } from "@t3tools/contracts";
+import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import * as Socket from "effect/socket/Socket";
 
-import { authenticateMediaRequest } from "../auth/http.ts";
+import { authenticateMediaRequest, failEnvironmentScopeRequired } from "../auth/http.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as WarpSettings from "./WarpSettings.ts";
 
@@ -131,6 +134,64 @@ const settingsHandler = Effect.gen(function* () {
   );
 });
 
+// Two 1 MiB texts with room for JSON escaping
+const MAX_FILE_BODY_BYTES = 4 * 1024 * 1024;
+const NO_STORE = { "cache-control": "no-store" };
+
+const decodeFileEdit = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      name: Schema.Literals(WarpSettings.SETTINGS_FILE_NAMES),
+      path: Schema.String,
+      expected: Schema.String.check(Schema.isMaxLength(MAX_VALUE_LENGTH)),
+      contents: Schema.String.check(Schema.isMaxLength(MAX_VALUE_LENGTH)),
+    }),
+  ),
+);
+
+/** Saves settings.toml or keybindings.yaml from T3's file editor */
+const fileHandler = Effect.gen(function* () {
+  const session = yield* authenticateMediaRequest(AuthTerminalOperateScope);
+  if (!session.scopes.includes(AuthSettingsWriteScope)) {
+    return yield* failEnvironmentScopeRequired(AuthSettingsWriteScope);
+  }
+  const request = yield* HttpServerRequest.HttpServerRequest;
+  const body = yield* request.text.pipe(
+    Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(MAX_FILE_BODY_BYTES)),
+    Effect.result,
+  );
+  if (body._tag === "Failure") {
+    return body.failure.reason._tag === "RequestParseError" &&
+      body.failure.reason.reason === "BodyTooLarge"
+      ? HttpServerResponse.text("Request is larger than 4 MiB", { status: 413 })
+      : HttpServerResponse.text("Bad Request", { status: 400 });
+  }
+  const edit = yield* decodeFileEdit(body.success).pipe(Effect.option);
+  if (edit._tag === "None") return HttpServerResponse.text("Bad Request", { status: 400 });
+  const written = yield* (yield* WarpSettings.WarpSettings).writeFile(edit.value);
+  switch (written.status) {
+    case "saved":
+      return HttpServerResponse.empty({ status: 204 });
+    case "conflict":
+      return HttpServerResponse.jsonUnsafe(
+        { current: written.current },
+        { status: 409, headers: NO_STORE },
+      );
+    case "invalid":
+      return HttpServerResponse.jsonUnsafe({ message: written.message }, { status: 422 });
+  }
+}).pipe(
+  Effect.catchTags({
+    WarpNotConfiguredError: notConfigured,
+    WarpSettingsFileNotFoundError: (error) =>
+      Effect.succeed(HttpServerResponse.text(error.message, { status: 404 })),
+    WarpSettingsStoreError: (error) =>
+      Effect.logWarning("Warp settings file save failed", { cause: error.cause }).pipe(
+        Effect.as(HttpServerResponse.text("Warp settings are unavailable", { status: 500 })),
+      ),
+  }),
+);
+
 export const layer = HttpRouter.use((router) =>
   Effect.gen(function* () {
     const settings = yield* WarpSettings.WarpSettings;
@@ -138,6 +199,11 @@ export const layer = HttpRouter.use((router) =>
       "GET",
       "/api/warp/settings",
       Effect.provideService(settingsHandler, WarpSettings.WarpSettings, settings),
+    );
+    yield* router.add(
+      "PUT",
+      "/api/warp/settings/file",
+      Effect.provideService(fileHandler, WarpSettings.WarpSettings, settings),
     );
   }),
 );

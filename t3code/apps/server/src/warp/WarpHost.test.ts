@@ -125,9 +125,14 @@ it.layer(
     }),
   );
 
-  it.effect("writes the shell into the host page and escapes it for a script element", () =>
+  it.effect("writes the shell and settings files into the host page, escaped for a script", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      const settingsFiles = JSON.stringify({
+        "settings.toml": `${stateDir}/warp/settings/settings.toml`,
+        "keybindings.yaml": `${stateDir}/warp/settings/keybindings.yaml`,
+      });
       const { bundleDir, panelwarpDir, pagePath } = yield* makeDirs;
       yield* fs.writeFileString(
         pagePath,
@@ -141,11 +146,11 @@ it.layer(
         }).pipe(Effect.flatMap((host) => host.hostPage));
 
       expect(yield* page("/opt/homebrew/bin/fish")).toBe(
-        '<script type="application/json" id="warp-t3-config">{"shell":"fish","shellPath":"/opt/homebrew/bin/fish"}</script>',
+        `<script type="application/json" id="warp-t3-config">{"shell":"fish","shellPath":"/opt/homebrew/bin/fish","settingsFiles":${settingsFiles}}</script>`,
       );
-      expect(yield* page("/bin/tcsh")).toContain('{"shell":"zsh","shellPath":"/bin/zsh"}');
+      expect(yield* page("/bin/tcsh")).toContain('{"shell":"zsh","shellPath":"/bin/zsh",');
       expect(yield* page("/tmp/</script><b>/bash")).toContain(
-        '{"shell":"bash","shellPath":"/tmp/\\u003c/script>\\u003cb>/bash"}',
+        '{"shell":"bash","shellPath":"/tmp/\\u003c/script>\\u003cb>/bash",',
       );
     }),
   );

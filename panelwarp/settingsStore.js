@@ -138,6 +138,7 @@ const FILES = [SETTINGS_FILE, KEYBINDINGS_FILE, ENTRIES_FILE];
 // Every entry ends up in every browser's localStorage, which T3's own state shares
 const MAX_TOTAL_SIZE = 2 * 1024 * 1024;
 const entrySize = (key, value) => key.length + value.length;
+const totalSize = (entries) => Object.entries(entries).reduce((sum, [key, value]) => sum + entrySize(key, value), 0);
 
 // `__proto__` would set the object's prototype, so it's never stored
 const isOther = (key) => !isSetting(key) && key !== KEYBINDINGS_KEY && key !== '__proto__';
@@ -187,7 +188,7 @@ class SettingsStore {
       await this.refresh();
       const before = this.state;
       let next = { ...before };
-      let total = Object.entries(next).reduce((sum, [key, value]) => sum + entrySize(key, value), 0);
+      let total = totalSize(next);
       const saved = Object.entries(changes).filter(([key]) => key !== '__proto__');
       // Removals first, so they make room for the rest of the save
       for (const [key, value] of saved) {
@@ -251,6 +252,37 @@ class SettingsStore {
       this.state = next;
       const changed = changedEntries(before, next);
       if (Object.keys(changed).length) this.emit(changed, origin);
+    });
+  }
+
+  /**
+   * Replaces settings.toml or keybindings.yaml with an editor's text if the file still holds
+   * `expected`, the text the edit started from, and hands subscribers what changed. A file that
+   * already holds `text` answers saved, so a save retried after a lost answer isn't a conflict.
+   * @returns {Promise<{status: 'saved'} | {status: 'conflict', current: string} | {status: 'invalid', message: string}>}
+   */
+  writeFile(name, text, expected) {
+    if (name !== SETTINGS_FILE && name !== KEYBINDINGS_FILE) throw new Error(`not a settings file: ${name}`);
+    return this.enqueue(async () => {
+      await this.refresh();
+      // T3's editor reads files without a leading BOM
+      const current = (await this.read(name)).replace(/^\uFEFF/, '');
+      if (current === text) return { status: 'saved' };
+      if (current !== expected) return { status: 'conflict', current };
+      let next;
+      try {
+        next = name === SETTINGS_FILE ? applyToml(text, this.state) : withKeybindings(this.state, text);
+      } catch (error) {
+        return { status: 'invalid', message: error.message };
+      }
+      const total = totalSize(next);
+      if (total > MAX_TOTAL_SIZE && total > totalSize(this.state)) {
+        return { status: 'invalid', message: "Warp's settings would be over their 2 MiB limit." };
+      }
+      await this.write(name, text);
+      // Sends the edit now instead of after the watcher's delay
+      await this.refresh();
+      return { status: 'saved' };
     });
   }
 
@@ -386,6 +418,7 @@ module.exports = {
   KEYBINDINGS_KEY,
   decode,
   encode,
+  getPath,
   setPath,
   holds,
   applyToml,

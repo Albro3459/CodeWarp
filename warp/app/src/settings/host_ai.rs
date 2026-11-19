@@ -162,6 +162,16 @@ define_settings_group!(HostAiSettings, settings: [
         toml_path: "host.ai.local_server",
         description: "Base URL of the local model server's OpenAI-compatible API (LM Studio's default is http://127.0.0.1:1234/v1).",
     },
+    settings_sync: HostSettingsSync {
+        type: bool,
+        default: true,
+        supported_platforms: SupportedPlatforms::ALL,
+        sync_to_cloud: SyncToCloud::Never,
+        surface: settings::SettingSurfaces::GUI,
+        private: false,
+        toml_path: "host.settings_sync",
+        description: "Sync Warp's settings and keybindings across machines with VS Code Settings Sync. Each machine keeps its own choice of this setting.",
+    },
     history_sync: HostHistorySync {
         type: bool,
         default: false,

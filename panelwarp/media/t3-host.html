@@ -720,6 +720,51 @@
       oscillator.stop(now + 0.15);
     };
 
+    // Clickable file paths in output (app/src/terminal/view/link_detection.rs): the server checks
+    // which candidates exist, and the parent opens them in T3's file surface
+    const MAX_RESOLVE_CANDIDATES = 512;
+    const MAX_RESOLVE_PATH_LENGTH = 4096;
+    if (embedded) {
+      // Warp starts a new scan for each word under the mouse and drops the last one
+      let resolving = null;
+      window.warpPanelResolvePaths = async (cwd, candidatesJson) => {
+        const candidates = JSON.parse(candidatesJson);
+        // One hover can list the same path many times, and the server takes 512 of up to 4,096
+        // characters. The whole word under the mouse can be longer, and only it is left out
+        const unique = [...new Set(candidates)]
+          .filter((candidate) => candidate && candidate.length <= MAX_RESOLVE_PATH_LENGTH)
+          .slice(0, MAX_RESOLVE_CANDIDATES);
+        resolving?.abort();
+        const controller = (resolving = new AbortController());
+        const response = await fetch('/api/warp/resolve-paths', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ cwd: String(cwd), candidates: unique }),
+          cache: 'no-store',
+          // Warp has no timeout of its own
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
+        });
+        if (!response.ok) throw new Error(`resolve-paths answered ${response.status}`);
+        const resolved = await response.json();
+        if (!Array.isArray(resolved) || resolved.length !== unique.length) {
+          throw new Error('resolve-paths answered the wrong number of paths');
+        }
+        const byCandidate = new Map(unique.map((candidate, index) => [candidate, resolved[index]]));
+        return JSON.stringify(candidates.map((candidate) => byCandidate.get(candidate) ?? null));
+      };
+      window.warpPanelOpenFile = (path, line, column) =>
+        toParent({ type: 'warp-open-file', path: String(path), line: line ?? null, column: column ?? null });
+      window.warpPanelRevealFile = (path) => toParent({ type: 'warp-reveal-file', path: String(path) });
+      // Warp shows its "Open settings file" and "Open keybindings file" buttons only when these
+      // exist. T3's file surface saves the files through the settings store
+      if (config.settingsFiles) {
+        const openSettingsFile = (name) =>
+          toParent({ type: 'warp-open-settings-file', name, path: config.settingsFiles[name] });
+        window.warpPanelOpenSettingsFile = () => openSettingsFile('settings.toml');
+        window.warpPanelOpenKeybindingsFile = () => openSettingsFile('keybindings.yaml');
+      }
+    }
+
     // Chords the parent wants back (VS Code-style specs, e.g. "cmd+shift+p"), sent with
     // warp-routed-keys
     let routedKeys = [];
@@ -915,6 +960,14 @@
       writeSilently(changed);
       if (settingsRead) window.warpPanelReloadSettings?.();
     }
+    // The settings files changed, so T3's file surface re-reads them. Batched, since Warp saves
+    // often and each save confirms with `saved`
+    let changedTimer = null;
+    function settingsChanged() {
+      if (!embedded) return;
+      clearTimeout(changedTimer);
+      changedTimer = setTimeout(() => toParent({ type: 'warp-settings-changed' }), 200);
+    }
     function onSnapshot({ entries, canWrite: writable }) {
       phase('settingsLoaded');
       canWrite = writable === true;
@@ -943,6 +996,8 @@
         Object.assign(changes, entries);
         for (const key of pending) delete changes[key];
         applyChanges(changes);
+        // The files may have changed while the socket was down
+        settingsChanged();
       }
       sendUnsent();
       settingsArrived();
@@ -966,8 +1021,10 @@
           // This page's own write of a key it hasn't seen `saved` for lands on the server last
           const pending = pendingKeys();
           applyChanges(Object.fromEntries(Object.entries(msg.changes).filter(([key]) => !pending.has(key))));
+          settingsChanged();
         } else if (msg?.type === 'saved') {
           inFlight.shift();
+          settingsChanged();
         }
       };
       socket.onclose = (e) => {
@@ -1077,12 +1134,14 @@
         }
       });
       // The only message the parent can count on being heard: it answers each one, including after
-      // a reload inside the frame, with warp-thread, warp-routed-keys and warp-visibility
-      toParent({ type: 'warp-ready' });
+      // a reload inside the frame, with warp-thread, warp-routed-keys and warp-visibility. The
+      // settings files are the ones the parent lets its file surface edit
+      const settingsFiles = config.settingsFiles ?? null;
+      toParent({ type: 'warp-ready', settingsFiles });
       // Again with the tab id this page holds the lock for, which may differ from the one in a
       // duplicated tab's copied sessionStorage. The first can't wait for it, since T3 answers it
       // with the thread whose blocks Warp starts with
-      layout.then(({ tabId }) => toParent({ type: 'warp-ready', tabId }));
+      layout.then(({ tabId }) => toParent({ type: 'warp-ready', settingsFiles, tabId }));
     }
   </script>
 </body>
