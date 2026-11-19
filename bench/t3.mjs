@@ -11,7 +11,8 @@ const PROBE = fs.readFileSync(path.join(REPO, 'bench/probe.js'), 'utf8');
 
 /** The dev page's origin, the Vite port from the `[dev-runner]` line */
 export const T3_ORIGIN = new URL(process.env.BENCH_T3_ORIGIN || 'http://localhost:5733').origin;
-/** The dev server's state folder. Never the live install's userdata */
+/** The dev server's state folder. A linked worktree keeps it in `<worktree>/.t3/userdata`. Never
+ * the live install's userdata */
 export const T3_STATE_DIR = canonical(process.env.BENCH_T3_STATE_DIR || path.join(os.homedir(), '.t3/dev'));
 // Legacy scenarios keep their dev default. Stage 2 requires the runner's explicit identity
 if (!stage2BenchRun() && process.env.BENCH_T3_STATE_DIR && T3_STATE_DIR !== canonical(path.join(os.homedir(), '.t3/dev'))) safeStateDir(T3_STATE_DIR);
