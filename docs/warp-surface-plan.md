@@ -118,6 +118,7 @@ T3 serves `/api/warp/bundle/*` and the host page itself, from a configured bundl
 - Effect's `HttpStaticServer` already handles the wasm MIME type, ETag and 304. A small branch serves the `.br` copy with `Content-Encoding: br` when the browser accepts brotli, and `X-Decoded-Length` from the raw file's size. T3's compression middleware skips any response that already has a `Content-Encoding`, and compresses the rest (brotli first, then gzip), wasm included.
 - The bundle is built from `warp/` with the `release-wasm` profile and `remote_tty`, then `wasm-opt -Os --strip-debug --strip-producers`, then brotli copies of the wasm and fallback fonts. About 50 MB of wasm before brotli. The raw files stay next to the `.br` copies. `panelwarp/scripts/package.sh` deletes the raw wasm, so the build step here does not reuse it as is.
 - The host page keeps its Cache Storage copy, so a second load reads no wasm from the network.
+- T3 fills in a bundle version from the size and time of `warp.js` and the wasm, and the page puts it in both URLs. A cache in front of T3 may not honor `no-cache` (Cloudflare turns it into a 4 hour max-age), and a `warp.js` from an older build fails against a newer wasm.
 - The page and bundle load even after the daemon has exited for being idle. Nothing large is committed or copied into T3's web build.
 
 ### 7. T3's host page

@@ -155,6 +155,7 @@ const sendControl = (url: URL, message: string) =>
 const hostPageConfig = (
   shell: string | undefined,
   settingsFiles: Record<SettingsFileName, string>,
+  bundleVersion: string | undefined,
 ) => {
   const name = (shell ?? "").replace(/^.*\//, "").replace(/^-/, "");
   const config = {
@@ -162,6 +163,7 @@ const hostPageConfig = (
       ? { shell: name, shellPath: shell }
       : { shell: "zsh", shellPath: "/bin/zsh" }),
     settingsFiles,
+    bundleVersion,
   };
   // Sits inside a <script> element
   return JSON.stringify(config).replaceAll("<", "\\u003c");
@@ -180,10 +182,10 @@ export const make = Effect.fn("WarpHost.make")(function* (
   const rawPanelwarpDir = yield* Config.String("T3CODE_PANELWARP_DIR").pipe(Config.option);
   const shell = yield* Config.String("SHELL").pipe(Config.option);
   const detachTimeoutMs = yield* Config.Int("T3CODE_WARP_DETACH_TIMEOUT_MS").pipe(Config.option);
-  const pageConfig = hostPageConfig(Option.getOrUndefined(shell), {
+  const settingsFiles = {
     "settings.toml": settingsFilePath(path, stateDir, "settings.toml"),
     "keybindings.yaml": settingsFilePath(path, stateDir, "keybindings.yaml"),
-  });
+  };
 
   const isDirectory = (dir: string) =>
     fileSystem.stat(dir).pipe(
@@ -203,12 +205,36 @@ export const make = Effect.fn("WarpHost.make")(function* (
     return { bundleDir, panelwarpDir };
   });
 
+  const mtime = (info: FileSystem.File.Info) =>
+    Option.getOrElse(
+      Option.map(info.mtime, (date) => date.getTime()),
+      () => 0,
+    );
+
+  // Changes with each build. The page puts it in the URLs of warp.js and its wasm, so a cache
+  // can't pair a warp.js from an older build with a newer wasm (Cloudflare turns our no-cache
+  // into a 4 hour max-age)
+  const bundleVersion = (bundleDir: string) =>
+    Effect.forEach(["warp.js", "warp_bg.wasm"], (name) =>
+      fileSystem
+        .stat(path.join(bundleDir, "assets", "client", "wasm", name))
+        .pipe(Effect.map((info) => `${info.size.toString(16)}-${mtime(info).toString(16)}`)),
+    ).pipe(
+      Effect.map((parts) => parts.join("-")),
+      Effect.orElseSucceed(() => undefined),
+    );
+
   const hostPage = Effect.gen(function* () {
-    const { panelwarpDir } = yield* paths;
+    const { bundleDir, panelwarpDir } = yield* paths;
     const html = yield* fileSystem
       .readFileString(path.join(panelwarpDir, "media", "t3-host.html"))
       .pipe(Effect.mapError(() => new WarpNotConfiguredError()));
-    return html.replaceAll(CONFIG_TOKEN, () => pageConfig);
+    const config = hostPageConfig(
+      Option.getOrUndefined(shell),
+      settingsFiles,
+      yield* bundleVersion(bundleDir),
+    );
+    return html.replaceAll(CONFIG_TOKEN, () => config);
   }).pipe(Effect.withSpan("WarpHost.hostPage"));
 
   // A file inside root after resolving symlinks, or undefined
@@ -220,11 +246,6 @@ export const make = Effect.fn("WarpHost.make")(function* (
       ? { path: real.value, info: info.value }
       : undefined;
   });
-  const mtime = (info: FileSystem.File.Info) =>
-    Option.getOrElse(
-      Option.map(info.mtime, (date) => date.getTime()),
-      () => 0,
-    );
 
   const bundleFile = Effect.fn("WarpHost.bundleFile")(function* (
     relativePath: string,
