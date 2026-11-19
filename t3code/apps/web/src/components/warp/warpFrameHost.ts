@@ -321,7 +321,15 @@ export async function listSavedWarpLayouts(): Promise<readonly SavedWarpLayout[]
 }
 
 /** Restarts Warp on a saved layout. The host page reads its tab id from sessionStorage. */
-export function restoreWarpLayout(tabId: string) {
+export async function restoreWarpLayout(sourceTabId: string): Promise<void> {
+  const response = await fetch(`/api/warp/layout/${encodeURIComponent(sourceTabId)}/restore`, {
+    method: "POST",
+    credentials: "same-origin",
+    cache: "no-store",
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) throw new Error("Unable to restore Warp tabs.");
+  const { tabId } = (await response.json()) as { tabId: string };
   sessionStorage.setItem("warp:tab-id", tabId);
   reloadWarpFrame();
 }

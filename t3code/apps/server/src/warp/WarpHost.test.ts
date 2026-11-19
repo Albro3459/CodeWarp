@@ -3,6 +3,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Deferred from "effect/Deferred";
+import * as TestClock from "effect/testing/TestClock";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -183,3 +185,25 @@ it.layer(
     }),
   );
 });
+
+it.effect("bounds a restore transfer without retrying a stuck daemon start", () =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    let calls = 0;
+    const host = WarpHost.WarpHost.of({
+      hostPage: Effect.die("hostPage must not run"),
+      bundleFile: () => Effect.die("bundleFile must not run"),
+      ensure: Effect.sync(() => {
+        calls++;
+      }).pipe(Effect.andThen(Deferred.succeed(started, undefined)), Effect.andThen(Effect.never)),
+    });
+    const transfer = yield* WarpHost.transferPanes([{ fromPaneId: "aa", toPaneId: "bb" }]).pipe(
+      Effect.provideService(WarpHost.WarpHost, host),
+      Effect.forkChild,
+    );
+    yield* Deferred.await(started);
+    yield* TestClock.adjust("2 seconds");
+    yield* Fiber.join(transfer);
+    expect(calls).toBe(1);
+  }),
+);

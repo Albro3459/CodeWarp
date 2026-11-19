@@ -858,7 +858,7 @@ const layerMakeRoutes = Layer.mergeAll(
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,
     WarpHttp.layer.pipe(Layer.provide(WarpHost.layer)),
-    WarpLayoutHttp.layer.pipe(Layer.provide(WarpLayout.layer)),
+    WarpLayoutHttp.layer.pipe(Layer.provide([WarpLayout.layer, WarpHost.layer])),
     WarpBlocksHttp.layer.pipe(Layer.provide(WarpBlocks.layer)),
     WarpDraftsHttp.layer.pipe(
       Layer.provide(Layer.mergeAll(WarpHost.layer, WarpBlocks.layer, ProjectionStoreV2.layer)),

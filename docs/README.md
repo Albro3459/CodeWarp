@@ -1,10 +1,10 @@
 # WIP: Warp in T3 Code
 
-Research from Nov 9–10, 2026. The T3 integration and server-owned Warp model are not built. Source inspection supports the proposed boundaries, but no T3 browser CPU, GPU, memory, or usable-prompt benchmark has been run.
+Research from Nov 9–10, 2026. Stage 1 of the T3 integration is built. The server-owned Warp model remains research. Source inspection supports the proposed boundaries, but no T3 browser CPU, GPU, memory, or usable-prompt benchmark has been run.
 
 The standalone page host was measured in Chrome on Nov 11, 2026. See [measurements.md](measurements.md). Where the notes below guess at cost, the measurements take priority.
 
-The plan for the first T3 integration, a Warp surface opened with W, is in [warp-surface-plan.md](warp-surface-plan.md) (Nov 13, 2026). Where it disagrees with the notes below, it was checked against newer source and takes priority. Stage 1 of that plan is built. [stage-1-checkpoint.md](stage-1-checkpoint.md) has its commits, tests and how to run it.
+The plan for the first T3 integration, a Warp surface opened with W, is in [warp-surface-plan.md](warp-surface-plan.md) (Nov 13, 2026). Where it disagrees with the notes below, it was checked against newer source and takes priority. Stage 1 of that plan is built. [stage-1-checkpoint.md](stage-1-checkpoint.md) has its commits, tests and how to run it. [stage-2-checkpoint.md](stage-2-checkpoint.md) records the custom domain, isolated validation and remaining phone and tunnel checks.
 
 The plan for giving each thread its own Warp tabs is in [thread-tabs-plan.md](thread-tabs-plan.md) (Nov 16, 2026). Nothing in it is built yet.
 

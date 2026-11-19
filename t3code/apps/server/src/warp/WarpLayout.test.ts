@@ -93,6 +93,137 @@ it.layer(
     }),
   );
 
+  it.effect("restores a known pane tree with fresh identities and preserves its presentation", () =>
+    Effect.gen(function* () {
+      const { layouts } = yield* makeLayouts;
+      const source = {
+        activeWindowIndex: 0,
+        windows: [
+          {
+            activeTabIndex: 1,
+            verticalTabsPanelOpen: true,
+            tabs: [
+              {
+                customTitle: "work",
+                selectedColor: { Color: "green" },
+                pinned: true,
+                root: {
+                  branch: {
+                    vertical: true,
+                    children: [
+                      {
+                        flex: 0.4,
+                        node: {
+                          terminal: {
+                            uuid: "aa",
+                            cwd: "/tmp/a",
+                            isFocused: true,
+                            isActive: true,
+                            customVerticalTabsTitle: "left",
+                          },
+                        },
+                      },
+                      {
+                        flex: 0.6,
+                        node: {
+                          branch: {
+                            vertical: false,
+                            children: [{ flex: 1, node: { terminal: { uuid: "bb", cwd: null } } }],
+                          },
+                        },
+                      },
+                    ],
+                  },
+                },
+              },
+            ],
+          },
+        ],
+      };
+      const json = JSON.stringify(source);
+      yield* layouts.put("tab-source", json);
+      const restored = (yield* layouts.restore("tab-source"))!;
+      expect(restored.transfers.map((pair) => pair.fromPaneId)).toEqual(["aa", "bb"]);
+      expect(
+        new Set([restored.tabId, ...restored.transfers.map((pair) => pair.toPaneId)]).size,
+      ).toBe(3);
+      for (const pair of restored.transfers) expect(pair.toPaneId).toMatch(/^[0-9a-f]{32}$/);
+      const expected = structuredClone(source);
+      expected.windows[0]!.tabs[0]!.root.branch.children[0]!.node.terminal!.uuid =
+        restored.transfers[0]!.toPaneId;
+      expected.windows[0]!.tabs[0]!.root.branch.children[1]!.node.branch!.children[0]!.node.terminal.uuid =
+        restored.transfers[1]!.toPaneId;
+      expect(JSON.parse((yield* layouts.get(restored.tabId))!)).toEqual(expected);
+      expect(yield* layouts.get("tab-source")).toBe(json);
+      const repeated = (yield* layouts.restore("tab-source"))!;
+      expect(repeated.tabId).not.toBe(restored.tabId);
+      expect(repeated.transfers[0]!.toPaneId).not.toBe(restored.transfers[0]!.toPaneId);
+      expect(yield* layouts.get(restored.tabId)).toBe(JSON.stringify(expected));
+      expect(yield* layouts.restore("tab-missing")).toBeUndefined();
+    }),
+  );
+
+  it.effect(
+    "rejects malformed, ambiguous, oversized and unknown saved pane trees before copying",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { layouts, layoutsDir } = yield* makeLayouts;
+        const pane = { terminal: { uuid: "aa", cwd: null } };
+        const wrap = (root: unknown) => ({ windows: [{ activeTabIndex: 0, tabs: [{ root }] }] });
+        let deep: unknown = pane;
+        for (let i = 0; i < 66; i++)
+          deep = { branch: { vertical: true, children: [{ flex: 1, node: deep }] } };
+        for (const value of [
+          null,
+          {},
+          [],
+          { windows: [{}] },
+          wrap({ terminal: { uuid: "../escape" } }),
+          wrap({ terminal: { uuid: "aaa" } }),
+          wrap({ terminal: { uuid: "AA" } }),
+          wrap({ terminal: { uuid: "aa", cwd: 42 } }),
+          wrap({ ...pane, branch: { vertical: true, children: [] } }),
+          wrap({ branch: { vertical: true, children: [] } }),
+          wrap({ branch: { vertical: true, children: [{ flex: -1, node: pane }] } }),
+          wrap({
+            branch: {
+              vertical: true,
+              children: [
+                { flex: 1, node: pane },
+                { flex: 1, node: pane },
+              ],
+            },
+          }),
+          wrap({
+            branch: {
+              vertical: true,
+              children: Array.from({ length: 513 }, (_, i) => ({
+                flex: 1,
+                node: { terminal: { uuid: i.toString(16).padStart(4, "0") } },
+              })),
+            },
+          }),
+          wrap(deep),
+          { ...wrap(pane), transfers: [{ fromPaneId: "aa", toPaneId: "bb" }] },
+          { windows: [], padding: "x".repeat(4 * 1024 * 1024) },
+        ]) {
+          const json = JSON.stringify(value);
+          yield* layouts.put("tab-source", json);
+          expect((yield* Effect.flip(layouts.restore("tab-source")))._tag).toBe(
+            "WarpLayoutInvalidError",
+          );
+          expect(yield* layouts.get("tab-source")).toBe(json);
+          expect(yield* fs.readDirectory(layoutsDir)).toEqual(["tab-source.json"]);
+        }
+        yield* fs.writeFileString(path.join(layoutsDir, "tab-source.json"), "{");
+        expect((yield* Effect.flip(layouts.restore("tab-source")))._tag).toBe(
+          "WarpLayoutInvalidError",
+        );
+      }),
+  );
+
   it.effect("never follows a symlink out of the layouts folder", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -106,6 +237,8 @@ it.layer(
 
       expect(yield* layouts.get("tab-file")).toBeUndefined();
       expect(yield* layouts.get("tab-fold")).toBeUndefined();
+      expect(yield* layouts.restore("tab-file")).toBeUndefined();
+      expect(yield* layouts.restore("tab-fold")).toBeUndefined();
       expect(yield* layouts.list).toEqual([]);
       // Pruning passes over the links and what they point at
       yield* TestClock.setTime(NOW + 365 * DAY_MS);

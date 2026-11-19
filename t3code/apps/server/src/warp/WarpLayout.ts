@@ -1,5 +1,6 @@
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -16,6 +17,87 @@ const TAB_ID_PATTERN = /^[a-z0-9_-]{8,64}$/;
 const LAYOUT_FILE_PATTERN = /^([a-z0-9_-]{8,64})\.json$/;
 const PRUNE_AFTER_MS = 30 * 24 * 60 * 60 * 1000;
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+
+const terminalSchema = Schema.Struct({
+  uuid: Schema.String.check(Schema.isPattern(/^(?:[0-9a-f]{2}){1,32}$/)),
+  cwd: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  isFocused: Schema.optionalKey(Schema.Boolean),
+  isActive: Schema.optionalKey(Schema.Boolean),
+  customVerticalTabsTitle: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+
+type PaneNode =
+  | { readonly terminal: typeof terminalSchema.Type }
+  | {
+      readonly branch: {
+        readonly vertical: boolean;
+        readonly children: ReadonlyArray<{ readonly flex: number; readonly node: PaneNode }>;
+      };
+    };
+
+// Bound recursive decoding of saved, browser-provided pane trees
+const paneSchema = (depth: number): Schema.Codec<PaneNode> =>
+  depth > 64
+    ? Schema.Never
+    : Schema.Union([
+        Schema.Struct({ terminal: terminalSchema }),
+        Schema.Struct({
+          branch: Schema.Struct({
+            vertical: Schema.Boolean,
+            children: Schema.NonEmptyArray(
+              Schema.Struct({
+                flex: Schema.Number.check(Schema.isFinite(), Schema.isGreaterThan(0)),
+                node: Schema.suspend(() => paneSchema(depth + 1)),
+              }),
+            ),
+          }),
+        }),
+      ]);
+
+const layoutSchema = Schema.Struct({
+  activeWindowIndex: Schema.optionalKey(
+    Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  ),
+  windows: Schema.Array(
+    Schema.Struct({
+      activeTabIndex: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+      verticalTabsPanelOpen: Schema.optionalKey(Schema.Boolean),
+      tabs: Schema.Array(
+        Schema.Struct({
+          customTitle: Schema.optionalKey(Schema.NullOr(Schema.String)),
+          selectedColor: Schema.optionalKey(
+            Schema.Union([
+              Schema.Literals(["Unset", "Cleared"]),
+              Schema.Struct({
+                Color: Schema.Literals([
+                  "black",
+                  "red",
+                  "green",
+                  "yellow",
+                  "blue",
+                  "magenta",
+                  "cyan",
+                  "white",
+                ]),
+              }),
+            ]),
+          ),
+          pinned: Schema.optionalKey(Schema.Boolean),
+          root: paneSchema(0),
+        }),
+      ),
+    }),
+  ),
+});
+const layoutJson = Schema.fromJsonString(layoutSchema);
+const decodeLayout = Schema.decodeUnknownEffect(layoutJson, { onExcessProperty: "error" });
+const encodeLayout = Schema.encodeEffect(layoutJson);
+
+export type PaneTransfer = { readonly fromPaneId: string; readonly toPaneId: string };
+export type RestoredLayout = {
+  readonly tabId: string;
+  readonly transfers: ReadonlyArray<PaneTransfer>;
+};
 
 export class WarpLayoutInvalidError extends Schema.TaggedError<WarpLayoutInvalidError>()(
   "WarpLayoutInvalidError",
@@ -38,6 +120,12 @@ export class WarpLayout extends Context.Service<
       tabId: string,
       json: string,
     ) => Effect.Effect<void, WarpLayoutInvalidError | PlatformError.PlatformError>;
+    readonly restore: (
+      sourceTabId: string,
+    ) => Effect.Effect<
+      RestoredLayout | undefined,
+      WarpLayoutInvalidError | PlatformError.PlatformError
+    >;
     /** Newest first */
     readonly list: Effect.Effect<ReadonlyArray<SavedLayout>, PlatformError.PlatformError>;
   }
@@ -48,6 +136,8 @@ export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const { stateDir } = yield* ServerConfig.ServerConfig;
   const layoutsDir = path.join(stateDir, "warp", "layouts");
+  const random = yield* SecureRandom.SecureRandom.pipe(Effect.provide(SecureRandom.layerWebCrypto));
+  const newId = random.uuidV4().pipe(Effect.map((id) => id.replaceAll("-", "")));
 
   const checkTabId = (tabId: string) =>
     TAB_ID_PATTERN.test(tabId) ? Effect.void : Effect.fail(new WarpLayoutInvalidError());
@@ -150,6 +240,43 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  const restore = Effect.fn("WarpLayout.restore")(function* (sourceTabId: string) {
+    const json = yield* get(sourceTabId);
+    if (json === undefined) return undefined;
+    if (Buffer.byteLength(json) > 4 * 1024 * 1024) return yield* new WarpLayoutInvalidError();
+    const source = yield* decodeLayout(json).pipe(
+      Effect.mapError(() => new WarpLayoutInvalidError()),
+    );
+    const transfers: PaneTransfer[] = [];
+    const seen = new Set<string>();
+    const copyPane = Effect.fn("WarpLayout.copyPane")(function* (
+      node: PaneNode,
+    ): Effect.fn.Return<PaneNode, WarpLayoutInvalidError> {
+      if ("terminal" in node) {
+        const fromPaneId = node.terminal.uuid;
+        if (seen.has(fromPaneId) || transfers.length >= 512)
+          return yield* new WarpLayoutInvalidError();
+        seen.add(fromPaneId);
+        const toPaneId = yield* newId;
+        transfers.push({ fromPaneId, toPaneId });
+        return { terminal: { ...node.terminal, uuid: toPaneId } };
+      }
+      const children = yield* Effect.forEach(node.branch.children, (child) =>
+        copyPane(child.node).pipe(Effect.map((node) => ({ flex: child.flex, node }))),
+      );
+      return { branch: { ...node.branch, children } };
+    });
+    const windows = yield* Effect.forEach(source.windows, (window) =>
+      Effect.forEach(window.tabs, (tab) =>
+        copyPane(tab.root).pipe(Effect.map((root) => ({ ...tab, root }))),
+      ).pipe(Effect.map((tabs) => ({ ...window, tabs }))),
+    );
+    const tabId = yield* newId;
+    const copied = yield* encodeLayout({ ...source, windows }).pipe(Effect.orDie);
+    yield* put(tabId, copied);
+    return { tabId, transfers };
+  });
+
   const list = prune().pipe(
     Effect.map((kept) =>
       kept
@@ -162,7 +289,7 @@ export const make = Effect.gen(function* () {
     Effect.withSpan("WarpLayout.list"),
   );
 
-  return WarpLayout.of({ get, put, list });
+  return WarpLayout.of({ get, put, restore, list });
 });
 
 export const layer = Layer.effect(WarpLayout, make);

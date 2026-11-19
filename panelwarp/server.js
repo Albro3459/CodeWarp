@@ -394,7 +394,81 @@ async function startServer({
     return given.length === expected.length && crypto.timingSafeEqual(given, expected);
   };
 
-  const ptyHttp = http.createServer();
+  const ptyHttp = http.createServer((req, res) => {
+    if (new URL(req.url, 'http://localhost').pathname !== '/transfer') {
+      res.writeHead(404).end();
+      return;
+    }
+    const given = Buffer.from(req.headers.authorization || '');
+    const expected = Buffer.from(`Bearer ${token}`);
+    if (!token || given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) {
+      req.resume();
+      res.writeHead(401).end();
+      return;
+    }
+    if (req.method !== 'POST') {
+      req.resume();
+      res.writeHead(405).end();
+      return;
+    }
+    let bytes = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      bytes += chunk.length;
+      if (bytes > 128 * 1024) {
+        if (!res.writableEnded) res.writeHead(413).end();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (res.writableEnded) return;
+      let panes;
+      try {
+        ({ panes } = JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      } catch {
+        res.writeHead(400).end();
+        return;
+      }
+      const paneId = /^[0-9a-f]{1,64}$/;
+      if (!Array.isArray(panes) || panes.length > 512 || panes.some((pair) =>
+        !pair || typeof pair.fromPaneId !== 'string' || !paneId.test(pair.fromPaneId) ||
+        typeof pair.toPaneId !== 'string' || !paneId.test(pair.toPaneId))) {
+        res.writeHead(400).end();
+        return;
+      }
+      // No await between checking ownership and rotating identities: reconnect wins or transfer does
+      const sources = new Map();
+      const destinations = new Map();
+      for (const { fromPaneId, toPaneId } of panes) {
+        sources.set(fromPaneId, (sources.get(fromPaneId) || 0) + 1);
+        destinations.set(toPaneId, (destinations.get(toPaneId) || 0) + 1);
+      }
+      const byPane = new Map();
+      for (const session of sessions.values()) {
+        const matches = byPane.get(session.pane) || [];
+        matches.push(session);
+        byPane.set(session.pane, matches);
+      }
+      let moved = 0;
+      for (const { fromPaneId, toPaneId } of panes) {
+        const matches = byPane.get(fromPaneId);
+        if (sources.get(fromPaneId) !== 1 || destinations.get(toPaneId) !== 1 ||
+            sources.has(toPaneId) || byPane.has(toPaneId) || matches?.length !== 1) continue;
+        const session = matches[0];
+        if (session.ws || !session.recorder.replay()) continue;
+        sessions.delete(session.id);
+        session.id = crypto.randomBytes(16).toString('hex');
+        session.pane = toPaneId;
+        sessions.set(session.id, session);
+        // Keep the original detached expiry timer until a destination page attaches
+        moved++;
+      }
+      lastActivity = Date.now();
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ moved }));
+    });
+  });
   const wss = new WebSocketServer({ noServer: true });
   const leaseWss = new WebSocketServer({ noServer: true });
   const controlWss = new WebSocketServer({ noServer: true });
@@ -434,6 +508,7 @@ async function startServer({
       }
       if (!session) {
         log(`no session ${resumeId} to reattach to`);
+        ws.send(JSON.stringify({ exited: 0 }));
         ws.close(4404, 'unknown session');
         return;
       }
