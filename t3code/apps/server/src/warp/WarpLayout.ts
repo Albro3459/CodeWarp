@@ -54,41 +54,51 @@ const paneSchema = (depth: number): Schema.Codec<PaneNode> =>
         }),
       ]);
 
+const windowFields = {
+  activeTabIndex: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  verticalTabsPanelOpen: Schema.optionalKey(Schema.Boolean),
+  tabs: Schema.Array(
+    Schema.Struct({
+      customTitle: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      selectedColor: Schema.optionalKey(
+        Schema.Union([
+          Schema.Literals(["Unset", "Cleared"]),
+          Schema.Struct({
+            Color: Schema.Literals([
+              "black",
+              "red",
+              "green",
+              "yellow",
+              "blue",
+              "magenta",
+              "cyan",
+              "white",
+            ]),
+          }),
+        ]),
+      ),
+      pinned: Schema.optionalKey(Schema.Boolean),
+      root: paneSchema(0),
+    }),
+  ),
+};
+
+// Warp's host layout (warp/app/src/workspace/view/host_layout.rs): every thread's tabs in
+// `groups`, by thread id, and the shown thread's tabs also in `windows`
 const layoutSchema = Schema.Struct({
   activeWindowIndex: Schema.optionalKey(
     Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   ),
-  windows: Schema.Array(
-    Schema.Struct({
-      activeTabIndex: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-      verticalTabsPanelOpen: Schema.optionalKey(Schema.Boolean),
-      tabs: Schema.Array(
-        Schema.Struct({
-          customTitle: Schema.optionalKey(Schema.NullOr(Schema.String)),
-          selectedColor: Schema.optionalKey(
-            Schema.Union([
-              Schema.Literals(["Unset", "Cleared"]),
-              Schema.Struct({
-                Color: Schema.Literals([
-                  "black",
-                  "red",
-                  "green",
-                  "yellow",
-                  "blue",
-                  "magenta",
-                  "cyan",
-                  "white",
-                ]),
-              }),
-            ]),
-          ),
-          pinned: Schema.optionalKey(Schema.Boolean),
-          root: paneSchema(0),
-        }),
-      ),
-    }),
+  windows: Schema.Array(Schema.Struct(windowFields)),
+  groups: Schema.optionalKey(
+    Schema.Record(
+      Schema.String,
+      Schema.Struct({ ...windowFields, unloaded: Schema.optionalKey(Schema.Boolean) }),
+    ),
   ),
+  activeGroup: Schema.optionalKey(Schema.String),
 });
+type SavedWindow = (typeof layoutSchema.Type.windows)[number];
 const layoutJson = Schema.fromJsonString(layoutSchema);
 const decodeLayout = Schema.decodeUnknownEffect(layoutJson, { onExcessProperty: "error" });
 const encodeLayout = Schema.encodeEffect(layoutJson);
@@ -248,31 +258,58 @@ export const make = Effect.gen(function* () {
       Effect.mapError(() => new WarpLayoutInvalidError()),
     );
     const transfers: PaneTransfer[] = [];
-    const seen = new Set<string>();
+    // Each pane's new id and the thread whose group holds it, null outside groups
+    const moved = new Map<string, { readonly toPaneId: string; readonly thread: string | null }>();
+    const inWindows = new Set<string>();
     const copyPane = Effect.fn("WarpLayout.copyPane")(function* (
       node: PaneNode,
+      thread: string | null,
+      isWindows: boolean,
     ): Effect.fn.Return<PaneNode, WarpLayoutInvalidError> {
       if ("terminal" in node) {
         const fromPaneId = node.terminal.uuid;
-        if (seen.has(fromPaneId) || transfers.length >= 512)
-          return yield* new WarpLayoutInvalidError();
-        seen.add(fromPaneId);
+        const known = moved.get(fromPaneId);
+        if (known) {
+          // `windows` repeats the shown thread's group. Any other repeat would give one shell to
+          // two panes, maybe in two threads
+          if (!isWindows || inWindows.has(fromPaneId) || known.thread !== source.activeGroup)
+            return yield* new WarpLayoutInvalidError();
+          inWindows.add(fromPaneId);
+          return { terminal: { ...node.terminal, uuid: known.toPaneId } };
+        }
+        if (transfers.length >= 512) return yield* new WarpLayoutInvalidError();
         const toPaneId = yield* newId;
+        moved.set(fromPaneId, { toPaneId, thread });
+        if (isWindows) inWindows.add(fromPaneId);
         transfers.push({ fromPaneId, toPaneId });
         return { terminal: { ...node.terminal, uuid: toPaneId } };
       }
       const children = yield* Effect.forEach(node.branch.children, (child) =>
-        copyPane(child.node).pipe(Effect.map((node) => ({ flex: child.flex, node }))),
+        copyPane(child.node, thread, isWindows).pipe(
+          Effect.map((node) => ({ flex: child.flex, node })),
+        ),
       );
       return { branch: { ...node.branch, children } };
     });
-    const windows = yield* Effect.forEach(source.windows, (window) =>
+    const copyWindow = (window: SavedWindow, thread: string | null, isWindows: boolean) =>
       Effect.forEach(window.tabs, (tab) =>
-        copyPane(tab.root).pipe(Effect.map((root) => ({ ...tab, root }))),
-      ).pipe(Effect.map((tabs) => ({ ...window, tabs }))),
+        copyPane(tab.root, thread, isWindows).pipe(Effect.map((root) => ({ ...tab, root }))),
+      ).pipe(Effect.map((tabs) => ({ ...window, tabs })));
+    // Each thread keeps its own panes, so a shell never moves to another thread's tabs
+    const groups =
+      source.groups &&
+      Object.fromEntries(
+        yield* Effect.forEach(Object.entries(source.groups), ([thread, group]) =>
+          copyWindow(group, thread, false).pipe(Effect.map((copy) => [thread, copy] as const)),
+        ),
+      );
+    const windows = yield* Effect.forEach(source.windows, (window) =>
+      copyWindow(window, source.activeGroup ?? null, true),
     );
     const tabId = yield* newId;
-    const copied = yield* encodeLayout({ ...source, windows }).pipe(Effect.orDie);
+    const copied = yield* encodeLayout({ ...source, windows, ...(groups && { groups }) }).pipe(
+      Effect.orDie,
+    );
     yield* put(tabId, copied);
     return { tabId, transfers };
   });

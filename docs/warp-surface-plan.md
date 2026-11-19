@@ -134,11 +134,11 @@ A new `panelwarp/media/t3-host.html`. It keeps host.html's generic part (loader,
 - **Keepalive.** Cloudflare closes connections idle for about 100 s, and an idle shell sends nothing. Effect's socket cannot send ping frames. The built `warp.js` calls `new WebSocket(...)` by its global name each time and sets handlers as properties, so the page installs a subclass (`class extends WebSocket`) on `window` before `init()`. It tracks the last message in either direction and sends `{}` on any open socket idle for 20 s. The daemon already ignores it. Needs no Warp or proxy change. Chrome slows timers in a background tab to about once a minute, still under 100 s, and a frozen tab sends nothing, which the sleep measurement covers.
 - **Browser defaults.** Warp handles some chords itself but leaves the browser's default action on (`is_browser_shortcut` in `warp/crates/warpui/src/platform/wasm/mod.rs`). In T3 the default for Cmd+[ and Cmd+] is history back and forward, which can switch threads. The page calls `preventDefault` on the ones Warp binds by default: Cmd+[, Cmd+], Cmd+0 to 9, Cmd+-, Cmd+= and Cmd+Shift+= or +. Cmd+L (bound only in Warp's code editor) and Cmd+R (not bound) keep the browser's action, and a reload is survivable with the saved layout. A custom Warp binding on another browser chord is a known limit.
 - It checks `event.origin` on every message and posts with T3's exact origin.
-- `warp-thread {cwd}` rewrites `default_cwd` inside the hash with `history.replaceState`. Warp rereads the hash for every new pane and every reconnect. Later, for cross-origin clients, `warp-ticket {url}` swaps in a fresh ticket the same way.
+- `warp-thread {cwd}` rewrites `default_cwd` inside the hash with `history.replaceState`. [thread-tabs-plan.md](thread-tabs-plan.md) adds the thread's key to the message. Warp rereads the hash for every new pane and every reconnect. Later, for cross-origin clients, `warp-ticket {url}` swaps in a fresh ticket the same way.
 
 ### 8. Threads in the PoC
 
-One shared Warp workspace per T3 tab. When the active thread changes, T3 posts `warp-thread` with `worktreePath ?? workspaceRoot`, so new Warp tabs start there. Splits keep their pane's directory and restored tabs keep theirs.
+One shared Warp workspace per T3 tab. When the active thread changes, T3 posts `warp-thread` with `worktreePath ?? workspaceRoot`, so new Warp tabs start there. Splits keep their pane's directory and restored tabs keep theirs. [thread-tabs-plan.md](thread-tabs-plan.md) gives each thread its own tabs instead.
 
 Every thread sees every Warp tab. Tab sets per thread are design D in per-thread-tabs.md. That research now puts it at 350 to 500 Rust lines, because the undo-close stack is a global singleton, more tab-indexed state needs clearing on a switch, and parked sets are never saved. It is the first candidate after the evaluation.
 
@@ -425,7 +425,7 @@ Renderer memory:
 - **Done-when item 8:** in dev it needs a server-only restart, as noted in the table.
 
 **Open after stage 1**
-- T3's 5 browser test files didn't run, because Playwright's Chromium 1248 isn't installed (`pnpm exec playwright install` needs the user's approval). Every other check in `check:changed` passes.
+- T3's 5 browser test files didn't run, because Playwright's Chromium 1248 wasn't installed. Every other check in `check:changed` passes. They passed on Nov 18, after the install, with the rest of the web browser tests on the per-thread tabs branch (966 tests in 199 files).
 - The by-hand list in `bench/README.md`.
 - A full-speed flood in a hidden Warp keeps T3's main thread 97% busy. T3 stays responsive through it, as the tables show. This is a candidate for the evaluation.
 

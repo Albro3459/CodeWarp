@@ -40,7 +40,7 @@ pub struct TerminalManager {
     // deallocating them because there are no strong references to the models.
     _pty_controller: ModelHandle<PtyController>,
 
-    _event_loop: ModelHandle<EventLoop>,
+    event_loop: ModelHandle<EventLoop>,
 
     /// Tells the event loop to end the remote shell once its pane is closed for good.
     event_loop_tx: Sender<Message>,
@@ -192,7 +192,7 @@ impl TerminalManager {
             model,
             _view: view,
             _pty_controller: pty_controller,
-            _event_loop: event_loop,
+            event_loop,
             event_loop_tx,
         };
 
@@ -204,6 +204,11 @@ impl TerminalManager {
             manager: manager_model,
             view: terminal_view,
         }
+    }
+
+    #[cfg(all(test, feature = "remote_tty"))]
+    pub(crate) fn is_disconnected(&self, app: &AppContext) -> bool {
+        self.event_loop.as_ref(app).is_disconnected()
     }
 
     fn create_and_start_event_loop(
@@ -243,6 +248,11 @@ impl super::super::TerminalManager for TerminalManager {
         if matches!(detach_type, DetachType::Closed) {
             let _ = self.event_loop_tx.try_send(Message::Shutdown);
         }
+    }
+
+    fn disconnect(&self, app: &mut AppContext) {
+        self.event_loop
+            .update(app, |event_loop, _| event_loop.disconnect());
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

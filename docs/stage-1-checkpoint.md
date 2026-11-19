@@ -184,6 +184,6 @@ The list is in [bench/README.md](../bench/README.md#by-hand):
 
 ## Open
 
-- T3's 5 browser test files need Playwright's Chromium 1248, which isn't installed here. `pnpm exec playwright install` adds it.
+- T3's 5 browser test files needed Playwright's Chromium 1248. Once it was installed (Nov 18, `npx playwright install chromium` in `t3code/apps/web`), they passed with the rest of the web browser tests, 966 tests in 199 files, on the per-thread tabs branch.
 - A full-speed flood in a hidden Warp keeps T3's main thread 97% busy. T3 stays responsive through it. Pausing the socket reads while hidden would fix it.
 - [Stage 2](stage-2-checkpoint.md) serves the custom frontend through the existing Cloudflare Tunnel. Per-thread tab sets remain a candidate for the evaluation.

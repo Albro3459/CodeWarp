@@ -158,7 +158,7 @@ fn save_app(_: &(), ctx: &mut AppContext) {
     else {
         // The web build has no SQLite writer; the embedding host stores the tabs.
         #[cfg(all(target_family = "wasm", feature = "remote_tty"))]
-        crate::platform::wasm::host_session::save(&get_app_state(ctx));
+        crate::platform::wasm::host_session::save(&get_app_state(ctx), ctx);
         return;
     };
 

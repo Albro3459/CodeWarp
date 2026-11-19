@@ -116,16 +116,11 @@ impl AppCallbackDispatcher {
         }
     }
 
-    // This is not called on Linux or wasm, as there isn't any generic way to
+    // This is not called on Linux, as there isn't any generic way to
     // click on/interact with a notification.
     // TODO(CORE-2322): implement desktop notifications on Windows
     #[cfg_attr(
-        any(
-            target_os = "linux",
-            target_os = "freebsd",
-            target_os = "windows",
-            target_family = "wasm"
-        ),
+        any(target_os = "linux", target_os = "freebsd", target_os = "windows"),
         allow(dead_code)
     )]
     pub fn notification_clicked(&mut self, response: notification::NotificationResponse) {

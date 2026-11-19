@@ -213,6 +213,36 @@ pub enum Event {
 }
 
 impl Event {
+    /// Whether the event is for the view focused now, so a window builds its scene first when
+    /// focus moved since its last build.
+    ///
+    /// `ClearMarkedText` isn't: a focus change sends it on macOS (`close_ime_async`) to end the
+    /// composition in the view that just lost focus, which still holds the marked text and which
+    /// only the scene from before the change routes it to. A new composition starts with
+    /// `SetMarkedText` and a commit sends `TypedCharacters`, so both are.
+    pub fn targets_current_focus(&self) -> bool {
+        match self {
+            Event::KeyDown { .. }
+            | Event::ModifierStateChanged { .. }
+            | Event::ModifierKeyChanged { .. }
+            | Event::TypedCharacters { .. }
+            | Event::SetMarkedText { .. } => true,
+            Event::ClearMarkedText
+            | Event::ScrollWheel { .. }
+            | Event::LeftMouseDown { .. }
+            | Event::LeftMouseUp { .. }
+            | Event::LeftMouseDragged { .. }
+            | Event::MiddleMouseDown { .. }
+            | Event::RightMouseDown { .. }
+            | Event::ForwardMouseDown { .. }
+            | Event::BackMouseDown { .. }
+            | Event::MouseMoved { .. }
+            | Event::DragAndDropFiles { .. }
+            | Event::DragFiles { .. }
+            | Event::DragFileExit => false,
+        }
+    }
+
     /// Returns the mouse-down position of the event,
     /// iff the event is one of the many `*MouseDown` events.
     pub fn mouse_down_position(&self) -> Option<Vector2F> {

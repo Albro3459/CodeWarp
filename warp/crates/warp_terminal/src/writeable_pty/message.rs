@@ -20,4 +20,8 @@ pub enum Message {
 
     /// Instruction to resize the PTY.
     Resize(SizeInfo),
+
+    /// Closes the connection to a remote PTY whose shell keeps running without this terminal.
+    /// Local PTYs ignore it.
+    Disconnect,
 }

@@ -22,6 +22,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import { HttpRouter, HttpServer } from "effect/http";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
@@ -81,6 +82,8 @@ const untouchedHost = WarpHost.WarpHost.of({
   hostPage: Effect.die("hostPage must not run"),
   bundleFile: () => Effect.die("bundleFile must not run"),
   ensure: Effect.die("ensure must not run"),
+  awaitReplaced: () => Effect.die("awaitReplaced must not run"),
+  closeThread: () => Effect.die("closeThread must not run"),
 });
 
 const makeHost = (env: Record<string, string>, start?: WarpHost.StartPtyHost) =>
@@ -112,7 +115,11 @@ const fakeDaemon = (options?: NodeWS.ServerOptions) =>
       ),
   );
 
-const serveProxy = (ptyBaseUrl: string, invalidated?: Effect.Effect<void>) =>
+const serveProxy = (
+  ptyBaseUrl: string,
+  invalidated?: Effect.Effect<void>,
+  replaced: Effect.Effect<void> = Effect.never,
+) =>
   Effect.gen(function* () {
     const services = yield* Layer.build(
       HttpRouter.serve(WarpHttp.layer, { disableListenLog: true }).pipe(
@@ -127,6 +134,7 @@ const serveProxy = (ptyBaseUrl: string, invalidated?: Effect.Effect<void>) =>
           Layer.succeed(WarpHost.WarpHost, {
             ...untouchedHost,
             ensure: Effect.succeed({ ptyBaseUrl }),
+            awaitReplaced: () => replaced,
           }),
         ),
         Layer.provide(layerAuth([AuthTerminalOperateScope])),
@@ -150,13 +158,15 @@ const openClient = (url: string) =>
           opened = true;
         });
         socket.addEventListener("close", ({ code }) => resolve({ code, opened }));
+        // Node 22's WebSocket fires only `error` when the handshake doesn't upgrade, with no `close`
+        socket.addEventListener("error", () => resolve({ code: 1006, opened }));
       });
       return { socket, closed };
     }),
     ({ socket }) => Effect.sync(() => socket.close()),
   );
 
-it.effect("requires terminal:operate for the page, bundle and PTY routes", () =>
+it.effect("requires terminal:operate for the page, bundle, PTY and lease routes", () =>
   Effect.gen(function* () {
     const anonymous = yield* webHandler(
       untouchedHost,
@@ -168,6 +178,7 @@ it.effect("requires terminal:operate for the page, bundle and PTY routes", () =>
       ["/api/warp/", {}],
       ["/api/warp/bundle/assets/client/wasm/warp.js", {}],
       ["/api/warp/pty", { upgrade: "websocket" }],
+      ["/api/warp/lease", { upgrade: "websocket" }],
     ] as const) {
       expect((yield* anonymous(path, { headers })).status).toBe(401);
       expect((yield* viewer(path, { headers })).status).toBe(403);
@@ -257,22 +268,178 @@ it.effect("refuses the browser's socket when the daemon refuses the connection",
   }),
 );
 
-it.effect("closes the socket when the session is revoked", () =>
+it.effect("closes the PTY socket and the lease when the session is revoked", () =>
+  Effect.gen(function* () {
+    for (const route of ["/api/warp/pty?shell=zsh", "/api/warp/lease"]) {
+      const daemon = yield* fakeDaemon();
+      const port = yield* listen(daemon);
+      const daemonClosed = Promise.withResolvers<void>();
+      daemon.on("connection", (socket) => socket.on("close", () => daemonClosed.resolve()));
+      const revoked = yield* Deferred.make<void>();
+      const origin = yield* serveProxy(
+        `ws://127.0.0.1:${port}/create?token=daemon-secret`,
+        Deferred.await(revoked),
+      );
+      const { socket, closed } = yield* openClient(`${origin}${route}`);
+      yield* Effect.promise(
+        () => new Promise((resolve) => socket.addEventListener("open", resolve)),
+      );
+      yield* Deferred.succeed(revoked, undefined);
+      expect((yield* Effect.promise(() => closed)).opened).toBe(true);
+      yield* Effect.promise(() => daemonClosed.promise);
+    }
+  }),
+);
+
+it.effect("proxies the lease to the daemon's /lease with its token", () =>
+  Effect.gen(function* () {
+    const daemon = yield* fakeDaemon();
+    const port = yield* listen(daemon);
+    const requested: Array<string | undefined> = [];
+    const received: Array<string> = [];
+    daemon.on("connection", (socket, request) => {
+      requested.push(request.url);
+      socket.on("message", (data) => {
+        received.push(data.toString());
+        if (received.length === 2) socket.close(1000);
+      });
+    });
+    const origin = yield* serveProxy(`ws://127.0.0.1:${port}/create?token=daemon-secret`);
+    const { socket, closed } = yield* openClient(`${origin}/api/warp/lease?token=forged`);
+    socket.addEventListener("open", () => {
+      socket.send('{"panes":["ab12"]}');
+      socket.send("{}");
+    });
+
+    expect(yield* Effect.promise(() => closed)).toEqual({ code: 1000, opened: true });
+    expect(requested).toEqual(["/lease?token=daemon-secret"]);
+    expect(received).toEqual(['{"panes":["ab12"]}', "{}"]);
+  }),
+);
+
+it.effect("closes the lease when a new daemon starts, so the page reconnects to it", () =>
   Effect.gen(function* () {
     const daemon = yield* fakeDaemon();
     const port = yield* listen(daemon);
     const daemonClosed = Promise.withResolvers<void>();
     daemon.on("connection", (socket) => socket.on("close", () => daemonClosed.resolve()));
-    const revoked = yield* Deferred.make<void>();
+    const replaced = yield* Deferred.make<void>();
     const origin = yield* serveProxy(
       `ws://127.0.0.1:${port}/create?token=daemon-secret`,
-      Deferred.await(revoked),
+      undefined,
+      Deferred.await(replaced),
     );
-    const { socket, closed } = yield* openClient(`${origin}/api/warp/pty?shell=zsh`);
+    const { socket, closed } = yield* openClient(`${origin}/api/warp/lease`);
     yield* Effect.promise(() => new Promise((resolve) => socket.addEventListener("open", resolve)));
-    yield* Deferred.succeed(revoked, undefined);
-    expect((yield* Effect.promise(() => closed)).opened).toBe(true);
+    yield* Deferred.succeed(replaced, undefined);
+    expect(yield* Effect.promise(() => closed)).toEqual({ code: 1012, opened: true });
     yield* Effect.promise(() => daemonClosed.promise);
+  }),
+);
+
+const PING = Uint8Array.of(0x89, 0x00);
+
+// The TCP socket under a lease, with ws's own data listener on it
+const fakeLeaseTransport = () => {
+  const writes: Array<Uint8Array> = [];
+  const wsListener = () => undefined;
+  const transport = Object.assign(new NodeEvents.EventEmitter(), {
+    writableEnded: false,
+    destroyed: false,
+    writes,
+    wsListener,
+    write: (chunk: Uint8Array) => writes.push(chunk),
+  });
+  transport.on("data", wsListener);
+  return transport;
+};
+
+it.effect("pings the lease every 30 s, and ends it once the browser has been silent 60 s", () =>
+  Effect.gen(function* () {
+    const transport = fakeLeaseTransport();
+    const heartbeat = yield* Effect.forkChild(WarpHttp.leaseHeartbeat(transport, () => false));
+    yield* TestClock.adjust("30 seconds");
+    expect(transport.writes).toEqual([PING]);
+
+    // A pong, or the page's {}, 30 s in
+    transport.emit("data");
+    yield* TestClock.adjust("30 seconds");
+    expect(transport.writes).toEqual([PING, PING]);
+    yield* TestClock.adjust("29 seconds");
+    expect(heartbeat.pollUnsafe()).toBeUndefined();
+    yield* TestClock.adjust("1 second");
+    yield* Fiber.join(heartbeat);
+    expect(transport.writes).toEqual([PING, PING]);
+    expect(transport.listeners("data")).toEqual([transport.wsListener]);
+  }),
+);
+
+it.effect("writes no ping once the lease starts closing", () =>
+  Effect.gen(function* () {
+    const closings = {
+      "a close frame we send": (_: ReturnType<typeof fakeLeaseTransport>, close: () => void) =>
+        close(),
+      "the browser's close frame": (transport: ReturnType<typeof fakeLeaseTransport>) =>
+        transport.off("data", transport.wsListener),
+      "the socket ending": (transport: ReturnType<typeof fakeLeaseTransport>) => {
+        transport.writableEnded = true;
+      },
+      "a socket error": (transport: ReturnType<typeof fakeLeaseTransport>) =>
+        transport.emit("error"),
+      "the socket closing": (transport: ReturnType<typeof fakeLeaseTransport>) =>
+        transport.emit("close"),
+    };
+    for (const [how, startClosing] of Object.entries(closings)) {
+      const transport = fakeLeaseTransport();
+      let closing = false;
+      const heartbeat = yield* Effect.forkChild(WarpHttp.leaseHeartbeat(transport, () => closing));
+      yield* TestClock.adjust("30 seconds");
+      startClosing(transport, () => {
+        closing = true;
+      });
+      yield* TestClock.adjust("2 minutes");
+      expect(transport.writes, how).toEqual([PING]);
+      // The close in progress ends the lease, not the heartbeat
+      expect(heartbeat.pollUnsafe(), how).toBeUndefined();
+      yield* Fiber.interrupt(heartbeat);
+    }
+  }),
+);
+
+it.effect("closes a silent lease and its daemon socket", () =>
+  Effect.gen(function* () {
+    const daemon = yield* fakeDaemon();
+    const port = yield* listen(daemon);
+    const daemonClosed = Promise.withResolvers<void>();
+    const listed = Promise.withResolvers<void>();
+    daemon.on("connection", (socket) => {
+      socket.on("message", () => listed.resolve());
+      socket.on("close", () => daemonClosed.resolve());
+    });
+    const origin = yield* serveProxy(`ws://127.0.0.1:${port}/create?token=daemon-secret`);
+    // A client gone without closing: it never answers a ping
+    const client = yield* Effect.acquireRelease(
+      Effect.sync(() => new NodeWS.WebSocket(`${origin}/api/warp/lease`, { autoPong: false })),
+      (socket) => Effect.sync(() => socket.terminate()),
+    );
+    let pings = 0;
+    const pinged = Promise.withResolvers<void>();
+    client.on("ping", () => {
+      pings++;
+      pinged.resolve();
+    });
+    const closed = new Promise<number>((resolve) => client.on("close", resolve));
+    yield* Effect.promise(() => new Promise((resolve) => client.once("open", resolve)));
+    client.send('{"panes":[]}');
+    // The list reached the daemon, so the lease's heartbeat runs
+    yield* Effect.promise(() => listed.promise);
+
+    yield* TestClock.adjust("30 seconds");
+    yield* Effect.promise(() => pinged.promise);
+    yield* TestClock.adjust("30 seconds");
+    yield* Effect.promise(() => closed);
+    yield* Effect.promise(() => daemonClosed.promise);
+    expect(pings).toBe(1);
   }),
 );
 

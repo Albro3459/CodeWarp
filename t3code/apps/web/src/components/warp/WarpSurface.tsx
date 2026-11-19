@@ -48,13 +48,15 @@ function intersect(a: WarpBox, b: WarpBox): WarpBox {
 
 export default function WarpSurface(props: {
   readonly threadRef: ScopedThreadRef;
+  readonly isDraft: boolean;
   /** The thread's workspace root, which the file surface also opens relative paths against */
   readonly cwd: string | null;
   readonly visible: boolean;
   readonly keybindings: ResolvedKeybindingsConfig;
   readonly disabledReason: string | null;
 }) {
-  const { threadRef, cwd, keybindings, disabledReason } = props;
+  const { threadRef, isDraft, cwd, keybindings, disabledReason } = props;
+  const threadKey = threadRef.threadId;
   const background = use(BackgroundThreadContext);
   const status = useSyncExternalStore(subscribeWarpFrame, getWarpFrameStatus);
   const shown = props.visible && !background && disabledReason === null && status === "ready";
@@ -144,10 +146,10 @@ export default function WarpSurface(props: {
     if (disabledReason === null) ensureWarpFrame();
   }, [disabledReason]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells Warp's page which folder new tabs start in, also before it first shows, since its first tab starts there
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells Warp's page which thread's tabs to show and where new tabs start, also before it first shows, since its first tab starts there
   useEffect(() => {
-    if (disabledReason === null) setWarpThread(cwd);
-  }, [cwd, disabledReason]);
+    if (disabledReason === null) setWarpThread(threadKey, cwd, isDraft);
+  }, [threadKey, isDraft, cwd, disabledReason]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- file links clicked in the shared iframe open in this thread's file surface
   useEffect(() => {

@@ -131,10 +131,16 @@ fn new_command_executor_for_network_backed_pty(
         move |_, event, _| executor_clone.handle_executed_command_event(event),
         |_, _| {}, /* on_done */
     );
-    let executor_clone = executor.clone();
+    // The executor holds this channel's sender, so a strong handle here would keep both alive
+    // after the session is gone
+    let executor_weak = Arc::downgrade(&executor);
     ctx.spawn_stream_local(
         in_band_command_cancelled_rx,
-        move |_, event, _| executor_clone.handle_cancelled_in_band_command_event(event),
+        move |_, event, _| {
+            if let Some(executor) = executor_weak.upgrade() {
+                executor.handle_cancelled_in_band_command_event(event);
+            }
+        },
         |_, _| {}, /* on_done */
     );
     executor
@@ -337,10 +343,15 @@ fn new_command_executor_for_local_tty_session(
                     move |_, event, _| executor_clone.handle_executed_command_event(event),
                     |_, _| {}, /* on_done */
                 );
-                let executor_clone = executor.clone();
+                // The executor holds this channel's sender (see the network-backed executor)
+                let executor_weak = Arc::downgrade(&executor);
                 ctx.spawn_stream_local(
                     in_band_command_cancelled_rx,
-                    move |_, event, _| executor_clone.handle_cancelled_in_band_command_event(event),
+                    move |_, event, _| {
+                        if let Some(executor) = executor_weak.upgrade() {
+                            executor.handle_cancelled_in_band_command_event(event);
+                        }
+                    },
                     |_, _| {}, /* on_done */
                 );
                 executor

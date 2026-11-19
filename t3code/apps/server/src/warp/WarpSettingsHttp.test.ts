@@ -24,6 +24,7 @@ import { HttpRouter, HttpServer } from "effect/http";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as WarpBlocks from "./WarpBlocks.ts";
 import * as WarpHost from "./WarpHost.ts";
 import * as WarpHttp from "./WarpHttp.ts";
 import * as WarpLayout from "./WarpLayout.ts";
@@ -156,6 +157,16 @@ const warpRoutes = (settings: WarpSettings.WarpSettings["Service"]) =>
         hostPage: Effect.succeed("<p>"),
         bundleFile: () => Effect.die("bundleFile must not run"),
         ensure: Effect.die("ensure must not run"),
+        awaitReplaced: () => Effect.die("awaitReplaced must not run"),
+        closeThread: () => Effect.die("closeThread must not run"),
+      }),
+    ),
+    Layer.provide(
+      Layer.succeed(WarpBlocks.WarpBlocks, {
+        get: () => Effect.die("get must not run"),
+        add: () => Effect.die("add must not run"),
+        remove: () => Effect.die("remove must not run"),
+        copy: () => Effect.die("copy must not run"),
       }),
     ),
     Layer.provide(

@@ -4,10 +4,11 @@ import path from 'node:path';
 
 export const inside = (root, candidate) => candidate.startsWith(`${root}${path.sep}`);
 
-// Resolve existing ancestors too, so a missing leaf cannot hide a symlink escape
+// Resolve existing ancestors too, so a missing leaf cannot hide a symlink escape. The native
+// realpath also gives the disk's own letter case, so ~/.T3 is the live ~/.t3
 export function canonical(file) {
   const absolute = path.resolve(file);
-  if (fs.existsSync(absolute)) return fs.realpathSync(absolute);
+  if (fs.existsSync(absolute)) return fs.realpathSync.native(absolute);
   return path.join(canonical(path.dirname(absolute)), path.basename(absolute));
 }
 

@@ -112,6 +112,7 @@ import {
 import { formatTerminalContextReference, type TerminalContextDraft } from "./lib/terminalContext";
 import { createDeferredStorage } from "./lib/storage";
 import { applyPreviewServerSnapshot, resetPreviewStateForTests } from "./previewStateStore";
+import { useWarpDraftList } from "./components/warp/warpDrafts";
 
 function makeImage(input: {
   id: string;
@@ -1031,6 +1032,21 @@ describe("composerDraftStore project draft thread mapping", () => {
       expect(persisted.draftThreadsByThreadKey[draftId]?.threadId).toBe(threadId);
     } finally {
       resetPreviewStateForTests();
+    }
+  });
+
+  it("keeps a draft with Warp shells on this page when remapping a project to a new draft thread", () => {
+    const store = useComposerDraftStore.getState();
+    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
+    useWarpDraftList.setState({ threadIds: new Set([threadId]) });
+    try {
+      store.setProjectDraftThreadId(projectRef, otherDraftId, { threadId: otherThreadId });
+
+      expect(useComposerDraftStore.getState().getDraftThread(draftId)?.threadId).toBe(threadId);
+      const persisted = partializeComposerDraftStoreState(useComposerDraftStore.getState());
+      expect(persisted.draftThreadsByThreadKey[draftId]?.threadId).toBe(threadId);
+    } finally {
+      useWarpDraftList.setState({ threadIds: new Set() });
     }
   });
 

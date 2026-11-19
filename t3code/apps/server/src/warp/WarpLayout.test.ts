@@ -163,6 +163,57 @@ it.layer(
     }),
   );
 
+  it.effect("restores every thread's tabs under its own thread, with the shown ones shared", () =>
+    Effect.gen(function* () {
+      const { layouts } = yield* makeLayouts;
+      const pane = (uuid: string) => ({ terminal: { uuid, cwd: null } });
+      const window = (...uuids: Array<string>) => ({
+        activeTabIndex: 0,
+        verticalTabsPanelOpen: false,
+        tabs: uuids.map((uuid) => ({ root: pane(uuid) })),
+      });
+      // As Warp saves it: `windows` repeats the shown thread's group
+      const source = {
+        windows: [window("aa")],
+        activeWindowIndex: 0,
+        groups: {
+          "thread-a": window("aa"),
+          "thread-b": { ...window("bb", "cc"), unloaded: true },
+        },
+        activeGroup: "thread-a",
+      };
+      yield* layouts.put("tab-source", JSON.stringify(source));
+      const restored = (yield* layouts.restore("tab-source"))!;
+      expect(restored.transfers.map((pair) => pair.fromPaneId).toSorted()).toEqual([
+        "aa",
+        "bb",
+        "cc",
+      ]);
+      const to = new Map(restored.transfers.map((pair) => [pair.fromPaneId, pair.toPaneId]));
+      expect(JSON.parse((yield* layouts.get(restored.tabId))!)).toEqual({
+        windows: [window(to.get("aa")!)],
+        activeWindowIndex: 0,
+        groups: {
+          "thread-a": window(to.get("aa")!),
+          "thread-b": { ...window(to.get("bb")!, to.get("cc")!), unloaded: true },
+        },
+        activeGroup: "thread-a",
+      });
+
+      // A shell can't move into another thread's tabs
+      for (const value of [
+        { ...source, groups: { "thread-a": window("aa"), "thread-b": window("aa") } },
+        { ...source, windows: [window("bb")] },
+        { ...source, windows: [window("aa", "aa")] },
+      ]) {
+        yield* layouts.put("tab-source", JSON.stringify(value));
+        expect((yield* Effect.flip(layouts.restore("tab-source")))._tag).toBe(
+          "WarpLayoutInvalidError",
+        );
+      }
+    }),
+  );
+
   it.effect(
     "rejects malformed, ambiguous, oversized and unknown saved pane trees before copying",
     () =>

@@ -795,6 +795,10 @@ impl EventLoop {
             Event::UserEvent(CustomEvent::RequestNotificationPermissions(callback)) => {
                 self.request_notification_permissions(callback);
             }
+            #[cfg(target_family = "wasm")]
+            Event::UserEvent(CustomEvent::NotificationClicked(response)) => {
+                self.callbacks.notification_clicked(response);
+            }
             Event::UserEvent(CustomEvent::DragAndDropFilesDebounced { window_id }) => {
                 self.handle_debounced_drag_drop(window_id);
             }

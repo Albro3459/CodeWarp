@@ -24,6 +24,9 @@ mod ref_count_tests;
 #[path = "try_update_view_tests.rs"]
 mod try_update_view_tests;
 
+#[path = "keys_after_focus_change_tests.rs"]
+mod keys_after_focus_change_tests;
+
 #[test]
 fn test_subscribe_and_emit_from_model() {
     #[derive(Default)]
