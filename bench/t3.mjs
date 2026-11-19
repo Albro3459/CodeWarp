@@ -13,11 +13,10 @@ export const T3_ORIGIN = new URL(process.env.BENCH_T3_ORIGIN || 'http://localhos
 /** The dev server's state folder. A linked worktree keeps it in `<worktree>/.t3/userdata`. Never
  * the live install's userdata */
 export const T3_STATE_DIR = process.env.BENCH_T3_STATE_DIR || path.join(os.homedir(), '.t3/dev');
-const inWorktree = path.basename(path.dirname(T3_STATE_DIR)) === '.t3' && fs.existsSync(path.join(T3_STATE_DIR, '../../.git'));
-const liveDir = path.join(os.homedir(), '.t3/userdata');
-const live = fs.existsSync(T3_STATE_DIR) && fs.existsSync(liveDir) && fs.realpathSync(T3_STATE_DIR) === fs.realpathSync(liveDir);
-if (live || (path.basename(T3_STATE_DIR) === 'userdata' && !inWorktree)) {
-  throw new Error('BENCH_T3_STATE_DIR must not be a live userdata folder');
+// The native realpath resolves symlinks and the disk's own letter case
+const canonical = (dir) => (fs.existsSync(dir) ? fs.realpathSync.native(dir) : path.resolve(dir));
+if (canonical(T3_STATE_DIR) === canonical(path.join(os.homedir(), '.t3/userdata'))) {
+  throw new Error('BENCH_T3_STATE_DIR must not be the live userdata folder');
 }
 
 /** panelwarp's copy of `ws`, so the bench needs no install of its own */
