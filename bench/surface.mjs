@@ -1658,9 +1658,10 @@ async function settingsFileChecks(t3, dir) {
   const footer = await clickUntilOpened(t3, warp, 'warpPanelOpenSettingsFile', footerPoints);
   expect('Warp\'s settings show "Open settings file"', hooks.settings === 'function' && footer !== null,
     `opener ${hooks.settings}, ${footer ? `clicked at ${round(footer.x - box.x)},${round(footer.y - box.y)} in the frame` : 'no click reached it'}`);
+  // The file view draws its lines a moment after the tab opens
   const opened = await within(10000, async () => {
     const state = await fileSurfaceState(t3);
-    return state.active === 'settings.toml' && state.editable;
+    return state.active === 'settings.toml' && state.editable && sameText(await editorText(t3), read(settingsFile));
   });
   let state = await fileSurfaceState(t3);
   let text = await editorText(t3);
