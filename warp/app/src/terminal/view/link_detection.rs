@@ -646,21 +646,24 @@ impl super::TerminalView {
             WithinModel::BlockList(inner) => block_list.block_at(inner.block_index),
         }?;
         let sessions = self.sessions.as_ref(ctx);
+        let block_session = block.session_id().and_then(|id| sessions.get(id));
         // A restored block keeps its host, but its session may never be registered again
-        let hostname = block.shell_host().map(|host| host.hostname).or_else(|| {
-            let session = sessions.get(block.session_id()?)?;
-            Some(session.hostname().to_owned())
-        });
+        let hostname = block
+            .shell_host()
+            .map(|host| host.hostname)
+            .or_else(|| Some(block_session.as_ref()?.hostname().to_owned()));
+        // Between commands the prompt's block has no session yet, and the block's own session
+        // leads up to the same first session
         let active_session = block_list
             .active_block()
             .session_id()
-            .and_then(|id| sessions.get(id));
+            .and_then(|id| sessions.get(id))
+            .or_else(|| block_session.clone());
         let remote = match (hostname, active_session) {
             (Some(hostname), Some(active_session))
                 if Self::is_on_other_host(&hostname, active_session.clone(), sessions) =>
             {
-                let block_session = sessions.get(block.session_id()?)?;
-                Some(Self::remote_file_host(&hostname, block_session, sessions)?)
+                Some(Self::remote_file_host(&hostname, block_session?, sessions)?)
             }
             _ => None,
         };
@@ -983,7 +986,9 @@ impl super::TerminalView {
         self.open_file_path(link.absolute_path.clone(), link.line_and_column_num, ctx);
         #[cfg(not(feature = "local_fs"))]
         {
-            let _ = ctx;
+            // The host takes the focus before the mouse-up can end the selection this click
+            // began, and the next click back in Warp would stretch it from the link
+            self.end_text_selection(ctx);
             let (line, column) = link
                 .line_and_column_num
                 .map(|arg| (Some(arg.line_num as u32), arg.column_num.map(|c| c as u32)))
