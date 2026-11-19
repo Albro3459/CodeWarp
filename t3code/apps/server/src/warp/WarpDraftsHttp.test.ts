@@ -177,6 +177,7 @@ it.effect("requires terminal:operate", () =>
       get: () => Effect.die("get must not run"),
       add: () => Effect.die("add must not run"),
       remove: () => Effect.die("remove must not run"),
+      copy: () => Effect.die("copy must not run"),
     });
     const anonymous = yield* webHandler(
       untouchedProjections,

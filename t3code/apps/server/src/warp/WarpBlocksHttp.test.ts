@@ -84,6 +84,7 @@ const untouchedBlocks = WarpBlocks.WarpBlocks.of({
   get: () => Effect.die("get must not run"),
   add: () => Effect.die("add must not run"),
   remove: () => Effect.die("remove must not run"),
+  copy: () => Effect.die("copy must not run"),
 });
 
 const makeBlocks = Effect.gen(function* () {

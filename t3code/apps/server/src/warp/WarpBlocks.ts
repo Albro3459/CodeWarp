@@ -50,6 +50,10 @@ export class WarpBlocks extends Context.Service<
     readonly remove: (
       paneIds: ReadonlyArray<string>,
     ) => Effect.Effect<void, PlatformError.PlatformError>;
+    /** Gives the panes of a restored layout the blocks of the panes they replace */
+    readonly copy: (
+      transfers: ReadonlyArray<{ readonly fromPaneId: string; readonly toPaneId: string }>,
+    ) => Effect.Effect<void, PlatformError.PlatformError>;
   }
 >()("t3/warp/WarpBlocks") {}
 
@@ -197,7 +201,28 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  return WarpBlocks.of({ get, add, remove });
+  const copy = Effect.fn("WarpBlocks.copy")(function* (
+    transfers: ReadonlyArray<{ readonly fromPaneId: string; readonly toPaneId: string }>,
+  ) {
+    yield* writeLock.withPermits(1)(
+      Effect.gen(function* () {
+        if (!(yield* hasFolder)) return;
+        for (const { fromPaneId, toPaneId } of transfers) {
+          if (!PANE_ID_PATTERN.test(fromPaneId) || !PANE_ID_PATTERN.test(toPaneId)) continue;
+          const blocks = yield* readBlocks(fromPaneId);
+          if (blocks.length === 0) continue;
+          const filePath = paneFile(toPaneId);
+          const tempPath = `${filePath}.${(yield* Random.nextInt).toString(36)}.tmp`;
+          yield* fileSystem.writeFileString(tempPath, blocks.join("\n")).pipe(
+            Effect.andThen(fileSystem.rename(tempPath, filePath)),
+            Effect.onError(() => fileSystem.remove(tempPath, { force: true }).pipe(Effect.ignore)),
+          );
+        }
+      }),
+    );
+  });
+
+  return WarpBlocks.of({ get, add, remove, copy });
 });
 
 export const layer = Layer.effect(WarpBlocks, make);

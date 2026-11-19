@@ -8,6 +8,7 @@ import type * as HttpServerError from "effect/http/HttpServerError";
 
 import { authenticateMediaRequest } from "../auth/http.ts";
 import { requestUrl } from "../requestUrl.ts";
+import * as WarpBlocks from "./WarpBlocks.ts";
 import * as WarpLayout from "./WarpLayout.ts";
 import * as WarpHost from "./WarpHost.ts";
 
@@ -72,6 +73,14 @@ const restoreHandler = Effect.gen(function* () {
   if (restored === undefined)
     return HttpServerResponse.text("Not Found", { status: 404, headers: NO_STORE });
   yield* WarpHost.transferPanes(restored.transfers);
+  // The restored panes start with their old panes' output, like an unloaded thread shown again
+  yield* (yield* WarpBlocks.WarpBlocks)
+    .copy(restored.transfers)
+    .pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not copy the restored Warp panes' blocks", { cause }),
+      ),
+    );
   return HttpServerResponse.jsonUnsafe({ tabId: restored.tabId }, { headers: NO_STORE });
 }).pipe(Effect.catchTags({ WarpLayoutInvalidError: badRequest }));
 
@@ -79,13 +88,17 @@ export const layer = HttpRouter.use((router) =>
   Effect.gen(function* () {
     const layouts = yield* WarpLayout.WarpLayout;
     const host = yield* WarpHost.WarpHost;
+    const blocks = yield* WarpBlocks.WarpBlocks;
     const provide = Effect.provideService(WarpLayout.WarpLayout, layouts);
     yield* router.add("GET", `${LAYOUT_ROUTE_PREFIX}*`, provide(getHandler));
     yield* router.add("PUT", `${LAYOUT_ROUTE_PREFIX}*`, provide(putHandler));
     yield* router.add(
       "POST",
       `${LAYOUT_ROUTE_PREFIX}*`,
-      provide(restoreHandler).pipe(Effect.provideService(WarpHost.WarpHost, host)),
+      provide(restoreHandler).pipe(
+        Effect.provideService(WarpHost.WarpHost, host),
+        Effect.provideService(WarpBlocks.WarpBlocks, blocks),
+      ),
     );
   }),
 );

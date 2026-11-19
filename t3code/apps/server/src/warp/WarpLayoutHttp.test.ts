@@ -18,6 +18,7 @@ import { HttpRouter } from "effect/http";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as WarpBlocks from "./WarpBlocks.ts";
 import * as WarpHost from "./WarpHost.ts";
 import * as WarpHttp from "./WarpHttp.ts";
 import * as WarpLayout from "./WarpLayout.ts";
@@ -48,6 +49,7 @@ const webHandler = (
   ensure: WarpHost.WarpHost["Service"]["ensure"] = Effect.fail(
     new WarpHost.WarpNotConfiguredError(),
   ),
+  copied: Array<ReadonlyArray<{ readonly fromPaneId: string; readonly toPaneId: string }>> = [],
 ) =>
   Effect.acquireRelease(
     Effect.sync(() =>
@@ -55,6 +57,14 @@ const webHandler = (
         // With the other Warp routes, which share the router's /api/warp prefix
         Layer.mergeAll(WarpLayoutHttp.layer, WarpHttp.layer).pipe(
           Layer.provideMerge(Layer.succeed(WarpLayout.WarpLayout, layouts)),
+          Layer.provideMerge(
+            Layer.succeed(WarpBlocks.WarpBlocks, {
+              get: () => Effect.die("get must not run"),
+              add: () => Effect.die("add must not run"),
+              remove: () => Effect.die("remove must not run"),
+              copy: (transfers) => Effect.sync(() => void copied.push(transfers)),
+            }),
+          ),
           Layer.provideMerge(
             Layer.succeed(WarpHost.WarpHost, {
               hostPage: Effect.succeed("<p>"),
@@ -172,7 +182,16 @@ it.layer(
       const source =
         '{"windows":[{"activeTabIndex":0,"tabs":[{"root":{"terminal":{"uuid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","cwd":"/tmp"}}}]}]}';
       yield* layouts.put("tab-source", source);
-      const request = yield* webHandler(layouts, [AuthTerminalOperateScope]);
+      const blockCopies: Array<
+        ReadonlyArray<{ readonly fromPaneId: string; readonly toPaneId: string }>
+      > = [];
+      const request = yield* webHandler(
+        layouts,
+        [AuthTerminalOperateScope],
+        undefined,
+        undefined,
+        blockCopies,
+      );
       const response = yield* request("/api/warp/layout/tab-source/restore", { method: "POST" });
       expect(response.status).toBe(200);
       expect(response.headers.get("cache-control")).toBe("no-store");
@@ -185,6 +204,12 @@ it.layer(
       expect(copied).not.toContain("fromPaneId");
       expect(copied).not.toContain("toPaneId");
       expect(copied).toContain('"cwd":"/tmp"');
+      // The new pane starts with the old one's blocks
+      expect(blockCopies).toHaveLength(1);
+      expect(blockCopies[0]!.map((pair) => pair.fromPaneId)).toEqual([
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      ]);
+      expect(copied).toContain(blockCopies[0]![0]!.toPaneId);
       const repeated = yield* request("/api/warp/layout/tab-source/restore", { method: "POST" });
       expect(yield* Effect.promise(() => repeated.json())).not.toEqual({ tabId });
     }),

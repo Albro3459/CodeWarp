@@ -63,6 +63,26 @@ it.layer(
     }),
   );
 
+  it.effect("gives a restored layout's panes the blocks of the panes they replace", () =>
+    Effect.gen(function* () {
+      const { blocks, parsed } = yield* makeBlocks;
+      // Nothing stored yet
+      yield* blocks.copy([{ fromPaneId: PANE_A, toPaneId: PANE_B }]);
+
+      yield* blocks.add(PANE_A, '{"n":1}');
+      yield* blocks.add(PANE_A, '{"n":2}');
+      yield* blocks.copy([
+        { fromPaneId: PANE_A, toPaneId: PANE_B },
+        { fromPaneId: PANE_C, toPaneId: PANE_C.replaceAll("0", "1") },
+        { fromPaneId: PANE_A, toPaneId: "../../outside" },
+      ]);
+      expect(yield* parsed([PANE_A, PANE_B, PANE_C.replaceAll("0", "1")])).toEqual({
+        [PANE_A]: [{ n: 1 }, { n: 2 }],
+        [PANE_B]: [{ n: 1 }, { n: 2 }],
+      });
+    }),
+  );
+
   it.effect("keeps the newest 100 blocks and at most 8 MiB per pane", () =>
     Effect.gen(function* () {
       const { blocks, parsed } = yield* makeBlocks;
