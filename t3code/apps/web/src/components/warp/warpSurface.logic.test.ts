@@ -9,6 +9,7 @@ import { resolveShortcutCommand, type ShortcutEventLike } from "../../keybinding
 import {
   warpDisabledReason,
   warpFileTarget,
+  warpRemoteFileTarget,
   warpRoutedKeyEvent,
   warpRoutedShortcuts,
 } from "./warpSurface.logic";
@@ -158,5 +159,41 @@ describe("warpFileTarget", () => {
     reveal(null),
   ])("refuses %j", (message) => {
     expect(warpFileTarget(message, "/repo")).toBeNull();
+  });
+});
+
+describe("warpRemoteFileTarget", () => {
+  const remote = { socketPath: "/Users/me/.ssh/1", user: "me", hostname: "server" };
+  const open = (path: unknown, line: unknown = null, host: unknown = remote) => ({
+    type: "warp-open-remote-file",
+    remote: host,
+    path,
+    line,
+  });
+
+  it("opens the remote path at its line", () => {
+    expect(warpRemoteFileTarget(open("/tmp/a.txt", 4))).toEqual({
+      remote,
+      path: "/tmp/a.txt",
+      line: 4,
+    });
+    expect(warpRemoteFileTarget(open("/tmp", 0))).toEqual({
+      remote,
+      path: "/tmp",
+      line: undefined,
+    });
+  });
+
+  it.each([
+    null,
+    { type: "warp-open-file", remote, path: "/tmp/a.txt", line: null },
+    open("tmp/a.txt"),
+    open(`/${"a".repeat(4096)}`),
+    open("/tmp/a.txt", -1),
+    open("/tmp/a.txt", null, null),
+    open("/tmp/a.txt", null, { ...remote, socketPath: 1 }),
+    open("/tmp/a.txt", null, { socketPath: "/s", hostname: "server" }),
+  ])("refuses %j", (message) => {
+    expect(warpRemoteFileTarget(message)).toBeNull();
   });
 });

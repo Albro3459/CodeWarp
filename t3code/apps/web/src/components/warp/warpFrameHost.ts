@@ -1,4 +1,6 @@
 import type { KeybindingShortcut } from "@t3tools/contracts";
+
+import type { RemoteFileHost } from "../../rightPanelStore";
 import {
   getWarpSettingsFiles,
   refreshWarpSettingsFiles,
@@ -6,7 +8,7 @@ import {
 } from "./warpSettingsFile";
 import { parseWarpSettingsFiles, warpSettingsFileNameOf } from "./warpSettingsFile.logic";
 import { hasDraftSession, listWarpDraft, reportWarpTabId } from "./warpDraftCleanup";
-import { warpFileTarget, warpRoutedKeyEvent } from "./warpSurface.logic";
+import { warpFileTarget, warpRemoteFileTarget, warpRoutedKeyEvent } from "./warpSurface.logic";
 
 // One Warp runtime per T3 tab: a single iframe on document.body, never moved, so moving it would
 // not reload Warp. Slots report where it should sit, and only "Reload Warp" replaces it.
@@ -34,6 +36,11 @@ export interface WarpBox {
 
 /** Opens a workspace-relative or host path in the current thread's file surface. */
 export type WarpFileOpener = (path: string, line: number | undefined) => void;
+export type WarpRemoteFileOpener = (
+  remote: RemoteFileHost,
+  path: string,
+  line: number | undefined,
+) => void;
 
 export interface WarpPresentation {
   readonly rect: WarpBox;
@@ -56,6 +63,7 @@ interface WarpFrameState {
   postedKeys: Map<string, boolean>;
   cwd: string | null;
   openFile: WarpFileOpener | null;
+  openRemoteFile: WarpRemoteFileOpener | null;
   routed: Map<string, KeybindingShortcut>;
   hidden: boolean;
   size: { width: number; height: number } | null;
@@ -85,6 +93,7 @@ const state: WarpFrameState = ((globalThis as { [STATE_KEY]?: WarpFrameState })[
   postedKeys: new Map(),
   cwd: null,
   openFile: null,
+  openRemoteFile: null,
   routed: new Map(),
   hidden: true,
   size: null,
@@ -185,6 +194,11 @@ function onMessage(event: MessageEvent) {
       if (state.cwd === null) break;
       const target = warpFileTarget(message, state.cwd);
       if (target) state.openFile?.(target.path, target.line);
+      break;
+    }
+    case "warp-open-remote-file": {
+      const target = warpRemoteFileTarget(message);
+      if (target) state.openRemoteFile?.(target.remote, target.path, target.line);
       break;
     }
     case "warp-open-settings-file": {
@@ -344,11 +358,16 @@ export function setWarpThread(threadKey: string, cwd: string | null, isDraft: bo
   if (state.focusPending) apply();
 }
 
-/** Returns a cleanup that unregisters the opener unless a newer one replaced it */
-export function setWarpFileOpener(openFile: WarpFileOpener): () => void {
+/** Returns a cleanup that unregisters the openers unless newer ones replaced them */
+export function setWarpFileOpener(
+  openFile: WarpFileOpener,
+  openRemoteFile: WarpRemoteFileOpener,
+): () => void {
   state.openFile = openFile;
+  state.openRemoteFile = openRemoteFile;
   return () => {
     if (state.openFile === openFile) state.openFile = null;
+    if (state.openRemoteFile === openRemoteFile) state.openRemoteFile = null;
   };
 }
 

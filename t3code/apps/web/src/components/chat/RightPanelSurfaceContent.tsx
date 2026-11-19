@@ -34,6 +34,7 @@ const DevicePanel = lazy(() =>
 );
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
 const WarpSurface = lazy(() => import("../warp/WarpSurface"));
+const WarpRemoteFilePanel = lazy(() => import("../warp/WarpRemoteFilePanel"));
 
 type RightPanelTerminalProps = Omit<
   PersistentThreadTerminalPanelProps,
@@ -223,6 +224,23 @@ export function RightPanelSurfaceContent(props: {
     case "files":
     case "file": {
       const files = props.files;
+      if (surface.kind === "file" && surface.remote) {
+        return (
+          <Suspense fallback={null}>
+            <WarpRemoteFilePanel
+              environmentId={props.environmentId}
+              threadRef={threadRef}
+              composerDraftTarget={props.composerDraftTarget}
+              surfaceId={surface.id}
+              remote={surface.remote}
+              path={surface.relativePath}
+              revealLine={surface.revealLine ?? null}
+              revealRequestId={surface.revealRequestId}
+              onPendingChange={files.onPendingChange}
+            />
+          </Suspense>
+        );
+      }
       const attachment = surface.kind === "file" ? surface.attachment : undefined;
       if (!attachment && (files.projectName === null || !files.workspaceRoot)) return null;
       return (

@@ -35,6 +35,13 @@ export interface DeviceTabTarget {
   name: string;
 }
 
+/** The machine a remote file is on: a Warpified SSH session, reached through its ControlMaster */
+export interface RemoteFileHost {
+  socketPath: string;
+  user: string;
+  hostname: string;
+}
+
 export type RightPanelSurface =
   | { id: `browser:${string}`; kind: "preview"; resourceId: string }
   | { id: "browser:new"; kind: "preview"; resourceId: null }
@@ -61,6 +68,8 @@ export type RightPanelSurface =
       revealLine: number | null;
       revealRequestId: number;
       attachment?: ChatFileAttachment;
+      /** Set for a file or folder on the other end of a Warpified SSH session; relativePath is absolute there. */
+      remote?: RemoteFileHost;
       /** Deepest workspace path retained for navigating back down after moving up. */
       folderTrail?: string;
     }
@@ -134,6 +143,14 @@ interface RightPanelStoreState {
   renameDevice: (ref: ScopedThreadRef, surfaceId: string, title: string) => void;
   openBrowser: (ref: ScopedThreadRef, tabId: string | null) => void;
   openFile: (ref: ScopedThreadRef, relativePath: string, line?: number) => void;
+  /** Opens a remote file or folder; replaceSurfaceId moves that tab to it instead of adding one. */
+  openRemoteFile: (
+    ref: ScopedThreadRef,
+    remote: RemoteFileHost,
+    path: string,
+    line?: number,
+    replaceSurfaceId?: string,
+  ) => void;
   /** Moves in place; "" opens the root explorer. folderTrail keeps the return path; keepSource opens beside the source. */
   navigateFolder: (
     ref: ScopedThreadRef,
@@ -247,6 +264,23 @@ const fileSurface = (
   relativePath,
   revealLine,
   revealRequestId,
+});
+
+export const remoteFileLabel = (remote: RemoteFileHost, path: string) =>
+  `${remote.user ? `${remote.user}@` : ""}${remote.hostname}:${path}`;
+
+const remoteFileSurface = (
+  remote: RemoteFileHost,
+  path: string,
+  revealLine: number | null,
+  revealRequestId: number,
+): RightPanelSurface => ({
+  id: `file:${remoteFileLabel(remote, path)}`,
+  kind: "file",
+  relativePath: path,
+  revealLine,
+  revealRequestId,
+  remote,
 });
 
 const attachmentSurface = (attachment: ChatFileAttachment): RightPanelSurface => ({
@@ -516,6 +550,15 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                       surface = rest;
                     }
                     if (surface.kind === "file") {
+                      const remote = surface.remote as Partial<RemoteFileHost> | undefined;
+                      if (
+                        remote !== undefined &&
+                        (typeof remote.socketPath !== "string" ||
+                          typeof remote.user !== "string" ||
+                          typeof remote.hostname !== "string")
+                      ) {
+                        return [];
+                      }
                       const revealLine =
                         typeof surface.revealLine === "number" &&
                         Number.isFinite(surface.revealLine)
@@ -848,6 +891,34 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             };
           }),
         ),
+      openRemoteFile: (ref, remote, requestedPath, line, replaceSurfaceId) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => {
+            const path = requestedPath.replace(/\/+$/, "") || "/";
+            const existing = current.surfaces.find(
+              (surface) => surface.id === `file:${remoteFileLabel(remote, path)}`,
+            );
+            // A newer session's socket replaces the old one, so a reconnect reopens the tab
+            const surface = remoteFileSurface(
+              remote,
+              path,
+              normalizeRevealLine(line),
+              (existing?.kind === "file" ? existing.revealRequestId : 0) + 1,
+            );
+            const surfaces = existing
+              ? current.surfaces.flatMap((entry) =>
+                  entry.id === surface.id
+                    ? [surface]
+                    : entry.id === replaceSurfaceId
+                      ? []
+                      : [entry],
+                )
+              : current.surfaces.some((entry) => entry.id === replaceSurfaceId)
+                ? current.surfaces.map((entry) => (entry.id === replaceSurfaceId ? surface : entry))
+                : [...current.surfaces, surface];
+            return { ...current, isOpen: true, activeSurfaceId: surface.id, surfaces };
+          }),
+        ),
       navigateFolder: (ref, surfaceId, relativePath, folderTrail, keepSource = false) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
@@ -1081,7 +1152,9 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             const surfaces = current.surfaces.filter(
               (surface) =>
                 surface.kind !== "files" &&
-                (surface.kind !== "file" || surface.attachment !== undefined),
+                (surface.kind !== "file" ||
+                  surface.attachment !== undefined ||
+                  surface.remote !== undefined),
             );
             if (surfaces.length === current.surfaces.length) return current;
             const activeStillExists = surfaces.some(

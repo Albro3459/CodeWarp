@@ -12,6 +12,7 @@ import {
 import { isAbsolutePath, workspaceRelativeFilePath } from "@t3tools/shared/path";
 
 import { effectiveShortcutsForCommand } from "../../keybindings";
+import type { RemoteFileHost } from "../../rightPanelStore";
 
 // The iframe talks to the server that served this page, so a thread elsewhere would get a shell
 // on the wrong machine, in a folder that does not exist there
@@ -161,6 +162,40 @@ export function warpFileTarget(
   if (!isLineNumber(line) || !isLineNumber(column)) return null;
   return {
     path: workspaceRelativeFilePath(path, workspaceRoot) ?? path,
+    line: line !== null && line > 0 ? line : undefined,
+  };
+}
+
+/**
+ * A file or folder Cmd+clicked in a Warpified SSH session's output, which T3's server reads
+ * through the session's SSH connection. The message carries terminal output and what the remote
+ * shell reported, so a malformed one gives null. The server checks the socket itself
+ */
+export function warpRemoteFileTarget(message: unknown): {
+  readonly remote: RemoteFileHost;
+  readonly path: string;
+  readonly line: number | undefined;
+} | null {
+  if (typeof message !== "object" || message === null) return null;
+  const { type, remote, path, line } = message as Record<string, unknown>;
+  if (type !== "warp-open-remote-file" || typeof remote !== "object" || remote === null) {
+    return null;
+  }
+  const { socketPath, user, hostname } = remote as Record<string, unknown>;
+  if (typeof socketPath !== "string" || typeof user !== "string" || typeof hostname !== "string") {
+    return null;
+  }
+  if (
+    typeof path !== "string" ||
+    path.length > MAX_FILE_PATH_LENGTH ||
+    !path.startsWith("/") ||
+    !isLineNumber(line)
+  ) {
+    return null;
+  }
+  return {
+    remote: { socketPath, user, hostname },
+    path,
     line: line !== null && line > 0 ? line : undefined,
   };
 }

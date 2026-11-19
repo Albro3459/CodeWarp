@@ -1,4 +1,4 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { type EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
@@ -514,6 +514,61 @@ describe("rightPanelStore", () => {
 
     expect(store.openProactive(refA, completedDiff, revision)).toBe(true);
     expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refA)).toBe("diff");
+  });
+
+  it("opens remote files by host, moves a folder tab in place and keeps them without a workspace", async () => {
+    const store = useRightPanelStore.getState();
+    const remote = { socketPath: "/Users/me/.ssh/1", user: "me", hostname: "server" };
+    const surfaces = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces;
+    store.openFile(refA, "src/app.ts");
+    store.openRemoteFile(refA, remote, "/tmp/links/", 3);
+    store.openRemoteFile(refA, remote, "/tmp/links/hello.txt");
+    // A folder entry opens in place, and a reconnect's new socket takes over the tab
+    store.openRemoteFile(refA, remote, "/tmp", undefined, "file:me@server:/tmp/links");
+    const reconnected = { ...remote, socketPath: "/Users/me/.ssh/2" };
+    store.openRemoteFile(refA, reconnected, "/tmp/links/hello.txt", 2);
+
+    expect(surfaces()).toEqual([
+      expect.objectContaining({ id: "file:src/app.ts" }),
+      {
+        id: "file:me@server:/tmp",
+        kind: "file",
+        relativePath: "/tmp",
+        revealLine: null,
+        revealRequestId: 1,
+        remote,
+      },
+      {
+        id: "file:me@server:/tmp/links/hello.txt",
+        kind: "file",
+        relativePath: "/tmp/links/hello.txt",
+        revealLine: 2,
+        revealRequestId: 2,
+        remote: reconnected,
+      },
+    ]);
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).activeSurfaceId,
+    ).toBe("file:me@server:/tmp/links/hello.txt");
+
+    await reloadRightPanelStore();
+    store.reconcileFileSurfaces(refA, false);
+    expect(surfaces().map((surface) => surface.id)).toEqual([
+      "file:me@server:/tmp",
+      "file:me@server:/tmp/links/hello.txt",
+    ]);
+    expect(
+      migratePersistedRightPanelState({
+        byThreadKey: {
+          [scopedThreadKey(refA)]: {
+            isOpen: true,
+            activeSurfaceId: null,
+            surfaces: [{ ...surfaces()[0], remote: { socketPath: 1 } }],
+          },
+        },
+      }).byThreadKey[scopedThreadKey(refA)]?.surfaces,
+    ).toEqual([]);
   });
 
   it("keeps a maximized panel per thread without counting it as a manual choice", () => {
