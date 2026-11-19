@@ -622,10 +622,8 @@ impl LocalOnlyIconState {
         if cfg!(feature = "remote_tty") {
             return Self::Hidden;
         }
-        if cfg!(feature = "terminal_only")
-            || !*CloudPreferencesSettings::as_ref(app).settings_sync_enabled
-        {
-            // Only show the local-only icon if settings sync is enabled. T3 has no settings sync
+        if !*CloudPreferencesSettings::as_ref(app).settings_sync_enabled {
+            // Only show the local-only icon if settings sync is enabled.
             return Self::Hidden;
         }
 

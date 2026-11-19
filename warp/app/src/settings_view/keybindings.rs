@@ -1172,7 +1172,6 @@ impl SettingsWidget for KeybindingsWidget {
         // Embedded builds' host syncs keybindings to the user's other machines
         let local_only_icon_state = if !cfg!(feature = "remote_tty")
             && *CloudPreferencesSettings::as_ref(app).settings_sync_enabled
-            && !cfg!(feature = "terminal_only")
         {
             Some(LocalOnlyIconState::Visible {
                 mouse_state: self.local_only_icon_mouse_state.clone(),
