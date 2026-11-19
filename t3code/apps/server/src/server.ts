@@ -105,6 +105,8 @@ import * as WarpBlocksHttp from "./warp/WarpBlocksHttp.ts";
 import * as WarpDraftsHttp from "./warp/WarpDraftsHttp.ts";
 import * as WarpFiles from "./warp/WarpFiles.ts";
 import * as WarpFilesHttp from "./warp/WarpFilesHttp.ts";
+import * as WarpSsh from "./warp/WarpSsh.ts";
+import * as WarpSshHttp from "./warp/WarpSshHttp.ts";
 import * as WarpHost from "./warp/WarpHost.ts";
 import * as WarpHttp from "./warp/WarpHttp.ts";
 import * as WarpLayout from "./warp/WarpLayout.ts";
@@ -865,6 +867,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ),
     WarpSettingsHttp.layer.pipe(Layer.provide(WarpSettings.layer)),
     WarpFilesHttp.layer.pipe(Layer.provide(WarpFiles.layer)),
+    WarpSshHttp.layer.pipe(Layer.provide(WarpSsh.layer)),
     ServerHttp.layerStaticAndDevRoute,
     Ws.layer,
     speechStreamRouteLayer,

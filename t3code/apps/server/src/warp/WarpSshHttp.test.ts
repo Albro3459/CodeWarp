@@ -1,0 +1,373 @@
+// @effect-diagnostics nodeBuiltinImport:off -- a listening Unix socket stands in for an SSH ControlMaster
+import * as NodeNet from "node:net";
+
+import { expect, it } from "@effect/vitest";
+import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import {
+  AuthOrchestrationOperateScope,
+  AuthSessionId,
+  AuthTerminalOperateScope,
+  type AuthEnvironmentScope,
+} from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import { HttpRouter } from "effect/http";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
+
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as WarpSsh from "./WarpSsh.ts";
+import * as WarpSshHttp from "./WarpSshHttp.ts";
+
+const MAX_BODY_BYTES = 6 * 1024 * 1024;
+
+const layerAuth = (
+  scopes: ReadonlyArray<AuthEnvironmentScope>,
+  authError?: EnvironmentAuth.ServerAuthCredentialError,
+) =>
+  Layer.succeed(EnvironmentAuth.EnvironmentAuth, {
+    authenticateWebSocketUpgrade: () =>
+      authError
+        ? Effect.fail(authError)
+        : Effect.succeed({
+            sessionId: AuthSessionId.make("test"),
+            subject: "test",
+            method: "browser-session-cookie",
+            scopes,
+          }),
+  } as unknown as EnvironmentAuth.EnvironmentAuth["Service"]);
+
+/** sshd hands the remote command to the login shell, so this runs it with `shell` right here */
+const layerSshAsLocalShell = (shell: string) =>
+  Layer.effect(
+    ChildProcessSpawner.ChildProcessSpawner,
+    Effect.gen(function* () {
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      return ChildProcessSpawner.make((command) =>
+        spawner.spawn(
+          command._tag === "StandardCommand" && command.command === "ssh"
+            ? ChildProcess.make(shell, ["-c", String(command.args.at(-1))], command.options)
+            : command,
+        ),
+      );
+    }),
+  );
+
+type Route = "resolve-paths" | "read" | "file";
+
+const webHandler = (
+  ssh: Layer.Layer<WarpSsh.WarpSsh>,
+  scopes: ReadonlyArray<AuthEnvironmentScope>,
+  authError?: EnvironmentAuth.ServerAuthCredentialError,
+) =>
+  Effect.acquireRelease(
+    Effect.sync(() =>
+      HttpRouter.toWebHandler(
+        WarpSshHttp.layer.pipe(
+          Layer.provideMerge(ssh),
+          Layer.provideMerge(layerAuth(scopes, authError)),
+          Layer.provideMerge(NodeHttpPlatform.layer),
+          Layer.provideMerge(NodeServices.layer),
+        ),
+        { disableLogger: true },
+      ),
+    ),
+    ({ dispose }) => Effect.promise(dispose),
+  ).pipe(
+    Effect.map(
+      ({ handler }) =>
+        (route: Route, body: unknown) =>
+          Effect.promise(async () => {
+            const response = await handler(
+              new Request(`http://t3.test/api/warp/ssh/${route}`, {
+                method: route === "file" ? "PUT" : "POST",
+                body: typeof body === "string" ? body : JSON.stringify(body),
+              }),
+            );
+            const isJson = response.headers.get("content-type")?.includes("json");
+            return {
+              status: response.status,
+              body: isJson
+                ? ((await response.json()) as Record<string, unknown>)
+                : { text: await response.text() },
+            };
+          }).pipe(Effect.orDie),
+    ),
+  );
+
+const untouchedSsh = Layer.succeed(WarpSsh.WarpSsh, {
+  resolvePaths: () => Effect.die("resolvePaths must not run"),
+  read: () => Effect.die("read must not run"),
+  write: () => Effect.die("write must not run"),
+});
+
+/** A temp home with a listening socket where Warp's SSH wrapper puts its ControlMaster */
+const makeHome = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  // Short, since Unix socket paths are limited to about 100 bytes
+  const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3ssh" });
+  yield* fs.makeDirectory(path.join(home, ".ssh"));
+  const socketPath = path.join(home, ".ssh", "4242");
+  const server = NodeNet.createServer((connection) => connection.destroy());
+  yield* Effect.acquireRelease(
+    Effect.callback<void>((resume) => {
+      server.listen(socketPath, () => resume(Effect.void));
+    }),
+    () => Effect.callback<void>((resume) => void server.close(() => resume(Effect.void))),
+  );
+  return { home, socketPath };
+});
+
+const sshLayer = (home: string, shell: string | null) =>
+  WarpSsh.layer.pipe(
+    Layer.provide(Layer.succeed(HostProcess.HomeDirectory, home)),
+    Layer.provide(shell === null ? Layer.empty : layerSshAsLocalShell(shell)),
+    Layer.provide(NodeServices.layer),
+  );
+
+it.effect("every route requires terminal:operate", () =>
+  Effect.gen(function* () {
+    const anonymous = yield* webHandler(
+      untouchedSsh,
+      [],
+      new EnvironmentAuth.ServerAuthMissingCredentialError({}),
+    );
+    const viewer = yield* webHandler(untouchedSsh, [AuthOrchestrationOperateScope]);
+    for (const route of ["resolve-paths", "read", "file"] as const) {
+      expect((yield* anonymous(route, "{}")).status).toBe(401);
+      expect((yield* viewer(route, "{}")).status).toBe(403);
+    }
+  }),
+);
+
+it.effect("refuses bodies over 6 MiB and requests outside the limits", () =>
+  Effect.gen(function* () {
+    const request = yield* webHandler(untouchedSsh, [AuthTerminalOperateScope]);
+    const socketPath = "/home/me/.ssh/1";
+    const longest = "a".repeat(4096);
+
+    expect((yield* request("file", " ".repeat(MAX_BODY_BYTES + 1))).status).toBe(413);
+    expect(
+      (yield* request("file", {
+        socketPath,
+        path: "/a",
+        version: "1 1",
+        contents: "a".repeat(5 * 1024 * 1024 + 1),
+      })).status,
+    ).toBe(413);
+    for (const [route, body] of [
+      ["resolve-paths", ""],
+      ["resolve-paths", { socketPath, cwd: "relative", home: null, candidates: [] }],
+      ["resolve-paths", { socketPath, cwd: "/", home: "~", candidates: [] }],
+      ["resolve-paths", { socketPath, cwd: "/a\nb", home: null, candidates: [] }],
+      ["resolve-paths", { socketPath, cwd: "/", home: null, candidates: [`${longest}a`] }],
+      [
+        "resolve-paths",
+        { socketPath, cwd: "/", home: null, candidates: Array.from({ length: 513 }, () => "a") },
+      ],
+      ["read", { socketPath }],
+      ["read", { socketPath, path: "a.txt" }],
+      ["read", { socketPath, path: "/a\0" }],
+      ["read", { socketPath, path: `/${longest}` }],
+      ["file", { socketPath, path: "/a", contents: "" }],
+      ["file", { socketPath, path: "/a", version: "", contents: "" }],
+      ["file", { socketPath, path: "/a", version: "1\n2", contents: "" }],
+    ] as const) {
+      expect((yield* request(route, body)).status).toBe(400);
+    }
+  }),
+);
+
+it.layer(NodeServices.layer)("Warp SSH routes", (it) => {
+  it.effect("accept only a live socket Warp's SSH wrapper made", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { home, socketPath } = yield* makeHome;
+      yield* fs.writeFileString(path.join(home, ".ssh", "77"), "");
+      yield* fs.symlink(socketPath, path.join(home, ".ssh", "78"));
+      const request = yield* webHandler(sshLayer(home, "/bin/sh"), [AuthTerminalOperateScope]);
+      const read = (socket: string) => request("read", { socketPath: socket, path: "/" });
+
+      for (const socket of [
+        path.join(home, "4242"),
+        path.join(home, ".ssh", "control"),
+        `${home}/.ssh/../.ssh/4242`,
+        path.join(home, ".ssh", "77"),
+        path.join(home, ".ssh", "78"),
+      ]) {
+        expect(yield* read(socket)).toEqual({
+          status: 400,
+          body: { reason: "invalid-socket", message: "That isn't a Warp SSH session." },
+        });
+      }
+      expect((yield* read(path.join(home, ".ssh", "79"))).body.reason).toBe("ended");
+      expect((yield* read(socketPath)).body.kind).toBe("folder");
+    }),
+  );
+
+  it.effect("say the session ended when the master is gone, without connecting anew", () =>
+    Effect.gen(function* () {
+      const { home, socketPath } = yield* makeHome;
+      // Real ssh: the socket answers nothing a master would, so it falls back to a new
+      // connection, which the ProxyCommand ends
+      const request = yield* webHandler(sshLayer(home, null), [AuthTerminalOperateScope]);
+      expect(yield* request("read", { socketPath, path: "/tmp" })).toEqual({
+        status: 410,
+        body: {
+          reason: "ended",
+          message: "The SSH session ended. Open the file again from a live one.",
+        },
+      });
+    }),
+  );
+
+  it.effect("resolve, read, list and save remote files with paths as data", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { home, socketPath } = yield* makeHome;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-warp-ssh-remote-" });
+      const folder = path.join(root, "a b");
+      const hostile = path.join(folder, "it's $(touch pwned); `touch pwned`.txt");
+      const pwned = path.join(root, "pwned");
+      yield* fs.makeDirectory(path.join(folder, "sub"), { recursive: true });
+      yield* fs.writeFileString(hostile, "Hello, World\n");
+      yield* fs.writeFileString(path.join(folder, ".hidden"), "");
+      yield* fs.writeFileString(path.join(folder, "-rf"), "");
+      yield* fs.writeFile(path.join(folder, "image.bin"), new Uint8Array([0, 1, 2]));
+      yield* fs.writeFileString(path.join(folder, "big.txt"), "a".repeat(5 * 1024 * 1024 + 1));
+      yield* fs.symlink(hostile, path.join(folder, "link.txt"));
+      yield* fs.chmod(hostile, 0o640);
+
+      for (const shell of [
+        "/bin/sh",
+        "/bin/bash",
+        "/bin/dash",
+        "/bin/zsh",
+        "/bin/ksh",
+        "/bin/csh",
+        "/bin/tcsh",
+      ]) {
+        if (!(yield* fs.exists(shell))) continue;
+        yield* fs.writeFileString(hostile, "Hello, World\n");
+        const request = yield* webHandler(sshLayer(home, shell), [AuthTerminalOperateScope]);
+
+        const resolved = yield* request("resolve-paths", {
+          socketPath,
+          cwd: folder,
+          home: root,
+          candidates: [
+            path.basename(hostile),
+            "sub",
+            "~/a b",
+            "~",
+            "../a b/-rf",
+            "missing.txt",
+            "$(touch pwned)",
+            "",
+            "x\ny",
+          ],
+        });
+        expect(resolved).toEqual({
+          status: 200,
+          body: [
+            { absolutePath: hostile, isDir: false },
+            { absolutePath: path.join(folder, "sub"), isDir: true },
+            { absolutePath: folder, isDir: true },
+            { absolutePath: root, isDir: true },
+            { absolutePath: path.join(folder, "-rf"), isDir: false },
+            null,
+            null,
+            null,
+            null,
+          ],
+        });
+
+        const listed = yield* request("read", { socketPath, path: folder });
+        expect(listed).toEqual({
+          status: 200,
+          body: {
+            kind: "folder",
+            entries: [
+              { name: "sub", isDir: true },
+              { name: "-rf", isDir: false },
+              { name: ".hidden", isDir: false },
+              { name: "big.txt", isDir: false },
+              { name: "image.bin", isDir: false },
+              { name: path.basename(hostile), isDir: false },
+              { name: "link.txt", isDir: false },
+            ],
+          },
+        });
+
+        const read = yield* request("read", { socketPath, path: hostile });
+        expect(read.status).toBe(200);
+        expect(read.body.kind).toBe("file");
+        expect(read.body.contents).toBe("Hello, World\n");
+        const version = read.body.version as string;
+
+        for (const [file, status, reason] of [
+          [path.join(folder, "missing.txt"), 404, "missing"],
+          [path.join(folder, "image.bin"), 415, "binary"],
+          [path.join(folder, "big.txt"), 413, "too-large"],
+        ] as const) {
+          const failed = yield* request("read", { socketPath, path: file });
+          expect([failed.status, failed.body.reason]).toEqual([status, reason]);
+        }
+
+        // Saved in place through the link, keeping the link and the file's mode
+        const saved = yield* request("file", {
+          socketPath,
+          path: path.join(folder, "link.txt"),
+          version,
+          contents: "Hello, edited\n",
+        });
+        expect(saved.status).toBe(200);
+        expect(yield* fs.readFileString(hostile)).toBe("Hello, edited\n");
+        expect((yield* fs.lstat(path.join(folder, "link.txt"))).type).toBe("SymbolicLink");
+        expect((yield* fs.stat(hostile)).mode & 0o777).toBe(0o640);
+
+        // The old version is stale now, and the conflict brings the current text
+        const conflict = yield* request("file", {
+          socketPath,
+          path: hostile,
+          version,
+          contents: "Mine\n",
+        });
+        expect(conflict).toEqual({
+          status: 409,
+          body: { version: saved.body.version, current: "Hello, edited\n" },
+        });
+        expect(yield* fs.readFileString(hostile)).toBe("Hello, edited\n");
+        const overwritten = yield* request("file", {
+          socketPath,
+          path: hostile,
+          version: conflict.body.version,
+          contents: "Mine\n",
+        });
+        expect(overwritten.status).toBe(200);
+        expect(yield* fs.readFileString(hostile)).toBe("Mine\n");
+
+        // Saves never create files or write folders, and leave no staging file behind
+        for (const [file, status] of [
+          [path.join(folder, "new.txt"), 404],
+          [path.join(folder, "sub"), 422],
+        ] as const) {
+          expect(
+            (yield* request("file", { socketPath, path: file, version, contents: "" })).status,
+          ).toBe(status);
+        }
+        expect(yield* fs.exists(path.join(folder, "new.txt"))).toBe(false);
+        expect(
+          (yield* fs.readDirectory(folder)).filter((name) => name.startsWith(".t3-warp-save")),
+        ).toEqual([]);
+      }
+      expect(yield* fs.exists(pwned)).toBe(false);
+    }),
+  );
+});
