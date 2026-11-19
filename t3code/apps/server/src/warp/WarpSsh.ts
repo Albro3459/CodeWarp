@@ -254,8 +254,10 @@ const make = Effect.gen(function* () {
     if (info.value.type !== "Socket" || (uid !== null && owner !== uid)) {
       return yield* fail("invalid-socket", "That isn't a Warp SSH session.");
     }
-    const born = Option.getOrNull(info.value.birthtime) ?? Option.getOrNull(info.value.mtime);
-    return `${info.value.dev}:${Option.getOrNull(info.value.ino)}:${born?.getTime()}`;
+    // Without a birth time, as on NFS, Node reports 0 or ctime, and a freed inode can come back.
+    // A socket's mtime is when its master bound it
+    const time = (date: Option.Option<Date>) => Option.getOrNull(date)?.getTime() ?? null;
+    return `${info.value.dev}:${Option.getOrNull(info.value.ino)}:${time(info.value.birthtime)}:${time(info.value.mtime)}`;
   });
 
   const runInScope = Effect.fnUntraced(function* (

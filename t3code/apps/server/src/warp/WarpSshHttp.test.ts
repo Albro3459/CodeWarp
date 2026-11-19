@@ -11,9 +11,11 @@ import {
   type AuthEnvironmentScope,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import { HttpRouter } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -225,6 +227,59 @@ it.layer(NodeServices.layer)("Warp SSH routes", (it) => {
     }),
   );
 
+  it.effect("tell masters apart by mtime where the file system has no birth time", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { home, socketPath, replaceMaster } = yield* makeHome;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-warp-ssh-nfs-" });
+      const file = path.join(root, "notes.txt");
+      yield* fs.writeFileString(file, "Hello, World\n");
+      // As on NFS: Node reports birth time 0, and the new socket gets the freed inode back
+      const layerNoBirthTime = Layer.effect(
+        FileSystem.FileSystem,
+        Effect.map(FileSystem.FileSystem, (real) => ({
+          ...real,
+          lstat: (target: string) =>
+            real.lstat(target).pipe(
+              Effect.map((info) => ({
+                ...info,
+                ino: Option.some(1n),
+                birthtime: Option.some(DateTime.toDateUtc(DateTime.makeUnsafe(0))),
+              })),
+            ),
+        })),
+      );
+      const request = yield* webHandler(
+        WarpSsh.layer.pipe(
+          Layer.provide(Layer.succeed(HostProcess.HomeDirectory, home)),
+          Layer.provide(layerSshAsLocalShell("/bin/sh", null)),
+          Layer.provide(layerNoBirthTime),
+          Layer.provide(NodeServices.layer),
+        ),
+        [AuthTerminalOperateScope],
+      );
+      const read = yield* request("read", { socketPath, path: file });
+
+      yield* replaceMaster;
+      // Bound later than the first master, whatever the clock's resolution
+      yield* fs.utimes(
+        socketPath,
+        0,
+        DateTime.toDateUtc(DateTime.makeUnsafe("2030-01-01T00:00:00Z")),
+      );
+      const moved = yield* request("file", {
+        socketPath,
+        path: file,
+        version: read.body.version,
+        connection: read.body.connection,
+        contents: "Elsewhere\n",
+      });
+      expect([moved.status, moved.body.reason]).toEqual([412, "moved"]);
+      expect(yield* fs.readFileString(file)).toBe("Hello, World\n");
+    }),
+  );
+
   it.effect("say the session ended when the master is gone, without connecting anew", () =>
     Effect.gen(function* () {
       const { home, socketPath } = yield* makeHome;
@@ -338,7 +393,7 @@ it.layer(NodeServices.layer)("Warp SSH routes", (it) => {
         expect(read.body.contents).toBe("Hello, World\n");
         const version = read.body.version as string;
         const connection = read.body.connection as string;
-        expect(connection).toMatch(/^\d+:\d+:\d+$/);
+        expect(connection).toMatch(/^\d+:\d+:\d+:\d+$/);
 
         for (const [file, status, reason] of [
           [path.join(folder, "missing.txt"), 404, "missing"],
