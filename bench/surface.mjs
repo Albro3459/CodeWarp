@@ -469,10 +469,13 @@ async function openSettledShelf(page) {
 
 /** Opens a sidebar row's thread by its row id, which stays put when the sidebar reorders */
 async function gotoRow(t3, row) {
-  const threadPath = `/${row.split(':').at(-1)}`;
+  // The row id is `<environment>:<thread id>`, and some thread ids hold colons too
+  const threadPath = `/${row.slice(row.indexOf(':') + 1)}`;
   const locator = t3.page.locator(`${THREAD_ROW}[data-sidebar-row="${row}"]`);
   const opened = (timeout) =>
-    t3.page.waitForURL((url) => url.pathname.endsWith(threadPath), { timeout }).then(() => true, () => false);
+    t3.page
+      .waitForURL((url) => decodeURIComponent(url.pathname).endsWith(threadPath), { timeout })
+      .then(() => true, () => false);
   // What the page saw of the click, for the log when it opens nothing
   const watchClick = () =>
     locator.evaluate((element) => {
