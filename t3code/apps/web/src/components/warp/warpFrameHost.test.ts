@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   ensureWarpFrame,
   getWarpFrameStatus,
-  restoreWarpLayout,
   setWarpThread,
   subscribeWarpFrame,
 } from "./warpFrameHost";
@@ -308,7 +307,15 @@ describe("Warp drafts on the host page", () => {
   });
 });
 
+// A fresh frame host, as on a new page. Tests above leave a frame in the shared one
+async function freshRestore() {
+  delete (globalThis as Record<symbol, unknown>)[Symbol.for("t3code.warpFrameHost")];
+  vi.resetModules();
+  return (await import("./warpFrameHost")).restoreWarpLayout;
+}
+
 it("keeps the current tab until restore succeeds, then reloads with the new id", async () => {
+  const restoreWarpLayout = await freshRestore();
   let complete!: (response: Response) => void;
   const response = new Promise<Response>((resolve) => {
     complete = resolve;
@@ -345,6 +352,7 @@ it("keeps the current tab until restore succeeds, then reloads with the new id",
 it.each([401, 403, 404, 400, 500, "network"])(
   "keeps the current layout when restore fails with %s",
   async (failure) => {
+    const restoreWarpLayout = await freshRestore();
     using fetch = vi
       .spyOn(globalThis, "fetch")
       .mockImplementation(() =>
