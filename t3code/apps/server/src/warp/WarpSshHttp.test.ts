@@ -40,8 +40,11 @@ const layerAuth = (
           }),
   } as unknown as EnvironmentAuth.EnvironmentAuth["Service"]);
 
-/** sshd hands the remote command to the login shell, so this runs it with `shell` right here */
-const layerSshAsLocalShell = (shell: string) =>
+/**
+ * sshd hands the remote command to the login shell, so this runs it with `shell` right here.
+ * `shFolder` goes first on PATH, so the `sh` in it runs the script, like dash on Ubuntu
+ */
+const layerSshAsLocalShell = (shell: string, shFolder: string | null) =>
   Layer.effect(
     ChildProcessSpawner.ChildProcessSpawner,
     Effect.gen(function* () {
@@ -49,7 +52,12 @@ const layerSshAsLocalShell = (shell: string) =>
       return ChildProcessSpawner.make((command) =>
         spawner.spawn(
           command._tag === "StandardCommand" && command.command === "ssh"
-            ? ChildProcess.make(shell, ["-c", String(command.args.at(-1))], command.options)
+            ? ChildProcess.make(shell, ["-c", String(command.args.at(-1))], {
+                ...command.options,
+                ...(shFolder === null
+                  ? {}
+                  : { env: { PATH: `${shFolder}:${process.env.PATH}` }, extendEnv: true }),
+              })
             : command,
         ),
       );
@@ -122,10 +130,10 @@ const makeHome = Effect.gen(function* () {
   return { home, socketPath };
 });
 
-const sshLayer = (home: string, shell: string | null) =>
+const sshLayer = (home: string, shell: string | null, shFolder: string | null = null) =>
   WarpSsh.layer.pipe(
     Layer.provide(Layer.succeed(HostProcess.HomeDirectory, home)),
-    Layer.provide(shell === null ? Layer.empty : layerSshAsLocalShell(shell)),
+    Layer.provide(shell === null ? Layer.empty : layerSshAsLocalShell(shell, shFolder)),
     Layer.provide(NodeServices.layer),
   );
 
@@ -220,7 +228,8 @@ it.layer(NodeServices.layer)("Warp SSH routes", (it) => {
         status: 410,
         body: {
           reason: "ended",
-          message: "The SSH session ended. Open the file again from a live one.",
+          message:
+            "The SSH session ended or refused a new connection. Open the file again from a live one.",
         },
       });
     }),
@@ -243,19 +252,30 @@ it.layer(NodeServices.layer)("Warp SSH routes", (it) => {
       yield* fs.writeFileString(path.join(folder, "big.txt"), "a".repeat(5 * 1024 * 1024 + 1));
       yield* fs.symlink(hostile, path.join(folder, "link.txt"));
       yield* fs.chmod(hostile, 0o640);
+      // The login shell only passes the command on, and the script runs in `sh`: macOS's is
+      // bash, Ubuntu's dash
+      const dashFolder = path.join(root, "dash-as-sh");
+      yield* fs.makeDirectory(dashFolder);
+      yield* fs.symlink("/bin/dash", path.join(dashFolder, "sh"));
 
-      for (const shell of [
-        "/bin/sh",
-        "/bin/bash",
-        "/bin/dash",
-        "/bin/zsh",
-        "/bin/ksh",
-        "/bin/csh",
-        "/bin/tcsh",
-      ]) {
-        if (!(yield* fs.exists(shell))) continue;
+      for (const [shell, shFolder] of [
+        ["/bin/sh", null],
+        ["/bin/bash", null],
+        ["/bin/dash", null],
+        ["/bin/zsh", null],
+        ["/bin/ksh", null],
+        ["/bin/csh", null],
+        ["/bin/tcsh", null],
+        ["/bin/bash", dashFolder],
+        ["/bin/zsh", dashFolder],
+      ] as const) {
+        if (!(yield* fs.exists(shell)) || (shFolder !== null && !(yield* fs.exists("/bin/dash")))) {
+          continue;
+        }
         yield* fs.writeFileString(hostile, "Hello, World\n");
-        const request = yield* webHandler(sshLayer(home, shell), [AuthTerminalOperateScope]);
+        const request = yield* webHandler(sshLayer(home, shell, shFolder), [
+          AuthTerminalOperateScope,
+        ]);
 
         const resolved = yield* request("resolve-paths", {
           socketPath,

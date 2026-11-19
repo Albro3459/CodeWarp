@@ -83,6 +83,8 @@ write)
   [ -w "\${dir:-/}" ] || dir=\${TMPDIR:-/tmp}
   tmp=$(mktemp "\${dir:-/}/.t3-warp-save.XXXXXX") || fail staging
   trap 'rm -f "$tmp"' EXIT
+  # dash skips EXIT traps when a signal kills it, like SIGPIPE from a dropped channel
+  trap 'exit 1' HUP PIPE TERM
   cat > "$tmp" || fail staging
   [ "$(size_of "$tmp")" = "$length" ] || fail short
   current=$(cksum < "$p") || fail denied
@@ -107,27 +109,20 @@ const SCRIPT_BYTES = encoder.encode(REMOTE_SCRIPT);
  */
 export const REMOTE_COMMAND = `sh -c 'eval "$(dd bs=1 count=${SCRIPT_BYTES.byteLength} 2>/dev/null)"'`;
 
-export type WarpSshErrorReason =
-  | "invalid-socket"
-  | "ended"
-  | "missing"
-  | "not-file"
-  | "denied"
-  | "too-large"
-  | "binary"
-  | "failed";
+const WarpSshErrorReason = Schema.Literals([
+  "invalid-socket",
+  "ended",
+  "missing",
+  "not-file",
+  "denied",
+  "too-large",
+  "binary",
+  "failed",
+]);
+export type WarpSshErrorReason = typeof WarpSshErrorReason.Type;
 
 export class WarpSshError extends Schema.TaggedError<WarpSshError>()("WarpSshError", {
-  reason: Schema.Literals([
-    "invalid-socket",
-    "ended",
-    "missing",
-    "not-file",
-    "denied",
-    "too-large",
-    "binary",
-    "failed",
-  ]),
+  reason: WarpSshErrorReason,
   message: Schema.String,
 }) {}
 
@@ -154,12 +149,8 @@ export const isRemotePath = (path: string) =>
  * Where a path from remote output points: `~` against the remote home, relative paths against
  * the block's remote folder. Null when it can't be sent to the remote script
  */
-function remoteAbsolutePath(
-  cwd: string,
-  home: string | null,
-  candidate: string,
-): string | null {
-  if (candidate === "" || candidate.includes("\n") || candidate.includes("\0")) return null;
+function remoteAbsolutePath(cwd: string, home: string | null, candidate: string): string | null {
+  if (candidate === "") return null;
   const isHome = candidate === "~" || candidate.startsWith("~/");
   if (isHome && home === null) return null;
   const absolutePath = isHome
@@ -312,9 +303,12 @@ const make = Effect.gen(function* () {
       { concurrency: "unbounded" },
     );
     if (exitCode !== 0) {
-      // ssh's own failures, like a master that's gone, exit 255
+      // ssh's own failures exit 255: a master that's gone, or sshd refusing another session
       return yield* exitCode === 255
-        ? fail("ended", "The SSH session ended. Open the file again from a live one.")
+        ? fail(
+            "ended",
+            "The SSH session ended or refused a new connection. Open the file again from a live one.",
+          )
         : fail("failed", stderr.trim() || `The remote command failed (exit ${exitCode}).`);
     }
     const output = new Uint8Array(outputBytes);
