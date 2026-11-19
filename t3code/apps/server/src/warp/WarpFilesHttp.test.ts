@@ -162,6 +162,7 @@ it.layer(
       );
       expect(response.status).toBe(200);
       expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(response.headers.get("x-content-type-options")).toBe("nosniff");
       const mainFile = { absolutePath: path.join(project, "src", "main.ts"), isDir: false };
       expect(yield* Effect.promise(() => response.json())).toEqual([
         mainFile,

@@ -138,6 +138,7 @@ it.layer(
       expect(saved.status).toBe(200);
       expect(saved.headers.get("content-type")).toBe("application/json");
       expect(saved.headers.get("cache-control")).toBe("no-store");
+      expect(saved.headers.get("x-content-type-options")).toBe("nosniff");
       expect(yield* Effect.promise(() => saved.json())).toEqual({
         [PANE_A]: [{ n: 1 }, { n: 2 }],
         [PANE_B]: [{ n: 3 }],

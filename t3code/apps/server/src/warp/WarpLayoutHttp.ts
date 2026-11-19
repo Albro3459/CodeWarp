@@ -14,7 +14,7 @@ import * as WarpHost from "./WarpHost.ts";
 
 const LAYOUT_ROUTE_PREFIX = "/api/warp/layout/";
 const MAX_LAYOUT_BYTES = 4 * 1024 * 1024;
-const NO_STORE = { "cache-control": "no-store" };
+const RESPONSE_HEADERS = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
 
 const badRequest = () => Effect.succeed(HttpServerResponse.text("Bad Request", { status: 400 }));
 
@@ -33,12 +33,15 @@ const getHandler = Effect.gen(function* () {
   const warpLayout = yield* WarpLayout.WarpLayout;
   const tabId = yield* tabIdFromRequest;
   if (tabId === "") {
-    return HttpServerResponse.jsonUnsafe(yield* warpLayout.list, { headers: NO_STORE });
+    return HttpServerResponse.jsonUnsafe(yield* warpLayout.list, { headers: RESPONSE_HEADERS });
   }
   const layout = yield* warpLayout.get(tabId);
   return layout === undefined
-    ? HttpServerResponse.text("Not Found", { status: 404, headers: NO_STORE })
-    : HttpServerResponse.text(layout, { contentType: "application/json", headers: NO_STORE });
+    ? HttpServerResponse.text("Not Found", { status: 404, headers: RESPONSE_HEADERS })
+    : HttpServerResponse.text(layout, {
+        contentType: "application/json",
+        headers: RESPONSE_HEADERS,
+      });
 }).pipe(Effect.catchTags({ WarpLayoutInvalidError: badRequest }));
 
 const readBody = Effect.gen(function* () {
@@ -71,7 +74,7 @@ const restoreHandler = Effect.gen(function* () {
   if (body.success !== "") return yield* badRequest();
   const restored = yield* (yield* WarpLayout.WarpLayout).restore(path.slice(0, -"/restore".length));
   if (restored === undefined)
-    return HttpServerResponse.text("Not Found", { status: 404, headers: NO_STORE });
+    return HttpServerResponse.text("Not Found", { status: 404, headers: RESPONSE_HEADERS });
   yield* WarpHost.transferPanes(restored.transfers);
   // The restored panes start with their old panes' output, like an unloaded thread shown again
   yield* (yield* WarpBlocks.WarpBlocks)
@@ -81,7 +84,7 @@ const restoreHandler = Effect.gen(function* () {
         Effect.logWarning("Could not copy the restored Warp panes' blocks", { cause }),
       ),
     );
-  return HttpServerResponse.jsonUnsafe({ tabId: restored.tabId }, { headers: NO_STORE });
+  return HttpServerResponse.jsonUnsafe({ tabId: restored.tabId }, { headers: RESPONSE_HEADERS });
 }).pipe(Effect.catchTags({ WarpLayoutInvalidError: badRequest }));
 
 export const layer = HttpRouter.use((router) =>
