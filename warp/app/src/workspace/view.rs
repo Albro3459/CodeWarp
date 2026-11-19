@@ -8966,10 +8966,9 @@ impl Workspace {
     /// Closes this window's settings tab, for the host when it opens the settings file.
     #[cfg(target_family = "wasm")]
     pub fn close_settings_pane(&mut self, ctx: &mut ViewContext<Self>) {
-        let locator = SettingsPaneManager::handle(ctx)
-            .as_ref(ctx)
-            .find_pane(ctx.window_id());
-        if let Some(locator) = locator {
+        // A settings tab in a hidden thread's set closes there, and only one in the shown tabs is
+        // left to close here
+        if let Some(locator) = self.settings_pane_to_focus(ctx) {
             self.close_pane(locator.pane_group_id, locator.pane_id, ctx);
         }
     }
