@@ -7,7 +7,7 @@ Plan from Nov 13, 2026, for branch `warp-surface`. Stage 1 was built on Nov 14; 
 Pressing W in T3 Code's "Open a surface" launcher, or picking "Warp" from the "+" menu, opens Warp in the right panel. It runs the user's shell in the thread's working directory.
 
 1. **Stage 1, local.** T3 Code from source in a browser on this machine (`vp run dev`).
-2. **Stage 2, remote.** The same build, reached over T3 Connect through the tunnel hostname.
+2. **Stage 2, remote.** The same build, served at our domain through the existing Cloudflare Tunnel and Access setup. See [stage-2-plan.md](stage-2-plan.md).
 3. **Evaluate.** Measure both, then decide what comes next: per-thread tab sets, the server-side headless model for panes nobody is watching, or neither.
 
 ## Fixed constraints
@@ -201,7 +201,7 @@ A page reload starts a new Warp runtime. Its panes adopt their running shells on
 - **Duplicated tabs.** A duplicated browser tab copies `sessionStorage`. The host page holds a Web Lock named `warp-tab:<id>` for its whole life. A reload or "Reload Warp" gets the lock, because the old document released it, so it waits up to 1.5 s. A duplicate cannot get it while the original lives, so it takes a new id and starts fresh. Web Locks exist only on https and localhost: on a plain-HTTP origin (a LAN address) the page skips the lock, so a reload still keeps its shells but a duplicated tab shares the original's layout, and the restore menu also lists layouts of tabs open in the same browser.
 - **Failures keep the layout.** Only a 404 means a fresh start under the tab's id. A layout that can't be read (the server restarting, a tunnel error) is tried again, then left under its id for "Restore Warp tabs" while the page starts fresh under a new one, since Warp's first save would replace it. A save that fails on a network error, a 5xx, 401, 408 or 429 is retried with backoff until it lands, because Warp never resends an unchanged layout. Other errors would fail again, so that save is dropped.
 - **New tabs** start fresh. The server cannot tell whether an idle tab is still open, since a tab saves only on change, so it never hands a layout to another tab on its own. "Restore Warp tabs from <time>" entries in the Warp tab's right-click menu list the 5 newest saved layouts, without the ones held by tabs in this browser (`navigator.locks.query()`). Picking one sets the host page's tab id in `sessionStorage` and reloads the frame, so Warp starts on that layout and takes over its shells. The layout it leaves stays saved and shows in the list. Chrome likely brings back a tab's `sessionStorage` when a closed tab or session is restored, which would cover most cases without the menu.
-- **Limit for stage 2.** Locks cover one browser, so the menu also lists layouts that are live in another browser on the same environment (a laptop and a remote browser). Restoring one gives two pages the same tab id: the restoring page's panes get new shells after the daemon's wait, and the two pages overwrite each other's layout. The fix is to copy on restore (the page loads the layout under its own id and the server drops the source) or to leave out layouts whose panes are attached, which WarpHost can ask the daemon (found in step 5's review).
+- **Stage 2 restore.** Locks cover one browser, so the menu can list layouts open in another browser. Restore now saves a copy under new tab and pane IDs. It transfers detached shells where possible and leaves attached shells with their browser. See [the Stage 2 checkpoint](stage-2-checkpoint.md).
 - Saved blocks, the history shown in restored tabs, come after the PoC.
 
 ### 12. Hidden Warp and its frames
@@ -429,26 +429,17 @@ Renderer memory:
 - The by-hand list in `bench/README.md`.
 - A full-speed flood in a hidden Warp keeps T3's main thread 97% busy. T3 stays responsive through it, as the tables show. This is a candidate for the evaluation.
 
-## Stage 2: over T3 Connect
+## Stage 2: custom frontend over Cloudflare Tunnel
 
-1. Build the web app (`vp run build`) and keep running the dev server on its own home, `~/.t3/dev`. Requests through the tunnel carry a non-loopback Host, and the dev server serves those from `apps/web/dist` (`apps/server/src/http.ts`). A server started without a dev URL or a home would use `~/.t3/userdata`, the live install, and fight the installed T3 for its port and its Connect link.
-2. `cp .env.example .env` in `t3code/` for the public relay values (Clerk publishable key, CLI OAuth client id, relay URL), as T3's Connect setup doc says. The server reads them at runtime and the web build embeds them, and no version gate was found. `t3code/.env` is gitignored.
-3. **Link from the dev page**, in Settings, Sharing & access, which can only reach the dev server. Do not use `t3 connect` from a shell: it manages "the T3 server on this machine", which without an explicit home is the live install. If the CLI is needed after all, name the exact command with the dev home and confirm which server answers before going ahead. The link adds a machine to the user's account, which allows three without a T3 Chat plan.
-4. Pair a browser on `https://<tunnel host>/pair#token=...` with a pairing link from the same page, so the page, `/ws` and `/api/warp/*` are all on the tunnel origin with cookie auth. The exact pairing UI is confirmed when we get there.
-5. If linking a source build fails, use Tailscale Serve or an SSH forward. Both reach the same origin and routes.
+The Stage 2 implementation and validation plan is [stage-2-plan.md](stage-2-plan.md). It supersedes the earlier managed-T3-Connect setup here.
 
-Stage 2 is done when the stage 1 list passes through the tunnel, except that Ctrl-C has a measured delay instead of "at once", and an idle pane survives 10 minutes.
+The environment serves this fork's built frontend and backend together at `code.gocloudlaunch.com`, through CodeLaunch's existing Cloudflare Tunnel and Access setup. T3 pairing remains required. The official `app.t3.codes` bundle does not include this Warp surface.
 
-Measurements:
+The phone uses T3's normal app over VPN or trusted Wi-Fi with pairing and `T3_BIND=all`. T3 Connect publish-only activity publishing supplies notifications independently of the browser tunnel. Warp on mobile is outside this stage.
 
-- First load and cached load through the tunnel.
-- Ctrl-C delay during a flood. Node's `writableLength` sees only its own queue, and the loopback socket, cloudflared and Cloudflare's edge can hold megabytes past the 1 MiB mark. If the delay is bad, the fix is an acknowledgement window like T3's terminal has (`apps/server/src/terminal/OutputProtocol.ts`).
-- Whether T3's `/ws` survives a Warp flood. The client drops it after 15 s without a frame.
-- A flood in a hidden tab: how far the program slows, since the daemon pauses the shell at the network's pace.
-- Compression on against off for the Warp sockets.
-- Bytes sent while Warp tabs sit hidden.
-- Laptop sleep: what comes back after 5 minutes and after 15. Past 10 minutes the daemon has dropped the detached shells.
-- Key to frame over the tunnel against T3's own terminal.
+Agent validation uses fresh synthetic state and a local reverse proxy. The real Access policy, tunnel connection, phone delivery and cutover are operator checks after the active session ends. Results on the M3 Air with 24 GB RAM must not be compared with the Stage 1 M4 Pro with 48 GB RAM.
+
+WebSocket compression stays off. Measure actual remote Ctrl-C, T3 socket responsiveness and cold/cached load before choosing transport changes.
 
 ## Evaluate
 
@@ -468,5 +459,5 @@ Write the stage 1 and 2 numbers into this repo's docs. Then decide among:
 - **Browser-reserved chords.** Only an app window or the desktop app gives Warp Cmd+T and Cmd+W.
 - **Shell lifetime.** Detached shells die after 10 minutes without a page.
 - **Same-origin trust.** Warp's code can call any T3 API as the user. Acceptable for a PoC on the user's own machines, and worth revisiting before anyone else uses it.
-- **Stage 2 linking.** Linking a source-built server to the official relay is untested, with Tailscale as the fallback.
+- **Stage 2 cutover.** Cloudflare Access and real phone notification delivery remain operator checks. A local proxy verifies transport behavior, not the production Access policy.
 - **AGPL.** Serving modified Warp to other people over a network triggers its section 13. Personal use is fine.

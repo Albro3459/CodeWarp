@@ -41,6 +41,9 @@
         "prepare-server-compile-cache.cjs",
         "smoke-desktop-app.ts",
         "verify-windows-desktop-artifact.ts",
+        // CodeLaunch and the Stage 2 runner start these by path
+        "warp-cli.ts",
+        "warp-preflight.ts",
       ],
       "ignoreDependencies": ["esbuild"],
       // The `t3` npm package's files: copied into the package, never imported.

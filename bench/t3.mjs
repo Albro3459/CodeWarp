@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { REPO, openBackgroundPage, waitPrompt } from './lib.mjs';
+import { canonical, inside, safeStateDir, stage2BenchRun } from './stage2-isolation.mjs';
 
 const PROBE = fs.readFileSync(path.join(REPO, 'bench/probe.js'), 'utf8');
 
@@ -12,11 +13,9 @@ const PROBE = fs.readFileSync(path.join(REPO, 'bench/probe.js'), 'utf8');
 export const T3_ORIGIN = new URL(process.env.BENCH_T3_ORIGIN || 'http://localhost:5733').origin;
 /** The dev server's state folder. A linked worktree keeps it in `<worktree>/.t3/userdata`. Never
  * the live install's userdata */
-export const T3_STATE_DIR = process.env.BENCH_T3_STATE_DIR || path.join(os.homedir(), '.t3/dev');
-const realPath = (dir) => (fs.existsSync(dir) ? fs.realpathSync(dir) : path.resolve(dir));
-if (realPath(T3_STATE_DIR) === realPath(path.join(os.homedir(), '.t3/userdata'))) {
-  throw new Error('BENCH_T3_STATE_DIR must not be the live userdata folder');
-}
+export const T3_STATE_DIR = canonical(process.env.BENCH_T3_STATE_DIR || path.join(os.homedir(), '.t3/dev'));
+// Legacy scenarios keep their dev default. Stage 2 requires the runner's explicit identity
+if (!stage2BenchRun() && process.env.BENCH_T3_STATE_DIR && T3_STATE_DIR !== canonical(path.join(os.homedir(), '.t3/dev'))) safeStateDir(T3_STATE_DIR);
 
 /** panelwarp's copy of `ws`, so the bench needs no install of its own */
 export const WebSocket = createRequire(path.join(REPO, 'panelwarp/package.json'))('ws');
@@ -24,12 +23,21 @@ export const WebSocket = createRequire(path.join(REPO, 'panelwarp/package.json')
 /** The T3 server's pid, from the runtime file it writes at startup. `node --watch` restarts it
  * under a new pid, so read it again after a restart */
 export function t3ServerPid() {
+  const run = stage2BenchRun();
+  if (run) return run.serverPid;
   return JSON.parse(fs.readFileSync(path.join(T3_STATE_DIR, 'server-runtime.json'), 'utf8')).pid;
 }
 
 /** The PTY daemon's pid. Its state file also holds the daemon token, which is never read here */
 export function daemonPid() {
-  return JSON.parse(fs.readFileSync(path.join(T3_STATE_DIR, 'warp/daemon/pty-host.json'), 'utf8')).pid;
+  const run = stage2BenchRun();
+  const file = canonical(path.join(T3_STATE_DIR, 'warp/daemon/pty-host.json'));
+  if (run && !inside(canonical(run.sandbox), file)) throw new Error('daemon state escaped runner sandbox');
+  const state = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (run && !run.daemons.some((daemon) => daemon.pid === state.pid && daemon.nonce === state.nonce)) {
+    throw new Error('daemon was not captured by the Stage 2 runner');
+  }
+  return state.pid;
 }
 
 /** Cookie header for the dev server, from the bench Chrome's session. The first run pairs the
@@ -37,14 +45,20 @@ export function daemonPid() {
  * carries standard scopes, or the startup pairing URL the dev server prints, which carries admin
  * ones. Neither is ever printed or saved */
 export async function t3Cookie(chrome) {
+  const run = stage2BenchRun();
+  if (run && process.env.BENCH_T3_PAIRING_URL && new URL(process.env.BENCH_T3_PAIRING_URL).origin !== run.proxyOrigin) {
+    throw new Error('Stage 2 pairing must use the runner proxy origin');
+  }
   const context = chrome.browser.contexts()[0];
-  let cookies = await context.cookies(T3_ORIGIN);
+  // T3's page also sets locale cookies, which are no session
+  const sessionCookies = async () => (await context.cookies(T3_ORIGIN)).filter((cookie) => cookie.name.startsWith('t3_'));
+  let cookies = await sessionCookies();
   if (!cookies.length && process.env.BENCH_T3_PAIRING_URL) {
     const page = await openBackgroundPage(chrome, context);
     await page.goto(process.env.BENCH_T3_PAIRING_URL);
     await page.waitForURL((url) => !url.pathname.startsWith('/pair'), { timeout: 30000 });
     await page.close();
-    cookies = await context.cookies(T3_ORIGIN);
+    cookies = await sessionCookies();
   }
   if (!cookies.length) throw new Error(`no T3 session in the bench Chrome for ${T3_ORIGIN}. Set BENCH_T3_PAIRING_URL once`);
   return cookies.map((cookie) => `${cookie.name}=${cookie.value}`).join('; ');

@@ -162,6 +162,7 @@ const warpRoutes = (settings: WarpSettings.WarpSettings["Service"]) =>
       Layer.succeed(WarpLayout.WarpLayout, {
         get: () => Effect.succeed("{}"),
         put: () => Effect.die("put must not run"),
+        restore: () => Effect.die("restore must not run"),
         list: Effect.succeed([]),
       }),
     ),

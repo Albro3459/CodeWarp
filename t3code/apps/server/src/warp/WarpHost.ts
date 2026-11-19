@@ -10,6 +10,9 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Mime from "effect/http/Mime";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+
+import type { PaneTransfer } from "./WarpLayout.ts";
 
 import * as ServerConfig from "../config.ts";
 import { shouldExcludeTerminalEnvKey } from "../terminal/Manager.ts";
@@ -221,3 +224,27 @@ export const make = Effect.fn("WarpHost.make")(function* (
 });
 
 export const layer = Layer.effect(WarpHost, make());
+
+/** A restore remains usable when the daemon is unavailable or its response is lost */
+export const transferPanes = Effect.fn("WarpHost.transferPanes")(function* (
+  transfers: ReadonlyArray<PaneTransfer>,
+) {
+  if (transfers.length === 0) return;
+  yield* Effect.gen(function* () {
+    const { ptyBaseUrl } = yield* (yield* WarpHost).ensure;
+    const url = new URL(ptyBaseUrl);
+    const token = url.searchParams.get("token");
+    if (url.protocol !== "ws:" || url.hostname !== "127.0.0.1" || !token) return;
+    url.protocol = "http:";
+    url.pathname = "/transfer";
+    url.search = "";
+    const client = yield* HttpClient.HttpClient;
+    const response = yield* HttpClientRequest.post(url.href).pipe(
+      HttpClientRequest.setHeader("authorization", `Bearer ${token}`),
+      HttpClientRequest.bodyJson({ panes: transfers }),
+      Effect.flatMap(client.execute),
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+    );
+    yield* response.text;
+  }).pipe(Effect.provide(FetchHttpClient.layer), Effect.timeout("2 seconds"), Effect.ignore);
+});

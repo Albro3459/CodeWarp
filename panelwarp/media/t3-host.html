@@ -96,8 +96,8 @@
     // pane at its own socket. replaceState never fires hashchange, so only such a change does
     window.addEventListener('hashchange', () => history.replaceState(history.state, '', ptyHash));
 
-    // Proxies like Cloudflare close a connection after about 100 s without traffic, and an idle
-    // shell sends nothing. Warp's built warp.js constructs `WebSocket` by its global name and sets
+    // Keep idle shells connected through proxies with idle timeouts. Warp's built warp.js
+    // constructs `WebSocket` by its global name and sets
     // handlers as properties, so this subclass sees every PTY socket. The PTY host ignores `{}`
     const NativeWebSocket = window.WebSocket;
     const lastTraffic = new Map();

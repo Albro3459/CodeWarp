@@ -59,13 +59,13 @@ Agents test against the dev home, `~/.t3/dev`. A run on the real data in `~/.t3/
 
 1. `vp i` in `t3code/`, and `npm ci` in `panelwarp/`.
 
-   Newer npm skips install scripts that haven't been approved, node-pty's included. Its prebuilt `spawn-helper` then lands without the execute bit, and every Warp shell fails with `posix_spawnp failed`. Check it after each install:
+   Newer npm may skip node-pty's install script. If its prebuilt `spawn-helper` lacks execute permission, Warp shells fail with `posix_spawnp failed`. Stage 2 preflight reports the selected helper path and repair command. On Apple silicon, you can also check it after install:
 
    ```sh
    ls -l panelwarp/node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper
    ```
 
-   If it isn't `-rwxr-xr-x`, run `chmod +x` on it, or `npm install-scripts approve node-pty` and install again. The approval is recorded in `panelwarp/package.json`.
+   If your user lacks execute permission, run `chmod u+x` on the helper. You can also run `npm install-scripts approve node-pty` and install again. npm records the approval in `panelwarp/package.json`.
 2. Build the bundle from the repo root. It takes about 10 minutes:
 
    ```sh
@@ -92,7 +92,7 @@ T3 starts panelwarp's PTY daemon on first use, and the daemon outlives dev serve
 
 ### On real data
 
-The user runs T3 on `~/.t3/userdata` through CodeLaunch. On CodeLaunch's `t3-code-warp` branch, `T3_WARP_REPO` set to this checkout in its `.env` runs T3 from this checkout's source, with Warp on. That needs steps 1 and 2 above, plus the web client, built with `vp run --filter @t3tools/web build` in `t3code/`. Plain `vp run build` also builds T3's marketing site, which isn't needed. Then `./t3-restart.sh` switches over, and emptying `T3_WARP_REPO` and restarting switches back.
+The user runs T3 on `~/.t3/userdata` through CodeLaunch. On CodeLaunch's `t3-code-warp` branch, `T3_WARP_REPO` points to the service copy that runs T3 from source. That needs steps 1 and 2 above and the web client, built with `VITE_HTTP_URL= VITE_WS_URL= vp run --filter @t3tools/web build` in `t3code/`. A full `vp run build` also builds T3's marketing site. See the [Stage 2 checkpoint](stage-2-checkpoint.md#repeat-deployment-and-operator-checks) for the live setup and rollback.
 
 This checkout's database schema matches T3 0.1.10 (migrations up to 096). After a merge from upstream T3 that adds migrations, running it on real data upgrades the database, and the installed T3 may not open it after that. A checkout still on 0.1.9 stops at 081, so its first run after this update upgrades `~/.t3/userdata` to 096.
 
@@ -163,7 +163,7 @@ Each one is also recorded in the plan.
 
 ## Review findings left as they are
 
-- Restoring a layout that's live in another browser gives two pages one tab id. This is a stage 2 limit. The fix is a server-side copy on restore.
+- Restoring a layout that's live in another browser gave two pages one tab id in Stage 1. [Stage 2](stage-2-checkpoint.md) copies the layout under new IDs.
 - Settings sync: a page that saves into a broken `settings.toml` isn't told what the store kept, and the folder watcher can die on Linux. Both are known limits.
 - Narrow races, accepted for the PoC: read-modify-rename against an editor's save, keepalive ordering at `pagehide`, and polling for the old socket where an event would do.
 - Kept on purpose in Warp: needs-attention notifications (they also cover password prompts), the analytics and crash-reporting toggles (telemetry is off anyway), and the pane-focus keys.
@@ -186,4 +186,4 @@ The list is in [bench/README.md](../bench/README.md#by-hand):
 
 - T3's 5 browser test files need Playwright's Chromium 1248, which isn't installed here. `pnpm exec playwright install` adds it.
 - A full-speed flood in a hidden Warp keeps T3's main thread 97% busy. T3 stays responsive through it. Pausing the socket reads while hidden would fix it.
-- Next: stage 2 over T3 Connect (the plan's "Stage 2"), then the evaluation, with per-thread tab sets as the first candidate.
+- [Stage 2](stage-2-checkpoint.md) serves the custom frontend through the existing Cloudflare Tunnel. Per-thread tab sets remain a candidate for the evaluation.
