@@ -315,8 +315,15 @@ fn remote_file_hosts_only_for_ssh_wrapper_sessions_started_here() {
         home: Some("/home/server".to_owned()),
     });
     assert_eq!(remote_file_host("server", 10), server);
-    // The SSH user and home, also from a subshell that switched user
-    assert_eq!(remote_file_host("Server", 11), server);
+    // A subshell that switched user still goes through the SSH user's connection, and its `~` is
+    // its own home
+    assert_eq!(
+        remote_file_host("Server", 11),
+        Some(RemoteFileHost {
+            home: Some("/root".to_owned()),
+            ..server.clone().unwrap()
+        })
+    );
     assert_eq!(remote_file_host("inner", 20), None);
     assert_eq!(remote_file_host("other", 30), None);
     assert_eq!(remote_file_host("container", 3), None);

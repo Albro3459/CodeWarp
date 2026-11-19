@@ -676,13 +676,15 @@ impl super::TerminalView {
     /// The SSH connection a block on `hostname` can reach its files through: the first session
     /// Warp's SSH wrapper started, walking up from `session` while the hostname stays the same.
     /// Only a wrapper run on this machine has its ControlMaster socket here, and only one Warp
-    /// owns gives a socket the host accepts. None for anything else, like a container.
+    /// owns gives a socket the host accepts. None for anything else, like a container. `~` is
+    /// the block's own session's home, which differs after `sudo -i`.
     #[cfg(any(test, not(feature = "local_fs")))]
     pub(super) fn remote_file_host(
         hostname: &str,
         session: Arc<Session>,
         sessions: &Sessions,
     ) -> Option<RemoteFileHost> {
+        let home = session.home_dir().map(String::from);
         let mut session = session;
         let mut seen = HashSet::new();
         while seen.insert(session.id()) && session.hostname().eq_ignore_ascii_case(hostname) {
@@ -704,7 +706,7 @@ impl super::TerminalView {
                     socket_path: socket_path.to_string_lossy().into_owned(),
                     user: session.user().to_owned(),
                     hostname: session.hostname().to_owned(),
-                    home: session.home_dir().map(String::from),
+                    home: home.or_else(|| session.home_dir().map(String::from)),
                 });
             }
             session = parent?;
