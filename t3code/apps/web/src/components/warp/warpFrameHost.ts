@@ -60,6 +60,8 @@ interface WarpFrameState {
   openThread: ((key: string) => void) | null;
   onMessage: ((event: MessageEvent) => void) | null;
   onBlur: (() => void) | null;
+  /** Drops a waiting focus request on a click or key in T3, while one waits */
+  onUserInput: ((event: Event) => void) | null;
 }
 
 // Kept on window so a dev hot reload of this module keeps the same iframe and listeners
@@ -84,6 +86,7 @@ const state: WarpFrameState = ((globalThis as { [STATE_KEY]?: WarpFrameState })[
   openThread: null,
   onMessage: null,
   onBlur: null,
+  onUserInput: null,
 });
 
 function setStatus(status: WarpFrameStatus) {
@@ -311,18 +314,47 @@ export function setWarpOpenThreadHandler(openThread: ((key: string) => void) | n
   state.openThread = openThread;
 }
 
-/** Focuses Warp the next time it shows, or now if it shows already. */
-export function requestWarpFocus() {
+// You moved on when you click or type in T3 before Warp shows, so the request is dropped. A focusin
+// can't tell: T3 moves the focus itself on the way to a thread, like to the panel toggle. Input in
+// Warp never reaches this window, and the routed keys and menu clicks sent for Warp target its frame
+function onUserInput(event: Event) {
+  if (event.target !== state.frame) dropFocusRequest();
+}
+
+function requestFocus(threadKey: string | null) {
   state.focusPending = true;
-  state.focusThreadKey = null;
+  state.focusThreadKey = threadKey;
+  if (!state.onUserInput) {
+    state.onUserInput = onUserInput;
+    window.addEventListener("pointerdown", onUserInput, true);
+    window.addEventListener("keydown", onUserInput, true);
+  }
   apply();
 }
 
-/** Focuses Warp once it shows the thread's tabs, so typing never reaches another thread's shell */
-export function requestWarpFocusForThread(threadKey: string) {
-  state.focusPending = true;
-  state.focusThreadKey = threadKey;
-  apply();
+function dropFocusRequest() {
+  state.focusPending = false;
+  state.focusThreadKey = null;
+  if (!state.onUserInput) return;
+  window.removeEventListener("pointerdown", state.onUserInput, true);
+  window.removeEventListener("keydown", state.onUserInput, true);
+  state.onUserInput = null;
+}
+
+/** Focuses Warp the next time it shows, or now if it shows already. */
+export function requestWarpFocus() {
+  requestFocus(null);
+}
+
+/**
+ * Focuses Warp once it shows the thread's tabs, so typing never reaches another thread's shell.
+ * Returns a cancel for the request, while it waits.
+ */
+export function requestWarpFocusForThread(threadKey: string): () => void {
+  requestFocus(threadKey);
+  return () => {
+    if (state.focusPending && state.focusThreadKey === threadKey) dropFocusRequest();
+  };
 }
 
 export function presentWarpFrame(owner: symbol, presentation: WarpPresentation | null) {
@@ -388,8 +420,7 @@ function apply() {
   // A focus for a thread waits until Warp is told that thread. Until then the frame can still sit
   // in the old route's slot, which moves the focus out when it goes
   if (state.focusPending && (state.focusThreadKey ?? state.threadKey) === state.threadKey) {
-    state.focusPending = false;
-    state.focusThreadKey = null;
+    dropFocusRequest();
     frame.focus({ preventScroll: true });
     post({ type: "warp-focus" });
   }

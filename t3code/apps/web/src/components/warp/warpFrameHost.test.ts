@@ -82,12 +82,16 @@ describe("Warp drafts on the host page", () => {
       focus: () => focuses.push(String(posted.findLast((m) => m.type === "warp-thread")?.key)),
     };
     let onMessage: (event: object) => void = () => {};
+    const listeners = new Map<string, (event: object) => void>();
     vi.stubGlobal("location", { origin: ORIGIN });
     vi.stubGlobal("window", {
       addEventListener: (type: string, listener: (event: object) => void) => {
         if (type === "message") onMessage = listener;
+        else listeners.set(type, listener);
       },
-      removeEventListener: () => {},
+      removeEventListener: (type: string, listener: (event: object) => void) => {
+        if (listeners.get(type) === listener) listeners.delete(type);
+      },
     });
     vi.stubGlobal("document", {
       createElement: () => frame,
@@ -134,6 +138,9 @@ describe("Warp drafts on the host page", () => {
       listed: () => [...drafts.useWarpDraftList.getState().threadIds],
       threadPosts: () => posted.filter((message) => message.type === "warp-thread"),
       send: (data: object) => onMessage({ source: contentWindow, origin: ORIGIN, data }),
+      frame,
+      /** A click or key on T3's page, aimed at `target` */
+      input: (type: "pointerdown" | "keydown", target: object) => listeners.get(type)?.({ target }),
     };
   }
 
@@ -176,6 +183,37 @@ describe("Warp drafts on the host page", () => {
     // Already shown, it focuses right away
     page.host.requestWarpFocusForThread("thread-notified");
     expect(page.focuses).toEqual(["thread-notified", "thread-notified"]);
+  });
+
+  it("drops a waiting focus request once cancelled, or when you click or type in T3", async () => {
+    const page = await loadPage();
+    const rect = { x: 0, y: 0, width: 800, height: 600 };
+    page.host.setWarpThread("thread-shown", "/repo", false);
+    page.host.presentWarpFrame(Symbol("slot"), { rect, clip: rect, zIndex: 30, keepSize: false });
+
+    // Its thread was left before Warp showed it
+    page.host.requestWarpFocusForThread("thread-left")();
+    page.host.setWarpThread("thread-left", "/repo", false);
+    expect(page.focuses).toEqual([]);
+
+    // Keys T3 routes back from Warp are sent to its frame, and keep the request
+    page.host.requestWarpFocusForThread("thread-typed");
+    page.input("keydown", page.frame);
+    page.input("keydown", { tagName: "INPUT" });
+    page.host.setWarpThread("thread-typed", "/repo", false);
+    expect(page.focuses).toEqual([]);
+
+    page.host.requestWarpFocusForThread("thread-clicked");
+    page.input("pointerdown", { tagName: "BUTTON" });
+    page.host.setWarpThread("thread-clicked", "/repo", false);
+    expect(page.focuses).toEqual([]);
+
+    // A cancel after Warp took the focus changes nothing, and the next request still works
+    const cancel = page.host.requestWarpFocusForThread("thread-clicked");
+    cancel();
+    page.host.requestWarpFocusForThread("thread-next");
+    page.host.setWarpThread("thread-next", "/repo", false);
+    expect(page.focuses).toEqual(["thread-clicked", "thread-next"]);
   });
 
   it("doesn't show a gone draft again on warp-ready, and still shows one that exists", async () => {
