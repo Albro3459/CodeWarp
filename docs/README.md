@@ -4,7 +4,7 @@ Research from Nov 9–10, 2026. The T3 integration and server-owned Warp model a
 
 The standalone page host was measured in Chrome on Nov 11, 2026. See [measurements.md](measurements.md). Where the notes below guess at cost, the measurements take priority.
 
-The plan for the first T3 integration, a Warp surface opened with W, is in [warp-surface-plan.md](warp-surface-plan.md) (Nov 13, 2026). Where it disagrees with the notes below, it was checked against newer source and takes priority. Stage 1 of that plan is built. [stage-1-checkpoint.md](stage-1-checkpoint.md) has its commits, tests and how to run it.
+The plan for the first T3 integration, a Warp surface opened with W, is in [warp-surface-plan.md](warp-surface-plan.md) (Nov 13, 2026). Where it disagrees with the notes below, it was checked against newer source and takes priority. Stage 1 of that plan is built. [stage-1-checkpoint.md](stage-1-checkpoint.md) has its commits, tests and how to run it. Work put off for later is in [todo.md](todo.md).
 
 The plan for giving each thread its own Warp tabs is in [thread-tabs-plan.md](thread-tabs-plan.md) (Nov 16, 2026). Nothing in it is built yet.
 

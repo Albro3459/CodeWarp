@@ -25,7 +25,7 @@ macOS on Apple silicon, like the machine stage 1 was built on. The versions are 
 | Tool | Version | Install |
 | --- | --- | --- |
 | Homebrew | | [brew.sh](https://brew.sh) |
-| fnm and Node | Node 26.12.1, pinned in `t3code/package.json` | `brew install fnm`, then `fnm install 26.12.1` |
+| fnm and Node | Node 26.13.1, pinned in `t3code/package.json` | `brew install fnm`, then `fnm install 26.13.1` |
 | Vite+ (`vp`, which brings its own pnpm) | 1.6.0 | `curl -fsSL https://vite.plus \| bash` |
 | rustup and Rust | 1.92.0, pinned in `warp/rust-toolchain.toml` | `brew install rustup`, then the commands below |
 | wasm-bindgen | exactly 0.2.117 | `cargo install wasm-bindgen-cli --version 0.2.117 --locked` |
@@ -47,7 +47,7 @@ rustup target add wasm32-unknown-unknown --toolchain 1.92.0
 export PATH="/opt/homebrew/bin:$PATH"
 export PATH="/opt/homebrew/opt/rustup/bin:$PATH" # Homebrew's rustup is keg-only
 export PATH="$HOME/.cargo/bin:$PATH" # wasm-bindgen and cargo-nextest
-eval "$(fnm env --use-on-cd --shell zsh)" # picks Node 26.12.1 in t3code/ from its package.json
+eval "$(fnm env --use-on-cd --shell zsh)" # picks Node 26.13.1 in t3code/ from its package.json
 . "$HOME/.config/vite-plus/env" # the Vite+ installer adds this line
 ```
 
@@ -79,7 +79,7 @@ Agents test against the dev home, `~/.t3/dev`. A run on the real data in `~/.t3/
    T3CODE_WARP_BUNDLE_DIR="$PWD/../warp/target/t3-bundle/current" T3CODE_PANELWARP_DIR="$PWD/../panelwarp" vp run dev
    ```
 
-4. Pair a browser with the pairing URL the server logs at startup. It lasts 24 hours. For a new one, run this from `t3code/apps/server` with the Node version `t3code/package.json` pins (26.12.1):
+4. Pair a browser with the pairing URL the server logs at startup. It lasts 24 hours. For a new one, run this from `t3code/apps/server` with the Node version `t3code/package.json` pins (26.13.1):
 
    ```sh
    node src/bin.ts auth pairing create --dev-url http://localhost:5733 --base-url http://localhost:5733 --ttl 1h
@@ -94,7 +94,7 @@ T3 starts panelwarp's PTY daemon on first use, and the daemon outlives dev serve
 
 The user runs T3 on `~/.t3/userdata` through CodeLaunch. On CodeLaunch's `t3-code-warp` branch, `T3_WARP_REPO` set to this checkout in its `.env` runs T3 from this checkout's source, with Warp on. That needs steps 1 and 2 above, plus the web client, built with `vp run --filter @t3tools/web build` in `t3code/`. Plain `vp run build` also builds T3's marketing site, which isn't needed. Then `./t3-restart.sh` switches over, and emptying `T3_WARP_REPO` and restarting switches back.
 
-This checkout's database schema matches T3 0.1.9 (migrations up to 081). After a merge from upstream T3 that adds migrations, running it on real data upgrades the database, and the installed T3 may not open it after that.
+This checkout's database schema matches T3 0.1.10 (migrations up to 096). After a merge from upstream T3 that adds migrations, running it on real data upgrades the database, and the installed T3 may not open it after that. A checkout still on 0.1.9 stops at 081, so its first run after this update upgrades `~/.t3/userdata` to 096.
 
 ## Tests
 

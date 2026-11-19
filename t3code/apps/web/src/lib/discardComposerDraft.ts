@@ -1,9 +1,11 @@
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 
+import { cancelPreparingComposerImages } from "../components/chat/preparingComposerImages";
 import {
   type ComposerThreadTarget,
   composerDraftHasUserContent,
+  composerTargetKey,
   resolveComposerDraftKey,
   useComposerDraftStore,
 } from "../composerDraftStore";
@@ -27,6 +29,10 @@ export function discardComposerDraft(target: ComposerThreadTarget): void {
   const warpThreadId = discardsSession ? session?.threadId : undefined;
 
   const claim = ThreadUndo.begin("discard", key);
+  // The composer may key attachments by the target or by its resolved draft id; a late
+  // compression under either would recreate the draft.
+  cancelPreparingComposerImages(composerTargetKey(target));
+  cancelPreparingComposerImages(key);
   if (discardsSession) {
     // The store's watcher runs inside clearDraftThread and must see the discard
     if (warpThreadId) beginWarpDraftDiscard(warpThreadId);

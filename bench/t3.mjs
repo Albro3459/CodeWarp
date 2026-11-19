@@ -10,9 +10,9 @@ const PROBE = fs.readFileSync(path.join(REPO, 'bench/probe.js'), 'utf8');
 
 /** The dev page's origin, the Vite port from the `[dev-runner]` line */
 export const T3_ORIGIN = new URL(process.env.BENCH_T3_ORIGIN || 'http://localhost:5733').origin;
-/** The dev server's state folder. Never the live install's userdata */
+/** The dev server's state folder. A linked worktree keeps it in `<worktree>/.t3/userdata`. Never
+ * the live install's userdata */
 export const T3_STATE_DIR = process.env.BENCH_T3_STATE_DIR || path.join(os.homedir(), '.t3/dev');
-// A dev server started in a git worktree keeps its state in that worktree's own .t3/userdata
 const inWorktree = path.basename(path.dirname(T3_STATE_DIR)) === '.t3' && fs.existsSync(path.join(T3_STATE_DIR, '../../.git'));
 const liveDir = path.join(os.homedir(), '.t3/userdata');
 const live = fs.existsSync(T3_STATE_DIR) && fs.existsSync(liveDir) && fs.realpathSync(T3_STATE_DIR) === fs.realpathSync(liveDir);
