@@ -87,4 +87,6 @@ Found while testing:
 Open:
 
 - fish as the remote login shell is untested.
+- "Save here" clicked while an earlier save of the same edits is still in flight acts on the waiting read, and the earlier save's answer can move the base under it. The version check still guards the write.
+- The server checks the socket's connection id, then starts ssh. A new master bound in the milliseconds between them would take the write. That needs the session to end and a new one to start at the same path in that window.
 - The Warp change needs a matching patch in panelwarp's `warp-patches/` when it goes upstream.

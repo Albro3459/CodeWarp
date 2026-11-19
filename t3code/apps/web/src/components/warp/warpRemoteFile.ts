@@ -72,6 +72,8 @@ const bases = new Map<string, WarpRemoteBase>();
 // The socket of the tab that read each file last, which is the tab showing it: tabs share a file
 // by label, and each reads when it shows. Saves and banner choices only act through it
 const showingSockets = new Map<string, string>();
+// The latest read of each file, so a slow one from another tab can't land over it
+const latestReads = new Map<string, number>();
 // Bumped by each click on a conflict button, so a save that started before it shows no error
 const resolutions = new Map<string, number>();
 
@@ -126,10 +128,13 @@ export async function loadWarpRemoteFile(
 ): Promise<void> {
   const key = fileSaveKey(target);
   showingSockets.set(key, socketPath);
+  const readId = (latestReads.get(key) ?? 0) + 1;
+  latestReads.set(key, readId);
   const { status, body } = await post("/api/warp/ssh/read", "POST", {
     socketPath,
     path: target.relativePath,
   });
+  if (latestReads.get(key) !== readId) return;
   const read = warpRemoteReadResult(status, body);
   appAtomRegistry.set(warpRemoteFileAtom(key), read);
   if (read.kind !== "file") return;
@@ -155,8 +160,9 @@ export async function loadWarpRemoteFile(
     case "keep":
       // A banner another tab's read raised doesn't apply to this connection
       appAtomRegistry.set(warpRemoteMovedAtom(key), null);
-      // The same connection is back, so a save it couldn't make goes out now
-      if (appAtomRegistry.get(warpRemoteSaveErrorAtom(key))?.reason === "failed") {
+      // The same connection is back, so a save it couldn't make goes out now. That includes one
+      // refused while another tab showed the file, which records no error
+      if (appAtomRegistry.get(warpRemoteSaveErrorAtom(key))?.reason !== "conflict") {
         appAtomRegistry.set(warpRemoteSaveErrorAtom(key), null);
         sessions.change(target, unsaved!.contents);
       }
@@ -223,9 +229,9 @@ const sessions = createFileSaveSessions({
       return AsyncResult.success(undefined);
     }
     // A new master at the socket, like an ssh to another host from the same pane: reading again
-    // over it asks the user
+    // over the showing tab's socket asks the user
     if (result.kind === "error" && result.reason === "moved") {
-      void loadWarpRemoteFile(target, base.socketPath);
+      void loadWarpRemoteFile(target, showingSockets.get(key) ?? base.socketPath);
     }
     const error: WarpRemoteSaveError =
       result.kind === "conflict"

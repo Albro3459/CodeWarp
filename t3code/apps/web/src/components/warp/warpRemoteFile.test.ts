@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 
+import { fileSaveKey } from "../files/fileSaveSessions";
 import {
   getProjectFileContents,
   optimisticFileAtom,
@@ -17,7 +18,6 @@ import {
   warpRemoteSaveErrorAtom,
   warpRemoteSaveTarget,
 } from "./warpRemoteFile";
-import { fileSaveKey } from "../files/fileSaveSessions";
 
 // The session's scopes come from an HTTP fetch, like the SSH routes below
 vi.mock("~/state/session", async (importOriginal) => ({
@@ -33,13 +33,15 @@ type Host = {
   connection: string | null;
   files: Map<string, string>;
   writes: number;
+  /** Holds reads until it resolves, like a slow link */
+  slow: Promise<void> | null;
 };
 
 /** The SSH routes over two sockets, each to its own host, versioned by text like cksum */
 function fakeServer() {
   const hosts = new Map<string, Host>([
-    [SOCKET_A, { connection: "a1", files: new Map(), writes: 0 }],
-    [SOCKET_B, { connection: "b1", files: new Map(), writes: 0 }],
+    [SOCKET_A, { connection: "a1", files: new Map(), writes: 0, slow: null }],
+    [SOCKET_B, { connection: "b1", files: new Map(), writes: 0, slow: null }],
   ]);
   const answer = (status: number, body: unknown) =>
     new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -51,6 +53,7 @@ function fakeServer() {
     }
     const contents = host.files.get(request.path!)!;
     if (url === "/api/warp/ssh/read") {
+      await host.slow;
       return answer(200, {
         kind: "file",
         contents,
@@ -191,6 +194,40 @@ describe("remote file edits across SSH connections under one label", () => {
     expect(file.shown()).toBe("base\n");
     await file.edit("on b\n");
     expect(file.onHost(SOCKET_B)).toBe("on b\n");
+    expect(file.onHost(SOCKET_A)).toBe("on a\n");
+  });
+
+  it("send edits again when their own connection reads after another tab refused them", async () => {
+    const file = openFile("/etc/fourth.conf", { a: "base\n", b: "base\n" });
+    await loadWarpRemoteFile(file.target, SOCKET_A);
+    // Typed over A, then thread 2 shows the file over B before the save goes out
+    setProjectFileQueryData(ENVIRONMENT, file.target.cwd, "/etc/fourth.conf", "mine\n");
+    warpRemoteFileSaveSessions.change(file.target, "mine\n", "base\n");
+    await loadWarpRemoteFile(file.target, SOCKET_B);
+    await vi.advanceTimersByTimeAsync(600);
+    expect(file.onHost(SOCKET_A)).toBe("base\n");
+
+    // Back in thread 1, its read over A sends them
+    await loadWarpRemoteFile(file.target, SOCKET_A);
+    await vi.advanceTimersByTimeAsync(600);
+    expect(file.moved()).toBeNull();
+    expect(file.onHost(SOCKET_A)).toBe("mine\n");
+    expect(server.hosts.get(SOCKET_B)!.writes).toBe(0);
+  });
+
+  it("drop a read that lands after a newer one from another tab", async () => {
+    const file = openFile("/etc/fifth.conf", { a: "on a\n", b: "on b\n" });
+    await loadWarpRemoteFile(file.target, SOCKET_A);
+    let answer = () => {};
+    server.hosts.get(SOCKET_A)!.slow = new Promise((resolve) => (answer = resolve));
+    const slowRead = loadWarpRemoteFile(file.target, SOCKET_A);
+    await loadWarpRemoteFile(file.target, SOCKET_B);
+    answer();
+    await slowRead;
+    expect(file.shown()).toBe("on b\n");
+
+    await file.edit("on b, edited\n");
+    expect(file.onHost(SOCKET_B)).toBe("on b, edited\n");
     expect(file.onHost(SOCKET_A)).toBe("on a\n");
   });
 });
