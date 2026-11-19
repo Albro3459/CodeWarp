@@ -1701,9 +1701,19 @@ async function sshLinksSteps(t3, warp, shot) {
   await runInFocusedPane(t3, warp, `cd ${SSH_DIR}`);
   const reconnect = await openRemote('reconnect', file, file, 'hello.txt');
   const newSocket = reconnect.sent[0]?.[3]?.socketPath;
+  // Another connection could reach a sibling host with the same name, so the edits wait to be
+  // confirmed
+  const saveHere = page.locator('[role=status] button', { hasText: 'Save here' });
+  const asked = await within(10000, () => saveHere.isVisible());
+  await shot('ssh-reconnect-asks');
+  const heldBack = !onSshHost(`cat ${file}`).includes('again kept');
+  expect('a click from a new session asks before saving the edits the old one couldn\'t',
+    reconnect.took != null && newSocket !== undefined && newSocket !== host?.socketPath && asked !== null && heldBack,
+    `sent ${JSON.stringify(reconnect.sent)}, banner ${asked !== null}, host still without the edits ${heldBack}`);
+  if (asked !== null) await saveHere.click();
   const savedAfter = await within(15000, () => sshFileHas(file, 'again kept'));
-  expect('a click from a new session saves the edits the old one couldn\'t',
-    reconnect.took != null && newSocket !== undefined && newSocket !== host?.socketPath && savedAfter !== null,
+  expect('"Save here" saves them over the new session',
+    savedAfter !== null,
     `sent ${JSON.stringify(reconnect.sent)}, host has ${JSON.stringify(onSshHost(`cat ${file}`))}, editor ${JSON.stringify(await editorText(t3))}, status ${JSON.stringify(await saveStatus(t3))}`);
 
   // After exit, a save says the session ended
