@@ -121,7 +121,8 @@ export async function reopenClosedView(
   const surface = view.surface;
   if (
     !options.workspaceAvailable &&
-    (surface.kind === "files" || (surface.kind === "file" && !surface.attachment))
+    (surface.kind === "files" ||
+      (surface.kind === "file" && !surface.attachment && !surface.remote))
   )
     return false;
   switch (surface.kind) {
@@ -131,7 +132,14 @@ export async function reopenClosedView(
       break;
     case "file":
       if (surface.attachment) panels.openAttachment(ref, surface.attachment);
-      else {
+      else if (surface.remote) {
+        panels.openRemoteFile(
+          ref,
+          surface.remote,
+          surface.relativePath,
+          surface.revealLine ?? undefined,
+        );
+      } else {
         panels.openFile(ref, surface.relativePath, surface.revealLine ?? undefined);
         if (typeof surface.folderTrail === "string") {
           panels.navigateFolder(ref, surface.id, surface.relativePath, surface.folderTrail);

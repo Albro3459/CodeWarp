@@ -22,6 +22,7 @@ import {
 import {
   type WarpRemoteError,
   type WarpRemoteRead,
+  warpRemoteEditsOnRead,
   warpRemoteReadResult,
   warpRemoteSaveResult,
 } from "./warpRemoteFile.logic";
@@ -46,21 +47,34 @@ export const warpRemoteSaveErrorAtom = Atom.family((key: string) =>
   ),
 );
 
+type WarpRemoteBase = {
+  readonly version: string;
+  /** null when unknown, like a conflict over a file too large to send back */
+  readonly contents: string | null;
+  readonly socketPath: string;
+  readonly connection: string;
+};
+
+/** A read over another SSH connection than unsaved edits were made over, waiting for the user */
+export const warpRemoteMovedAtom = Atom.family((key: string) =>
+  Atom.make<WarpRemoteBase | null>(null).pipe(
+    Atom.keepAlive,
+    Atom.withLabel(`warp-remote-moved:${key}`),
+  ),
+);
+
 // The workspace read query never answers for a remote file, so a saved copy stays until replaced
 const NO_QUERY = Atom.make(null).pipe(Atom.withLabel("warp-remote-file:no-query"));
 
-type Remote = { readonly socketPath: string; readonly path: string };
-
-// What each open file's edits are based on: the version a save must find, and its text if known
-const bases = new Map<string, { version: string; contents: string | null }>();
-// The socket of the SSH session each file was last read through
-const remotes = new Map<string, Remote>();
+// What each open file's edits are based on: the version a save must find, and the connection it
+// was read over, which saves go through
+const bases = new Map<string, WarpRemoteBase>();
 // Bumped by each click on a conflict button, so a save that started before it shows no error
 const resolutions = new Map<string, number>();
 
 /**
- * The save target of a remote file, keyed by host and path like its tab. A reconnect brings a new
- * socket, and unsaved edits carry over to it, guarded by the version check on the next save
+ * The save target of a remote file, keyed by host and path like its tab, so unsaved edits outlive
+ * the SSH session. They only move to another connection when the user says so
  */
 export function warpRemoteSaveTarget(
   environmentId: EnvironmentId,
@@ -102,15 +116,14 @@ const post = async (url: string, method: string, body: unknown) => {
   }
 };
 
-/** Reads a remote file or folder. Unsaved edits stay, and keep the version they're based on */
+/** Reads a remote file or folder. Unsaved edits stay, with the base they were made on */
 export async function loadWarpRemoteFile(
   target: FileSaveTarget,
-  remote: RemoteFileHost,
+  socketPath: string,
 ): Promise<void> {
   const key = fileSaveKey(target);
-  remotes.set(key, { socketPath: remote.socketPath, path: target.relativePath });
   const { status, body } = await post("/api/warp/ssh/read", "POST", {
-    socketPath: remote.socketPath,
+    socketPath,
     path: target.relativePath,
   });
   const read = warpRemoteReadResult(status, body);
@@ -121,16 +134,30 @@ export async function loadWarpRemoteFile(
     target.cwd,
     target.relativePath,
   );
-  if (unsaved !== null) {
-    // Edits a dropped session couldn't save go out through this one, unless a conflict holds them
-    if (appAtomRegistry.get(warpRemoteSaveErrorAtom(key))?.reason === "failed") {
-      appAtomRegistry.set(warpRemoteSaveErrorAtom(key), null);
-      sessions.change(target, unsaved.contents);
-    }
-    return;
+  const base = {
+    version: read.version,
+    contents: read.contents,
+    socketPath,
+    connection: read.connection,
+  };
+  switch (
+    warpRemoteEditsOnRead(bases.get(key)?.connection ?? null, read.connection, unsaved !== null)
+  ) {
+    case "show":
+      bases.set(key, base);
+      appAtomRegistry.set(warpRemoteMovedAtom(key), null);
+      showWarpRemoteContents(target, read.contents);
+      return;
+    case "keep":
+      // The same connection is back, so a save it couldn't make goes out now
+      if (appAtomRegistry.get(warpRemoteSaveErrorAtom(key))?.reason === "failed") {
+        appAtomRegistry.set(warpRemoteSaveErrorAtom(key), null);
+        sessions.change(target, unsaved!.contents);
+      }
+      return;
+    case "confirm":
+      appAtomRegistry.set(warpRemoteMovedAtom(key), base);
   }
-  bases.set(key, { version: read.version, contents: read.contents });
-  showWarpRemoteContents(target, read.contents);
 }
 
 const canSave = (environmentId: EnvironmentId) =>
@@ -160,25 +187,33 @@ const sessions = createFileSaveSessions({
     const shown = appAtomRegistry.get(errorAtom);
     // Each save would find the same change until the user picks a way out of the conflict
     if (shown?.reason === "conflict") return AsyncResult.failure(Cause.fail(shown));
+    if (appAtomRegistry.get(warpRemoteMovedAtom(key))) {
+      return saveFailed("Choose whether to save these edits over this SSH session.");
+    }
     const base = bases.get(key);
-    const remote = remotes.get(key);
-    if (!base || !remote) return saveFailed("Reopen the file to save it.");
+    if (!base) return saveFailed("Reopen the file to save it.");
     // The file's own text, like after discarding edits, needs no write
     if (base.contents !== null && contents === base.contents) {
       appAtomRegistry.set(errorAtom, null);
       return AsyncResult.success(undefined);
     }
     const { status, body } = await post("/api/warp/ssh/file", "PUT", {
-      socketPath: remote.socketPath,
-      path: remote.path,
+      socketPath: base.socketPath,
+      path: target.relativePath,
       version: base.version,
+      connection: base.connection,
       contents,
     });
     const result = warpRemoteSaveResult(status, body);
     if (result.kind === "saved") {
-      bases.set(key, { version: result.version, contents });
+      bases.set(key, { ...base, version: result.version, contents });
       appAtomRegistry.set(errorAtom, null);
       return AsyncResult.success(undefined);
+    }
+    // A new master at the socket, like an ssh to another host from the same pane: reading again
+    // over it asks the user
+    if (result.kind === "error" && result.reason === "moved") {
+      void loadWarpRemoteFile(target, base.socketPath);
     }
     const error: WarpRemoteSaveError =
       result.kind === "conflict"
@@ -220,7 +255,7 @@ export async function discardWarpRemoteEdits(
   const key = fileSaveKey(target);
   settleConflict(key);
   clearProjectFileQueryData(target.environmentId, target.cwd, target.relativePath);
-  await loadWarpRemoteFile(target, remote);
+  await loadWarpRemoteFile(target, remote.socketPath);
   const base = bases.get(key);
   // Saving the file's own text writes nothing and ends the pending save
   if (base?.contents != null) sessions.change(target, base.contents);
@@ -235,6 +270,41 @@ export function overwriteWarpRemoteFile(
   const contents = getProjectFileContents(target.environmentId, target.cwd, target.relativePath);
   settleConflict(key);
   if (contents === undefined) return;
-  bases.set(key, { version: conflict.version, contents: conflict.current });
+  const base = bases.get(key);
+  if (base) bases.set(key, { ...base, version: conflict.version, contents: conflict.current });
   sessions.change(target, contents);
+}
+
+/**
+ * Saves edits made over an earlier SSH session through the one that just read the file. The
+ * version check still refuses a file that changed since the edits' own read
+ */
+export function saveWarpRemoteEditsHere(target: FileSaveTarget): void {
+  const key = fileSaveKey(target);
+  const moved = appAtomRegistry.get(warpRemoteMovedAtom(key));
+  const base = bases.get(key);
+  const unsaved = getUnsavedProjectFileQueryData(
+    target.environmentId,
+    target.cwd,
+    target.relativePath,
+  );
+  appAtomRegistry.set(warpRemoteMovedAtom(key), null);
+  if (!moved || !base || !unsaved) return;
+  bases.set(key, { ...base, socketPath: moved.socketPath, connection: moved.connection });
+  appAtomRegistry.set(warpRemoteSaveErrorAtom(key), null);
+  sessions.change(target, unsaved.contents);
+}
+
+/** Drops edits made over an earlier SSH session and shows the file this one read */
+export function discardWarpRemoteEditsHere(target: FileSaveTarget): void {
+  const key = fileSaveKey(target);
+  const moved = appAtomRegistry.get(warpRemoteMovedAtom(key));
+  appAtomRegistry.set(warpRemoteMovedAtom(key), null);
+  if (!moved || moved.contents === null) return;
+  bases.set(key, moved);
+  settleConflict(key);
+  clearProjectFileQueryData(target.environmentId, target.cwd, target.relativePath);
+  showWarpRemoteContents(target, moved.contents);
+  // Saving the file's own text writes nothing and ends the pending save
+  sessions.change(target, moved.contents);
 }

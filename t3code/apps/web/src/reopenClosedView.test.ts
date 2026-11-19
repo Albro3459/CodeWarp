@@ -186,6 +186,21 @@ describe("reopenClosedView", () => {
     expect(
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef).surfaces,
     ).toEqual([]);
+
+    // A remote file needs no workspace and reopens as the remote tab
+    const remote = { socketPath: "/Users/me/.ssh/1", user: "me", hostname: "server" };
+    const surface = {
+      kind: "file",
+      id: "file:me@server:/etc/app.conf",
+      relativePath: "/etc/app.conf",
+      revealLine: 3,
+      revealRequestId: 1,
+      remote,
+    } as const;
+    expect(await reopenClosedView({ kind: "panel-tab", threadRef, surface }, options)).toBe(true);
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef).surfaces,
+    ).toEqual([{ ...surface, revealLine: 3, revealRequestId: 1 }]);
   });
 
   it("recreates a server browser tab with its saved URL, viewport, profile, zoom and appearance, then selects its new ID", async () => {

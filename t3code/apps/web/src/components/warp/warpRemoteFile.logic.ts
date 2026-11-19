@@ -1,7 +1,13 @@
 type WarpRemoteEntry = { readonly name: string; readonly isDir: boolean };
 
 export type WarpRemoteRead =
-  | { readonly kind: "file"; readonly contents: string; readonly version: string }
+  | {
+      readonly kind: "file";
+      readonly contents: string;
+      readonly version: string;
+      /** The SSH connection it was read through, which saves must go through */
+      readonly connection: string;
+    }
   | { readonly kind: "folder"; readonly entries: ReadonlyArray<WarpRemoteEntry> };
 
 export type WarpRemoteError = {
@@ -48,9 +54,15 @@ export function warpRemoteReadResult(
   if (
     json?.kind === "file" &&
     typeof json.contents === "string" &&
-    typeof json.version === "string"
+    typeof json.version === "string" &&
+    typeof json.connection === "string"
   ) {
-    return { kind: "file", contents: json.contents, version: json.version };
+    return {
+      kind: "file",
+      contents: json.contents,
+      version: json.version,
+      connection: json.connection,
+    };
   }
   if (json?.kind === "folder" && Array.isArray(json.entries)) {
     return { kind: "folder", entries: json.entries as ReadonlyArray<WarpRemoteEntry> };
@@ -80,4 +92,18 @@ export function warpRemoteParent(path: string): string | null {
 
 export function warpRemoteChild(folder: string, name: string): string {
   return folder === "/" ? `/${name}` : `${folder}/${name}`;
+}
+
+/**
+ * What a read does with a file's unsaved edits: none to keep shows the new text, edits read over
+ * the same connection stay, and edits from another connection wait for the user. A label like
+ * ubuntu@cloudlaunch can name sibling hosts, so they never move to a new connection on their own
+ */
+export function warpRemoteEditsOnRead(
+  baseConnection: string | null,
+  readConnection: string,
+  hasUnsavedEdits: boolean,
+): "show" | "keep" | "confirm" {
+  if (!hasUnsavedEdits) return "show";
+  return baseConnection === readConnection ? "keep" : "confirm";
 }

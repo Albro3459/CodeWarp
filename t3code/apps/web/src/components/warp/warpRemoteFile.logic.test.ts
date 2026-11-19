@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   warpRemoteChild,
+  warpRemoteEditsOnRead,
   warpRemoteParent,
   warpRemoteReadResult,
   warpRemoteSaveResult,
@@ -17,8 +18,18 @@ describe("warpRemoteReadResult", () => {
   it.each([
     {
       status: 200,
-      body: json({ kind: "file", contents: "Hello, World\n", version: "1133148800 13" }),
-      result: { kind: "file", contents: "Hello, World\n", version: "1133148800 13" },
+      body: json({
+        kind: "file",
+        contents: "Hello, World\n",
+        version: "1133148800 13",
+        connection: "16777232:4242:1795100000000",
+      }),
+      result: {
+        kind: "file",
+        contents: "Hello, World\n",
+        version: "1133148800 13",
+        connection: "16777232:4242:1795100000000",
+      },
     },
     {
       status: 200,
@@ -75,4 +86,18 @@ it("walks remote folders", () => {
   expect(warpRemoteParent("/")).toBeNull();
   expect(warpRemoteChild("/", "tmp")).toBe("/tmp");
   expect(warpRemoteChild("/tmp", "a b")).toBe("/tmp/a b");
+});
+
+describe("warpRemoteEditsOnRead", () => {
+  it.each([
+    { base: "1:1:1", read: "1:2:2", hasEdits: false, plan: "show" },
+    { base: null, read: "1:2:2", hasEdits: false, plan: "show" },
+    { base: "1:1:1", read: "1:1:1", hasEdits: true, plan: "keep" },
+    // The same user@hostname over another connection, like a sibling host built from one image,
+    // also through the same socket path from the same Warp pane
+    { base: "1:1:1", read: "1:2:2", hasEdits: true, plan: "confirm" },
+    { base: null, read: "1:2:2", hasEdits: true, plan: "confirm" },
+  ] as const)("$base then $read with edits $hasEdits", ({ base, read, hasEdits, plan }) => {
+    expect(warpRemoteEditsOnRead(base, read, hasEdits)).toBe(plan);
+  });
 });
