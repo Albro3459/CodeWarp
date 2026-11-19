@@ -75,7 +75,7 @@ The runner writes raw results outside Git. Its pairing file and server log conta
 
 The test browser tabs and test runtime were closed after validation. Use a separate service copy for deployment, with dependencies and the built web and Warp assets in place.
 
-1. Back up real state and check source migration compatibility with the installed server. The source still ends at migration 081
+1. Back up real state and check source migration compatibility with the installed server. With T3 0.1.10 the source ends at migration 096
 2. Follow the plan and CodeLaunch setup instructions for custom/full hosting, `T3_WARP_REPO` and the hostname. The live service copy is `/Users/alexbrodsky/GitHub/t3-code-warp-checkout`
 3. When enabling publishing, supply the public cloud identifiers from the source example env file. If a managed link exists, explicitly unlink it before publish-only setup, then verify status and startup reconciliation
 4. Verify Access protects the whole hostname and refuses an unauthorized account. After Access login, pair a private browser and check prompt, reload, reconnect and Ctrl-C
