@@ -24,12 +24,10 @@ import {
   type FileSaveTarget,
 } from "../files/fileSaveSessions";
 import {
-  clearProjectFileQueryData,
   confirmProjectFileQueryData,
   getProjectFileContents,
   getProjectFileQueryAtom,
   getUnsavedProjectFileQueryData,
-  optimisticFileAtom,
   setProjectFileQueryData,
 } from "../files/projectFilesQueryState";
 import {
@@ -83,25 +81,17 @@ const updateEdit = (key: string, event: WarpSettingsFileEvent) => {
   return edit;
 };
 
-/** Re-reads a settings file; a buffer without edits shows the new text */
+/**
+ * Re-reads a settings file; a buffer without edits shows the new text. The read's answer also
+ * drops a saved copy whose own re-read failed, which would keep showing over the new text
+ */
 const refreshTarget = ({ environmentId, cwd, relativePath }: FileSaveTarget) => {
-  const optimistic = optimisticFileAtom(environmentId, cwd, relativePath);
-  const saved = appAtomRegistry.get(optimistic);
   const query = getProjectFileQueryAtom(environmentId, cwd, relativePath);
   // A read already running may have started before the change, so this one always starts anew
   appAtomRegistry.refresh(query);
   void executeAtomQuery(appAtomRegistry, query, {
     reportFailure: false,
     reportDefect: false,
-  }).then((result) => {
-    // A saved copy whose own re-read failed would keep showing over the new text
-    if (
-      result._tag === "Success" &&
-      saved?.confirmedAgainst !== undefined &&
-      appAtomRegistry.get(optimistic) === saved
-    ) {
-      clearProjectFileQueryData(environmentId, cwd, relativePath);
-    }
   });
 };
 

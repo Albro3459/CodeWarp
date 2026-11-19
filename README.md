@@ -4,7 +4,7 @@ Warp as a surface in T3 Code. This repo holds the three codebases the work chang
 
 | Folder | What | Imported from | Licence |
 | --- | --- | --- | --- |
-| `t3code/` | T3 Code | `pingdotgg/t3code`, tag `v0.1.9` (`24e7747`) | MIT |
+| `t3code/` | T3 Code | `pingdotgg/t3code`, tag `v0.1.10` (`7d32075`) | MIT |
 | `warp/` | Warp, the terminal app that builds to wasm | `warpdotdev/warp` at `c75f182`, with the 74 panelwarp patches applied on top as commits | AGPL-3.0, some crates MIT |
 | `panelwarp/` | PTY host, page host and VS Code extension | `Albro3459/panelwarp`, branch `dev` (`3c897db`) | AGPL-3.0 |
 | `bench/` | Harness that measures Warp in a browser page | | |
