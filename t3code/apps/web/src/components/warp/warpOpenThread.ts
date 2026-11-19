@@ -7,6 +7,7 @@ import { useRightPanelStore } from "../../rightPanelStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { readThreadShell } from "../../state/entities";
 import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
+import { keepFocusOnNavigation } from "../../lib/terminalFocus";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { isWarpDraft } from "./warpDrafts";
 import { requestWarpFocusForThread, setWarpOpenThreadHandler } from "./warpFrameHost";
@@ -60,7 +61,9 @@ export function startWarpOpenThread(router: AnyRouter): () => void {
         : ({ to: "/draft/$draftId", params: { draftId: target.draftId } } as const);
     const opensRoute = router.buildLocation(route).pathname !== router.state.location.pathname;
     useRightPanelStore.getState().open(target.threadRef, "warp");
-    requestWarpFocusForThread(key, opensRoute);
+    // Typing meant for the notified shell, like a password, must never reach the agent
+    keepFocusOnNavigation(target.threadRef);
+    requestWarpFocusForThread(key);
     void window.desktopBridge?.revealWindow().catch(() => undefined);
     if (opensRoute) void router.navigate(route);
   });

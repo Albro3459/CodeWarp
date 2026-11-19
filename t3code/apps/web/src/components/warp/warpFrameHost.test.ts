@@ -162,24 +162,20 @@ describe("Warp drafts on the host page", () => {
     expect(opened).toEqual(["thread-hidden"]);
   });
 
-  it("focuses Warp for a notified thread only once it's told that thread, and its composer yields once", async () => {
+  it("focuses Warp for a thread only once it's told that thread", async () => {
     const page = await loadPage();
     const rect = { x: 0, y: 0, width: 800, height: 600 };
     page.host.setWarpThread("thread-shown", "/repo", false);
     page.host.presentWarpFrame(Symbol("slot"), { rect, clip: rect, zIndex: 30, keepSize: false });
 
-    page.host.requestWarpFocusForThread("thread-notified", true);
+    page.host.requestWarpFocusForThread("thread-notified");
     expect(page.focuses).toEqual([]);
     page.host.setWarpThread("thread-notified", "/repo", false);
     expect(page.focuses).toEqual(["thread-notified"]);
-    expect(page.host.takeWarpComposerYield("thread-shown")).toBe(false);
-    expect(page.host.takeWarpComposerYield("thread-notified")).toBe(true);
-    expect(page.host.takeWarpComposerYield("thread-notified")).toBe(false);
 
-    // Already shown, it focuses right away, and no route opens for a composer to yield in
-    page.host.requestWarpFocusForThread("thread-notified", false);
+    // Already shown, it focuses right away
+    page.host.requestWarpFocusForThread("thread-notified");
     expect(page.focuses).toEqual(["thread-notified", "thread-notified"]);
-    expect(page.host.takeWarpComposerYield("thread-notified")).toBe(false);
   });
 
   it("doesn't show a gone draft again on warp-ready, and still shows one that exists", async () => {

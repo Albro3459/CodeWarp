@@ -53,8 +53,6 @@ interface WarpFrameState {
   focusPending: boolean;
   /** When set, the pending focus waits until Warp is told to show this thread */
   focusThreadKey: string | null;
-  /** The thread whose composer leaves the focus to Warp once its route opens */
-  composerYieldKey: string | null;
   owners: Map<symbol, { presentation: WarpPresentation; order: number }>;
   nextOrder: number;
   listeners: Set<() => void>;
@@ -80,7 +78,6 @@ const state: WarpFrameState = ((globalThis as { [STATE_KEY]?: WarpFrameState })[
   size: null,
   focusPending: false,
   focusThreadKey: null,
-  composerYieldKey: null,
   owners: new Map(),
   nextOrder: 0,
   listeners: new Set(),
@@ -316,27 +313,14 @@ export function setWarpOpenThreadHandler(openThread: ((key: string) => void) | n
 export function requestWarpFocus() {
   state.focusPending = true;
   state.focusThreadKey = null;
-  state.composerYieldKey = null;
   apply();
 }
 
-/**
- * Focuses Warp once it shows the thread's tabs, for a click on one of its notifications. With
- * `opensRoute`, the thread's composer leaves the focus to Warp when its route opens, so typing
- * meant for the notified shell, like a password, never reaches the agent.
- */
-export function requestWarpFocusForThread(threadKey: string, opensRoute: boolean) {
+/** Focuses Warp once it shows the thread's tabs, so typing never reaches another thread's shell */
+export function requestWarpFocusForThread(threadKey: string) {
   state.focusPending = true;
   state.focusThreadKey = threadKey;
-  state.composerYieldKey = opensRoute ? threadKey : null;
   apply();
-}
-
-/** Whether the thread's composer should leave the focus to Warp as its route opens. Once only. */
-export function takeWarpComposerYield(threadKey: string): boolean {
-  if (state.composerYieldKey !== threadKey) return false;
-  state.composerYieldKey = null;
-  return true;
 }
 
 export function presentWarpFrame(owner: symbol, presentation: WarpPresentation | null) {

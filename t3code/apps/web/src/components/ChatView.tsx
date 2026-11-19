@@ -45,7 +45,7 @@ import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnviron
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
 import { RightPanelSurfaceContent } from "./chat/RightPanelSurfaceContent";
-import { listSavedWarpLayouts, takeWarpComposerYield } from "./warp/warpFrameHost";
+import { listSavedWarpLayouts } from "./warp/warpFrameHost";
 import { warpDisabledReason } from "./warp/warpSurface.logic";
 import { usePendingThreadRequests } from "./chat/usePendingThreadRequests";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
@@ -2175,13 +2175,7 @@ export default function ChatView(props: ChatViewProps) {
     workspaceLayoutElement,
     !embedded,
     terminalUiState.terminalOpen,
-    isCoarsePointer
-      ? ignoreComposerFocus
-      : () => {
-          // Opened from one of its Warp notifications, Warp keeps the focus
-          if (activeThreadRef && takeWarpComposerYield(activeThreadRef.threadId)) return;
-          focusComposerStable();
-        },
+    isCoarsePointer ? ignoreComposerFocus : focusComposerStable,
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window focus listener that refocuses the composer after the window regains focus on a fine pointer

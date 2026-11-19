@@ -121,9 +121,17 @@ export function focusPanelTerminalAfterClose(
  * instead of focusing the drawer.
  */
 export function focusTerminalOnNavigation(threadRef: ScopedThreadRef, terminalId: string): void {
+  keepFocusOnNavigation(threadRef);
+  focusTerminal(threadRef, terminalId);
+}
+
+/**
+ * For a handler that may navigate to the thread and focuses something there itself, like Warp
+ * for a click on one of its notifications. That thread's entry then leaves the focus alone.
+ */
+export function keepFocusOnNavigation(threadRef: ScopedThreadRef): void {
   const threadKey = scopedThreadKey(threadRef);
   navigationRequestThreadKey = threadKey === enteredThreadKey ? null : threadKey;
-  focusTerminal(threadRef, terminalId);
 }
 
 /** Restores composer or terminal focus; explicit terminal navigation takes precedence. */
