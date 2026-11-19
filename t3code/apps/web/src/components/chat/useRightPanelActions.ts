@@ -282,8 +282,8 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       useRightPanelStore.getState().moveSurface(activeThreadRef, surfaceId, toIndex);
   };
   const moveRightPanelSurfaceStable = useStableCallback(moveRightPanelSurface);
-  /** A remote file's `user@hostname:/path` label is copied as it is */
-  const copyRightPanelFilePath = (relativePath: string, isRemoteLabel = false) => {
+  /** `path` is workspace-relative, or a remote file's `user@hostname:/path` label, copied as is */
+  const copyRightPanelFilePath = (path: string, isRemoteLabel = false) => {
     if (typeof window === "undefined" || !navigator.clipboard?.writeText) {
       toastManager.add(
         stackedThreadToast({
@@ -296,10 +296,10 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     }
 
     const clipboardPath = isRemoteLabel
-      ? relativePath
+      ? path
       : formatFilePathForClipboard(
-          relativePath,
-          resolvePathLinkTarget(relativePath, gitCwd ?? activeProjectCwd ?? ""),
+          path,
+          resolvePathLinkTarget(path, gitCwd ?? activeProjectCwd ?? ""),
         );
     void navigator.clipboard.writeText(clipboardPath).then(undefined, (error) => {
       toastManager.add(

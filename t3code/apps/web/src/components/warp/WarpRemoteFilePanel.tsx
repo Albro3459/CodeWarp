@@ -99,14 +99,14 @@ export default function WarpRemoteFilePanel(props: {
           <Button
             variant="warning-outline"
             size="micro"
-            onClick={() => saveWarpRemoteEditsHere(target)}
+            onClick={() => saveWarpRemoteEditsHere(target, remote.socketPath)}
           >
             Save here
           </Button>
           <Button
             variant="warning-outline"
             size="micro"
-            onClick={() => discardWarpRemoteEditsHere(target)}
+            onClick={() => discardWarpRemoteEditsHere(target, remote.socketPath)}
           >
             Discard my edits
           </Button>

@@ -135,7 +135,7 @@ export interface RightPanelTabsProps {
   onCloseSurfacesToRight: (surface: RightPanelSurface) => void;
   onCloseAllSurfaces: () => void;
   onMoveSurface?: (surfaceId: string, toIndex: number) => void;
-  onCopyFilePath: (relativePath: string, isRemoteLabel?: boolean) => void;
+  onCopyFilePath: (path: string, isRemoteLabel?: boolean) => void;
   onAddBrowser: () => void;
   /** Keep separate from the DOM click handler so a MouseEvent cannot become a profile id. */
   onAddBrowserInProfile: (profileId: string) => void;

@@ -69,6 +69,9 @@ const NO_QUERY = Atom.make(null).pipe(Atom.withLabel("warp-remote-file:no-query"
 // What each open file's edits are based on: the version a save must find, and the connection it
 // was read over, which saves go through
 const bases = new Map<string, WarpRemoteBase>();
+// The socket of the tab that read each file last, which is the tab showing it: tabs share a file
+// by label, and each reads when it shows. Saves and banner choices only act through it
+const showingSockets = new Map<string, string>();
 // Bumped by each click on a conflict button, so a save that started before it shows no error
 const resolutions = new Map<string, number>();
 
@@ -122,6 +125,7 @@ export async function loadWarpRemoteFile(
   socketPath: string,
 ): Promise<void> {
   const key = fileSaveKey(target);
+  showingSockets.set(key, socketPath);
   const { status, body } = await post("/api/warp/ssh/read", "POST", {
     socketPath,
     path: target.relativePath,
@@ -149,6 +153,8 @@ export async function loadWarpRemoteFile(
       showWarpRemoteContents(target, read.contents);
       return;
     case "keep":
+      // A banner another tab's read raised doesn't apply to this connection
+      appAtomRegistry.set(warpRemoteMovedAtom(key), null);
       // The same connection is back, so a save it couldn't make goes out now
       if (appAtomRegistry.get(warpRemoteSaveErrorAtom(key))?.reason === "failed") {
         appAtomRegistry.set(warpRemoteSaveErrorAtom(key), null);
@@ -192,6 +198,12 @@ const sessions = createFileSaveSessions({
     }
     const base = bases.get(key);
     if (!base) return saveFailed("Reopen the file to save it.");
+    // The edits' base came from another tab's connection, which this tab never read over
+    const showingSocket = showingSockets.get(key);
+    if (showingSocket !== undefined && showingSocket !== base.socketPath) {
+      void loadWarpRemoteFile(target, showingSocket);
+      return saveFailed("Reading the file over this tab's SSH session first.");
+    }
     // The file's own text, like after discarding edits, needs no write
     if (base.contents !== null && contents === base.contents) {
       appAtomRegistry.set(errorAtom, null);
@@ -276,12 +288,25 @@ export function overwriteWarpRemoteFile(
 }
 
 /**
- * Saves edits made over an earlier SSH session through the one that just read the file. The
- * version check still refuses a file that changed since the edits' own read
+ * The waiting read when the tab at `socketPath` made it and still shows the file. Else that tab
+ * reads again, which raises or clears the banner for its own connection
  */
-export function saveWarpRemoteEditsHere(target: FileSaveTarget): void {
+function movedForTab(target: FileSaveTarget, socketPath: string): WarpRemoteBase | null {
   const key = fileSaveKey(target);
   const moved = appAtomRegistry.get(warpRemoteMovedAtom(key));
+  if (moved?.socketPath === socketPath && showingSockets.get(key) === socketPath) return moved;
+  void loadWarpRemoteFile(target, socketPath);
+  return null;
+}
+
+/**
+ * Saves edits made over an earlier SSH session through the one the tab at `socketPath` just read
+ * the file over. The version check still refuses a file that changed since the edits' own read
+ */
+export function saveWarpRemoteEditsHere(target: FileSaveTarget, socketPath: string): void {
+  const key = fileSaveKey(target);
+  const moved = movedForTab(target, socketPath);
+  if (!moved) return;
   const base = bases.get(key);
   const unsaved = getUnsavedProjectFileQueryData(
     target.environmentId,
@@ -289,18 +314,19 @@ export function saveWarpRemoteEditsHere(target: FileSaveTarget): void {
     target.relativePath,
   );
   appAtomRegistry.set(warpRemoteMovedAtom(key), null);
-  if (!moved || !base || !unsaved) return;
+  if (!base || !unsaved) return;
   bases.set(key, { ...base, socketPath: moved.socketPath, connection: moved.connection });
   appAtomRegistry.set(warpRemoteSaveErrorAtom(key), null);
   sessions.change(target, unsaved.contents);
 }
 
-/** Drops edits made over an earlier SSH session and shows the file this one read */
-export function discardWarpRemoteEditsHere(target: FileSaveTarget): void {
+/** Drops edits made over an earlier SSH session and shows the file the tab at `socketPath` read */
+export function discardWarpRemoteEditsHere(target: FileSaveTarget, socketPath: string): void {
   const key = fileSaveKey(target);
-  const moved = appAtomRegistry.get(warpRemoteMovedAtom(key));
+  const moved = movedForTab(target, socketPath);
+  if (!moved) return;
   appAtomRegistry.set(warpRemoteMovedAtom(key), null);
-  if (!moved || moved.contents === null) return;
+  if (moved.contents === null) return;
   bases.set(key, moved);
   settleConflict(key);
   clearProjectFileQueryData(target.environmentId, target.cwd, target.relativePath);
