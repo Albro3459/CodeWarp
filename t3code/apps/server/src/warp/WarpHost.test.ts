@@ -196,6 +196,8 @@ it.effect("bounds a restore transfer without retrying a stuck daemon start", () 
       ensure: Effect.sync(() => {
         calls++;
       }).pipe(Effect.andThen(Deferred.succeed(started, undefined)), Effect.andThen(Effect.never)),
+      awaitReplaced: () => Effect.die("awaitReplaced must not run"),
+      closeThread: () => Effect.die("closeThread must not run"),
     });
     const transfer = yield* WarpHost.transferPanes([{ fromPaneId: "aa", toPaneId: "bb" }]).pipe(
       Effect.provideService(WarpHost.WarpHost, host),
