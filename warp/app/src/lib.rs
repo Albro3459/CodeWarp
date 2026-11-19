@@ -2093,6 +2093,8 @@ pub(crate) fn initialize_app(
     ctx.add_singleton_model(crate::platform::wasm::host_session::Autosave::new);
     #[cfg(all(target_family = "wasm", feature = "remote_tty"))]
     ctx.add_singleton_model(crate::platform::wasm::host_settings::Reload::new);
+    #[cfg(all(target_family = "wasm", feature = "remote_tty"))]
+    ctx.add_singleton_model(crate::platform::wasm::host_settings::PaneHooks::new);
 
     ctx.add_singleton_model(CustomSecretRegexUpdater::new);
 

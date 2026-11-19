@@ -418,6 +418,7 @@ module.exports = {
   KEYBINDINGS_KEY,
   decode,
   encode,
+  getPath,
   setPath,
   holds,
   applyToml,

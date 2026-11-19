@@ -8899,6 +8899,13 @@ impl Workspace {
         search_query: Option<&str>,
         ctx: &mut ViewContext<Self>,
     ) {
+        // While the host has the settings file open, settings would show values the file is
+        // about to replace, so the host asks to close the file and reopens settings at `page`.
+        #[cfg(target_family = "wasm")]
+        if crate::platform::wasm::settings_pane_held_by_host(page.map(|page| page.slug())) {
+            return;
+        }
+
         // Ensure there is only one settings pane per window
         let settings_pane_manager = SettingsPaneManager::handle(ctx);
         if let Some(locator) = settings_pane_manager.as_ref(ctx).find_pane(ctx.window_id()) {
@@ -8945,6 +8952,25 @@ impl Workspace {
             Some("Settings".to_owned()),
             ctx,
         );
+    }
+
+    /// Closes this window's settings tab, for the host when it opens the settings file.
+    #[cfg(target_family = "wasm")]
+    pub fn close_settings_pane(&mut self, ctx: &mut ViewContext<Self>) {
+        let locator = SettingsPaneManager::handle(ctx)
+            .as_ref(ctx)
+            .find_pane(ctx.window_id());
+        if let Some(locator) = locator {
+            self.close_pane(locator.pane_group_id, locator.pane_id, ctx);
+        }
+    }
+
+    /// Opens settings at the page with `slug` (or the default page), for the host after it
+    /// closed the settings file.
+    #[cfg(target_family = "wasm")]
+    pub fn open_settings_pane_from_host(&mut self, slug: &str, ctx: &mut ViewContext<Self>) {
+        self.close_all_overlays(ctx);
+        self.open_settings_pane(SettingsSection::from_slug(slug), None, ctx);
     }
 
     /// Open a file from the given session as a notebook pane.

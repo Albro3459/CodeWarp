@@ -27034,6 +27034,39 @@ impl TerminalView {
         ctx.emit(Event::FileUploadFinished(exit_code))
     }
 
+    /// Whether the pane's shell is on another machine over SSH: a Warpified SSH subshell, a
+    /// session whose host differs from the pane's first shell, or a running plain `ssh`
+    /// command. Used to mark the tab.
+    pub fn is_ssh_session(&self, app: &AppContext) -> bool {
+        let sessions = self.sessions.as_ref(app);
+        let model = self.model.lock();
+        let active_block = model.block_list().active_block();
+        if let Some(session) = active_block.session_id().and_then(|id| sessions.get(id)) {
+            if session
+                .subshell_info()
+                .as_ref()
+                .is_some_and(|info| info.ssh_connection_info.is_some())
+            {
+                return true;
+            }
+            #[cfg(not(feature = "local_fs"))]
+            if Self::is_on_other_host(session.hostname(), session.clone(), sessions) {
+                return true;
+            }
+        }
+        active_block.is_active_and_long_running()
+            && active_block
+                .command_to_string()
+                .split_whitespace()
+                .next()
+                .is_some_and(|program| {
+                    matches!(
+                        program.rsplit('/').next(),
+                        Some("ssh" | "mosh" | "autossh" | "et")
+                    )
+                })
+    }
+
     fn ssh_session_info(&self, ctx: &ViewContext<Self>) -> Option<InteractiveSshCommand> {
         let session = self
             .active_block_session_id()
