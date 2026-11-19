@@ -456,7 +456,9 @@ async function startServer({
         if (sources.get(fromPaneId) !== 1 || destinations.get(toPaneId) !== 1 ||
             sources.has(toPaneId) || byPane.has(toPaneId) || matches?.length !== 1) continue;
         const session = matches[0];
-        if (session.ws || !session.recorder.replay()) continue;
+        // A page still open, maybe in another browser, keeps its unloaded threads' detached shells
+        // through its lease
+        if (session.ws || isLeased(session.pane) || !session.recorder.replay()) continue;
         sessions.delete(session.id);
         session.id = crypto.randomBytes(16).toString('hex');
         session.pane = toPaneId;

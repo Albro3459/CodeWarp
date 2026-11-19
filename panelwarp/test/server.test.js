@@ -406,6 +406,26 @@ test('missing, ambiguous, unreplayable and occupied destinations are skipped', a
   assert.ok(terms.every((term) => !term.killed));
 });
 
+test("a shell an open page's lease lists stays with that page", async (t) => {
+  const { terms, server, open, detach, bootstrap, transfer } = await transferSetup(t);
+  const source = await open('pane=aaaa');
+  bootstrap(terms[0]);
+  await detach(source);
+  // An unloaded thread's shell, kept by a page still open in another browser
+  const lease = new WebSocket(server.ptyBaseUrl.replace('/create?', '/lease?'));
+  t.after(() => lease.terminate());
+  await once(lease, 'open');
+  lease.send(JSON.stringify({ panes: ['aaaa'] }));
+  // The lease answers nothing
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal((await transfer([{ fromPaneId: 'aaaa', toPaneId: 'bbbb' }])).body, '{"moved":0}');
+
+  lease.close();
+  await once(lease, 'close');
+  assert.equal((await transfer([{ fromPaneId: 'aaaa', toPaneId: 'bbbb' }])).body, '{"moved":1}');
+  assert.equal(terms[0].killed, false);
+});
+
 test('transfer keeps the detached expiry deadline', async (t) => {
   const { terms, open, detach, bootstrap, transfer } = await transferSetup(t);
   t.mock.timers.enable({ apis: ['setTimeout'] });
