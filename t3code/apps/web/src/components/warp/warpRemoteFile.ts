@@ -6,7 +6,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentSession, readEnvironmentScope, sessionHasScope } from "~/state/session";
 
-import type { RemoteFileHost } from "../../rightPanelStore";
+import { remoteFileLabel, type RemoteFileHost } from "../../rightPanelStore";
 import {
   createFileSaveSessions,
   fileSaveKey,
@@ -53,17 +53,21 @@ type Remote = { readonly socketPath: string; readonly path: string };
 
 // What each open file's edits are based on: the version a save must find, and its text if known
 const bases = new Map<string, { version: string; contents: string | null }>();
+// The socket of the SSH session each file was last read through
 const remotes = new Map<string, Remote>();
 // Bumped by each click on a conflict button, so a save that started before it shows no error
 const resolutions = new Map<string, number>();
 
-/** The save target of a remote file. Each SSH session gets its own, since a reconnect is a new socket */
+/**
+ * The save target of a remote file, keyed by host and path like its tab. A reconnect brings a new
+ * socket, and unsaved edits carry over to it, guarded by the version check on the next save
+ */
 export function warpRemoteSaveTarget(
   environmentId: EnvironmentId,
   remote: RemoteFileHost,
   path: string,
 ): FileSaveTarget {
-  return { environmentId, cwd: `ssh:${remote.socketPath}`, relativePath: path };
+  return { environmentId, cwd: `ssh:${remoteFileLabel(remote, "")}`, relativePath: path };
 }
 
 /** Shows `contents` as the file's saved text in the editor, which reads it from the file cache */
@@ -111,10 +115,18 @@ export async function loadWarpRemoteFile(
   });
   const read = warpRemoteReadResult(status, body);
   appAtomRegistry.set(warpRemoteFileAtom(key), read);
-  if (
-    read.kind !== "file" ||
-    getUnsavedProjectFileQueryData(target.environmentId, target.cwd, target.relativePath) !== null
-  ) {
+  if (read.kind !== "file") return;
+  const unsaved = getUnsavedProjectFileQueryData(
+    target.environmentId,
+    target.cwd,
+    target.relativePath,
+  );
+  if (unsaved !== null) {
+    // Edits a dropped session couldn't save go out through this one, unless a conflict holds them
+    if (appAtomRegistry.get(warpRemoteSaveErrorAtom(key))?.reason === "failed") {
+      appAtomRegistry.set(warpRemoteSaveErrorAtom(key), null);
+      sessions.change(target, unsaved.contents);
+    }
     return;
   }
   bases.set(key, { version: read.version, contents: read.contents });

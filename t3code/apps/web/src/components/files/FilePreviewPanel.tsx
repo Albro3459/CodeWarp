@@ -789,6 +789,8 @@ interface EditableFileSurfaceProps {
   onPendingChange: (relativePath: string, pending: boolean) => void;
   /** Saves the file somewhere other than the workspace */
   saveSessions?: FileSaveSessions | undefined;
+  /** The path line comments give the agent, when relativePath alone would mislead it */
+  commentFilePath?: string | undefined;
   onEditorChange: (editor: FileEditor | null) => void;
 }
 
@@ -810,6 +812,7 @@ export function EditableFileSurface({
   onPostRender,
   onPendingChange,
   saveSessions,
+  commentFilePath = relativePath,
   onEditorChange,
 }: EditableFileSurfaceProps) {
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
@@ -875,7 +878,7 @@ export function EditableFileSurface({
           composerDraftTarget,
           buildFileReviewComment({
             id: entry.id,
-            filePath: relativePath,
+            filePath: commentFilePath,
             startLine: entry.startLine,
             endLine: entry.endLine,
             text: entry.text,
@@ -907,7 +910,7 @@ export function EditableFileSurface({
         composerDraftTarget,
         buildFileReviewComment({
           id: entry.id,
-          filePath: relativePath,
+          filePath: commentFilePath,
           startLine: entry.startLine,
           endLine: entry.endLine,
           text,

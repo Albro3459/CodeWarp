@@ -72,6 +72,9 @@ export default function WarpRemoteFilePanel(props: {
   }, [environmentId, remote, path]);
 
   const parent = warpRemoteParent(path);
+  // A failed read, like after the session ended, keeps unsaved edits on screen to copy or save
+  // after a reconnect
+  const keepsEdits = state.kind === "error" && shown !== null && !shown.saved;
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className={FILE_SURFACE_SUBHEADER_CLASS}>
@@ -110,7 +113,18 @@ export default function WarpRemoteFilePanel(props: {
           )}
         </div>
       ) : null}
-      {state.kind === "error" ? (
+      {keepsEdits ? (
+        <div
+          role="alert"
+          className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-destructive/20 px-3 py-1.5 text-2xs text-destructive"
+        >
+          <span className="min-w-0 flex-1 break-words">{state.message}</span>
+          <Button variant="outline" size="micro" onClick={reload}>
+            Try again
+          </Button>
+        </div>
+      ) : null}
+      {state.kind === "error" && !keepsEdits ? (
         <FileSurfaceFailure message={state.message} onRetry={reload} />
       ) : state.kind === "folder" ? (
         <div role="list" aria-label={label} className="min-h-0 flex-1 overflow-auto py-1">
@@ -140,7 +154,7 @@ export default function WarpRemoteFilePanel(props: {
             <p className="px-3 py-2 text-xs text-muted-foreground">This folder is empty.</p>
           ) : null}
         </div>
-      ) : state.kind === "file" && shown !== null ? (
+      ) : (state.kind === "file" || keepsEdits) && shown !== null ? (
         <DiffWorkerPoolProvider>
           <EditableFileSurface
             key={`${key}:${resolvedTheme}`}
@@ -155,6 +169,7 @@ export default function WarpRemoteFilePanel(props: {
             onPostRender={onPostRender}
             onPendingChange={onPendingChange}
             saveSessions={warpRemoteFileSaveSessions}
+            commentFilePath={label}
             onEditorChange={() => undefined}
           />
         </DiffWorkerPoolProvider>
