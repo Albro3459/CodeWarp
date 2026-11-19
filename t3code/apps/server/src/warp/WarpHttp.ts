@@ -185,8 +185,7 @@ const openDaemonSocket = Effect.fnUntraced(function* (url: URL) {
     : Option.some({ reader: reader.value, writer: yield* upstream.writer });
 });
 
-const unreachable = () =>
-  HttpServerResponse.text("Warp PTY host is unreachable", { status: 502 });
+const unreachable = () => HttpServerResponse.text("Warp PTY host is unreachable", { status: 502 });
 
 const proxyErrors = {
   WarpNotConfiguredError: notConfigured,
@@ -345,21 +344,27 @@ const leaseHandler = Effect.gen(function* () {
       });
       yield* Effect.raceAllFirst([
         pumpFrames(clientReader.pull, upstream.value.writer.writeAll).pipe(
-          Effect.catch((error) => stopPings.pipe(Effect.andThen(forwardClose(upstream.value.writer)(error)))),
+          Effect.catch((error) =>
+            stopPings.pipe(Effect.andThen(forwardClose(upstream.value.writer)(error))),
+          ),
         ),
         pumpFrames(upstream.value.reader.pull, clientWriter.writeAll).pipe(
-          Effect.catch((error) => stopPings.pipe(Effect.andThen(forwardClose(clientWriter)(error)))),
+          Effect.catch((error) =>
+            stopPings.pipe(Effect.andThen(forwardClose(clientWriter)(error))),
+          ),
         ),
         sessions
           .awaitInvalidation(session.sessionId, session.proofKeyThumbprint)
           .pipe(Effect.ignore, Effect.andThen(stopPings)),
-        warp.awaitReplaced(host).pipe(
-          Effect.andThen(stopPings),
-          Effect.andThen(
-            clientWriter.write(new Socket.CloseEvent(1012, "Warp PTY host restarted")),
+        warp
+          .awaitReplaced(host)
+          .pipe(
+            Effect.andThen(stopPings),
+            Effect.andThen(
+              clientWriter.write(new Socket.CloseEvent(1012, "Warp PTY host restarted")),
+            ),
+            Effect.ignore,
           ),
-          Effect.ignore,
-        ),
         leaseHeartbeat(transport, () => closing),
       ]);
       // The scope's close frame follows

@@ -281,7 +281,9 @@ it.effect("closes the PTY socket and the lease when the session is revoked", () 
         Deferred.await(revoked),
       );
       const { socket, closed } = yield* openClient(`${origin}${route}`);
-      yield* Effect.promise(() => new Promise((resolve) => socket.addEventListener("open", resolve)));
+      yield* Effect.promise(
+        () => new Promise((resolve) => socket.addEventListener("open", resolve)),
+      );
       yield* Deferred.succeed(revoked, undefined);
       expect((yield* Effect.promise(() => closed)).opened).toBe(true);
       yield* Effect.promise(() => daemonClosed.promise);
@@ -390,9 +392,7 @@ it.effect("writes no ping once the lease starts closing", () =>
     for (const [how, startClosing] of Object.entries(closings)) {
       const transport = fakeLeaseTransport();
       let closing = false;
-      const heartbeat = yield* Effect.forkChild(
-        WarpHttp.leaseHeartbeat(transport, () => closing),
-      );
+      const heartbeat = yield* Effect.forkChild(WarpHttp.leaseHeartbeat(transport, () => closing));
       yield* TestClock.adjust("30 seconds");
       startClosing(transport, () => {
         closing = true;
