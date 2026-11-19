@@ -62,6 +62,13 @@ const recordStorageKeys = () => {
 
 /** A file the shell in Warp wrote into the bench's output folder */
 const shellOutput = (name) => fs.readFileSync(path.join(OUT_DIR, name), 'utf8').trim();
+/** Where the shell in Warp writes `name`. Removes an earlier run's copy, so a write that never
+ * happened fails instead of reading old output */
+const shellFile = (name) => {
+  const file = path.join(OUT_DIR, name);
+  fs.rmSync(file, { force: true });
+  return file;
+};
 const real = (dir) => (dir && fs.existsSync(dir) ? fs.realpathSync(dir) : dir);
 
 const frameLocator = (t3) => t3.page.locator('[data-testid=warp-frame]');
@@ -147,14 +154,15 @@ async function openWarpTab(t3, warp) {
   await t3.page.keyboard.press('Meta+t');
   return warp.frame.evaluate(
     async ([from, pressed]) => {
+      // The shell prints a prompt before Warp's bootstrap has run, and Warp moves the cursor
+      // when the bootstrap ends, so keys typed at that first prompt land out of order
+      const usablePrompt = (s) => {
+        const bootstrapped = s.hooks.findIndex((h) => h.name === 'Bootstrapped');
+        return bootstrapped < 0 ? null : s.hooks.slice(bootstrapped + 1).find((h) => h.name === 'Precmd' && !h.inBand);
+      };
       for (;;) {
-        const socket = window.__bench.sockets.findIndex(
-          (s, i) => i >= from && s.hooks.some((h) => h.name === 'Precmd' && !h.inBand),
-        );
-        if (socket >= 0) {
-          const prompt = window.__bench.sockets[socket].hooks.find((h) => h.name === 'Precmd' && !h.inBand);
-          return { socket, ms: prompt.t - pressed };
-        }
+        const socket = window.__bench.sockets.findIndex((s, i) => i >= from && usablePrompt(s));
+        if (socket >= 0) return { socket, ms: usablePrompt(window.__bench.sockets[socket]).t - pressed };
         if (performance.now() - pressed > 60000) throw new Error('no prompt in a new Warp tab');
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
@@ -235,7 +243,7 @@ async function runInFocusedPane(t3, warp, command) {
 
 /** The pid of the shell in the focused Warp pane */
 async function focusedShellPid(t3, warp, name) {
-  await runInFocusedPane(t3, warp, `echo $$ > ${OUT_DIR}/${name}`);
+  await runInFocusedPane(t3, warp, `echo $$ > ${shellFile(name)}`);
   return Number(shellOutput(name));
 }
 
@@ -521,7 +529,7 @@ const scenarios = {
     await assertWarpFocused(t3);
     // The pane's socket: the newest one, which a run before may have reconnected
     const paneSocket = async () => (await snapshot(warp)).sockets.length - 1;
-    await runCommand(warp, await paneSocket(), `echo $$ > ${OUT_DIR}/surface-shell-1.txt`, { guard: () => assertWarpFocused(t3) });
+    await runCommand(warp, await paneSocket(), `echo $$ > ${shellFile('surface-shell-1.txt')}`, { guard: () => assertWarpFocused(t3) });
     const pid = Number(shellOutput('surface-shell-1.txt'));
     const serverPid = t3ServerPid();
     const socketsBefore = (await snapshot(warp)).sockets.length;
@@ -562,7 +570,7 @@ const scenarios = {
     await sleep(1000);
     await frameLocator(t3).focus();
     await assertWarpFocused(t3);
-    await runCommand(warp, reconnected, `echo $$ > ${OUT_DIR}/surface-shell-2.txt`, { guard: () => assertWarpFocused(t3) });
+    await runCommand(warp, reconnected, `echo $$ > ${shellFile('surface-shell-2.txt')}`, { guard: () => assertWarpFocused(t3) });
     const after = Number(shellOutput('surface-shell-2.txt'));
     expect('the pane gets the same shell back', after === pid, `shell ${after}, before ${pid}`);
     await page.close();
@@ -713,7 +721,7 @@ async function surfaceChecks(chrome) {
   const doc = await warp.frame.evaluate(() => window.__benchDoc);
   const cwd1 = await frameCwd(warp);
   await assertWarpFocused(t3);
-  await runCommand(warp, 0, `pwd > ${OUT_DIR}/surface-pwd-1.txt`, { guard: () => assertWarpFocused(t3) });
+  await runCommand(warp, 0, `pwd > ${shellFile('surface-pwd-1.txt')}`, { guard: () => assertWarpFocused(t3) });
   expect('W opens Warp in the thread\'s folder', via === 'launcher' && real(shellOutput('surface-pwd-1.txt')) === real(cwd1),
     `opened with ${via}, shell in ${shellOutput('surface-pwd-1.txt')}, thread folder ${cwd1}`);
   let stopAt = 0;
@@ -879,7 +887,7 @@ async function surfaceChecks(chrome) {
     `${tabsBefore} shells before, ${await openSockets()} after, same page ${onSecond.doc === doc}`);
   const second = await openWarpTab(t3, warp);
   await assertWarpFocused(t3);
-  await runCommand(warp, second.socket, `pwd > ${OUT_DIR}/surface-pwd-2.txt`, { guard: () => assertWarpFocused(t3) });
+  await runCommand(warp, second.socket, `pwd > ${shellFile('surface-pwd-2.txt')}`, { guard: () => assertWarpFocused(t3) });
   expect('a new Warp tab starts in the new thread\'s folder', real(shellOutput('surface-pwd-2.txt')) === real(cwd2) && cwd2 !== cwd1,
     `shell in ${shellOutput('surface-pwd-2.txt')}, thread folder ${cwd2}, first thread's ${cwd1}`);
   await assertWarpFocused(t3);
