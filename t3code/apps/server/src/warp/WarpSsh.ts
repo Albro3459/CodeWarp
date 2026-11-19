@@ -136,7 +136,7 @@ const isWarpSshError = Schema.is(WarpSshError);
 const fail = (reason: WarpSshErrorReason, message: string) =>
   Effect.fail(new WarpSshError({ reason, message }));
 
-export type RemoteFolderEntry = { readonly name: string; readonly isDir: boolean };
+type RemoteFolderEntry = { readonly name: string; readonly isDir: boolean };
 
 export type RemoteRead =
   | { readonly kind: "file"; readonly contents: string; readonly version: string }
@@ -154,7 +154,7 @@ export const isRemotePath = (path: string) =>
  * Where a path from remote output points: `~` against the remote home, relative paths against
  * the block's remote folder. Null when it can't be sent to the remote script
  */
-export function remoteAbsolutePath(
+function remoteAbsolutePath(
   cwd: string,
   home: string | null,
   candidate: string,

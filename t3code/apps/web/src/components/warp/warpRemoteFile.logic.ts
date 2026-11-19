@@ -1,4 +1,4 @@
-export type WarpRemoteEntry = { readonly name: string; readonly isDir: boolean };
+type WarpRemoteEntry = { readonly name: string; readonly isDir: boolean };
 
 export type WarpRemoteRead =
   | { readonly kind: "file"; readonly contents: string; readonly version: string }
@@ -11,7 +11,7 @@ export type WarpRemoteError = {
   readonly message: string;
 };
 
-export type WarpRemoteSave =
+type WarpRemoteSave =
   | { readonly kind: "saved"; readonly version: string }
   | { readonly kind: "conflict"; readonly version: string; readonly current: string | null }
   | WarpRemoteError;
@@ -26,7 +26,7 @@ const parseJson = (body: string): Record<string, unknown> | null => {
 };
 
 /** The server's own message, or one for the status when the server never got to the remote */
-export function warpRemoteError(status: number, body: string): WarpRemoteError {
+function warpRemoteError(status: number, body: string): WarpRemoteError {
   const json = parseJson(body);
   if (typeof json?.message === "string" && typeof json.reason === "string") {
     return { kind: "error", reason: json.reason, message: json.message };

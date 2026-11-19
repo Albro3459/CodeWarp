@@ -26,7 +26,7 @@ import {
   warpRemoteSaveResult,
 } from "./warpRemoteFile.logic";
 
-export type WarpRemoteFileState = { readonly kind: "loading" } | WarpRemoteRead | WarpRemoteError;
+type WarpRemoteFileState = { readonly kind: "loading" } | WarpRemoteRead | WarpRemoteError;
 
 export type WarpRemoteSaveError =
   | { readonly reason: "conflict"; readonly version: string; readonly current: string | null }
@@ -67,7 +67,7 @@ export function warpRemoteSaveTarget(
 }
 
 /** Shows `contents` as the file's saved text in the editor, which reads it from the file cache */
-export function showWarpRemoteContents(target: FileSaveTarget, contents: string): void {
+function showWarpRemoteContents(target: FileSaveTarget, contents: string): void {
   appAtomRegistry.set(optimisticFileAtom(target.environmentId, target.cwd, target.relativePath), {
     saved: true,
     confirmingQuery: NO_QUERY,
