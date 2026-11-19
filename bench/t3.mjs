@@ -50,13 +50,15 @@ export async function t3Cookie(chrome) {
     throw new Error('Stage 2 pairing must use the runner proxy origin');
   }
   const context = chrome.browser.contexts()[0];
-  let cookies = await context.cookies(T3_ORIGIN);
+  // T3's page also sets locale cookies, which are no session
+  const sessionCookies = async () => (await context.cookies(T3_ORIGIN)).filter((cookie) => cookie.name.startsWith('t3_'));
+  let cookies = await sessionCookies();
   if (!cookies.length && process.env.BENCH_T3_PAIRING_URL) {
     const page = await openBackgroundPage(chrome, context);
     await page.goto(process.env.BENCH_T3_PAIRING_URL);
     await page.waitForURL((url) => !url.pathname.startsWith('/pair'), { timeout: 30000 });
     await page.close();
-    cookies = await context.cookies(T3_ORIGIN);
+    cookies = await sessionCookies();
   }
   if (!cookies.length) throw new Error(`no T3 session in the bench Chrome for ${T3_ORIGIN}. Set BENCH_T3_PAIRING_URL once`);
   return cookies.map((cookie) => `${cookie.name}=${cookie.value}`).join('; ');
