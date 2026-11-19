@@ -8,6 +8,8 @@ The plan for the first T3 integration, a Warp surface opened with W, is in [warp
 
 The plan for giving each thread its own Warp tabs is in [thread-tabs-plan.md](thread-tabs-plan.md) (Nov 16, 2026). All 8 of its steps are built, and it records each step's tests and bench results.
 
+Cmd+click on paths in a Warpified SSH session opens the remote files in T3's file surface, editable and saved over SSH. The design, remote protocol and security model are in [ssh-file-links-plan.md](ssh-file-links-plan.md) (Nov 19, 2026).
+
 The original integration notes target T3 Code 0.1.7. The terminal follow-up checks [T3 commit `73fb49d`](https://github.com/pingdotgg/t3code/tree/73fb49d0b3a61bff74aebc362fc6c17d6c0d39be), including its singleton Ghostty runtime and server output protocol. Older `/Users/abrodsky/...` paths in the detailed notes identify the original research machine. Current Warp source was inspected at `/Users/alexbrodsky/GitHub/warp`, based on upstream `c75f182` with local embedded-build changes, so it is not a clean upstream source snapshot.
 
 Read these together:
