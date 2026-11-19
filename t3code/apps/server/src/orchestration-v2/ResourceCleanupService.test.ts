@@ -13,6 +13,7 @@ import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
+import * as DeviceService from "../device/DeviceService.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
@@ -108,6 +109,7 @@ const setup = (ptyBaseUrl: string | null, closeTerminals: Effect.Effect<void> = 
                   Effect.andThen(closeTerminals),
                 ),
             }),
+            Layer.mock(DeviceService.DeviceService)({}),
             Layer.mock(PreviewManager.PreviewManager)({}),
             Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
             Layer.succeed(WarpHost.WarpHost, host),
