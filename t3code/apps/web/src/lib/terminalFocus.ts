@@ -173,7 +173,15 @@ export function restoreFocusOnThreadEnter(
       lastThreadFocus.set(threadKey, "composer");
     }
   };
+  const view = content.root.ownerDocument.defaultView;
+  // Focus entering an iframe like Warp's fires no focusin here, only a blur on the window, before
+  // the active element changes
+  let blurTimer: ReturnType<typeof setTimeout> | undefined;
+  const rememberAfterBlur = () => {
+    blurTimer = setTimeout(remember);
+  };
   content.root.ownerDocument.addEventListener("focusin", remember);
+  view?.addEventListener("blur", rememberAfterBlur);
   if (!requestedByHandler) {
     const drawer = selectThreadTerminalUiState(
       useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
@@ -204,6 +212,8 @@ export function restoreFocusOnThreadEnter(
   if (requestedByHandler) remember();
   return () => {
     content.root.ownerDocument.removeEventListener("focusin", remember);
+    view?.removeEventListener("blur", rememberAfterBlur);
+    clearTimeout(blurTimer);
     // A handler navigating elsewhere marks its target before this cleanup runs.
     if (enteredThreadKey === threadKey) enteredThreadKey = null;
   };
