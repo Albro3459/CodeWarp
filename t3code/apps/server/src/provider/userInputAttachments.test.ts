@@ -21,6 +21,8 @@ import * as DeviceService from "../device/DeviceService.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as WarpBlocks from "../warp/WarpBlocks.ts";
+import * as WarpHost from "../warp/WarpHost.ts";
 import * as NodeZlib from "node:zlib";
 import { appendUserInputAttachmentPaths } from "./userInputAttachments.ts";
 
@@ -445,6 +447,8 @@ describe("question answer paths", () => {
                 Layer.mock(PreviewManager.PreviewManager)({}),
                 Layer.mock(DeviceService.DeviceService)({}),
                 Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+                Layer.mock(WarpHost.WarpHost)({}),
+                Layer.mock(WarpBlocks.WarpBlocks)({}),
               ),
             ),
           ),

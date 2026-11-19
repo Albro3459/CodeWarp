@@ -100,6 +100,11 @@ import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as PreviewAgentActivity from "./preview/PreviewAgentActivity.ts";
 import * as DesktopBrowserChannel from "./preview/DesktopBrowserChannel.ts";
 import * as ServerBrowserStream from "./preview/ServerBrowserStream.ts";
+import * as WarpBlocks from "./warp/WarpBlocks.ts";
+import * as WarpBlocksHttp from "./warp/WarpBlocksHttp.ts";
+import * as WarpDraftsHttp from "./warp/WarpDraftsHttp.ts";
+import * as WarpFiles from "./warp/WarpFiles.ts";
+import * as WarpFilesHttp from "./warp/WarpFilesHttp.ts";
 import * as WarpHost from "./warp/WarpHost.ts";
 import * as WarpHttp from "./warp/WarpHttp.ts";
 import * as WarpLayout from "./warp/WarpLayout.ts";
@@ -603,6 +608,9 @@ const layerScheduledTaskWebhookOrigin = Layer.effect(
 );
 
 const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
+  // Archive and delete close the thread's Warp shells. The same instances the Warp routes use, by
+  // layer memoization
+  Layer.provide(Layer.merge(WarpHost.layer, WarpBlocks.layer)),
   Layer.provide(UsageLimitSources.layerResetFallback),
   Layer.provide(layerScheduledTaskWebhookOrigin),
   Layer.provide(ProviderUsageAnalytics.layer),
@@ -850,8 +858,13 @@ const layerMakeRoutes = Layer.mergeAll(
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,
     WarpHttp.layer.pipe(Layer.provide(WarpHost.layer)),
-    WarpLayoutHttp.layer.pipe(Layer.provide(WarpLayout.layer)),
+    WarpLayoutHttp.layer.pipe(Layer.provide([WarpLayout.layer, WarpHost.layer, WarpBlocks.layer])),
+    WarpBlocksHttp.layer.pipe(Layer.provide(WarpBlocks.layer)),
+    WarpDraftsHttp.layer.pipe(
+      Layer.provide(Layer.mergeAll(WarpHost.layer, WarpBlocks.layer, ProjectionStoreV2.layer)),
+    ),
     WarpSettingsHttp.layer.pipe(Layer.provide(WarpSettings.layer)),
+    WarpFilesHttp.layer.pipe(Layer.provide(WarpFiles.layer)),
     ServerHttp.layerStaticAndDevRoute,
     Ws.layer,
     speechStreamRouteLayer,

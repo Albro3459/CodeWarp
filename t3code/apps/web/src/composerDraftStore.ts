@@ -58,6 +58,7 @@ import type {
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
 import { getLocalStorageItem } from "./hooks/useLocalStorage";
 import { readThreadPreviewState } from "./previewStateStore";
+import { isWarpDraft } from "./components/warp/warpDrafts";
 import {
   readInstanceCustomModels,
   resolveAppModelSelection,
@@ -876,7 +877,7 @@ const EMPTY_COMPOSER_DRAFT_MODEL_STATE = Object.freeze<ComposerDraftModelState>(
   modelSelectionExplicit: false,
 });
 
-const EMPTY_THREAD_DRAFT = Object.freeze<ComposerThreadDraftState>({
+export const EMPTY_THREAD_DRAFT = Object.freeze<ComposerThreadDraftState>({
   prompt: "",
   images: EMPTY_IMAGES,
   files: EMPTY_FILES,
@@ -1660,8 +1661,10 @@ function getComposerDraftState(
   return state.draftsByThreadKey[threadKey] ?? null;
 }
 
-function draftThreadHasOpenPreview(draftThread: DraftThreadState | undefined): boolean {
+// An open preview or this page's Warp shells keep an empty draft
+function draftThreadHasOpenSurface(draftThread: DraftThreadState | undefined): boolean {
   if (draftThread === undefined) return false;
+  if (isWarpDraft(draftThread.threadId)) return true;
   const ref = scopeThreadRef(draftThread.environmentId, draftThread.threadId);
   return Object.keys(readThreadPreviewState(ref).sessions).length > 0;
 }
@@ -2346,7 +2349,7 @@ export function partializeComposerDraftStoreState(
           mappedDraftKeys.has(threadKey) ||
           isDraftThreadPromoting(draftThread) ||
           composerDraftHasUserContent(state.draftsByThreadKey[threadKey]) ||
-          draftThreadHasOpenPreview(draftThread),
+          draftThreadHasOpenSurface(draftThread),
       )
       .map(([threadKey]) => threadKey),
   );
@@ -2947,7 +2950,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               !composerDraftHasUserContent(
                 state.draftsByThreadKey[previousThreadKeyForLogicalProject],
               ) &&
-              !draftThreadHasOpenPreview(previousDraftThread)
+              !draftThreadHasOpenSurface(previousDraftThread)
             ) {
               delete nextDraftThreadsByThreadKey[previousThreadKeyForLogicalProject];
               if (state.draftsByThreadKey[previousThreadKeyForLogicalProject] !== undefined) {

@@ -7,7 +7,7 @@ Plan from Nov 13, 2026, for branch `warp-surface`. Stage 1 was built on Nov 14; 
 Pressing W in T3 Code's "Open a surface" launcher, or picking "Warp" from the "+" menu, opens Warp in the right panel. It runs the user's shell in the thread's working directory.
 
 1. **Stage 1, local.** T3 Code from source in a browser on this machine (`vp run dev`).
-2. **Stage 2, remote.** The same build, reached over T3 Connect through the tunnel hostname.
+2. **Stage 2, remote.** The same build, served at our domain through the existing Cloudflare Tunnel and Access setup. See [stage-2-plan.md](stage-2-plan.md).
 3. **Evaluate.** Measure both, then decide what comes next: per-thread tab sets, the server-side headless model for panes nobody is watching, or neither.
 
 ## Fixed constraints
@@ -134,11 +134,11 @@ A new `panelwarp/media/t3-host.html`. It keeps host.html's generic part (loader,
 - **Keepalive.** Cloudflare closes connections idle for about 100 s, and an idle shell sends nothing. Effect's socket cannot send ping frames. The built `warp.js` calls `new WebSocket(...)` by its global name each time and sets handlers as properties, so the page installs a subclass (`class extends WebSocket`) on `window` before `init()`. It tracks the last message in either direction and sends `{}` on any open socket idle for 20 s. The daemon already ignores it. Needs no Warp or proxy change. Chrome slows timers in a background tab to about once a minute, still under 100 s, and a frozen tab sends nothing, which the sleep measurement covers.
 - **Browser defaults.** Warp handles some chords itself but leaves the browser's default action on (`is_browser_shortcut` in `warp/crates/warpui/src/platform/wasm/mod.rs`). In T3 the default for Cmd+[ and Cmd+] is history back and forward, which can switch threads. The page calls `preventDefault` on the ones Warp binds by default: Cmd+[, Cmd+], Cmd+0 to 9, Cmd+-, Cmd+= and Cmd+Shift+= or +. Cmd+L (bound only in Warp's code editor) and Cmd+R (not bound) keep the browser's action, and a reload is survivable with the saved layout. A custom Warp binding on another browser chord is a known limit.
 - It checks `event.origin` on every message and posts with T3's exact origin.
-- `warp-thread {cwd}` rewrites `default_cwd` inside the hash with `history.replaceState`. Warp rereads the hash for every new pane and every reconnect. Later, for cross-origin clients, `warp-ticket {url}` swaps in a fresh ticket the same way.
+- `warp-thread {cwd}` rewrites `default_cwd` inside the hash with `history.replaceState`. [thread-tabs-plan.md](thread-tabs-plan.md) adds the thread's key to the message. Warp rereads the hash for every new pane and every reconnect. Later, for cross-origin clients, `warp-ticket {url}` swaps in a fresh ticket the same way.
 
 ### 8. Threads in the PoC
 
-One shared Warp workspace per T3 tab. When the active thread changes, T3 posts `warp-thread` with `worktreePath ?? workspaceRoot`, so new Warp tabs start there. Splits keep their pane's directory and restored tabs keep theirs.
+One shared Warp workspace per T3 tab. When the active thread changes, T3 posts `warp-thread` with `worktreePath ?? workspaceRoot`, so new Warp tabs start there. Splits keep their pane's directory and restored tabs keep theirs. [thread-tabs-plan.md](thread-tabs-plan.md) gives each thread its own tabs instead.
 
 Every thread sees every Warp tab. Tab sets per thread are design D in per-thread-tabs.md. That research now puts it at 350 to 500 Rust lines, because the undo-close stack is a global singleton, more tab-indexed state needs clearing on a switch, and parked sets are never saved. It is the first candidate after the evaluation.
 
@@ -181,6 +181,14 @@ The next startup loads these on any browser or device. One copy per T3 install, 
 
 Known limits, from step 6's reviews: a save into a `settings.toml` with a syntax error is dropped, but the page that made it keeps its value until it reloads, since the store doesn't tell it what it kept. A batch resent after a lost `saved` can revert another browser's change made in between (the last writer wins). On Linux, a settings folder deleted and recreated by another tool within 100 ms can leave the store without a watcher until T3 restarts; this machine is macOS.
 
+**Editing the files in T3 (Nov 16).** Warp's "Open settings file" and a new "Open keybindings file" button on its keyboard shortcuts page open the two files in T3's file surface, editable. T3's editor writes only inside known workspaces, on purpose, and these files are outside every one, so they save through Warp's own route instead of widening that guard:
+- `PUT /api/warp/settings/file {name, path, expected, contents}` needs `terminal:operate` and `settings:write`. It takes only the two file names, and `path` must be the server's own file, so no client path is ever written. It writes through the settings store's queue, so every open Warp applies the change at once.
+- It refuses TOML that doesn't parse (422, shown in the editor) and refuses a save when the file isn't `expected` (409), the text the editor showed before the edit. So an old copy can't silently undo a change made in Warp, in another tab or on disk. The editor keeps the user's text, pauses autosave and offers "Discard my edits" or "Save mine over it".
+- The host page reports the server's two paths with `warp-ready`, and only those exact paths are editable, only in the environment serving the page. Before Warp loads in the tab, the files show read-only with "Open Warp in this tab to edit this file."
+- The host page posts `warp-settings-changed` when the settings socket reports a change or confirms a save, and T3 re-reads the open files, also when a file is opened again. A file without unsaved edits shows the change.
+- Accepted limits: a change made in Warp still rewrites settings.toml without comments, valid half-typed TOML applies live while typing, and comment-only edits don't reach other tabs until their next save.
+- Checked by `surface.mjs settings-file`.
+
 Later: the one-time import from `~/.warp`, and deciding what the VS Code panel settings (`host.keys_to_host`, `host.memory_warning_gb`, history sync) mean in T3 or hiding them.
 
 ### 11. Saved layout, so a reload keeps its shells
@@ -193,7 +201,7 @@ A page reload starts a new Warp runtime. Its panes adopt their running shells on
 - **Duplicated tabs.** A duplicated browser tab copies `sessionStorage`. The host page holds a Web Lock named `warp-tab:<id>` for its whole life. A reload or "Reload Warp" gets the lock, because the old document released it, so it waits up to 1.5 s. A duplicate cannot get it while the original lives, so it takes a new id and starts fresh. Web Locks exist only on https and localhost: on a plain-HTTP origin (a LAN address) the page skips the lock, so a reload still keeps its shells but a duplicated tab shares the original's layout, and the restore menu also lists layouts of tabs open in the same browser.
 - **Failures keep the layout.** Only a 404 means a fresh start under the tab's id. A layout that can't be read (the server restarting, a tunnel error) is tried again, then left under its id for "Restore Warp tabs" while the page starts fresh under a new one, since Warp's first save would replace it. A save that fails on a network error, a 5xx, 401, 408 or 429 is retried with backoff until it lands, because Warp never resends an unchanged layout. Other errors would fail again, so that save is dropped.
 - **New tabs** start fresh. The server cannot tell whether an idle tab is still open, since a tab saves only on change, so it never hands a layout to another tab on its own. "Restore Warp tabs from <time>" entries in the Warp tab's right-click menu list the 5 newest saved layouts, without the ones held by tabs in this browser (`navigator.locks.query()`). Picking one sets the host page's tab id in `sessionStorage` and reloads the frame, so Warp starts on that layout and takes over its shells. The layout it leaves stays saved and shows in the list. Chrome likely brings back a tab's `sessionStorage` when a closed tab or session is restored, which would cover most cases without the menu.
-- **Limit for stage 2.** Locks cover one browser, so the menu also lists layouts that are live in another browser on the same environment (a laptop and a remote browser). Restoring one gives two pages the same tab id: the restoring page's panes get new shells after the daemon's wait, and the two pages overwrite each other's layout. The fix is to copy on restore (the page loads the layout under its own id and the server drops the source) or to leave out layouts whose panes are attached, which WarpHost can ask the daemon (found in step 5's review).
+- **Stage 2 restore.** Locks cover one browser, so the menu can list layouts open in another browser. Restore now saves a copy under new tab and pane IDs. It transfers detached shells where possible and leaves attached shells with their browser. See [the Stage 2 checkpoint](stage-2-checkpoint.md).
 - Saved blocks, the history shown in restored tabs, come after the PoC.
 
 ### 12. Hidden Warp and its frames
@@ -234,7 +242,7 @@ Stage 1 work (about 20 files and 250 to 400 lines of small gates):
 
 **As built in step 7.** Every gate above landed, plus what the reviews found missing:
 - the changelog check and the free-model list fetch
-- the settings sidebar's "Open settings file", which opened a code editor tab because T3's host page doesn't take it
+- the settings sidebar's "Open settings file", which opened a code editor tab because T3's host page doesn't take it. It came back on Nov 16, shown when the host page defines its hook, and opens the file in T3's file surface (decision 10)
 - the resource center binding, which appears once the tab bar avatar is off
 - the tab bar's toolbar editor
 - the palette toggles of the AI, agent, code review and Drive settings pages, which have no names, so the hidden-bindings list couldn't catch them
@@ -253,7 +261,11 @@ Later, after the evaluation:
 - **Not building hidden views.** The opt-in lazy element trees from measurements.md took a fresh page from 30.3 to 24.3 MB and a tab from 2.8 to 2.1 MB in a scratch build, and cover AI and other views without touching them. The hazard found then, agent blocks locking the model during layout, does not arise with the Agent view off. The allocation probe prices it first.
 - **Compiling out leaves**, chosen from a size profile of the wasm: the host AI path, the agents panel, the AI and account settings pages, the cloud agent views, and the code editor, file tree and global search under `local_fs`. An estimated 1 to 4 MB of wasm over one to three weeks, unverified until the profile runs.
 
-**File links.** With the host hooks gone from T3's page, paths in output are not clickable, at no cost. URLs still open. Later, file links can open in T3's file surface with no Rust change: a `POST /api/warp/resolve-paths` that stats candidates on the environment (porting `panelwarp/filePaths.js` and its limits), then the parent maps the absolute path to the thread's workspace and calls T3's `openFile(ref, relativePath, line)`. T3 takes no column, and paths outside the workspace need a fallback such as Copy path.
+**File links.** Stage 1 left paths in output unclickable, since T3's page had none of the host hooks. Built after stage 1 (Nov 16): Cmd+click on a path opens it in T3's file surface.
+- `POST /api/warp/resolve-paths` (`terminal:operate`, 5 MiB body) stats the candidates under the mouse on the environment, ported from `panelwarp/filePaths.js` with its limits: 512 paths of 4,096 characters, an absolute `cwd`, `~` to home. Paths T3 refuses to read and network paths answer null. The host page dedupes, drops what the route would refuse, aborts a superseded scan and gives up after 5 s.
+- Cmd+click posts `warp-open-file` to the parent, which maps the path into the thread's workspace and calls `openFile(ref, path, line)`. Workspace files open editable at their line, files elsewhere open read-only, folders open in the folder view, and "Reveal in Explorer" opens the folder holding the path. T3 takes no column. Opening a file switches the panel away from Warp, which keeps running.
+- The claim that this needed no Rust change was wrong for remote sessions. Under `remote_tty` every session counts as remote, so a Warpified SSH or container session's paths were checked on T3's machine, and files that also exist there (`/etc/hosts`, `~/.zshrc`) linked to the wrong machine's copy. Warp now gives a block no file links when its host differs from the pane's first shell. Plain `ssh` without Warpify still links local files, as in desktop Warp. That change also went upstream as its own panelwarp PR.
+- Checked by `surface.mjs links`.
 
 ### 14. Not in the PoC
 
@@ -413,30 +425,21 @@ Renderer memory:
 - **Done-when item 8:** in dev it needs a server-only restart, as noted in the table.
 
 **Open after stage 1**
-- T3's 5 browser test files didn't run, because Playwright's Chromium 1248 isn't installed (`pnpm exec playwright install` needs the user's approval). Every other check in `check:changed` passes.
+- T3's 5 browser test files didn't run, because Playwright's Chromium 1248 wasn't installed. Every other check in `check:changed` passes. They passed on Nov 18, after the install, with the rest of the web browser tests on the per-thread tabs branch (966 tests in 199 files).
 - The by-hand list in `bench/README.md`.
 - A full-speed flood in a hidden Warp keeps T3's main thread 97% busy. T3 stays responsive through it, as the tables show. This is a candidate for the evaluation.
 
-## Stage 2: over T3 Connect
+## Stage 2: custom frontend over Cloudflare Tunnel
 
-1. Build the web app (`vp run build`) and keep running the dev server on its own home, `~/.t3/dev`. Requests through the tunnel carry a non-loopback Host, and the dev server serves those from `apps/web/dist` (`apps/server/src/http.ts`). A server started without a dev URL or a home would use `~/.t3/userdata`, the live install, and fight the installed T3 for its port and its Connect link.
-2. `cp .env.example .env` in `t3code/` for the public relay values (Clerk publishable key, CLI OAuth client id, relay URL), as T3's Connect setup doc says. The server reads them at runtime and the web build embeds them, and no version gate was found. `t3code/.env` is gitignored.
-3. **Link from the dev page**, in Settings, Sharing & access, which can only reach the dev server. Do not use `t3 connect` from a shell: it manages "the T3 server on this machine", which without an explicit home is the live install. If the CLI is needed after all, name the exact command with the dev home and confirm which server answers before going ahead. The link adds a machine to the user's account, which allows three without a T3 Chat plan.
-4. Pair a browser on `https://<tunnel host>/pair#token=...` with a pairing link from the same page, so the page, `/ws` and `/api/warp/*` are all on the tunnel origin with cookie auth. The exact pairing UI is confirmed when we get there.
-5. If linking a source build fails, use Tailscale Serve or an SSH forward. Both reach the same origin and routes.
+The Stage 2 implementation and validation plan is [stage-2-plan.md](stage-2-plan.md). It supersedes the earlier managed-T3-Connect setup here.
 
-Stage 2 is done when the stage 1 list passes through the tunnel, except that Ctrl-C has a measured delay instead of "at once", and an idle pane survives 10 minutes.
+The environment serves this fork's built frontend and backend together at `code.gocloudlaunch.com`, through CodeLaunch's existing Cloudflare Tunnel and Access setup. T3 pairing remains required. The official `app.t3.codes` bundle does not include this Warp surface.
 
-Measurements:
+The phone uses T3's normal app over VPN or trusted Wi-Fi with pairing and `T3_BIND=all`. T3 Connect publish-only activity publishing supplies notifications independently of the browser tunnel. Warp on mobile is outside this stage.
 
-- First load and cached load through the tunnel.
-- Ctrl-C delay during a flood. Node's `writableLength` sees only its own queue, and the loopback socket, cloudflared and Cloudflare's edge can hold megabytes past the 1 MiB mark. If the delay is bad, the fix is an acknowledgement window like T3's terminal has (`apps/server/src/terminal/OutputProtocol.ts`).
-- Whether T3's `/ws` survives a Warp flood. The client drops it after 15 s without a frame.
-- A flood in a hidden tab: how far the program slows, since the daemon pauses the shell at the network's pace.
-- Compression on against off for the Warp sockets.
-- Bytes sent while Warp tabs sit hidden.
-- Laptop sleep: what comes back after 5 minutes and after 15. Past 10 minutes the daemon has dropped the detached shells.
-- Key to frame over the tunnel against T3's own terminal.
+Agent validation uses fresh synthetic state and a local reverse proxy. The real Access policy, tunnel connection, phone delivery and cutover are operator checks after the active session ends. Results on the M3 Air with 24 GB RAM must not be compared with the Stage 1 M4 Pro with 48 GB RAM.
+
+WebSocket compression stays off. Measure actual remote Ctrl-C, T3 socket responsiveness and cold/cached load before choosing transport changes.
 
 ## Evaluate
 
@@ -456,5 +459,5 @@ Write the stage 1 and 2 numbers into this repo's docs. Then decide among:
 - **Browser-reserved chords.** Only an app window or the desktop app gives Warp Cmd+T and Cmd+W.
 - **Shell lifetime.** Detached shells die after 10 minutes without a page.
 - **Same-origin trust.** Warp's code can call any T3 API as the user. Acceptable for a PoC on the user's own machines, and worth revisiting before anyone else uses it.
-- **Stage 2 linking.** Linking a source-built server to the official relay is untested, with Tailscale as the fallback.
+- **Stage 2 cutover.** Cloudflare Access and real phone notification delivery remain operator checks. A local proxy verifies transport behavior, not the production Access policy.
 - **AGPL.** Serving modified Warp to other people over a network triggers its section 13. Personal use is fine.

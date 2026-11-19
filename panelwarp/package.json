@@ -2,7 +2,7 @@
   "name": "panelwarp",
   "displayName": "Warp Terminal for VS Code",
   "description": "An unofficial fork of the open-source Warp terminal, running in a VS Code panel tab next to Terminal: blocks, command search, completions and BYOK AI. Not affiliated with Warp.",
-  "version": "0.1.18",
+  "version": "0.1.19",
   "publisher": "felixkrueckel",
   "icon": "media/icon.png",
   "repository": {
@@ -257,7 +257,7 @@
     "test": "node --test test/*.test.js"
   },
   "dependencies": {
-    "node-pty": "^1.1.0",
+    "node-pty": "1.2.0-beta.18",
     "smol-toml": "^1.9.0",
     "ws": "^8.18.0",
     "zod": "^4.6.6"

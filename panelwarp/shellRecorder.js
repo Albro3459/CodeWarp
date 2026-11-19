@@ -28,6 +28,11 @@ const MAX_BOOTSTRAP_BYTES = 8 * 1024 * 1024;
  * mode switches) and the newest output, dropping the middle past this. */
 const TAIL_HEAD_BYTES = 256 * 1024;
 const MAX_TAIL_BYTES = 4 * 1024 * 1024;
+/** SSH sessions and subshells followed, and the output kept for starting them. Real nesting stays
+ * far below both; output that fakes more (a file with Warp's hooks in it, cat'ed) makes the shell
+ * one a new page can't take over, rather than growing the PTY host's memory. */
+const MAX_NESTED_SESSIONS = 16;
+const MAX_NESTED_BYTES = 8 * 1024 * 1024;
 /** `ESC ] 0 ;` or `ESC ] 2 ;` <title> BEL or ST */
 const TITLE = /\x1b\][02];[^\x07\x1b]*(?:\x07|\x1b\\)/g;
 /** `ESC P $ f` <JSON> `ESC \`: a subshell asking Warp to bootstrap it (InitSubshell, or
@@ -51,6 +56,7 @@ class ShellRecorder {
     /** SSH sessions and subshells the shell runs, innermost last, each with the output from the
      * outer session's prompt through its bootstrap. */
     this.nested = [];
+    this.nestedBytes = 0;
     /** Whether the innermost session is running the user's command, rather than waiting at its
      * prompt. A new page drops its own writes while it is, so they don't reach the command. */
     this.running = false;
@@ -62,6 +68,8 @@ class ShellRecorder {
     this.idleOutputBytes = 0;
     /** Whether Warp's own commands printed hooks since it last asked for the input buffer. */
     this.idleHooks = false;
+    /** The chunk of the latest user prompt while no page was attached, where `markSeen` trims. */
+    this.unseenPrompt = null;
   }
 
   /**
@@ -116,6 +124,8 @@ class ShellRecorder {
       if (ownHook && hook.name === 'Bootstrapped') this.bootstrapped = true;
       return;
     }
+    // Nothing more is needed once a new page can't take the shell over
+    if (!this.adoptable) return;
     if (!hook && bytes.includes('\x1b]')) {
       const titles = bytes.toString('latin1').match(TITLE);
       if (titles) this.title = Buffer.from(titles[titles.length - 1], 'latin1');
@@ -127,7 +137,9 @@ class ShellRecorder {
     if (level >= 0 && level < this.nested.length) {
       // An outer session is back (the user left SSH), so the nested ones' output belongs to its
       // command
-      const chunks = [...this.nested.splice(level).map((n) => n.start), ...this.tailHead, ...this.tailRest];
+      const left = this.nested.splice(level);
+      for (const n of left) this.nestedBytes -= n.start.length;
+      const chunks = [...left.map((n) => n.start), ...this.tailHead, ...this.tailRest];
       this.resetTail();
       for (const chunk of chunks) this.pushTail(chunk);
       this.running = true;
@@ -140,7 +152,15 @@ class ShellRecorder {
         .toString('latin1')
         .replace(SUBSHELL_REQUEST, '');
       this.nested.push({ sessionId: hook.sessionId, start: Buffer.from(start, 'latin1') });
+      this.nestedBytes += start.length;
       this.resetTail();
+      if (this.nested.length > MAX_NESTED_SESSIONS || this.nestedBytes > MAX_NESTED_BYTES) {
+        this.adoptable = false;
+        this.bootstrap = [];
+        this.nested = [];
+        this.nestedBytes = 0;
+        this.idleOutput = null;
+      }
       return;
     }
     const currentHook = level >= 0;
@@ -178,10 +198,29 @@ class ShellRecorder {
     if (userPrecmd && attached) this.resetTail();
     if (userPreexec) this.running = true;
     if (currentHook && (hook.name === 'CommandFinished' || hook.name === 'Precmd')) this.running = false;
-    this.pushTail(Buffer.from(bytes));
+    const chunk = Buffer.from(bytes);
+    if (userPrecmd && !attached) this.unseenPrompt = chunk;
+    this.pushTail(chunk);
+  }
+
+  /**
+   * Called once a page took the replay, which it has now seen. Later replays start at its latest
+   * prompt, as when a page sees a prompt live, so a block that finished while no page was attached
+   * isn't handed to every page after.
+   */
+  markSeen() {
+    const prompt = this.unseenPrompt;
+    this.unseenPrompt = null;
+    const chunks = [...this.tailHead, ...this.tailRest];
+    const at = prompt ? chunks.indexOf(prompt) : -1;
+    // Nothing to trim, or the cap already dropped the prompt
+    if (at <= 0) return;
+    this.resetTail();
+    for (const chunk of chunks.slice(at)) this.pushTail(chunk);
   }
 
   resetTail() {
+    this.unseenPrompt = null;
     this.tailHead = [];
     this.tailHeadBytes = 0;
     this.tailRest = [];

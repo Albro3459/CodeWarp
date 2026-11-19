@@ -19,6 +19,7 @@ pub(crate) mod orchestration_launch_modal;
 pub(crate) mod right_panel;
 mod startup_directory;
 mod tab_grouping;
+pub(crate) mod tab_sets;
 #[cfg(test)]
 #[path = "view_tests.rs"]
 pub(crate) mod tests;
@@ -1249,6 +1250,7 @@ pub struct Workspace {
     /// orchestration cards' "New API key…" flow. Cloud mode renders the
     /// FTUX view inline and does not use this.
     create_auth_secret_modal: Option<ViewHandle<Modal<AuthSecretFtuxView>>>,
+    tab_sets: tab_sets::TabSets,
 }
 
 impl Workspace {
@@ -3606,8 +3608,10 @@ impl Workspace {
                 Self::build_remove_tab_config_confirmation_dialog(ctx),
             handoff_environment_creation_modal: None,
             create_auth_secret_modal: None,
+            tab_sets: Default::default(),
         };
 
+        ws.take_startup_tab_sets(ctx);
         ws.configure_new_workspace(workspace_setting, ctx);
         ws.sync_panel_positions_from_config(ctx);
         ws.sync_window_button_visibility(ctx);
@@ -4102,70 +4106,12 @@ impl Workspace {
                 let active_tab_index = window_snapshot.active_tab_index;
                 let restored_left_panel_open = window_snapshot.left_panel_open;
 
-                // Restore groups first so per-tab `group_id` assignments
-                // below can validate membership against a populated map.
-                if FeatureFlag::GroupedTabs.is_enabled() {
-                    self.tab_groups = window_snapshot
-                        .tab_groups
-                        .iter()
-                        .map(|group_snapshot| {
-                            (
-                                group_snapshot.id,
-                                TabGroup {
-                                    id: group_snapshot.id,
-                                    name: group_snapshot.name.clone(),
-                                    color: group_snapshot.color,
-                                    collapsed: group_snapshot.collapsed,
-                                    draggable_state: Default::default(),
-                                    // Only restore pinned state when the
-                                    // Pinned Tabs feature is enabled.
-                                    pinned: FeatureFlag::PinnedTabs.is_enabled()
-                                        && group_snapshot.pinned,
-                                },
-                            )
-                        })
-                        .collect();
-                }
-
-                window_snapshot
-                    .tabs
-                    .iter()
-                    .enumerate()
-                    .for_each(|(tab_index, saved_tab)| {
-                        let custom_title = saved_tab.custom_title.clone();
-                        self.add_tab_with_pane_layout(
-                            PanesLayout::Snapshot(Box::new(saved_tab.root.clone())),
-                            block_lists.clone(),
-                            custom_title,
-                            ctx,
-                        );
-                        self.tabs[tab_index].default_directory_color =
-                            saved_tab.default_directory_color;
-                        self.tabs[tab_index].selected_color = saved_tab.selected_color;
-                        // Only restore pinned state when the Pinned Tabs
-                        // feature is enabled.
-                        if FeatureFlag::PinnedTabs.is_enabled() {
-                            self.tabs[tab_index].pinned = saved_tab.pinned;
-                        }
-                        // Drop the group reference if the group itself didn't restore.
-                        self.tabs[tab_index].group_id = saved_tab
-                            .group_id
-                            .filter(|group_id| self.tab_groups.contains_key(group_id));
-
-                        let pane_group = self.tabs[tab_index].pane_group.clone();
-
-                        if let Some(left_panel_snapshot) = &saved_tab.left_panel {
-                            self.restore_left_panel_for_tab(&pane_group, left_panel_snapshot, ctx);
-                        }
-
-                        if let Some(right_panel_snapshot) = &saved_tab.right_panel {
-                            self.restore_right_panel_for_tab(
-                                &pane_group,
-                                right_panel_snapshot,
-                                ctx,
-                            );
-                        }
-                    });
+                self.restore_tabs(
+                    &window_snapshot.tabs,
+                    &window_snapshot.tab_groups,
+                    block_lists,
+                    ctx,
+                );
 
                 if self.tab_count() == 0 {
                     if self.should_trigger_get_started_onboarding(ctx) {
@@ -4319,6 +4265,70 @@ impl Workspace {
         let working_directories_model = self.working_directories_model.clone();
         self.left_panel_view.update(ctx, |left_panel, ctx| {
             left_panel.set_active_pane_group(active_pane_group, &working_directories_model, ctx);
+        });
+    }
+
+    /// Opens saved tabs in an empty tab list. Each tab is added after the last one, so it only
+    /// lines up with its snapshot when the list starts empty.
+    fn restore_tabs(
+        &mut self,
+        tabs: &[TabSnapshot],
+        tab_groups: &[TabGroupSnapshot],
+        block_lists: Arc<HashMap<PaneUuid, Vec<SerializedBlockListItem>>>,
+        ctx: &mut ViewContext<Self>,
+    ) {
+        // Restore groups first so per-tab `group_id` assignments
+        // below can validate membership against a populated map.
+        if FeatureFlag::GroupedTabs.is_enabled() {
+            self.tab_groups = tab_groups
+                .iter()
+                .map(|group_snapshot| {
+                    (
+                        group_snapshot.id,
+                        TabGroup {
+                            id: group_snapshot.id,
+                            name: group_snapshot.name.clone(),
+                            color: group_snapshot.color,
+                            collapsed: group_snapshot.collapsed,
+                            draggable_state: Default::default(),
+                            // Only restore pinned state when the
+                            // Pinned Tabs feature is enabled.
+                            pinned: FeatureFlag::PinnedTabs.is_enabled() && group_snapshot.pinned,
+                        },
+                    )
+                })
+                .collect();
+        }
+
+        tabs.iter().enumerate().for_each(|(tab_index, saved_tab)| {
+            let custom_title = saved_tab.custom_title.clone();
+            self.add_tab_with_pane_layout(
+                PanesLayout::Snapshot(Box::new(saved_tab.root.clone())),
+                block_lists.clone(),
+                custom_title,
+                ctx,
+            );
+            self.tabs[tab_index].default_directory_color = saved_tab.default_directory_color;
+            self.tabs[tab_index].selected_color = saved_tab.selected_color;
+            // Only restore pinned state when the Pinned Tabs
+            // feature is enabled.
+            if FeatureFlag::PinnedTabs.is_enabled() {
+                self.tabs[tab_index].pinned = saved_tab.pinned;
+            }
+            // Drop the group reference if the group itself didn't restore.
+            self.tabs[tab_index].group_id = saved_tab
+                .group_id
+                .filter(|group_id| self.tab_groups.contains_key(group_id));
+
+            let pane_group = self.tabs[tab_index].pane_group.clone();
+
+            if let Some(left_panel_snapshot) = &saved_tab.left_panel {
+                self.restore_left_panel_for_tab(&pane_group, left_panel_snapshot, ctx);
+            }
+
+            if let Some(right_panel_snapshot) = &saved_tab.right_panel {
+                self.restore_right_panel_for_tab(&pane_group, right_panel_snapshot, ctx);
+            }
         });
     }
 
@@ -7225,7 +7235,7 @@ impl Workspace {
             MenuItemFields::new("Reopen closed session")
                 .with_on_select_action(WorkspaceAction::ReopenClosedSession)
                 .with_key_shortcut_label(reopen_closed_session_shortcut_label)
-                .with_disabled(UndoCloseStack::handle(ctx).as_ref(ctx).is_empty())
+                .with_disabled(!UndoCloseStack::handle(ctx).as_ref(ctx).can_reopen())
                 .into_item(),
         );
 
@@ -8899,9 +8909,15 @@ impl Workspace {
         search_query: Option<&str>,
         ctx: &mut ViewContext<Self>,
     ) {
+        // While the host has the settings file open, settings would show values the file is
+        // about to replace, so the host asks to close the file and reopens settings at `page`.
+        #[cfg(target_family = "wasm")]
+        if crate::platform::wasm::settings_pane_held_by_host(page.map(|page| page.slug())) {
+            return;
+        }
+
         // Ensure there is only one settings pane per window
-        let settings_pane_manager = SettingsPaneManager::handle(ctx);
-        if let Some(locator) = settings_pane_manager.as_ref(ctx).find_pane(ctx.window_id()) {
+        if let Some(locator) = self.settings_pane_to_focus(ctx) {
             // Update the page and/or search query if specified. The search query
             // must be applied even when no page is given (e.g. `warp://settings?q=`)
             // so an already-open settings tab reflects the new query.
@@ -8945,6 +8961,24 @@ impl Workspace {
             Some("Settings".to_owned()),
             ctx,
         );
+    }
+
+    /// Closes this window's settings tab, for the host when it opens the settings file.
+    #[cfg(target_family = "wasm")]
+    pub fn close_settings_pane(&mut self, ctx: &mut ViewContext<Self>) {
+        // A settings tab in a hidden thread's set closes there, and only one in the shown tabs is
+        // left to close here
+        if let Some(locator) = self.settings_pane_to_focus(ctx) {
+            self.close_pane(locator.pane_group_id, locator.pane_id, ctx);
+        }
+    }
+
+    /// Opens settings at the page with `slug` (or the default page), for the host after it
+    /// closed the settings file.
+    #[cfg(target_family = "wasm")]
+    pub fn open_settings_pane_from_host(&mut self, slug: &str, ctx: &mut ViewContext<Self>) {
+        self.close_all_overlays(ctx);
+        self.open_settings_pane(SettingsSection::from_slug(slug), None, ctx);
     }
 
     /// Open a file from the given session as a notebook pane.
@@ -12467,9 +12501,10 @@ impl Workspace {
         // live pane already moved back.
         if add_to_undo_stack && !re_adopted {
             let handle = ctx.handle();
+            let tab_set = self.tab_sets.shown_key().map(ToOwned::to_owned);
             UndoCloseStack::handle(ctx).update(ctx, |stack, ctx| {
                 log::info!("storing data for closed tab");
-                stack.handle_tab_closed(handle, index, tab_data, ctx);
+                stack.handle_tab_closed(handle, index, tab_data, tab_set, ctx);
             });
         }
 
@@ -16353,6 +16388,9 @@ impl Workspace {
         event: &pane_group::Event,
         ctx: &mut ViewContext<Self>,
     ) {
+        if self.handle_hidden_tab_set_event(&pane_group, event, ctx) {
+            return;
+        }
         match event {
             pane_group::Event::AppStateChanged => {
                 ctx.dispatch_global_action("workspace:save_app", ());
@@ -16411,6 +16449,9 @@ impl Workspace {
                 if let Some(tab_index) = tab {
                     self.close_tab(tab_index, true, *add_to_undo_stack, ctx);
                 }
+            }
+            pane_group::Event::ThreadClosed { pane_id } => {
+                self.handle_thread_closed(&pane_group, *pane_id, ctx);
             }
             pane_group::Event::PaneTitleUpdated => {
                 self.update_window_title(ctx);
@@ -17383,7 +17424,7 @@ impl Workspace {
                             pane_id: *pane_id,
                         };
                         toast = toast.with_on_body_click(move |ctx| {
-                            ctx.dispatch_typed_action(&WorkspaceAction::FocusPane(locator));
+                            ctx.dispatch_typed_action(&WorkspaceAction::FocusNotifiedPane(locator));
                         });
                     }
                     toast_stack.add_ephemeral_toast(toast, ctx);
@@ -22552,13 +22593,14 @@ impl Workspace {
                     icon: Some(Icon::Agent),
                     more_info_button_action: None,
                 });
+        let can_open_settings_file = crate::settings_view::can_open_settings_file();
         Some(WorkspaceBannerFields {
             banner_type: WorkspaceBanner::InvalidSettings,
             severity: BannerSeverity::Warning,
             heading: Some(heading),
             description,
             secondary_button,
-            button: (!cfg!(feature = "terminal_only")).then(|| WorkspaceBannerButtonDetails {
+            button: can_open_settings_file.then(|| WorkspaceBannerButtonDetails {
                 text: "Open file".to_owned(),
                 action: WorkspaceAction::OpenSettingsFile,
                 variant: BannerButtonVariant::Outlined,
@@ -25840,6 +25882,9 @@ impl TypedActionView for Workspace {
             FocusPane(locator) => {
                 self.focus_pane(*locator, ctx);
             }
+            FocusNotifiedPane(locator) => {
+                self.focus_notified_pane(*locator, ctx);
+            }
             StartNewConversation { terminal_view_id } => {
                 Self::set_pending_query_state_for_terminal_view(
                     *terminal_view_id,
@@ -28344,8 +28389,11 @@ impl View for Workspace {
     }
 
     fn on_focus(&mut self, focus_ctx: &FocusContext, ctx: &mut ViewContext<Self>) {
-        if focus_ctx.is_self_focused() {
-            self.focus_active_tab(ctx);
+        match focus_ctx {
+            FocusContext::SelfFocused => self.focus_active_tab(ctx),
+            FocusContext::DescendentFocused(view_id) => {
+                self.refocus_if_hidden_tab_set_focused(*view_id, ctx);
+            }
         }
     }
 

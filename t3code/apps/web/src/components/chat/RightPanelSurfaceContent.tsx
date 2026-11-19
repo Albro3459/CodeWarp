@@ -67,6 +67,8 @@ export function RightPanelSurfaceContent(props: {
   readonly environmentId: EnvironmentId;
   readonly visible: boolean;
   readonly composerDraftTarget: ScopedThreadRef | DraftId;
+  /** The route is an unsent draft. A queued-run edit's composer target is a DraftId too */
+  readonly draftRoute: boolean;
   readonly keybindings: ResolvedKeybindingsConfig;
   readonly configuredPreviewUrls: ReadonlyArray<string>;
   readonly workspaceMutationId: string | null;
@@ -203,10 +205,14 @@ export function RightPanelSurfaceContent(props: {
         </Suspense>
       );
     case "warp":
-      // No key: the slot only reports a place for the one iframe every thread shares
+      // No React key: the slot only reports a place for the one iframe every thread shares. The
+      // thread id alone keys its tabs: Warp runs only on this page's environment, and a draft keeps
+      // its thread id once sent
       return (
         <Suspense fallback={null}>
           <WarpSurface
+            threadRef={threadRef}
+            isDraft={props.draftRoute}
             cwd={props.files.workspaceRoot ?? null}
             visible={visible}
             keybindings={props.keybindings}

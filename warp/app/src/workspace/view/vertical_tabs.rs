@@ -1481,6 +1481,8 @@ fn render_detail_kind_badge_icon(
                 // Local agent conversation: use the Warp agent logo glyph to
                 // match the icon-with-status rendering for the tab row.
                 WarpIcon::Agent
+            } else if terminal_view.is_ssh_session(app) {
+                WarpIcon::Globe
             } else {
                 WarpIcon::Terminal
             };
@@ -1490,7 +1492,7 @@ fn render_detail_kind_badge_icon(
                 // sidecar context, so use the main text color to stay visible
                 // on both dark and light themes.
                 WarpIcon::Agent => theme.main_text_color(theme.background()),
-                WarpIcon::Terminal => disabled_text,
+                WarpIcon::Terminal | WarpIcon::Globe => disabled_text,
                 _ => sub_text,
             };
             icon.to_warpui_icon(color).finish()
@@ -3353,9 +3355,14 @@ fn resolve_icon_with_status_variant(
             match terminal_view_agent_icon_variant(terminal_view, app) {
                 Some(variant) => variant,
                 _ => {
-                    // Plain terminal: use foreground color per design spec
+                    // Plain terminal: use foreground color per design spec. A globe marks a
+                    // shell on another machine over SSH.
                     IconWithStatusVariant::Neutral {
-                        icon: WarpIcon::Terminal,
+                        icon: if terminal_view.is_ssh_session(app) {
+                            WarpIcon::Globe
+                        } else {
+                            WarpIcon::Terminal
+                        },
                         icon_color: main_text,
                     }
                 }

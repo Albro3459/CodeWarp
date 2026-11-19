@@ -24,6 +24,7 @@ import { HttpRouter, HttpServer } from "effect/http";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as WarpBlocks from "./WarpBlocks.ts";
 import * as WarpHost from "./WarpHost.ts";
 import * as WarpHttp from "./WarpHttp.ts";
 import * as WarpLayout from "./WarpLayout.ts";
@@ -46,6 +47,8 @@ const fakeStore = (initial: WarpSettings.SettingsEntries | null, loadError?: Err
     let beforeLoad: (() => void) | undefined;
     let held: Promise<void> | undefined;
     let saveError: Error | undefined;
+    let fileWrite: WarpSettings.SettingsFileWrite = { status: "saved" };
+    const fileWrites: Array<{ name: string; text: string; expected: string }> = [];
     let closes = 0;
     const store: WarpSettings.SettingsStore = {
       load: async () => {
@@ -59,6 +62,10 @@ const fakeStore = (initial: WarpSettings.SettingsEntries | null, loadError?: Err
         if (saveError) throw saveError;
         await held;
         emit(changes, origin);
+      },
+      writeFile: async (name, text, expected) => {
+        fileWrites.push({ name, text, expected });
+        return fileWrite;
       },
       subscribe: (listener) => {
         listeners.add(listener);
@@ -77,6 +84,10 @@ const fakeStore = (initial: WarpSettings.SettingsEntries | null, loadError?: Err
       unsubscribed,
       emit,
       closes: () => closes,
+      fileWrites,
+      answerFileWrites: (write: WarpSettings.SettingsFileWrite) => {
+        fileWrite = write;
+      },
       failSaves: (error: Error) => {
         saveError = error;
       },
@@ -146,12 +157,23 @@ const warpRoutes = (settings: WarpSettings.WarpSettings["Service"]) =>
         hostPage: Effect.succeed("<p>"),
         bundleFile: () => Effect.die("bundleFile must not run"),
         ensure: Effect.die("ensure must not run"),
+        awaitReplaced: () => Effect.die("awaitReplaced must not run"),
+        closeThread: () => Effect.die("closeThread must not run"),
+      }),
+    ),
+    Layer.provide(
+      Layer.succeed(WarpBlocks.WarpBlocks, {
+        get: () => Effect.die("get must not run"),
+        add: () => Effect.die("add must not run"),
+        remove: () => Effect.die("remove must not run"),
+        copy: () => Effect.die("copy must not run"),
       }),
     ),
     Layer.provide(
       Layer.succeed(WarpLayout.WarpLayout, {
         get: () => Effect.succeed("{}"),
         put: () => Effect.die("put must not run"),
+        restore: () => Effect.die("restore must not run"),
         list: Effect.succeed([]),
       }),
     ),
@@ -480,6 +502,86 @@ it.layer(
       yield* Deferred.succeed(revoked, undefined);
       yield* page.closed;
       yield* Queue.take(fake.unsubscribed);
+    }),
+  );
+
+  it.effect("saves a settings file for a session with terminal:operate and settings:write", () =>
+    Effect.gen(function* () {
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      const fake = yield* fakeStore({});
+      const settings = yield* makeSettings(fake.store);
+      const edit = {
+        name: "settings.toml",
+        path: `${stateDir}/warp/settings/settings.toml`,
+        expected: "[a]\n",
+        contents: "[b]\n",
+      };
+      const put = (body: unknown) => ({ method: "PUT", body: JSON.stringify(body) });
+      const route = "/api/warp/settings/file";
+
+      const anonymous = yield* webHandler(
+        settings,
+        [],
+        new EnvironmentAuth.ServerAuthMissingCredentialError({}),
+      );
+      expect((yield* anonymous(route, put(edit))).status).toBe(401);
+      const viewer = yield* webHandler(settings, [AuthSettingsWriteScope]);
+      expect((yield* viewer(route, put(edit))).status).toBe(403);
+      const reader = yield* webHandler(settings, [AuthTerminalOperateScope]);
+      expect((yield* reader(route, put(edit))).status).toBe(403);
+      const unset = yield* webHandler(yield* makeSettings(fake.store, {}), WRITER);
+      expect((yield* unset(route, put(edit))).status).toBe(503);
+      expect(fake.fileWrites).toEqual([]);
+
+      const writer = yield* webHandler(settings, WRITER);
+      for (const body of [
+        { ...edit, name: "entries.json", path: `${stateDir}/warp/settings/entries.json` },
+        { ...edit, contents: 1 },
+        { name: edit.name, path: edit.path, contents: edit.contents },
+        { ...edit, contents: "x".repeat(1024 * 1024 + 1) },
+        "not an edit",
+      ]) {
+        expect((yield* writer(route, put(body))).status).toBe(400);
+      }
+      expect((yield* writer(route, { method: "PUT", body: "{" })).status).toBe(400);
+      const tooLarge = yield* writer(route, {
+        method: "PUT",
+        body: "x".repeat(4 * 1024 * 1024 + 1),
+      });
+      expect(tooLarge.status).toBe(413);
+      // The server writes only its own file, whatever path the client read
+      for (const path of [
+        "/tmp/settings.toml",
+        `${stateDir}/warp/settings/keybindings.yaml`,
+        `${stateDir}/warp/settings/../settings/settings.toml`,
+      ]) {
+        expect((yield* writer(route, put({ ...edit, path }))).status).toBe(404);
+      }
+      expect(fake.fileWrites).toEqual([]);
+
+      expect((yield* writer(route, put(edit))).status).toBe(204);
+      expect(fake.fileWrites).toEqual([
+        { name: "settings.toml", text: "[b]\n", expected: "[a]\n" },
+      ]);
+      const keybindings = {
+        ...edit,
+        name: "keybindings.yaml",
+        path: `${stateDir}/warp/settings/keybindings.yaml`,
+      };
+      expect((yield* writer(route, put(keybindings))).status).toBe(204);
+      expect(fake.fileWrites.at(-1)?.name).toBe("keybindings.yaml");
+
+      fake.answerFileWrites({ status: "conflict", current: "[c]\n" });
+      const conflict = yield* writer(route, put(edit));
+      expect(conflict.status).toBe(409);
+      expect(yield* Effect.promise(() => conflict.json())).toEqual({ current: "[c]\n" });
+
+      fake.answerFileWrites({ status: "invalid", message: "Invalid TOML at line 1" });
+      const invalid = yield* writer(route, put(edit));
+      expect(invalid.status).toBe(422);
+      expect(yield* Effect.promise(() => invalid.json())).toEqual({
+        message: "Invalid TOML at line 1",
+      });
     }),
   );
 });

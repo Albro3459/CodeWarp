@@ -13,8 +13,8 @@
 #     onboarding and sign-in slide images, which embedded builds never show
 #   - the wasm and the fallback fonts ship brotli-compressed as <file>.br; server.js
 #     serves them with Content-Encoding: br, and precompressed.json lists their decoded sizes
-# Linux targets need node-pty built on Linux (prebuilds/linux-<arch>/pty.node; built on Rocky
-# Linux 8, glibc 2.28, as VS Code requires).
+# Linux targets use node-pty's own prebuilds/linux-<arch>, unless they don't run on Rocky Linux 8
+# (glibc 2.28, as VS Code requires); see scripts/linux-node-pty.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 TARGET="${1:-darwin-arm64}"

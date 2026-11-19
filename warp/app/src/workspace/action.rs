@@ -553,6 +553,8 @@ pub enum WorkspaceAction {
     },
     /// Focus a specific pane by its locator (pane_group_id and pane_id).
     FocusPane(PaneViewLocator),
+    /// Focus the pane a clicked notification came from, showing its host thread first.
+    FocusNotifiedPane(PaneViewLocator),
     /// Start a new AI conversation in a terminal view. This sets the pending query state
     /// to default and focuses the terminal view.
     StartNewConversation {
@@ -1168,6 +1170,7 @@ impl WorkspaceAction {
             | FocusTerminalViewInWorkspace { .. }
             | MoveAgentConversationToHost { .. }
             | FocusPane(..)
+            | FocusNotifiedPane(..)
             | ShiftSelectTabRange { .. }
             | ToggleTabMultiSelection { .. }
             | ClearTabMultiSelection

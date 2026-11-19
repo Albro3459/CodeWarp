@@ -649,6 +649,10 @@ impl RightPanelView {
     ) {
         let pane_group_id = pane_group.id();
 
+        // Called on every tab activation, often for the pane group it already has
+        if let Some(previous) = &self.active_pane_group {
+            ctx.unsubscribe_to_view(previous);
+        }
         // Subscribe to pane group events so we can recompute terminal
         // availability when terminal state changes (e.g. command
         // starts/finishes).

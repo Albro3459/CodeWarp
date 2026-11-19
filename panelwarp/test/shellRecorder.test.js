@@ -256,3 +256,123 @@ test('an SSH session that ended while no page showed it is kept for the next pag
   );
   assert.equal(recorder.running, false);
 });
+
+const NEXT_PROMPT_HOOK = hook('Precmd', { pwd: '/Users/me', exit_code: 0 });
+
+test('a block that ended while no page showed the shell is replayed only to the page that takes it over', () => {
+  const preexec = hook('Preexec', { command: 'sleep 8; echo done' });
+  const recorder = shellOutput(BOOTSTRAP, PROMPT_HOOK, PROMPT, INPUT_BUFFER, 'sleep 8; echo done\r\n', preexec);
+  const ending = ['done\r\n', hook('CommandFinished', { exit_code: 0 }), NEXT_PROMPT_HOOK, PROMPT];
+  for (const chunk of ending) recorder.record(Buffer.from(chunk, 'latin1'), false);
+
+  assert.equal(
+    replayed(recorder),
+    BOOTSTRAP + PROMPT_HOOK + PROMPT + 'sleep 8; echo done\r\n' + preexec + ending.join(''),
+  );
+  recorder.markSeen();
+  assert.equal(replayed(recorder), BOOTSTRAP + NEXT_PROMPT_HOOK + PROMPT);
+  // The page leaves before its next prompt, and a later page gets the same
+  recorder.record(Buffer.from(INPUT_BUFFER, 'latin1'), true);
+  recorder.markSeen();
+  assert.equal(replayed(recorder), BOOTSTRAP + NEXT_PROMPT_HOOK + PROMPT);
+  assert.equal(recorder.running, false);
+});
+
+test("a command still running when a page takes the shell over keeps its output", () => {
+  const preexec = hook('Preexec', { command: 'sleep 60' });
+  const recorder = shellOutput(BOOTSTRAP, PROMPT_HOOK, PROMPT, INPUT_BUFFER, 'sleep 60\r\n', preexec);
+  recorder.record(Buffer.from('still sleeping', 'latin1'), false);
+  const before = replayed(recorder);
+
+  recorder.markSeen();
+  assert.equal(replayed(recorder), before);
+  assert.equal(replayed(recorder), BOOTSTRAP + PROMPT_HOOK + PROMPT + 'sleep 60\r\n' + preexec + 'still sleeping');
+  assert.equal(recorder.running, true);
+});
+
+test('output after the latest unseen prompt is kept when a page takes the shell over', () => {
+  const recorder = shellOutput(BOOTSTRAP, PROMPT_HOOK, PROMPT, INPUT_BUFFER, 'make &\r\n', hook('Preexec', { command: 'make &' }));
+  const ending = [hook('CommandFinished', { exit_code: 0 }), NEXT_PROMPT_HOOK, PROMPT, 'build done\r\n'];
+  for (const chunk of ending) recorder.record(Buffer.from(chunk, 'latin1'), false);
+
+  recorder.markSeen();
+  assert.equal(replayed(recorder), BOOTSTRAP + NEXT_PROMPT_HOOK + PROMPT + 'build done\r\n');
+});
+
+test('a prompt the size cap already dropped leaves the replay as it was', () => {
+  const preexec = hook('Preexec', { command: 'yes' });
+  const recorder = shellOutput(BOOTSTRAP, PROMPT_HOOK, PROMPT, INPUT_BUFFER, 'yes\r\n', preexec, 'y\n'.repeat(200 * 1024));
+  for (const chunk of [hook('CommandFinished', { exit_code: 0 }), NEXT_PROMPT_HOOK, PROMPT]) {
+    recorder.record(Buffer.from(chunk, 'latin1'), false);
+  }
+  for (let i = 0; i < 5; i++) recorder.record(Buffer.from('x'.repeat(1024 * 1024), 'latin1'), false);
+  const before = replayed(recorder);
+  assert.ok(!before.includes(NEXT_PROMPT_HOOK));
+
+  recorder.markSeen();
+  assert.equal(replayed(recorder), before);
+});
+
+test('an SSH command that ended while no page showed it is replayed once, with the SSH session', () => {
+  const preexec = hook('Preexec', { ...REMOTE, command: 'sleep 5' });
+  const recorder = sshSession(REMOTE_INPUT_BUFFER, 'sleep 5\r\n', preexec);
+  const nextRemotePromptHook = hook('Precmd', { ...REMOTE, pwd: '/home/ubuntu', exit_code: 0 });
+  const ending = ['woke\r\n', hook('CommandFinished', { ...REMOTE, exit_code: 0 }), nextRemotePromptHook, REMOTE_PROMPT];
+  for (const chunk of ending) recorder.record(Buffer.from(chunk, 'latin1'), false);
+  const sshStart = BOOTSTRAP + PROMPT_HOOK + PROMPT + SSH_START.join('');
+
+  assert.equal(replayed(recorder), sshStart + REMOTE_PROMPT_HOOK + REMOTE_PROMPT + 'sleep 5\r\n' + preexec + ending.join(''));
+  recorder.markSeen();
+  assert.equal(replayed(recorder), sshStart + nextRemotePromptHook + REMOTE_PROMPT);
+});
+
+test('leaving SSH while no page showed it is replayed once, as the local prompt', () => {
+  const recorder = sshSession(REMOTE_INPUT_BUFFER);
+  const ending = ['Connection to server closed.\r\n', hook('CommandFinished', { exit_code: 255 }), PROMPT_HOOK, PROMPT];
+  for (const chunk of ending) recorder.record(Buffer.from(chunk, 'latin1'), false);
+
+  recorder.markSeen();
+  assert.equal(replayed(recorder), BOOTSTRAP + PROMPT_HOOK + PROMPT);
+  assert.equal(recorder.running, false);
+});
+
+// Sessions Warp bootstraps inside the shell, as output that fakes them would print them
+function nestedSessions(count, padding = '') {
+  const chunks = [];
+  for (let i = 0; i < count; i++) {
+    const session = { session_id: 1000 + i };
+    chunks.push(padding, hook('InitShell', session), hook('Bootstrapped', session));
+  }
+  return chunks;
+}
+
+test('nesting up to the limit keeps the shell adoptable', () => {
+  const recorder = shellOutput(BOOTSTRAP, PROMPT_HOOK, PROMPT, ...nestedSessions(16));
+  assert.equal(recorder.nested.length, 16);
+  assert.notEqual(recorder.replay(), null);
+});
+
+test('output faking deeper nesting makes the shell not adoptable and frees its memory', () => {
+  const recorder = shellOutput(BOOTSTRAP, PROMPT_HOOK, PROMPT, ...nestedSessions(17));
+  assert.equal(recorder.replay(), null);
+  assert.deepEqual(recorder.nested, []);
+  assert.deepEqual(recorder.bootstrap, []);
+  // Later output isn't kept either
+  recorder.record(Buffer.from('more output'), true);
+  assert.equal(recorder.tailHeadBytes + recorder.tailRestBytes, 0);
+});
+
+test('output faking nested sessions with large starts is capped by size', () => {
+  const recorder = shellOutput(BOOTSTRAP, PROMPT_HOOK, PROMPT, ...nestedSessions(3, 'x'.repeat(3 * 1024 * 1024)));
+  assert.equal(recorder.replay(), null);
+  assert.equal(recorder.nestedBytes, 0);
+});
+
+test('leaving nested sessions gives their bytes back to the budget', () => {
+  const recorder = shellOutput(BOOTSTRAP, PROMPT_HOOK, PROMPT, ...nestedSessions(2, 'x'.repeat(1024)));
+  assert.ok(recorder.nestedBytes > 2048);
+  recorder.record(Buffer.from(hook('CommandFinished', { exit_code: 0 }) + PROMPT_HOOK + PROMPT, 'latin1'), true);
+  assert.equal(recorder.nested.length, 0);
+  assert.equal(recorder.nestedBytes, 0);
+  assert.notEqual(recorder.replay(), null);
+});

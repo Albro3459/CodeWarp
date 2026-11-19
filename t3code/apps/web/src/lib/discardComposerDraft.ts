@@ -12,17 +12,21 @@ import {
 import { showThreadUndoNotice } from "../hooks/showThreadUndoNotice";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { releaseDraftAttachments } from "./attachmentUploadQueue";
+import { beginWarpDraftDiscard, endWarpDraftDiscard } from "../components/warp/warpDraftCleanup";
 
 export function discardComposerDraft(target: ComposerThreadTarget): void {
   const store = useComposerDraftStore.getState();
   const key = resolveComposerDraftKey(store, target);
-  const draft = key === null ? undefined : store.draftsByThreadKey[key];
-  if (key === null || !draft) return;
+  if (key === null) return;
+  const draft = store.draftsByThreadKey[key];
   const session = store.draftThreadsByThreadKey[key];
+  const discardsSession = typeof target === "string";
+  // An empty draft kept for its Warp shells can have a session and no composer state
+  if (!draft && !(discardsSession && session)) return;
   const logicalProjectKeys = Object.entries(store.logicalProjectDraftThreadKeyByLogicalProjectKey)
     .filter(([, draftKey]) => draftKey === key)
     .map(([logicalProjectKey]) => logicalProjectKey);
-  const discardsSession = typeof target === "string";
+  const warpThreadId = discardsSession ? session?.threadId : undefined;
 
   const claim = ThreadUndo.begin("discard", key);
   // The composer may key attachments by the target or by its resolved draft id; a late
@@ -30,12 +34,15 @@ export function discardComposerDraft(target: ComposerThreadTarget): void {
   cancelPreparingComposerImages(composerTargetKey(target));
   cancelPreparingComposerImages(key);
   if (discardsSession) {
+    // The store's watcher runs inside clearDraftThread and must see the discard
+    if (warpThreadId) beginWarpDraftDiscard(warpThreadId);
     store.clearDraftThread(target);
   } else {
     store.clearComposerContent(target);
   }
 
   const releaseDiscardedDraft = () => {
+    if (!draft) return;
     releaseDraftAttachments([...draft.images, ...draft.files]);
     // Draft-session removal already revoked these previews.
     if (!discardsSession) {
@@ -53,8 +60,11 @@ export function discardComposerDraft(target: ComposerThreadTarget): void {
       const current = useComposerDraftStore.getState().draftsByThreadKey[key];
       if (current && composerDraftHasUserContent(current)) {
         releaseDiscardedDraft();
+        // The draft stays discarded, so its shells close now instead of at the next sweep
+        if (warpThreadId) endWarpDraftDiscard(warpThreadId, true);
         return AsyncResult.failure(Cause.fail(new Error("The draft has new content.")));
       }
+      if (warpThreadId) endWarpDraftDiscard(warpThreadId, false);
       useComposerDraftStore.setState((state) => {
         const logicalProjectDraftThreadKeyByLogicalProjectKey = {
           ...state.logicalProjectDraftThreadKeyByLogicalProjectKey,
@@ -63,19 +73,21 @@ export function discardComposerDraft(target: ComposerThreadTarget): void {
           logicalProjectDraftThreadKeyByLogicalProjectKey[logicalProjectKey] ??= key;
         }
         return {
-          draftsByThreadKey: {
-            ...state.draftsByThreadKey,
-            [key]: discardsSession
-              ? {
-                  ...draft,
-                  images: draft.images.map((image) =>
-                    image.previewUrl.startsWith("blob:")
-                      ? { ...image, previewUrl: URL.createObjectURL(image.file) }
-                      : image,
-                  ),
-                }
-              : draft,
-          },
+          draftsByThreadKey: draft
+            ? {
+                ...state.draftsByThreadKey,
+                [key]: discardsSession
+                  ? {
+                      ...draft,
+                      images: draft.images.map((image) =>
+                        image.previewUrl.startsWith("blob:")
+                          ? { ...image, previewUrl: URL.createObjectURL(image.file) }
+                          : image,
+                      ),
+                    }
+                  : draft,
+              }
+            : state.draftsByThreadKey,
           draftThreadsByThreadKey: session
             ? { ...state.draftThreadsByThreadKey, [key]: session }
             : state.draftThreadsByThreadKey,
@@ -84,6 +96,9 @@ export function discardComposerDraft(target: ComposerThreadTarget): void {
       });
       return AsyncResult.success(undefined);
     },
-    commit: releaseDiscardedDraft,
+    commit: () => {
+      releaseDiscardedDraft();
+      if (warpThreadId) endWarpDraftDiscard(warpThreadId, true);
+    },
   });
 }

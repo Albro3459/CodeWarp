@@ -100,6 +100,8 @@ pub enum ExitReason {
     ProcessKilled,
     /// Shell could not be found/determined
     ShellNotFound,
+    /// The host ended the shell because the thread it belongs to was archived or deleted
+    ThreadClosed,
 }
 /// Validates and decodes in-band command output sent via `warp_send_generator_output_osc_message`.
 /// Upon success, returns the string content of the generator output. The OSC payload is expected

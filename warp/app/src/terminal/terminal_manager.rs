@@ -33,6 +33,10 @@ pub trait TerminalManager: Any {
     /// [`DetachType::Moved`] and clean up only on [`DetachType::Closed`].
     fn on_view_detached(&self, _detach_type: DetachType, _app: &mut AppContext) {}
 
+    /// Closes the connection to a shell that keeps running without this terminal, for good. Only
+    /// remote PTYs have one.
+    fn disconnect(&self, _app: &mut AppContext) {}
+
     /// Returns this [`TerminalManager`] as an [`Any`], to support downcasting.
     fn as_any(&self) -> &dyn Any;
 

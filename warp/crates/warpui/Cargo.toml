@@ -169,6 +169,7 @@ wgpu.workspace = true
 global-hotkey = "0.7.0"
 
 [target.'cfg(target_family = "wasm")'.dependencies]
+chrono.workspace = true
 gloo.workspace = true
 js-sys = "0.3.69"
 wasm-bindgen.workspace = true

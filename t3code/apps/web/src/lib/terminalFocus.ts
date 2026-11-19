@@ -37,7 +37,7 @@ interface TerminalFocusTarget {
 }
 
 const focusTargets = new Set<TerminalFocusTarget>();
-const lastThreadFocus = new Map<string, "composer" | { terminalId: string }>();
+const lastThreadFocus = new Map<string, "composer" | "warp" | { terminalId: string }>();
 // One request at a time: the newest terminal the user asked for wins, so an
 // older request never fires later and steals focus.
 let pendingFocus: { readonly threadKey: string; readonly terminalId: string } | null = null;
@@ -121,15 +121,30 @@ export function focusPanelTerminalAfterClose(
  * instead of focusing the drawer.
  */
 export function focusTerminalOnNavigation(threadRef: ScopedThreadRef, terminalId: string): void {
-  const threadKey = scopedThreadKey(threadRef);
-  navigationRequestThreadKey = threadKey === enteredThreadKey ? null : threadKey;
+  keepFocusOnNavigation(threadRef);
   focusTerminal(threadRef, terminalId);
 }
 
-/** Restores composer or terminal focus; explicit terminal navigation takes precedence. */
+/**
+ * For a handler that may navigate to the thread and focuses something there itself, like Warp
+ * for a click on one of its notifications. That thread's entry then leaves the focus alone.
+ */
+export function keepFocusOnNavigation(threadRef: ScopedThreadRef): void {
+  const threadKey = scopedThreadKey(threadRef);
+  navigationRequestThreadKey = threadKey === enteredThreadKey ? null : threadKey;
+}
+
+/**
+ * Restores composer, terminal or Warp focus; explicit terminal navigation takes precedence.
+ * `focusWarp` returns false where Warp can't take the focus.
+ */
 export function restoreFocusOnThreadEnter(
   threadRef: ScopedThreadRef,
-  content: { readonly root: HTMLElement; readonly focusComposer: () => void },
+  content: {
+    readonly root: HTMLElement;
+    readonly focusComposer: () => void;
+    readonly focusWarp?: (() => boolean) | null;
+  },
 ): () => void {
   const threadKey = scopedThreadKey(threadRef);
   const requestedByHandler =
@@ -148,6 +163,9 @@ export function restoreFocusOnThreadEnter(
     if (terminal) {
       if (scopedThreadKey(terminal.threadRef) === threadKey)
         lastThreadFocus.set(threadKey, { terminalId: terminal.terminalId });
+    } else if (element.matches("[data-warp-frame]")) {
+      // Warp's one iframe sits on document.body and shows the entered thread's tabs
+      lastThreadFocus.set(threadKey, "warp");
     } else if (
       content.root.contains(element) &&
       element.closest('[data-workspace-area="composer"]')
@@ -155,26 +173,36 @@ export function restoreFocusOnThreadEnter(
       lastThreadFocus.set(threadKey, "composer");
     }
   };
+  const view = content.root.ownerDocument.defaultView;
+  // Focus entering an iframe like Warp's fires no focusin here, only a blur on the window, before
+  // the active element changes
+  let blurTimer: ReturnType<typeof setTimeout> | undefined;
+  const rememberAfterBlur = () => {
+    blurTimer = setTimeout(remember);
+  };
   content.root.ownerDocument.addEventListener("focusin", remember);
+  view?.addEventListener("blur", rememberAfterBlur);
   if (!requestedByHandler) {
     const drawer = selectThreadTerminalUiState(
       useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
       threadRef,
     );
     const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef);
-    const panelTerminal = panel.isOpen
+    const panelSurface = panel.isOpen
       ? panel.surfaces.find((surface) => surface.id === panel.activeSurfaceId)
       : null;
     if (previous === "composer") {
       content.focusComposer();
+    } else if (previous === "warp" && panelSurface?.kind === "warp" && content.focusWarp?.()) {
+      // Warp takes it once it shows this thread's tabs
     } else if (
-      previous &&
+      typeof previous === "object" &&
       ((drawer.terminalOpen &&
         drawer.terminalGroups
           .find((group) => group.id === drawer.activeTerminalGroupId)
           ?.terminalIds.includes(previous.terminalId)) ||
-        (panelTerminal?.kind === "terminal" &&
-          panelTerminal.terminalIds.includes(previous.terminalId)))
+        (panelSurface?.kind === "terminal" &&
+          panelSurface.terminalIds.includes(previous.terminalId)))
     ) {
       focusTerminal(threadRef, previous.terminalId);
     } else if (drawer.terminalOpen && drawer.activeTerminalId) {
@@ -184,6 +212,8 @@ export function restoreFocusOnThreadEnter(
   if (requestedByHandler) remember();
   return () => {
     content.root.ownerDocument.removeEventListener("focusin", remember);
+    view?.removeEventListener("blur", rememberAfterBlur);
+    clearTimeout(blurTimer);
     // A handler navigating elsewhere marks its target before this cleanup runs.
     if (enteredThreadKey === threadKey) enteredThreadKey = null;
   };

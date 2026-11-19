@@ -2,15 +2,32 @@
 //
 // PTY protocol (see warp app/src/terminal/remote_tty/event_loop.rs):
 //   - client connects to ws://127.0.0.1:<ptyPort>/create?[token=T&]shell=S&num_rows=R&num_cols=C
-//     [&shell_path=P][&default_cwd=D][&cwd=C][&pane=U] (`shell` tells Warp which bootstrap to use;
-//     the server runs `shell_path`, else its default shell; a restored tab asks for `cwd`; `pane`
-//     is Warp's pane uuid, see "Adoption" below)
+//     [&shell_path=P][&default_cwd=D][&cwd=C][&pane=U][&thread=K][&page=G] (`shell` tells Warp
+//     which bootstrap to use; the server runs `shell_path`, else its default shell; a restored tab
+//     asks for `cwd`; `pane` is Warp's pane uuid, see "Adoption" below; `thread` is T3's thread and
+//     `page` the browser tab showing it, see "Control")
 //   - binary frames carry raw PTY bytes in both directions
 //   - text frames from the client are JSON resize events: {width, height, width_px, height_px}
 //     where width/height are columns/rows, or {"close": true} when the pane was closed for good
 //     (the shell is ended)
-//   - text frames from the server are JSON control messages: {"session": id}, {"exited": code},
-//     "password_prompt" (see watchPasswordPrompts), and {"adopt": ...} / "adopted" (below)
+//   - text frames from the server are JSON control messages: {"session": id}, {"exited": code}
+//     (128 + the signal for a shell a signal ended, 1 for one that couldn't start),
+//     "password_prompt" (see watchPasswordPrompts), {"adopt": ...} / "adopted" and "thread_closed"
+//     (below)
+// Lease: a page connects to ws://127.0.0.1:<ptyPort>/lease?[token=T] and sends {"panes": [...]},
+// every pane id in its saved layout, again after every save. A detached shell whose pane an open
+// lease lists has no timeout, so a page keeps the shells of its threads that have no socket. `{}`
+// is a keepalive. Each list is also sent on to the previous builds' PTY hosts (docs/thread-tabs-plan.md,
+// "Lease")
+// Control: only T3's server connects to ws://127.0.0.1:<ptyPort>/control?token=T, never a page, and
+// never without the token. It sends {"closeThread": {"thread": key, "page"?: id}} and gets
+// {"closed": [pane, ...]} back once those shells have exited: every shell spawned or adopted with
+// `thread=<key>` is killed, only those last spawned or adopted with `page=<id>` when `page` is given
+// (a discarded draft), and its page gets "thread_closed" after the shell's last output, then the
+// usual {"exited": code}. Previous builds get the same message, and their panes are in the answer.
+// A build from before `page` refuses it, so it closes nothing there. A page reattaching with `session=` to a shell that ended in the last
+// ENDED_SESSION_MS gets those last messages instead of a 404 (docs/thread-tabs-plan.md, "Archive
+// and delete")
 // Adoption: shells outlive the page (daemon.js keeps this server running across VS Code window
 // reloads). When a reloaded page asks for a pane whose shell is still running and detached, it
 // gets that shell instead of a new one: {"adopt": {"session", "session_ids"}}, the shell's
@@ -58,10 +75,18 @@ const FALLBACK_FONTS_DIR = path.join(__dirname, 'media', 'fallback-fonts');
 // A shell whose page disconnected (sleep, network change) waits this long for it to reattach,
 // buffering up to DETACHED_BUFFER_BYTES of output meanwhile.
 const DETACHED_TIMEOUT_MS = 10 * 60 * 1000;
+const PANE = /^[0-9a-f]{1,64}$/;
 // How long a page asking for a pane waits for the page that still has it to let go. A reloaded
 // page (T3's "Reload Warp", a page reload) can connect before its old socket has closed
 const DETACH_WAIT_MS = 1500;
 const DETACHED_BUFFER_BYTES = 2 * 1024 * 1024;
+// A page whose socket was down when its shell ended still gets the exit when it reattaches
+const ENDED_SESSION_MS = 5 * 60 * 1000;
+// A shell of a closed thread that hasn't exited after SIGHUP gets SIGKILL this long after
+const CLOSE_GRACE_MS = 2000;
+// How long closing a thread waits for each previous build's answer, which comes once its shells
+// have exited
+const CONTROL_FORWARD_TIMEOUT_MS = CLOSE_GRACE_MS + 3000;
 
 // PTY reads (1 KB at most on macOS) that arrive together go out as one frame, since the page
 // handles each frame as its own task. After a quiet spell a frame leaves on the next event loop
@@ -93,6 +118,11 @@ function existingDirectory(dir) {
 }
 
 const isOpen = (ws) => ws?.readyState === 1; // WebSocket.OPEN
+
+/** The T3 thread a page's pane belongs to (`thread=` in its URL), or null */
+const threadTag = (url) => url.searchParams.get('thread') || null;
+/** The browser tab a page's pane is in (`page=` in its URL), or null */
+const pageTag = (url) => url.searchParams.get('page') || null;
 
 /** Sends shell output in frames of up to MAX_FRAME_BYTES */
 function sendFrames(ws, data, onSent) {
@@ -330,7 +360,7 @@ function shellLaunch(shell) {
 /**
  * Starts the PTY WebSocket server and the static bundle server.
  * @param {{bundleDir: string, token?: string, ptyPort?: number, staticPort?: number,
- *          cwd?: string, shell?: string, log?: (msg: string) => void}} options
+ *          cwd?: string, shell?: string, log?: (msg: string) => void, detachTimeoutMs?: number}} options
  */
 async function startServer({
   bundleDir,
@@ -342,32 +372,127 @@ async function startServer({
   log = console.log,
   // PTY hosts of earlier extension builds ({pid, ptyBaseUrl}) whose shells a page may still want.
   previousHosts = [],
+  detachTimeoutMs = DETACHED_TIMEOUT_MS,
+  endedSessionMs = ENDED_SESSION_MS,
 }) {
   ensureSpawnHelperExecutable();
   const defaultLaunch = shellLaunch(shell);
   if (defaultLaunch.file !== shell) log(`${shell} isn't supported (zsh, bash or fish); using ${defaultLaunch.file}`);
-  /** @type {Map<string, any>} id -> {id, pane, term, ws, recorder, pending, pendingBytes, expiry, debug} */
+  /** @type {Map<string, any>} id -> {id, pane, thread, page, term, ws, recorder, pending, pendingBytes, expiry, debug} */
   const sessions = new Map();
+  /** @type {Map<string, {exitCode: number, threadClosed: boolean}>} sessions that ended in the last endedSessionMs */
+  const ended = new Map();
   let devOrigins = new Set();
   /** When a page last asked for something (for the daemon's idle exit). */
   let lastActivity = Date.now();
 
-  const isAuthorized = (req) => {
-    if (!token) return devOrigins.has(req.headers.origin);
+  const isAuthorized = (req, pathname) => {
+    // A page from the dev origin never closes threads
+    if (!token) return pathname !== '/control' && devOrigins.has(req.headers.origin);
     const given = Buffer.from(new URL(req.url, 'http://localhost').searchParams.get('token') || '');
     const expected = Buffer.from(token);
     return given.length === expected.length && crypto.timingSafeEqual(given, expected);
   };
 
-  const ptyHttp = http.createServer();
-  const wss = new WebSocketServer({
-    server: ptyHttp,
-    path: '/create',
-    verifyClient: ({ req }, done) => {
-      if (isAuthorized(req)) return done(true);
-      log(`rejected PTY connection (origin: ${req.headers.origin || 'none'})`);
-      done(false, 401, 'Unauthorized');
-    },
+  const ptyHttp = http.createServer((req, res) => {
+    if (new URL(req.url, 'http://localhost').pathname !== '/transfer') {
+      res.writeHead(404).end();
+      return;
+    }
+    const given = Buffer.from(req.headers.authorization || '');
+    const expected = Buffer.from(`Bearer ${token}`);
+    if (!token || given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) {
+      req.resume();
+      res.writeHead(401).end();
+      return;
+    }
+    if (req.method !== 'POST') {
+      req.resume();
+      res.writeHead(405).end();
+      return;
+    }
+    let bytes = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      bytes += chunk.length;
+      if (bytes > 128 * 1024) {
+        if (!res.writableEnded) res.writeHead(413).end();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (res.writableEnded) return;
+      let panes;
+      try {
+        ({ panes } = JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      } catch {
+        res.writeHead(400).end();
+        return;
+      }
+      const paneId = /^[0-9a-f]{1,64}$/;
+      if (!Array.isArray(panes) || panes.length > 512 || panes.some((pair) =>
+        !pair || typeof pair.fromPaneId !== 'string' || !paneId.test(pair.fromPaneId) ||
+        typeof pair.toPaneId !== 'string' || !paneId.test(pair.toPaneId))) {
+        res.writeHead(400).end();
+        return;
+      }
+      // No await between checking ownership and rotating identities: reconnect wins or transfer does
+      const sources = new Map();
+      const destinations = new Map();
+      for (const { fromPaneId, toPaneId } of panes) {
+        sources.set(fromPaneId, (sources.get(fromPaneId) || 0) + 1);
+        destinations.set(toPaneId, (destinations.get(toPaneId) || 0) + 1);
+      }
+      const byPane = new Map();
+      for (const session of sessions.values()) {
+        const matches = byPane.get(session.pane) || [];
+        matches.push(session);
+        byPane.set(session.pane, matches);
+      }
+      let moved = 0;
+      for (const { fromPaneId, toPaneId } of panes) {
+        const matches = byPane.get(fromPaneId);
+        if (sources.get(fromPaneId) !== 1 || destinations.get(toPaneId) !== 1 ||
+            sources.has(toPaneId) || byPane.has(toPaneId) || matches?.length !== 1) continue;
+        const session = matches[0];
+        // A page still open, maybe in another browser, keeps its unloaded threads' detached shells
+        // through its lease
+        if (session.ws || isLeased(session.pane) || !session.recorder.replay()) continue;
+        sessions.delete(session.id);
+        session.id = crypto.randomBytes(16).toString('hex');
+        session.pane = toPaneId;
+        sessions.set(session.id, session);
+        // Keep the original detached expiry timer until a destination page attaches
+        moved++;
+      }
+      lastActivity = Date.now();
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ moved }));
+    });
+  });
+  const wss = new WebSocketServer({ noServer: true });
+  const leaseWss = new WebSocketServer({ noServer: true });
+  const controlWss = new WebSocketServer({ noServer: true });
+  // One upgrade handler for every path: a ws server with a path refuses all the others, so two of
+  // them on one HTTP server would refuse each other's
+  const socketPaths = new Map([
+    ['/create', wss],
+    ['/lease', leaseWss],
+    ['/control', controlWss],
+  ]);
+  ptyHttp.on('upgrade', (req, socket, head) => {
+    // A target URL can throw (`http://a:99999/`), and a throw here ends the daemon with its shells
+    const pathname = req.url.split('?')[0];
+    const target = socketPaths.get(pathname);
+    const status = !target ? 404 : isAuthorized(req, pathname) ? null : 401;
+    if (status) {
+      if (status === 401) log(`rejected ${pathname} connection (origin: ${req.headers.origin || 'none'})`);
+      socket.on('error', () => socket.destroy());
+      socket.end(`HTTP/1.1 ${status} ${http.STATUS_CODES[status]}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+      return;
+    }
+    target.handleUpgrade(req, socket, head, (ws) => target.emit('connection', ws, req));
   });
 
   wss.on('connection', (ws, req) => {
@@ -376,17 +501,27 @@ async function startServer({
     const resumeId = url.searchParams.get('session');
     if (resumeId) {
       const session = sessions.get(resumeId);
+      const end = ended.get(resumeId);
+      if (!session && end) {
+        if (end.threadClosed) ws.send(JSON.stringify('thread_closed'));
+        ws.send(JSON.stringify({ exited: end.exitCode }));
+        ws.close(1000, 'shell exited');
+        return;
+      }
       if (!session) {
         log(`no session ${resumeId} to reattach to`);
+        ws.send(JSON.stringify({ exited: 0 }));
         ws.close(4404, 'unknown session');
         return;
       }
       attach(session, ws);
+      // The page gets what the shell printed while detached, so a later adoption needn't repeat it
+      session.recorder.markSeen();
       log(`session ${session.term.pid} reattached`);
       return;
     }
 
-    const pane = /^[0-9a-f]{1,64}$/.test(url.searchParams.get('pane') || '') ? url.searchParams.get('pane') : null;
+    const pane = PANE.test(url.searchParams.get('pane') || '') ? url.searchParams.get('pane') : null;
     const attached = pane && [...sessions.values()].find((s) => s.pane === pane && s.ws);
     if (attached) {
       // The page talks right away (its size); kept until the pane's shell is settled
@@ -415,7 +550,13 @@ async function startServer({
     if (pane) {
       // Another page (window) may show the same restored pane; only a detached shell is taken.
       const previous = [...sessions.values()].find((s) => s.pane === pane && !s.ws);
-      if (previous && adopt(previous, ws)) return;
+      if (previous && adopt(previous, ws)) {
+        // Shells from before thread tags get their thread once it's shown. The shell now belongs
+        // to the adopting page, whose discarded draft closes it
+        previous.thread ??= threadTag(url);
+        previous.page = pageTag(url);
+        return;
+      }
       if (previous) {
         log(`session ${previous.term.pid} can't be taken over; ending it`);
         previous.term.kill();
@@ -451,24 +592,45 @@ async function startServer({
       existingDirectory(url.searchParams.get('cwd')) || existingDirectory(url.searchParams.get('default_cwd')) || cwd;
     const cols = Number(url.searchParams.get('num_cols')) || 80;
 
-    pty ??= require('node-pty');
-    const term = pty.spawn(launch.file, launch.args, {
-      name: 'xterm-256color',
-      cols,
-      rows,
-      cwd: sessionCwd,
-      env: {
-        ...process.env,
-        TERM: 'xterm-256color',
-        COLORTERM: 'truecolor',
-        HISTCONTROL: 'ignorespace',
-        ...launch.env,
-      },
-      encoding: null,
-    });
+    let term;
+    try {
+      // With no pty free, node-pty's macOS spawn closes a descriptor past the end of its array,
+      // which can be any of the daemon's (node-pty #950). A pty taken between this check and the
+      // spawn still gets there
+      if (process.platform === 'darwin') {
+        fs.closeSync(fs.openSync('/dev/ptmx', fs.constants.O_RDWR | fs.constants.O_NOCTTY));
+      }
+      pty ??= require('node-pty');
+      term = pty.spawn(launch.file, launch.args, {
+        name: 'xterm-256color',
+        cols,
+        rows,
+        cwd: sessionCwd,
+        env: {
+          ...process.env,
+          TERM: 'xterm-256color',
+          COLORTERM: 'truecolor',
+          HISTCONTROL: 'ignorespace',
+          ...launch.env,
+        },
+        encoding: null,
+      });
+    } catch (e) {
+      // A throw here would end the daemon and every shell in it. Warp shows the pane's shell as
+      // exited and doesn't reconnect
+      log(`couldn't start ${launch.file}: ${e.message}`);
+      if (isOpen(ws)) {
+        ws.send(JSON.stringify({ exited: 1 }));
+        ws.close(1011, 'shell failed to start');
+      }
+      return;
+    }
     const session = {
       id: crypto.randomBytes(16).toString('hex'),
       pane,
+      thread: threadTag(url),
+      page: pageTag(url),
+      threadClosed: false,
       term,
       ws: null,
       recorder: new ShellRecorder(),
@@ -497,13 +659,20 @@ async function startServer({
       queueOutput(session, data);
     });
     const passwordWatch = watchPasswordPrompts(session, path.basename(launch.file));
-    term.onExit(({ exitCode }) => {
+    term.onExit(({ exitCode: code, signal }) => {
+      // node-pty reports 0 for a shell a signal ended. 128 + signal, as shells do, so Warp doesn't
+      // show a clean exit
+      const exitCode = signal ? 128 + signal : code;
       sessions.delete(session.id);
       clearTimeout(session.expiry);
       clearInterval(passwordWatch);
       clearInterval(session.exitWatch);
-      log(`session ${term.pid} exited (${exitCode})`);
+      log(`session ${term.pid} exited (${exitCode}${signal ? `, signal ${signal}` : ''})`);
+      ended.set(session.id, { exitCode, threadClosed: session.threadClosed });
+      setTimeout(() => ended.delete(session.id), endedSessionMs).unref();
       if (isOpen(session.ws)) {
+        // After the shell's last output, so a dying program's output doesn't land under Warp's banner
+        if (session.threadClosed) sendControl(session, 'thread_closed');
         sendControl(session, { exited: exitCode });
         session.ws.close(1000, 'shell exited');
       }
@@ -613,6 +782,7 @@ async function startServer({
     );
     // Counts toward the backlog once attached, so its frames also let the PTY reads resume
     sendFrames(ws, Buffer.concat(replay), session.onSent);
+    session.recorder.markSeen();
     ws.send(JSON.stringify('adopted'));
     // The replay already has what was buffered while detached.
     session.pending = [];
@@ -642,6 +812,7 @@ async function startServer({
     if (session.ws && session.ws !== ws) session.ws.close(4000, 'replaced');
     session.ws = ws;
     clearTimeout(session.expiry);
+    session.expiry = null;
     // Output queued for a replaced page goes to this one, then what was kept while detached
     for (const chunk of session.pending) session.out.push(chunk);
     session.outBytes += session.pendingBytes;
@@ -676,12 +847,151 @@ async function startServer({
       // Keeps what the page didn't get and reads the PTY again
       flushOutput(session);
       log(`session ${session.term.pid} disconnected (${code}); waiting for the page to reattach`);
+      updateExpiry(session);
+    });
+  }
+
+  /** The pane ids each open lease lists */
+  const leases = new Map();
+  const isLeased = (pane) => [...leases.values()].some((panes) => panes.has(pane));
+
+  /** A detached shell times out unless an open lease lists its pane */
+  function updateExpiry(session) {
+    if (session.ws || !sessions.has(session.id)) return;
+    if (session.pane && isLeased(session.pane)) {
+      clearTimeout(session.expiry);
+      session.expiry = null;
+    } else if (!session.expiry) {
       session.expiry = setTimeout(() => {
         log(`session ${session.term.pid} not reattached; closing it`);
         session.term.kill();
-      }, DETACHED_TIMEOUT_MS);
+      }, detachTimeoutMs);
+    }
+  }
+
+  leaseWss.on('connection', (ws) => {
+    lastActivity = Date.now();
+    leases.set(ws, new Set());
+    // Shells still in a previous build's PTY host get the list too. Stage 1 builds refuse /lease
+    // (their ws server takes only /create), and their shells keep the usual timeout
+    let list = null;
+    const forwards = previousHosts
+      .filter((host) => isAlive(host.pid))
+      .map((host) => {
+        const url = new URL(host.ptyBaseUrl);
+        url.pathname = '/lease';
+        const forward = new WebSocket(url);
+        forward.on('error', () => {});
+        forward.on('open', () => list && forward.send(list));
+        return forward;
+      });
+    ws.on('message', (data, isBinary) => {
+      if (isBinary) return;
+      let panes;
+      try {
+        ({ panes } = JSON.parse(data.toString()));
+      } catch {
+        return;
+      }
+      // `{}`, the page's keepalive
+      if (!Array.isArray(panes)) return;
+      const listed = new Set(panes.filter((pane) => typeof pane === 'string' && PANE.test(pane)));
+      leases.set(ws, listed);
+      for (const session of sessions.values()) updateExpiry(session);
+      list = JSON.stringify({ panes: [...listed] });
+      for (const forward of forwards) if (isOpen(forward)) forward.send(list);
+    });
+    ws.on('close', () => {
+      leases.delete(ws);
+      for (const session of sessions.values()) updateExpiry(session);
+      for (const forward of forwards) forward.terminate();
+    });
+  });
+
+  /** Kills every shell tagged with `thread`, and with `page` if given, as T3's own terminals are:
+   * SIGHUP, then SIGKILL after CLOSE_GRACE_MS. Resolves to their pane ids once they have all exited */
+  async function closeThread(thread, page) {
+    const closing = [...sessions.values()].filter(
+      (session) => session.thread === thread && (page === undefined || session.page === page),
+    );
+    log(`closing ${closing.length} shell(s) of thread ${thread}${page === undefined ? '' : ` in page ${page}`}`);
+    await Promise.all(
+      closing.map(
+        (session) =>
+          new Promise((resolve) => {
+            session.threadClosed = true;
+            const force = setTimeout(() => session.term.kill('SIGKILL'), CLOSE_GRACE_MS);
+            session.term.onExit(() => {
+              clearTimeout(force);
+              resolve();
+            });
+            session.term.kill();
+          }),
+      ),
+    );
+    return closing.map((session) => session.pane).filter(Boolean);
+  }
+
+  /** Sends a control message on to a previous build and resolves to the panes it closed. A build
+   * from before /control (stage 1, steps 3 to 5) refuses it and has nothing to close */
+  function forwardControl(host, message) {
+    return new Promise((resolve) => {
+      const url = new URL(host.ptyBaseUrl);
+      url.pathname = '/control';
+      const forward = new WebSocket(url);
+      const done = (panes) => {
+        clearTimeout(timer);
+        forward.terminate();
+        resolve(panes);
+      };
+      const timer = setTimeout(() => done([]), CONTROL_FORWARD_TIMEOUT_MS);
+      forward.on('open', () => forward.send(message));
+      forward.on('message', (data) => {
+        try {
+          const { closed } = JSON.parse(data.toString());
+          done(Array.isArray(closed) ? closed.filter((pane) => typeof pane === 'string' && PANE.test(pane)) : []);
+        } catch {
+          done([]);
+        }
+      });
+      forward.on('error', () => done([]));
+      forward.on('close', () => done([]));
     });
   }
+
+  controlWss.on('connection', (ws) => {
+    ws.on('message', async (data, isBinary) => {
+      let thread;
+      let page;
+      let unknownKeys = [];
+      try {
+        const { closeThread: args, ...others } = JSON.parse(data.toString());
+        let rest;
+        ({ thread, page, ...rest } = args);
+        unknownKeys = [...Object.keys(others), ...Object.keys(rest)];
+      } catch {}
+      // A field this build doesn't know (a later build's) would narrow the close, so ignoring it
+      // would close too much. Refused, it counts as nothing closed here
+      if (
+        isBinary ||
+        typeof thread !== 'string' ||
+        !thread ||
+        (page !== undefined && (typeof page !== 'string' || !page)) ||
+        unknownKeys.length
+      ) {
+        ws.close(1008, 'unknown message');
+        return;
+      }
+      // A build forwards to every older one it knows, so a pane can come back twice
+      const [closed, older] = await Promise.all([
+        closeThread(thread, page),
+        Promise.all(
+          previousHosts.filter((host) => isAlive(host.pid)).map((host) => forwardControl(host, data.toString())),
+        ),
+      ]);
+      if (isOpen(ws)) ws.send(JSON.stringify({ closed: [...new Set([...closed, ...older.flat()])] }));
+    });
+  });
 
   const staticHttp = http.createServer((req, res) => {
     lastActivity = Date.now();
@@ -761,14 +1071,15 @@ async function startServer({
     /** Without `shell`, for a page that picks its own shell (`shell`, `shell_path`). */
     ptyBaseUrl,
     wasmEtag: () => wasmEtag(bundleDir),
-    /** Running shells, how many pages show one, and when a page last made a request. */
+    /** Running shells, how many pages show one, and when a page last made a request. An open
+     * lease counts as a request now, so a page whose shells all ended doesn't see the daemon exit */
     stats() {
       const all = [...sessions.values()];
       // A passed-through shell counts as one of ours.
       return {
         sessions: all.length + proxies.size,
         attached: all.filter((s) => isOpen(s.ws)).length + proxies.size,
-        lastActivity,
+        lastActivity: leases.size ? Date.now() : lastActivity,
         /** Shell output held for pages, which pausing the reads keeps bounded */
         heldBytes: all.reduce((n, s) => n + backlog(s) + s.pendingBytes, 0) + [...proxies].reduce((n, p) => n + backlog(p), 0),
       };
@@ -783,7 +1094,13 @@ async function startServer({
         clearTimeout(expiry);
         term.kill();
       }
+      // Leases that close now find no shell to give a timer
+      sessions.clear();
+      for (const ws of leases.keys()) ws.terminate();
+      for (const ws of controlWss.clients) ws.terminate();
       wss.close();
+      leaseWss.close();
+      controlWss.close();
       ptyHttp.close();
       staticHttp.close();
     },

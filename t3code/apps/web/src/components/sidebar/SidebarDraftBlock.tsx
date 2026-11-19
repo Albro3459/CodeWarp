@@ -19,11 +19,13 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   composerDraftHasUserContent,
   DraftId,
+  EMPTY_THREAD_DRAFT,
   useComposerDraftStore,
   type ComposerThreadDraftState,
   type DraftSessionState,
 } from "../../composerDraftStore";
 import { draftPenClassName, draftSurfaceClassName } from "./SidebarThreadRow";
+import { useWarpDraftList } from "../warp/warpDrafts";
 
 const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   draftId: DraftId;
@@ -53,11 +55,15 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
     composer.files.length +
     composer.terminalContexts.length +
     composer.previewAnnotations.length +
-    composer.reviewComments.length;
+    composer.reviewComments.length +
+    composer.threadContexts.length +
+    composer.environmentContexts.length;
   const preview =
     promptPreview.length > 0
       ? promptPreview
-      : `${attachmentCount} attachment${attachmentCount === 1 ? "" : "s"}`;
+      : composerDraftHasUserContent(composer)
+        ? `${attachmentCount} attachment${attachmentCount === 1 ? "" : "s"}`
+        : "Empty draft";
   const accessibility = resolveSidebarRowAccessibility({
     title: preview,
     statusLabel: "Unsent draft",
@@ -167,19 +173,31 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
       ),
     ),
   );
+  // An empty draft with Warp shells on this page is listed, so it can be discarded
+  const warpDraftIds = useWarpDraftList((state) => state.threadIds);
   const [frozenActive, setFrozenActive] = useState<{
     routeDraftId: string | null;
     row: SidebarDraftRowData | null;
   }>({ routeDraftId: null, row: null });
-  if (frozenActive.routeDraftId !== props.routeDraftId) {
+  // The open draft is listed only once Warp shows it, after its row froze
+  const routeSession =
+    props.routeDraftId === null ? undefined : draftThreadsByThreadKey[props.routeDraftId];
+  const routeDraftListedLate =
+    frozenActive.row === null &&
+    routeSession !== undefined &&
+    routeSession.promotedTo == null &&
+    warpDraftIds.has(routeSession.threadId);
+  if (frozenActive.routeDraftId !== props.routeDraftId || routeDraftListedLate) {
     let row: SidebarDraftRowData | null = null;
     if (props.routeDraftId !== null) {
       const draftId = DraftId.make(props.routeDraftId);
       const session = draftThreadsByThreadKey[draftId];
       const composer = draftsByThreadKey[draftId];
       row =
-        session && session.promotedTo == null && composer && composerDraftHasUserContent(composer)
-          ? { draftId, session, composer }
+        session &&
+        session.promotedTo == null &&
+        (composerDraftHasUserContent(composer) || warpDraftIds.has(session.threadId))
+          ? { draftId, session, composer: composer ?? EMPTY_THREAD_DRAFT }
           : null;
     }
     setFrozenActive({ routeDraftId: props.routeDraftId, row });
@@ -203,10 +221,14 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
         continue;
       }
       const composer = draftsByThreadKey[draftKey];
-      if (!composer || !composerDraftHasUserContent(composer)) {
+      if (!composerDraftHasUserContent(composer) && !warpDraftIds.has(session.threadId)) {
         continue;
       }
-      rows.push({ draftId: DraftId.make(draftKey), session, composer });
+      rows.push({
+        draftId: DraftId.make(draftKey),
+        session,
+        composer: composer ?? EMPTY_THREAD_DRAFT,
+      });
     }
     rows.sort((left, right) => right.session.createdAt.localeCompare(left.session.createdAt));
     return rows;

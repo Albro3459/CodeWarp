@@ -21,10 +21,34 @@ export type SettingsEntries = Record<string, string>;
 /** null removes the entry */
 export type SettingsChanges = Record<string, string | null>;
 
+export const SETTINGS_FILE_NAMES = ["settings.toml", "keybindings.yaml"] as const;
+export type SettingsFileName = (typeof SETTINGS_FILE_NAMES)[number];
+
+const settingsDir = (path: Path.Path, stateDir: string) => path.join(stateDir, "warp", "settings");
+
+export const settingsFilePath = (path: Path.Path, stateDir: string, name: SettingsFileName) =>
+  path.join(settingsDir(path, stateDir), name);
+
+export type SettingsFileWrite =
+  | { readonly status: "saved" }
+  /** The file changed since the editor read it */
+  | { readonly status: "conflict"; readonly current: string }
+  /** settings.toml text that doesn't parse */
+  | { readonly status: "invalid"; readonly message: string };
+
+/** An editor's text for a settings file; `path` and `expected` are the file and text it read */
+export type SettingsFileEdit = {
+  readonly name: SettingsFileName;
+  readonly path: string;
+  readonly expected: string;
+  readonly contents: string;
+};
+
 /** panelwarp's `SettingsStore` from settingsStore.js */
 export type SettingsStore = {
   load(): Promise<SettingsEntries | null>;
   save(changes: SettingsChanges, origin?: unknown): Promise<void>;
+  writeFile(name: SettingsFileName, text: string, expected: string): Promise<SettingsFileWrite>;
   subscribe(listener: (changes: SettingsChanges, origin?: unknown) => void): () => void;
   close(): void;
 };
@@ -43,6 +67,15 @@ export class WarpSettingsStoreError extends Schema.TaggedError<WarpSettingsStore
   }
 }
 
+export class WarpSettingsFileNotFoundError extends Schema.TaggedError<WarpSettingsFileNotFoundError>()(
+  "WarpSettingsFileNotFoundError",
+  { path: Schema.String },
+) {
+  override get message(): string {
+    return `${this.path} is not one of Warp's settings files on this server.`;
+  }
+}
+
 export type WarpSettingsConnection = {
   /** null while the folder holds nothing yet */
   readonly snapshot: SettingsEntries | null;
@@ -58,6 +91,13 @@ export class WarpSettings extends Context.Service<
       WarpSettingsConnection,
       WarpNotConfiguredError | WarpSettingsStoreError,
       Scope.Scope
+    >;
+    /** Replaces settings.toml or keybindings.yaml unless it changed since the editor read it */
+    readonly writeFile: (
+      edit: SettingsFileEdit,
+    ) => Effect.Effect<
+      SettingsFileWrite,
+      WarpNotConfiguredError | WarpSettingsStoreError | WarpSettingsFileNotFoundError
     >;
   }
 >()("t3/warp/WarpSettings") {}
@@ -97,7 +137,7 @@ export const make = Effect.fn("WarpSettings.make")(function* (
         if (store !== undefined) return store;
         isStoreLoaded = false;
         return (store = openStore(panelwarpDir, {
-          dir: path.join(stateDir, "warp", "settings"),
+          dir: settingsDir(path, stateDir),
           // The store logs only failures, such as a settings file it couldn't write
           log: (message) => Effect.runForkWith(context)(Effect.logWarning(message)),
         }));
@@ -145,7 +185,19 @@ export const make = Effect.fn("WarpSettings.make")(function* (
     } satisfies WarpSettingsConnection;
   }).pipe(Effect.withSpan("WarpSettings.connect"));
 
-  return WarpSettings.of({ connect });
+  const writeFile = Effect.fn("WarpSettings.writeFile")(function* (edit: SettingsFileEdit) {
+    const settingsStore = yield* getStore;
+    // The path only confirms which file the editor read; the name picks the file written
+    if (edit.path !== settingsFilePath(path, stateDir, edit.name)) {
+      return yield* new WarpSettingsFileNotFoundError({ path: edit.path });
+    }
+    return yield* Effect.tryPromise({
+      try: () => settingsStore.writeFile(edit.name, edit.contents, edit.expected),
+      catch: (cause) => new WarpSettingsStoreError({ cause }),
+    });
+  });
+
+  return WarpSettings.of({ connect, writeFile });
 });
 
 export const layer = Layer.effect(WarpSettings, make());

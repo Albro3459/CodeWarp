@@ -3004,7 +3004,19 @@ impl RootView {
         pane_view_locator: &PaneViewLocator,
         ctx: &mut ViewContext<Self>,
     ) -> bool {
-        // Focus the appropriate window.
+        Self::show_window(ctx);
+
+        // Focus the appropriate tab/pane.
+        if let AuthOnboardingState::Terminal(workspace) = &self.auth_onboarding_state {
+            workspace.update(ctx, |view, ctx| {
+                view.focus_pane(*pane_view_locator, ctx);
+            });
+        }
+        true
+    }
+
+    /// Shows and focuses this window, opening it if it's the Quake Mode window.
+    fn show_window(ctx: &mut ViewContext<Self>) {
         let window_id = ctx.window_id();
 
         let mut quake_mode_state = QUAKE_STATE.lock();
@@ -3016,14 +3028,6 @@ impl RootView {
         }
 
         ctx.windows().show_window_and_focus_app(window_id);
-
-        // Focus the appropriate tab/pane.
-        if let AuthOnboardingState::Terminal(workspace) = &self.auth_onboarding_state {
-            workspace.update(ctx, |view, ctx| {
-                view.focus_pane(*pane_view_locator, ctx);
-            });
-        }
-        true
     }
 
     fn activate_tab_by_pane_group_id(
@@ -3046,7 +3050,12 @@ impl RootView {
         ctx: &mut ViewContext<Self>,
     ) -> bool {
         // Focus the pane that the notification originated from.
-        self.focus_pane(pane_view_locator, ctx);
+        Self::show_window(ctx);
+        if let AuthOnboardingState::Terminal(workspace) = &self.auth_onboarding_state {
+            workspace.update(ctx, |view, ctx| {
+                view.focus_notified_pane(*pane_view_locator, ctx);
+            });
+        }
         send_telemetry_from_ctx!(TelemetryEvent::NotificationClicked, ctx);
         true
     }

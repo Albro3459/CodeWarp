@@ -1,6 +1,12 @@
 import type { KeybindingShortcut } from "@t3tools/contracts";
-
-import { warpRoutedKeyEvent } from "./warpSurface.logic";
+import {
+  getWarpSettingsFiles,
+  refreshWarpSettingsFiles,
+  setWarpSettingsFiles,
+} from "./warpSettingsFile";
+import { parseWarpSettingsFiles, warpSettingsFileNameOf } from "./warpSettingsFile.logic";
+import { hasDraftSession, listWarpDraft, reportWarpTabId } from "./warpDraftCleanup";
+import { warpFileTarget, warpRoutedKeyEvent } from "./warpSurface.logic";
 
 // One Warp runtime per T3 tab: a single iframe on document.body, never moved, so moving it would
 // not reload Warp. Slots report where it should sit, and only "Reload Warp" replaces it.
@@ -26,6 +32,9 @@ export interface WarpBox {
   readonly height: number;
 }
 
+/** Opens a workspace-relative or host path in the current thread's file surface. */
+export type WarpFileOpener = (path: string, line: number | undefined) => void;
+
 export interface WarpPresentation {
   readonly rect: WarpBox;
   /** The part of rect the panel shows; the shell clips its content while it animates. */
@@ -39,16 +48,29 @@ interface WarpFrameState {
   frame: HTMLIFrameElement | null;
   status: WarpFrameStatus;
   checkId: number;
+  threadKey: string | null;
+  threadIsDraft: boolean;
+  /** Whether this frame got the current key. A `warp-thread` with no key would start Warp */
+  threadPosted: boolean;
+  /** Every key posted, and whether it was a draft's, so `warp-thread-shown` knows what to list */
+  postedKeys: Map<string, boolean>;
   cwd: string | null;
+  openFile: WarpFileOpener | null;
   routed: Map<string, KeybindingShortcut>;
   hidden: boolean;
   size: { width: number; height: number } | null;
   focusPending: boolean;
+  /** When set, the pending focus waits until Warp is told to show this thread */
+  focusThreadKey: string | null;
   owners: Map<symbol, { presentation: WarpPresentation; order: number }>;
   nextOrder: number;
   listeners: Set<() => void>;
+  /** Opens the thread whose Warp tabs have the key, for a click on one of its notifications */
+  openThread: ((key: string) => void) | null;
   onMessage: ((event: MessageEvent) => void) | null;
   onBlur: (() => void) | null;
+  /** Drops a waiting focus request on a click or key in T3, while one waits */
+  onUserInput: ((event: Event) => void) | null;
 }
 
 // Kept on window so a dev hot reload of this module keeps the same iframe and listeners
@@ -57,16 +79,24 @@ const state: WarpFrameState = ((globalThis as { [STATE_KEY]?: WarpFrameState })[
   frame: null,
   status: "idle",
   checkId: 0,
+  threadKey: null,
+  threadIsDraft: false,
+  threadPosted: false,
+  postedKeys: new Map(),
   cwd: null,
+  openFile: null,
   routed: new Map(),
   hidden: true,
   size: null,
   focusPending: false,
+  focusThreadKey: null,
   owners: new Map(),
   nextOrder: 0,
   listeners: new Set(),
+  openThread: null,
   onMessage: null,
   onBlur: null,
+  onUserInput: null,
 });
 
 function setStatus(status: WarpFrameStatus) {
@@ -89,7 +119,9 @@ function post(message: object) {
 }
 
 function postThread() {
-  post({ type: "warp-thread", cwd: state.cwd });
+  post({ type: "warp-thread", key: state.threadKey, cwd: state.cwd });
+  state.threadPosted = true;
+  if (state.threadKey) state.postedKeys.set(state.threadKey, state.threadIsDraft);
 }
 
 function postRoutedKeys() {
@@ -103,13 +135,36 @@ function postVisibility() {
 function onMessage(event: MessageEvent) {
   const frame = state.frame;
   if (!frame || event.source !== frame.contentWindow || event.origin !== location.origin) return;
-  const message = event.data as { type?: unknown; spec?: unknown } | null;
+  const message = event.data as {
+    type?: unknown;
+    spec?: unknown;
+    key?: unknown;
+    tabId?: unknown;
+  } | null;
   switch (message?.type) {
     case "warp-ready":
-      // Sent again after any reload inside the frame
-      postThread();
+      if (typeof message.tabId === "string") reportWarpTabId(message.tabId);
+      setWarpSettingsFiles(
+        parseWarpSettingsFiles((message as { settingsFiles?: unknown }).settingsFiles),
+      );
+      // Sent again after any reload inside the frame. The key outlives its surface, and showing a
+      // discarded draft again would start a shell for it
+      if (!state.threadIsDraft || !state.threadKey || hasDraftSession(state.threadKey)) {
+        postThread();
+      } else {
+        state.threadPosted = false;
+      }
       postRoutedKeys();
       postVisibility();
+      break;
+    case "warp-thread-shown":
+      // The host page made a set for the key, so its draft now has shells to close
+      if (typeof message.key === "string" && state.postedKeys.get(message.key)) {
+        listWarpDraft(message.key);
+      }
+      break;
+    case "warp-open-thread":
+      if (typeof message.key === "string") state.openThread?.(message.key);
       break;
     case "warp-loaded":
       if (document.activeElement === frame) post({ type: "warp-focus" });
@@ -124,6 +179,26 @@ function onMessage(event: MessageEvent) {
       }
       break;
     }
+    case "warp-open-file":
+    case "warp-reveal-file": {
+      // The file surface shows nothing without a workspace, e.g. while the project loads
+      if (state.cwd === null) break;
+      const target = warpFileTarget(message, state.cwd);
+      if (target) state.openFile?.(target.path, target.line);
+      break;
+    }
+    case "warp-open-settings-file": {
+      // One of the files the page reported with warp-ready, which the file surface edits through
+      // Warp's save route (warpSettingsFile.ts)
+      const { name, path } = message as { name?: unknown; path?: unknown };
+      if (state.cwd === null || typeof path !== "string") break;
+      const fileName = warpSettingsFileNameOf(getWarpSettingsFiles(), path);
+      if (fileName !== null && fileName === name) state.openFile?.(path, undefined);
+      break;
+    }
+    case "warp-settings-changed":
+      refreshWarpSettingsFiles();
+      break;
   }
 }
 
@@ -156,6 +231,8 @@ function createFrame() {
   frame.src = WARP_URL;
   frame.title = "Warp";
   frame.setAttribute("data-testid", "warp-frame");
+  // Lets T3 remember Warp as a thread's last focus
+  frame.setAttribute("data-warp-frame", "");
   Object.assign(frame.style, {
     position: "fixed",
     left: `${HIDDEN_OFFSET}px`,
@@ -170,6 +247,7 @@ function createFrame() {
     pointerEvents: "none",
   });
   state.frame = frame;
+  state.threadPosted = false;
   state.hidden = true;
   state.size = null;
   document.body.append(frame);
@@ -243,15 +321,35 @@ export async function listSavedWarpLayouts(): Promise<readonly SavedWarpLayout[]
 }
 
 /** Restarts Warp on a saved layout. The host page reads its tab id from sessionStorage. */
-export function restoreWarpLayout(tabId: string) {
+export async function restoreWarpLayout(sourceTabId: string): Promise<void> {
+  const response = await fetch(`/api/warp/layout/${encodeURIComponent(sourceTabId)}/restore`, {
+    method: "POST",
+    credentials: "same-origin",
+    cache: "no-store",
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) throw new Error("Unable to restore Warp tabs.");
+  const { tabId } = (await response.json()) as { tabId: string };
   sessionStorage.setItem("warp:tab-id", tabId);
   reloadWarpFrame();
 }
 
-export function setWarpThread(cwd: string | null) {
-  if (state.cwd === cwd) return;
+/** Shows the thread's own Warp tabs. New tabs start in cwd. A draft's shells close when it goes. */
+export function setWarpThread(threadKey: string, cwd: string | null, isDraft: boolean) {
+  state.threadIsDraft = isDraft;
+  if (state.threadKey === threadKey && state.cwd === cwd && state.threadPosted) return;
+  state.threadKey = threadKey;
   state.cwd = cwd;
   postThread();
+  if (state.focusPending) apply();
+}
+
+/** Returns a cleanup that unregisters the opener unless a newer one replaced it */
+export function setWarpFileOpener(openFile: WarpFileOpener): () => void {
+  state.openFile = openFile;
+  return () => {
+    if (state.openFile === openFile) state.openFile = null;
+  };
 }
 
 export function setWarpRoutedKeys(routed: Map<string, KeybindingShortcut>) {
@@ -261,10 +359,51 @@ export function setWarpRoutedKeys(routed: Map<string, KeybindingShortcut>) {
   postRoutedKeys();
 }
 
+export function setWarpOpenThreadHandler(openThread: ((key: string) => void) | null) {
+  state.openThread = openThread;
+}
+
+// You moved on when you click or type in T3 before Warp shows, so the request is dropped. A focusin
+// can't tell: T3 moves the focus itself on the way to a thread, like to the panel toggle. Input in
+// Warp never reaches this window, and the routed keys and menu clicks sent for Warp target its frame
+function onUserInput(event: Event) {
+  if (event.target !== state.frame) dropFocusRequest();
+}
+
+function requestFocus(threadKey: string | null) {
+  state.focusPending = true;
+  state.focusThreadKey = threadKey;
+  if (!state.onUserInput) {
+    state.onUserInput = onUserInput;
+    window.addEventListener("pointerdown", onUserInput, true);
+    window.addEventListener("keydown", onUserInput, true);
+  }
+  apply();
+}
+
+function dropFocusRequest() {
+  state.focusPending = false;
+  state.focusThreadKey = null;
+  if (!state.onUserInput) return;
+  window.removeEventListener("pointerdown", state.onUserInput, true);
+  window.removeEventListener("keydown", state.onUserInput, true);
+  state.onUserInput = null;
+}
+
 /** Focuses Warp the next time it shows, or now if it shows already. */
 export function requestWarpFocus() {
-  state.focusPending = true;
-  apply();
+  requestFocus(null);
+}
+
+/**
+ * Focuses Warp once it shows the thread's tabs, so typing never reaches another thread's shell.
+ * Returns a cancel for the request, while it waits.
+ */
+export function requestWarpFocusForThread(threadKey: string): () => void {
+  requestFocus(threadKey);
+  return () => {
+    if (state.focusPending && state.focusThreadKey === threadKey) dropFocusRequest();
+  };
 }
 
 export function presentWarpFrame(owner: symbol, presentation: WarpPresentation | null) {
@@ -327,8 +466,10 @@ function apply() {
   style.visibility = "visible";
   style.pointerEvents = "auto";
   setHidden(false);
-  if (state.focusPending) {
-    state.focusPending = false;
+  // A focus for a thread waits until Warp is told that thread. Until then the frame can still sit
+  // in the old route's slot, which moves the focus out when it goes
+  if (state.focusPending && (state.focusThreadKey ?? state.threadKey) === state.threadKey) {
+    dropFocusRequest();
     frame.focus({ preventScroll: true });
     post({ type: "warp-focus" });
   }

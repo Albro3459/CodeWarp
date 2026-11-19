@@ -1,3 +1,4 @@
+import * as NodeWS from "@effect/platform-node/NodeWS";
 import * as NodeModule from "node:module";
 
 import * as Config from "effect/Config";
@@ -10,9 +11,13 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Mime from "effect/http/Mime";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+
+import type { PaneTransfer } from "./WarpLayout.ts";
 
 import * as ServerConfig from "../config.ts";
 import { shouldExcludeTerminalEnvKey } from "../terminal/Manager.ts";
+import { type SettingsFileName, settingsFilePath } from "./WarpSettings.ts";
 
 const CONFIG_TOKEN = "__WARP_T3_CONFIG__";
 const requireFromHere = NodeModule.createRequire(import.meta.url);
@@ -35,16 +40,32 @@ export class WarpHostStartError extends Schema.TaggedError<WarpHostStartError>()
   }
 }
 
+export class WarpControlError extends Schema.TaggedError<WarpControlError>()("WarpControlError", {
+  cause: Schema.Defect(),
+}) {
+  override get message(): string {
+    return "The Warp PTY host did not answer a control message.";
+  }
+}
+
 export type PtyHostOptions = {
   readonly storageDir: string;
   readonly bundleDir: string;
   readonly log: (message: string) => void;
   readonly env: NodeJS.ProcessEnv;
+  /** Replaces the 10 minutes a detached shell waits for its page, for tests */
+  readonly detachTimeoutMs?: number;
 };
 
 export type PtyHost = { readonly ptyBaseUrl: string };
 
 export type StartPtyHost = (panelwarpDir: string, options: PtyHostOptions) => Promise<PtyHost>;
+
+/** The running daemon of any build, without starting one */
+export type FindPtyHost = (
+  panelwarpDir: string,
+  options: { readonly storageDir: string },
+) => Promise<PtyHost | null>;
 
 export type BundleFile = {
   readonly path: string;
@@ -62,6 +83,16 @@ export class WarpHost extends Context.Service<
       acceptsBrotli: boolean,
     ) => Effect.Effect<BundleFile | undefined, WarpNotConfiguredError>;
     readonly ensure: Effect.Effect<PtyHost, WarpNotConfiguredError | WarpHostStartError>;
+    /** Resolves once `ensure` has found a daemon other than `host` */
+    readonly awaitReplaced: (host: PtyHost) => Effect.Effect<void>;
+    /**
+     * Kills the thread's shells in a running daemon and every previous build, and returns their
+     * pane ids. With a page, only that browser tab's shells. Starts no daemon
+     */
+    readonly closeThread: (
+      threadId: string,
+      page?: string,
+    ) => Effect.Effect<ReadonlyArray<string>, WarpControlError>;
   }
 >()("t3/warp/WarpHost") {}
 
@@ -72,19 +103,73 @@ const requirePtyHost: StartPtyHost = (panelwarpDir, options) => {
   return ensurePtyHost(options);
 };
 
-/** Mirrors panelwarp's `shellLaunch`: Warp supports zsh, bash and fish */
-const hostPageConfig = (shell: string | undefined) => {
+const requireFindPtyHost: FindPtyHost = (panelwarpDir, options) => {
+  const { findPtyHost } = requireFromHere(`${panelwarpDir}/ptyHost.js`) as {
+    findPtyHost: (options: { readonly storageDir: string }) => Promise<PtyHost | null>;
+  };
+  return findPtyHost(options);
+};
+
+// The daemon's /control protocol (panelwarp/server.js, "Control")
+const encodeControlMessage = Schema.encodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      closeThread: Schema.Struct({ thread: Schema.String, page: Schema.optional(Schema.String) }),
+    }),
+  ),
+);
+const decodeControlAnswer = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ closed: Schema.Array(Schema.String) })),
+);
+
+// One message to the daemon's /control and its answer
+const sendControl = (url: URL, message: string) =>
+  Effect.callback<string, WarpControlError>((resume) => {
+    const socket = new NodeWS.WebSocket(url);
+    const fail = (cause: unknown) => resume(Effect.fail(new WarpControlError({ cause })));
+    socket.on("open", () => socket.send(message));
+    socket.on("message", (data) => {
+      resume(Effect.succeed(data.toString()));
+      socket.close();
+    });
+    socket.on("unexpected-response", (request, response) => {
+      // Daemons from before /control answer 404 (steps 3 to 5) or 400 (stage 1), and have no
+      // thread tags to close
+      const status = response.statusCode ?? 0;
+      resume(
+        status === 404 || status === 400
+          ? Effect.succeed('{"closed":[]}')
+          : Effect.fail(new WarpControlError({ cause: `HTTP ${status}` })),
+      );
+      request.destroy();
+    });
+    socket.on("error", fail);
+    socket.on("close", () => fail("closed without an answer"));
+    return Effect.sync(() => socket.terminate());
+  });
+
+/**
+ * The shell mirrors panelwarp's `shellLaunch`: Warp supports zsh, bash and fish. The settings
+ * files' paths go with the page's requests to open them in T3's file editor.
+ */
+const hostPageConfig = (
+  shell: string | undefined,
+  settingsFiles: Record<SettingsFileName, string>,
+) => {
   const name = (shell ?? "").replace(/^.*\//, "").replace(/^-/, "");
-  const config =
-    shell && (name === "zsh" || name === "bash" || name === "fish")
+  const config = {
+    ...(shell && (name === "zsh" || name === "bash" || name === "fish")
       ? { shell: name, shellPath: shell }
-      : { shell: "zsh", shellPath: "/bin/zsh" };
+      : { shell: "zsh", shellPath: "/bin/zsh" }),
+    settingsFiles,
+  };
   // Sits inside a <script> element
   return JSON.stringify(config).replaceAll("<", "\\u003c");
 };
 
 export const make = Effect.fn("WarpHost.make")(function* (
   startPtyHost: StartPtyHost = requirePtyHost,
+  findPtyHost: FindPtyHost = requireFindPtyHost,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -94,7 +179,11 @@ export const make = Effect.fn("WarpHost.make")(function* (
   const rawBundleDir = yield* Config.String("T3CODE_WARP_BUNDLE_DIR").pipe(Config.option);
   const rawPanelwarpDir = yield* Config.String("T3CODE_PANELWARP_DIR").pipe(Config.option);
   const shell = yield* Config.String("SHELL").pipe(Config.option);
-  const pageConfig = hostPageConfig(Option.getOrUndefined(shell));
+  const detachTimeoutMs = yield* Config.Int("T3CODE_WARP_DETACH_TIMEOUT_MS").pipe(Config.option);
+  const pageConfig = hostPageConfig(Option.getOrUndefined(shell), {
+    "settings.toml": settingsFilePath(path, stateDir, "settings.toml"),
+    "keybindings.yaml": settingsFilePath(path, stateDir, "keybindings.yaml"),
+  });
 
   const isDirectory = (dir: string) =>
     fileSystem.stat(dir).pipe(
@@ -162,6 +251,23 @@ export const make = Effect.fn("WarpHost.make")(function* (
       : { path: brotli.path, contentType, decodedLength: String(raw.info.size) };
   });
 
+  // The daemon `ensure` last found. A panelwarp change makes it start a new build, and the leases
+  // on the old one close so their pages reconnect to the new one
+  let current: { ptyBaseUrl: string; replaced: Deferred.Deferred<void> } | undefined;
+  const track = (host: PtyHost) =>
+    Effect.suspend(() => {
+      if (current?.ptyBaseUrl === host.ptyBaseUrl) return Effect.void;
+      const previous = current;
+      current = { ptyBaseUrl: host.ptyBaseUrl, replaced: Deferred.makeUnsafe<void>() };
+      return previous === undefined ? Effect.void : Deferred.succeed(previous.replaced, undefined);
+    });
+  const awaitReplaced = (host: PtyHost) =>
+    Effect.suspend(() =>
+      current?.ptyBaseUrl === host.ptyBaseUrl ? Deferred.await(current.replaced) : Effect.void,
+    );
+
+  const storageDir = path.join(stateDir, "warp", "daemon");
+
   const start = Effect.fn("WarpHost.start")(function* () {
     const { bundleDir, panelwarpDir } = yield* paths;
     const env: NodeJS.ProcessEnv = {};
@@ -174,13 +280,14 @@ export const make = Effect.fn("WarpHost.make")(function* (
     return yield* Effect.tryPromise({
       try: () =>
         startPtyHost(panelwarpDir, {
-          storageDir: path.join(stateDir, "warp", "daemon"),
+          storageDir,
           bundleDir,
           env,
           log: (message) => Effect.runForkWith(context)(Effect.logInfo(message)),
+          ...(Option.isSome(detachTimeoutMs) && { detachTimeoutMs: detachTimeoutMs.value }),
         }),
       catch: (cause) => new WarpHostStartError({ cause }),
-    });
+    }).pipe(Effect.tap(track));
   });
 
   // ensurePtyHost has no lock, and a restored layout opens every pane at once. Nothing is cached:
@@ -205,7 +312,60 @@ export const make = Effect.fn("WarpHost.make")(function* (
     }),
   ).pipe(Effect.withSpan("WarpHost.ensure"));
 
-  return WarpHost.of({ hostPage, bundleFile, ensure });
+  // The step after T3's own terminal cleanup on archive and delete, and the draft route
+  // (docs/thread-tabs-plan.md, "Archive and delete" and "Drafts"). `ensure` would start a daemon
+  // just to find nothing in it
+  const closeThread = Effect.fn("WarpHost.closeThread")(function* (
+    threadId: string,
+    page?: string,
+  ) {
+    const configured = yield* paths.pipe(Effect.option);
+    if (Option.isNone(configured)) return [];
+    const host = yield* Effect.tryPromise({
+      try: () => findPtyHost(configured.value.panelwarpDir, { storageDir }),
+      catch: (cause) => new WarpControlError({ cause }),
+    });
+    if (host === null) return [];
+    const url = new URL(host.ptyBaseUrl);
+    url.pathname = "/control";
+    const message = yield* encodeControlMessage({
+      closeThread: { thread: threadId, ...(page !== undefined && { page }) },
+    }).pipe(Effect.mapError((cause) => new WarpControlError({ cause })));
+    const { closed } = yield* sendControl(url, message).pipe(
+      Effect.flatMap((answer) =>
+        decodeControlAnswer(answer).pipe(
+          Effect.mapError((cause) => new WarpControlError({ cause })),
+        ),
+      ),
+    );
+    return closed;
+  });
+
+  return WarpHost.of({ hostPage, bundleFile, ensure, awaitReplaced, closeThread });
 });
 
 export const layer = Layer.effect(WarpHost, make());
+
+/** A restore remains usable when the daemon is unavailable or its response is lost */
+export const transferPanes = Effect.fn("WarpHost.transferPanes")(function* (
+  transfers: ReadonlyArray<PaneTransfer>,
+) {
+  if (transfers.length === 0) return;
+  yield* Effect.gen(function* () {
+    const { ptyBaseUrl } = yield* (yield* WarpHost).ensure;
+    const url = new URL(ptyBaseUrl);
+    const token = url.searchParams.get("token");
+    if (url.protocol !== "ws:" || url.hostname !== "127.0.0.1" || !token) return;
+    url.protocol = "http:";
+    url.pathname = "/transfer";
+    url.search = "";
+    const client = yield* HttpClient.HttpClient;
+    const response = yield* HttpClientRequest.post(url.href).pipe(
+      HttpClientRequest.setHeader("authorization", `Bearer ${token}`),
+      HttpClientRequest.bodyJson({ panes: transfers }),
+      Effect.flatMap(client.execute),
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+    );
+    yield* response.text;
+  }).pipe(Effect.provide(FetchHttpClient.layer), Effect.timeout("2 seconds"), Effect.ignore);
+});

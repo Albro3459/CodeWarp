@@ -3,6 +3,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Deferred from "effect/Deferred";
+import * as TestClock from "effect/testing/TestClock";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -39,7 +41,11 @@ it.layer(
       const starts: Array<PromiseWithResolvers<WarpHost.PtyHost>> = [];
       let called = Promise.withResolvers<void>();
       const host = yield* makeHost(
-        { T3CODE_WARP_BUNDLE_DIR: bundleDir, T3CODE_PANELWARP_DIR: panelwarpDir },
+        {
+          T3CODE_WARP_BUNDLE_DIR: bundleDir,
+          T3CODE_PANELWARP_DIR: panelwarpDir,
+          T3CODE_WARP_DETACH_TIMEOUT_MS: "30000",
+        },
         (dir, options) => {
           calls.push({ dir, options });
           const start = Promise.withResolvers<WarpHost.PtyHost>();
@@ -59,6 +65,7 @@ it.layer(
       expect(calls[0]!.dir).toBe(panelwarpDir);
       expect(calls[0]!.options.storageDir).toBe(`${stateDir}/warp/daemon`);
       expect(calls[0]!.options.bundleDir).toBe(bundleDir);
+      expect(calls[0]!.options.detachTimeoutMs).toBe(30000);
 
       called = Promise.withResolvers<void>();
       const failing = yield* Effect.forkChild(Effect.flip(host.ensure));
@@ -85,9 +92,49 @@ it.layer(
     }),
   );
 
-  it.effect("writes the shell into the host page and escapes it for a script element", () =>
+  it.effect("tells leases when ensure finds another daemon", () =>
+    Effect.gen(function* () {
+      const { bundleDir, panelwarpDir } = yield* makeDirs;
+      const hosts = [
+        "ws://127.0.0.1:1/create?token=a",
+        "ws://127.0.0.1:1/create?token=a",
+        "ws://127.0.0.1:2/create?token=b",
+        "ws://127.0.0.1:2/create?token=b",
+      ];
+      const calls: Array<WarpHost.PtyHostOptions> = [];
+      const host = yield* makeHost(
+        { T3CODE_WARP_BUNDLE_DIR: bundleDir, T3CODE_PANELWARP_DIR: panelwarpDir },
+        (_dir, options) => {
+          calls.push(options);
+          return Promise.resolve({ ptyBaseUrl: hosts[calls.length - 1]! });
+        },
+      );
+
+      const first = yield* host.ensure;
+      const onFirst = yield* Effect.forkChild(host.awaitReplaced(first));
+      // The same daemon again
+      yield* host.ensure;
+      expect(onFirst.pollUnsafe()).toBeUndefined();
+      const second = yield* host.ensure;
+      yield* Fiber.join(onFirst);
+      // A lease that connected to the old daemon after the switch closes right away
+      yield* host.awaitReplaced(first);
+      const onSecond = yield* Effect.forkChild(host.awaitReplaced(second));
+      yield* host.ensure;
+      expect(onSecond.pollUnsafe()).toBeUndefined();
+      yield* Fiber.interrupt(onSecond);
+      expect(calls[0]!.detachTimeoutMs).toBeUndefined();
+    }),
+  );
+
+  it.effect("writes the shell and settings files into the host page, escaped for a script", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      const settingsFiles = JSON.stringify({
+        "settings.toml": `${stateDir}/warp/settings/settings.toml`,
+        "keybindings.yaml": `${stateDir}/warp/settings/keybindings.yaml`,
+      });
       const { bundleDir, panelwarpDir, pagePath } = yield* makeDirs;
       yield* fs.writeFileString(
         pagePath,
@@ -101,11 +148,11 @@ it.layer(
         }).pipe(Effect.flatMap((host) => host.hostPage));
 
       expect(yield* page("/opt/homebrew/bin/fish")).toBe(
-        '<script type="application/json" id="warp-t3-config">{"shell":"fish","shellPath":"/opt/homebrew/bin/fish"}</script>',
+        `<script type="application/json" id="warp-t3-config">{"shell":"fish","shellPath":"/opt/homebrew/bin/fish","settingsFiles":${settingsFiles}}</script>`,
       );
-      expect(yield* page("/bin/tcsh")).toContain('{"shell":"zsh","shellPath":"/bin/zsh"}');
+      expect(yield* page("/bin/tcsh")).toContain('{"shell":"zsh","shellPath":"/bin/zsh",');
       expect(yield* page("/tmp/</script><b>/bash")).toContain(
-        '{"shell":"bash","shellPath":"/tmp/\\u003c/script>\\u003cb>/bash"}',
+        '{"shell":"bash","shellPath":"/tmp/\\u003c/script>\\u003cb>/bash",',
       );
     }),
   );
@@ -138,3 +185,27 @@ it.layer(
     }),
   );
 });
+
+it.effect("bounds a restore transfer without retrying a stuck daemon start", () =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    let calls = 0;
+    const host = WarpHost.WarpHost.of({
+      hostPage: Effect.die("hostPage must not run"),
+      bundleFile: () => Effect.die("bundleFile must not run"),
+      ensure: Effect.sync(() => {
+        calls++;
+      }).pipe(Effect.andThen(Deferred.succeed(started, undefined)), Effect.andThen(Effect.never)),
+      awaitReplaced: () => Effect.die("awaitReplaced must not run"),
+      closeThread: () => Effect.die("closeThread must not run"),
+    });
+    const transfer = yield* WarpHost.transferPanes([{ fromPaneId: "aa", toPaneId: "bb" }]).pipe(
+      Effect.provideService(WarpHost.WarpHost, host),
+      Effect.forkChild,
+    );
+    yield* Deferred.await(started);
+    yield* TestClock.adjust("2 seconds");
+    yield* Fiber.join(transfer);
+    expect(calls).toBe(1);
+  }),
+);

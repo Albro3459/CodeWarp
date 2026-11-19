@@ -1,11 +1,51 @@
+use std::cell::OnceCell;
+
+use wasm_bindgen::closure::Closure;
+use wasm_bindgen::{JsCast as _, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use winit::event_loop::EventLoopProxy;
 
 use crate::WindowId;
-use crate::notification::{NotificationSendError, RequestPermissionsOutcome};
+use crate::notification::{NotificationResponse, NotificationSendError, RequestPermissionsOutcome};
 use crate::platform::NotificationInfo;
 use crate::windowing::winit::CustomEvent;
 use crate::windowing::winit::app::RequestPermissionsCallback;
+
+thread_local! {
+    static CLICK_HANDLER: OnceCell<js_sys::Function> = const { OnceCell::new() };
+}
+
+/// The click handler every notification shares. It reads the clicked notification's own data, so
+/// a notification never clicked holds nothing of its own.
+fn click_handler(proxy: &EventLoopProxy<CustomEvent>) -> js_sys::Function {
+    CLICK_HANDLER.with(|handler| {
+        handler
+            .get_or_init(|| {
+                let proxy = proxy.clone();
+                Closure::<dyn Fn(web_sys::Event)>::new(move |event: web_sys::Event| {
+                    let Some(notification) = event
+                        .target()
+                        .and_then(|target| target.dyn_into::<web_sys::Notification>().ok())
+                    else {
+                        return;
+                    };
+                    // The click lets the page take focus, as desktop builds focus their window
+                    let _ = gloo::utils::window().focus();
+                    notification.close();
+                    let sent_date =
+                        chrono::DateTime::from_timestamp_millis(notification.timestamp() as i64)
+                            .unwrap_or_default()
+                            .naive_utc();
+                    let _ = proxy.send_event(CustomEvent::NotificationClicked(
+                        NotificationResponse::new(sent_date, notification.data().as_string()),
+                    ));
+                })
+                .into_js_value()
+                .unchecked_into()
+            })
+            .clone()
+    })
+}
 
 pub async fn send_notification(
     notification_info: NotificationInfo,
@@ -27,10 +67,14 @@ pub async fn send_notification(
             let options = web_sys::NotificationOptions::new();
             options.set_body(notification_content.body());
             options.set_silent(Some(!notification_content.play_sound()));
-            let _ = web_sys::Notification::new_with_options(
-                notification_content.title(),
-                &options,
-            );
+            if let Some(data) = notification_content.data() {
+                options.set_data(&JsValue::from_str(data));
+            }
+            if let Ok(notification) =
+                web_sys::Notification::new_with_options(notification_content.title(), &options)
+            {
+                notification.set_onclick(Some(&click_handler(&proxy)));
+            }
         }
         web_sys::NotificationPermission::Default => {
             let _ = proxy.send_event(CustomEvent::UpdateUIApp(Box::new(|ctx| {

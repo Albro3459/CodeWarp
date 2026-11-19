@@ -934,6 +934,8 @@ fn handle_terminal_view_event(
 
                 group.close_pane(pane_id, ctx);
             }
+            // Only the Workspace knows whether the pane's tab is shown
+            Event::ThreadClosed => ctx.emit(pane_group::Event::ThreadClosed { pane_id }),
             Event::CloseRequested => {
                 group.close_pane_with_confirmation(pane_id, ctx);
             }
