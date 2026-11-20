@@ -16,6 +16,8 @@ const stateFile = process.env.WARP_PANEL_STATE;
 const bundleDir = process.env.WARP_PANEL_BUNDLE_DIR;
 const key = process.env.WARP_PANEL_KEY;
 const nonce = process.env.WARP_PANEL_NONCE;
+// Shorter than the usual 10 minutes for tests
+const detachTimeoutMs = Number(process.env.WARP_PANEL_DETACH_TIMEOUT_MS) || undefined;
 // Earlier builds' PTY hosts, whose shells pages may still take over (see ptyHost.js).
 let previousHosts = [];
 try {
@@ -50,6 +52,7 @@ async function main() {
     token: crypto.randomBytes(32).toString('hex'),
     staticPort: Number(process.env.WARP_PANEL_STATIC_PORT) || 0,
     previousHosts,
+    detachTimeoutMs,
     log,
   });
   writeState({
@@ -62,6 +65,7 @@ async function main() {
     previous: previousHosts,
   });
   log(`PTY host ${process.pid} serving ${bundleDir} at ${server.pageUrl}`);
+  if (detachTimeoutMs) log(`detached shells time out after ${detachTimeoutMs} ms`);
   if (previousHosts.length) log(`previous PTY hosts: ${previousHosts.map((host) => host.pid).join(', ')}`);
 
   let idleSince = Date.now();

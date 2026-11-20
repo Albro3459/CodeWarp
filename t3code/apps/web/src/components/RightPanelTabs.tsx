@@ -45,6 +45,7 @@ import {
   Globe2,
   MessagesSquare,
   Plus,
+  SquareChevronRight,
   TerminalSquare,
   Volume2Icon,
   VolumeOffIcon,
@@ -106,6 +107,7 @@ import { resolvePullRequestState } from "./pullRequest/pullRequestPresentation";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
+import type { SavedWarpLayout } from "./warp/warpFrameHost";
 
 export interface RightPanelTabsProps {
   mode: PreviewPanelMode;
@@ -145,6 +147,11 @@ export interface RightPanelTabsProps {
   onAddDevice: () => void;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
+  /** Absent where Warp is not offered. */
+  onAddWarp?: (() => void) | undefined;
+  onReloadWarp?: (() => void) | undefined;
+  onListWarpLayouts?: (() => Promise<readonly SavedWarpLayout[]>) | undefined;
+  onRestoreWarp?: ((tabId: string) => void) | undefined;
   browserAvailable: boolean;
   terminalAvailable: boolean;
   diffAvailable: boolean;
@@ -155,6 +162,8 @@ export interface RightPanelTabsProps {
   sideChatAvailable?: boolean;
   /** Overrides the default reason while side chats are available but cannot start. */
   sideChatDisabledReason?: string | null;
+  /** Null when Warp can open on this thread. */
+  warpDisabledReason?: string | null;
   pullRequestStatusSeeds?: Readonly<Record<string, PullRequestTabStatusSeed>>;
   children: ReactNode;
 }
@@ -213,10 +222,18 @@ type TabContextMenuAction =
   | "rename"
   | "copy-path"
   | "toggle-mute"
+  | "reload-warp"
+  | `restore-warp:${string}`
   | "close"
   | "close-others"
   | "close-to-right"
   | "close-all";
+
+// Seconds, so two layouts saved in the same minute can be told apart
+const SAVED_LAYOUT_TIME = new Intl.DateTimeFormat(undefined, {
+  dateStyle: "medium",
+  timeStyle: "medium",
+});
 
 const TAB_SCROLL_EDGE_TOLERANCE = 1;
 const TAB_DRAG_MODIFIERS = [restrictToHorizontalAxis, restrictToFirstScrollableAncestor];
@@ -326,6 +343,7 @@ function RightPanelEmptyState(props: {
   onAddDevice: () => void;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
+  onAddWarp?: (() => void) | undefined;
   browserAvailable: boolean;
   terminalAvailable: boolean;
   diffAvailable: boolean;
@@ -335,6 +353,7 @@ function RightPanelEmptyState(props: {
   deviceAvailable: boolean;
   sideChatAvailable: boolean;
   sideChatDisabledReason: string | null;
+  warpDisabledReason: string | null;
 }) {
   const [highlight, setHighlight] = useState(-1);
 
@@ -406,6 +425,19 @@ function RightPanelEmptyState(props: {
             available: props.sideChatAvailable && !props.sideChatDisabledReason,
             disabledReason: props.sideChatDisabledReason ?? SURFACE_UNAVAILABLE_HINTS.sideChat,
             onClick: props.onAddSideChat,
+          },
+        ]
+      : []),
+    ...(props.onAddWarp
+      ? [
+          {
+            label: "Warp",
+            description: "Run your shell in Warp, in this thread's folder.",
+            icon: SquareChevronRight,
+            shortcut: "W",
+            available: props.warpDisabledReason == null,
+            disabledReason: props.warpDisabledReason ?? "",
+            onClick: props.onAddWarp,
           },
         ]
       : []),
@@ -596,6 +628,8 @@ function surfaceTitle(
       return surface.title ?? surface.target?.name ?? "Device";
     case "side-chat":
       return "Side chat";
+    case "warp":
+      return "Warp";
     case "preview": {
       const snapshot = surface.resourceId ? sessions[surface.resourceId] : null;
       if (!snapshot || snapshot.navStatus._tag === "Idle") return "Browser";
@@ -686,6 +720,8 @@ function SurfaceIcon({
       return <PullRequestGlyph.link className="size-3 shrink-0" />;
     case "side-chat":
       return <SideChatTabIcon environmentId={environmentId} threadId={surface.threadId} />;
+    case "warp":
+      return <SquareChevronRight className="size-3 shrink-0" />;
     case "device":
       return surface.target?.platform === "ios" ? (
         <AppleIcon className="size-3 shrink-0" />
@@ -1161,6 +1197,18 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
           },
         ]
       : []),
+    ...(props.onAddWarp
+      ? [
+          {
+            label: "Warp",
+            icon: SquareChevronRight,
+            shortcut: "W",
+            available: props.warpDisabledReason == null,
+            disabledReason: props.warpDisabledReason ?? "",
+            onClick: props.onAddWarp,
+          },
+        ]
+      : []),
   ] as const;
 
   const handleAddSurfaceMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -1187,6 +1235,17 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
       items.push({ id: "rename", label: "Rename" });
     if (surface.kind === "file" && surface.attachment === undefined) {
       items.push({ id: "copy-path", label: "Copy path" });
+    }
+    if (surface.kind === "warp" && props.onReloadWarp) {
+      items.push({ id: "reload-warp", label: "Reload Warp" });
+    }
+    if (surface.kind === "warp" && props.onListWarpLayouts && props.onRestoreWarp) {
+      for (const layout of await props.onListWarpLayouts()) {
+        items.push({
+          id: `restore-warp:${layout.tabId}`,
+          label: `Restore Warp tabs from ${SAVED_LAYOUT_TIME.format(layout.updatedAt)}`,
+        });
+      }
     }
     const menuPreviewTabId = previewTabIdOf(surface, props.previewSessions);
     const menuOverlay = menuPreviewTabId ? (props.desktopByTabId[menuPreviewTabId] ?? null) : null;
@@ -1220,9 +1279,16 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
     );
 
     const action = await api.contextMenu.show(items, { x: event.clientX, y: event.clientY });
+    if (action?.startsWith("restore-warp:")) {
+      props.onRestoreWarp?.(action.slice("restore-warp:".length));
+      return;
+    }
     switch (action) {
       case "rename":
         setRenamingDevice(surface.id);
+        break;
+      case "reload-warp":
+        props.onReloadWarp?.();
         break;
       case "copy-path":
         if (surface.kind === "file" && surface.attachment === undefined) {
@@ -1547,6 +1613,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
             onAddPullRequests={props.onAddPullRequests}
             onAddDevice={props.onAddDevice}
             onAddSideChat={props.onAddSideChat}
+            onAddWarp={props.onAddWarp}
             browserAvailable={props.browserAvailable}
             terminalAvailable={props.terminalAvailable}
             diffAvailable={props.diffAvailable}
@@ -1556,6 +1623,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
             deviceAvailable={props.deviceAvailable}
             sideChatAvailable={props.sideChatAvailable === true}
             sideChatDisabledReason={props.sideChatDisabledReason ?? null}
+            warpDisabledReason={props.warpDisabledReason ?? null}
           />
         ) : (
           props.children

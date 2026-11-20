@@ -93,6 +93,34 @@ describe("rightPanelStore", () => {
     ).toEqual(["diff", "device", "files"]);
   });
 
+  it("keeps one Warp tab per thread through reload, close and reopen", async () => {
+    const store = useRightPanelStore.getState();
+    store.open(refA, "warp");
+    store.open(refA, "files");
+    store.open(refA, "warp");
+    await reloadRightPanelStore();
+    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
+      isOpen: true,
+      activeSurfaceId: "warp",
+      surfaces: [
+        { id: "warp", kind: "warp" },
+        { id: "files", kind: "files" },
+      ],
+    });
+
+    store.closeSurface(refA, "warp");
+    await useClosedViewStore.persist.rehydrate();
+    const [closed] = useClosedViewStore.getState().entries;
+    expect(closed).toMatchObject({ kind: "panel-tab", surface: { id: "warp", kind: "warp" } });
+    await reopenClosedView(closed!, {
+      workspaceAvailable: true,
+      openPreview: () => {
+        throw new Error("A Warp tab must not create a browser session");
+      },
+    });
+    expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refA)).toBe("warp");
+  });
+
   it("does not save an incidental Files replacement when opening an existing file", () => {
     const store = useRightPanelStore.getState();
     store.openFile(refA, "src/app.ts");

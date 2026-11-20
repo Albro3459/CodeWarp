@@ -550,6 +550,24 @@ fn enabled_features() -> HashSet<FeatureFlag> {
         )
     });
 
+    // `terminal_only` turns off flags that are entry points to features it doesn't have. With the
+    // avatar off, the tab bar shows the plain settings gear. Vertical tabs draw the tab list as a
+    // side panel, and the flag also overrides a stored setting
+    #[cfg(feature = "terminal_only")]
+    flags.retain(|flag| {
+        !matches!(
+            flag,
+            FeatureFlag::GlobalSearch
+                | FeatureFlag::CommandPaletteFileSearch
+                | FeatureFlag::CreateProjectFlow
+                | FeatureFlag::GetStartedTab
+                | FeatureFlag::AvatarInTabBar
+                | FeatureFlag::McpServer
+                | FeatureFlag::AgentTips
+                | FeatureFlag::VerticalTabs
+        )
+    });
+
     // A browser page holds every pane's history in one wasm memory. Rows of a finished block take
     // about 3.6 KB each as cells and about 100 bytes as text in flat storage.
     #[cfg(target_family = "wasm")]

@@ -34,6 +34,9 @@ pub struct Presenter {
     text_layout_cache: LayoutCache,
     position_cache: PositionCache,
     highlighted_view: Option<EntityId>,
+    /// The window's focused view when the scene was last built. Elements decide whether to take
+    /// keys from the focus they saw then.
+    focused_view_at_build: Option<EntityId>,
 }
 
 pub struct LayoutContext<'a> {
@@ -312,6 +315,7 @@ impl Presenter {
             text_layout_cache: LayoutCache::new(),
             position_cache: PositionCache::default(),
             highlighted_view: None,
+            focused_view_at_build: None,
         }
     }
 
@@ -376,6 +380,7 @@ impl Presenter {
         self.scene = Some(scene.clone());
         self.text_layout_cache.finish_frame();
         self.frame_count += 1;
+        self.focused_view_at_build = ctx.focused_view_id(self.window_id);
         ctx.load_requested_fallback_families(self.window_id);
         scene
     }
@@ -533,6 +538,10 @@ impl Presenter {
 
     pub fn frame_count(&self) -> usize {
         self.frame_count
+    }
+
+    pub fn focused_view_at_build(&self) -> Option<EntityId> {
+        self.focused_view_at_build
     }
 
     pub fn set_highlighted_view(&mut self, view_id: EntityId) {

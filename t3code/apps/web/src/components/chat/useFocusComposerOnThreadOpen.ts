@@ -1,6 +1,7 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useEffect } from "react";
 
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { restoreFocusOnThreadEnter } from "../../lib/terminalFocus";
 
 /** Restores thread focus, landing the caret a frame after composer entry. */
@@ -10,24 +11,38 @@ export function useFocusComposerOnThreadOpen(
   enabled: boolean,
   terminalOpen: boolean,
   focusComposer: () => void,
+  /** Asks Warp for the thread's focus, and returns a cancel for the request */
+  focusWarp: (threadRef: ScopedThreadRef) => () => void,
+  /** Read as focus is restored, so a change alone never moves the focus */
+  warpAvailable: boolean,
 ) {
+  const isWarpAvailable = useStableCallback(() => warpAvailable);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores DOM focus on thread entry and after the drawer opens or closes
   useEffect(() => {
     if (!threadRef || !enabled || !root) return;
     let frame: number | undefined;
+    let cancelWarpFocus: (() => void) | undefined;
+    // Double-clicking a sidebar row opens its thread and its rename field in one gesture.
+    const isRenaming = () => document.activeElement?.matches("[data-sidebar-row] input") === true;
     const leave = restoreFocusOnThreadEnter(threadRef, {
       root,
       focusComposer: () => {
         frame = window.requestAnimationFrame(() => {
-          // Double-clicking a sidebar row opens its thread and its rename field in one gesture.
-          if (document.activeElement?.matches("[data-sidebar-row] input")) return;
-          focusComposer();
+          if (!isRenaming()) focusComposer();
         });
+      },
+      focusWarp: () => {
+        if (!isWarpAvailable()) return false;
+        frame = window.requestAnimationFrame(() => {
+          if (!isRenaming()) cancelWarpFocus = focusWarp(threadRef);
+        });
+        return true;
       },
     });
     return () => {
       leave();
       if (frame !== undefined) window.cancelAnimationFrame(frame);
+      cancelWarpFocus?.();
     };
   }, [
     threadRef,
@@ -36,5 +51,7 @@ export function useFocusComposerOnThreadOpen(
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Drawer visibility changes also restore focus after explicit open/close actions.
     terminalOpen,
     focusComposer,
+    focusWarp,
+    isWarpAvailable,
   ]);
 }

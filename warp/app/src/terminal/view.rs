@@ -457,7 +457,8 @@ use crate::terminal::model::session::{
     BootstrapSessionType, Session, SessionId, SessionType, Sessions, SessionsEvent,
 };
 use crate::terminal::model::terminal_model::{
-    BlockIndex, BlockSelectionCardinality, SelectedBlocks, TerminalInputState, WithinModel,
+    BlockIndex, BlockSelectionCardinality, ExitReason, SelectedBlocks, TerminalInputState,
+    WithinModel,
 };
 use crate::terminal::model::{ObfuscateSecrets, RespectObfuscatedSecrets, SecretHandle};
 use crate::terminal::model_events::{AnsiHandlerEvent, ModelEvent, ModelEventDispatcher};
@@ -1703,6 +1704,8 @@ pub enum Event {
     AppStateChanged,
     Escape,
     Exited,
+    /// The shell ended because the host closed its thread.
+    ThreadClosed,
     BlockListCleared,
     ShareModalOpened(BlockIndex),
     SendNotification(BlockNotification),
@@ -2866,6 +2869,9 @@ pub struct TerminalView {
     active_session: ModelHandle<ActiveSession>,
 
     pty_spawn_failed: bool,
+
+    /// Whether the host ended the shell along with its thread.
+    is_thread_closed: bool,
 
     model_events_handle: ModelHandle<ModelEventDispatcher>,
 
@@ -4515,6 +4521,7 @@ impl TerminalView {
             cursor_position_id: format!("terminal_view:cursor_{}", ctx.view_id()),
             active_session,
             pty_spawn_failed: false,
+            is_thread_closed: false,
             model_events_handle,
             is_todo_popup_visible: false,
             agent_todos_popup,
@@ -12416,7 +12423,10 @@ impl TerminalView {
                     self.show_initialization_block();
                 }
 
-                if !self.pty_spawn_failed {
+                if matches!(reason, ExitReason::ThreadClosed) {
+                    self.is_thread_closed = true;
+                    ctx.emit(Event::ThreadClosed);
+                } else if !self.pty_spawn_failed {
                     ctx.emit(Event::Exited);
                 }
             }
@@ -16728,6 +16738,10 @@ impl TerminalView {
     pub fn is_login_shell_bootstrapped(&self) -> bool {
         self.is_login_shell_bootstrapped
     }
+
+    pub fn is_thread_closed(&self) -> bool {
+        self.is_thread_closed
+    }
     pub fn has_pending_command_or_awaiting_completion(&self, ctx: &AppContext) -> bool {
         self.awaiting_pending_command_completion
             || !self.pending_command_queue.is_empty()
@@ -17642,21 +17656,24 @@ impl TerminalView {
                     items.push(self.paste_menu_item(ctx));
                 }
 
-                items.push(MenuItem::Separator);
-                items.push(
-                    MenuItemFields::new(share_block_label)
-                        .with_on_select_action(TerminalAction::ContextMenu(
-                            ContextMenuAction::OpenShareBlockModal {
-                                block_index: tail_block_index,
-                            },
-                        ))
-                        .with_key_shortcut_label(keybinding_name_to_display_string(
-                            "terminal:open_share_block_modal",
-                            ctx,
-                        ))
-                        .with_disabled(is_share_disabled)
-                        .into_item(),
-                );
+                // `terminal_only` has no sharing
+                if !cfg!(feature = "terminal_only") {
+                    items.push(MenuItem::Separator);
+                    items.push(
+                        MenuItemFields::new(share_block_label)
+                            .with_on_select_action(TerminalAction::ContextMenu(
+                                ContextMenuAction::OpenShareBlockModal {
+                                    block_index: tail_block_index,
+                                },
+                            ))
+                            .with_key_shortcut_label(keybinding_name_to_display_string(
+                                "terminal:open_share_block_modal",
+                                ctx,
+                            ))
+                            .with_disabled(is_share_disabled)
+                            .into_item(),
+                    );
+                }
 
                 if FeatureFlag::CreatingSharedSessions.is_enabled()
                     && ContextFlag::CreateSharedSession.is_enabled()
@@ -22053,7 +22070,11 @@ impl TerminalView {
         }
     }
 
-    fn close_context_menu(&mut self, ctx: &mut ViewContext<Self>, should_redetermine_focus: bool) {
+    pub(crate) fn close_context_menu(
+        &mut self,
+        ctx: &mut ViewContext<Self>,
+        should_redetermine_focus: bool,
+    ) {
         if self.context_menu_state.is_some() {
             self.context_menu_state = None;
             ctx.notify();
@@ -27029,6 +27050,39 @@ impl TerminalView {
         ctx: &mut ViewContext<Self>,
     ) {
         ctx.emit(Event::FileUploadFinished(exit_code))
+    }
+
+    /// Whether the pane's shell is on another machine over SSH: a Warpified SSH subshell, a
+    /// session whose host differs from the pane's first shell, or a running plain `ssh`
+    /// command. Used to mark the tab.
+    pub fn is_ssh_session(&self, app: &AppContext) -> bool {
+        let sessions = self.sessions.as_ref(app);
+        let model = self.model.lock();
+        let active_block = model.block_list().active_block();
+        if let Some(session) = active_block.session_id().and_then(|id| sessions.get(id)) {
+            if session
+                .subshell_info()
+                .as_ref()
+                .is_some_and(|info| info.ssh_connection_info.is_some())
+            {
+                return true;
+            }
+            #[cfg(not(feature = "local_fs"))]
+            if Self::is_on_other_host(session.hostname(), session.clone(), sessions) {
+                return true;
+            }
+        }
+        active_block.is_active_and_long_running()
+            && active_block
+                .command_to_string()
+                .split_whitespace()
+                .next()
+                .is_some_and(|program| {
+                    matches!(
+                        program.rsplit('/').next(),
+                        Some("ssh" | "mosh" | "autossh" | "et")
+                    )
+                })
     }
 
     fn ssh_session_info(&self, ctx: &ViewContext<Self>) -> Option<InteractiveSshCommand> {

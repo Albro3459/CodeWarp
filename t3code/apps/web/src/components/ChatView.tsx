@@ -45,6 +45,8 @@ import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnviron
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
 import { RightPanelSurfaceContent } from "./chat/RightPanelSurfaceContent";
+import { listSavedWarpLayouts, requestWarpFocusForThread } from "./warp/warpFrameHost";
+import { warpDisabledReason } from "./warp/warpSurface.logic";
 import { usePendingThreadRequests } from "./chat/usePendingThreadRequests";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
@@ -439,6 +441,9 @@ type ChatViewProps =
 const DismissedFallbackWindowSchema = Schema.NullOr(Schema.String);
 
 const ignoreComposerFocus = () => {};
+// Waits for Warp to show the thread's own tabs, so typing never reaches another thread's shell
+const focusWarpOnThreadOpen = (threadRef: ScopedThreadRef) =>
+  requestWarpFocusForThread(threadRef.threadId);
 
 export default function ChatView(props: ChatViewProps) {
   const {
@@ -1201,6 +1206,11 @@ export default function ChatView(props: ChatViewProps) {
     useRightPanelStore.getState().reconcileFileSurfaces(activeThreadRef, activeProject !== null);
   }, [activeEnvironmentBootstrapComplete, activeProject, activeThreadRef]);
 
+  const warpUnavailableReason = warpDisabledReason({
+    threadEnvironmentId: activeThread?.environmentId ?? null,
+    primaryEnvironmentId: primaryEnvironment?.environmentId ?? null,
+    canOperateTerminal,
+  });
   const activeEnvironment =
     activeThread == null ? null : (environmentById.get(activeThread.environmentId) ?? null);
   const activeEnvironmentUnavailable =
@@ -2169,6 +2179,8 @@ export default function ChatView(props: ChatViewProps) {
     !embedded,
     terminalUiState.terminalOpen,
     isCoarsePointer ? ignoreComposerFocus : focusComposerStable,
+    focusWarpOnThreadOpen,
+    !isCoarsePointer && warpUnavailableReason === null,
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window focus listener that refocuses the composer after the window regains focus on a fine pointer
@@ -2390,6 +2402,9 @@ export default function ChatView(props: ChatViewProps) {
   const {
     activateRightPanelSurfaceStable,
     addDeviceSurfaceStable,
+    addWarpSurfaceStable,
+    reloadWarpStable,
+    restoreWarpStable,
     addDiffSurfaceStable,
     addFilesSurfaceStable,
     addPullRequestSurfaceStable,
@@ -2432,6 +2447,7 @@ export default function ChatView(props: ChatViewProps) {
     activeProjectCwd,
     onDiffPanelOpen,
     closeRightPanelSurface,
+    warpDisabledReason: warpUnavailableReason,
   });
   const pullRequestSurfaceAvailable = supportsPullRequests && pullRequestPanelTarget !== null;
   const {
@@ -3240,6 +3256,7 @@ export default function ChatView(props: ChatViewProps) {
       environmentId={activeThread.environmentId}
       visible={rightPanelOpen}
       composerDraftTarget={composerDraftTarget}
+      draftRoute={routeKind === "draft"}
       keybindings={keybindings}
       configuredPreviewUrls={configuredPreviewUrls}
       workspaceMutationId={workspaceMutationId}
@@ -3247,6 +3264,7 @@ export default function ChatView(props: ChatViewProps) {
       onSendAnnotation={sendPreviewAnnotationStable}
       onCloseSurface={closeRightPanelSurface}
       sideChatParentPanel={sideChatParentPanel}
+      warpDisabledReason={warpUnavailableReason}
       terminal={{
         launchContext: activeTerminalLaunchContext ?? null,
         keybindings,
@@ -4038,6 +4056,10 @@ export default function ChatView(props: ChatViewProps) {
           onAddPullRequests={addPullRequestsSurfaceStable}
           onAddDevice={addDeviceSurfaceStable}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
+          onAddWarp={addWarpSurfaceStable}
+          onReloadWarp={reloadWarpStable}
+          onListWarpLayouts={listSavedWarpLayouts}
+          onRestoreWarp={restoreWarpStable}
           browserAvailable={canOperatePreview && browserAvailable}
           terminalAvailable={activeProject !== null && canOperateTerminal}
           diffAvailable={isServerThread && isGitRepo}
@@ -4047,6 +4069,7 @@ export default function ChatView(props: ChatViewProps) {
           deviceAvailable={activeThreadRef !== null}
           sideChatAvailable={sideChat.available}
           sideChatDisabledReason={sideChatDisabledReason}
+          warpDisabledReason={warpUnavailableReason}
         >
           {rightPanelContent}
         </ChatRightPanel>

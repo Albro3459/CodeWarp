@@ -336,6 +336,8 @@ fn use_agent_footer_hidden_during_cloud_agent_setup_lrc() {
 
 /// When viewing a shared cloud-agent (ambient agent) session whose sharer is
 /// running a CLI agent, the CLI agent footer should still render.
+// `terminal_only` turns the CLI agent footer off
+#[cfg(not(feature = "terminal_only"))]
 #[test]
 fn cli_agent_footer_renders_for_viewer_of_shared_cloud_agent_session() {
     App::test((), |mut app| async move {
@@ -437,6 +439,51 @@ fn cli_agent_footer_does_not_render_for_warp_tui_session() {
         });
     })
 }
+
+#[cfg(feature = "terminal_only")]
+#[test]
+fn terminal_only_hides_cli_agent_footer_and_keeps_warpify_footer() {
+    App::test((), |mut app| async move {
+        initialize_app_for_terminal_view(&mut app);
+
+        let terminal = add_window_with_terminal(&mut app, None);
+
+        terminal.update(&mut app, |view, ctx| {
+            simulate_user_started_long_running_command(view);
+
+            CLIAgentSessionsModel::handle(ctx).update(ctx, |sessions, ctx| {
+                sessions.set_session(
+                    view.id(),
+                    CLIAgentSession {
+                        agent: CLIAgent::Claude,
+                        status: CLIAgentSessionStatus::InProgress,
+                        session_context: CLIAgentSessionContext::default(),
+                        input_state: CLIAgentInputState::Closed,
+                        listener: None,
+                        plugin_version: None,
+                        remote_host: None,
+                        draft_text: None,
+                        custom_command_prefix: None,
+                        received_rich_notification: false,
+                        should_auto_toggle_input: false,
+                    },
+                    ctx,
+                );
+            });
+
+            {
+                let model = view.model.lock();
+                assert!(!view.should_render_use_agent_footer(&model, ctx));
+            }
+
+            view.use_agent_footer
+                .update(ctx, |footer, ctx| footer.show_warpify(ctx));
+            let model = view.model.lock();
+            assert!(view.should_render_use_agent_footer(&model, ctx));
+        });
+    })
+}
+
 #[test]
 fn test_rich_input_submit_strategy_for_oh_my_pi() {
     assert_eq!(

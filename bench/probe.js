@@ -1,10 +1,15 @@
 // Runs in the page before its own scripts. Records load phases, WebSocket traffic, the shell
 // hooks Warp reads, long tasks and frame times on window.__bench. Hook values are never kept,
-// only their names and arrival times
+// only their names and arrival times. In T3 Code it runs in Warp's iframe under /api/warp/, and
+// scripts that drive T3 skip T3's own page (see t3.mjs). It also runs in an iframe's first,
+// empty document: when T3 touches the frame before it loads, the browser keeps that window for
+// the host page, and init scripts don't run again. Its records then start there, minus the load
+// phases read from the old document
 (() => {
-  if (window.__bench || window.parent !== window) return;
+  const inFrame = window.parent !== window;
+  if (window.__bench || (inFrame && !location.pathname.startsWith('/api/warp/') && location.href !== 'about:blank')) return;
   const now = () => performance.now();
-  const bench = { marks: {}, sockets: [], memory: null, longTasks: [], longFrames: [], frameTimes: [], keyTimes: [] };
+  const bench = { marks: {}, sockets: [], leases: [], memory: null, longTasks: [], longFrames: [], frameTimes: [], keyTimes: [] };
   window.__bench = bench;
   const mark = (name) => {
     bench.marks[name] ??= now();
@@ -123,12 +128,46 @@
     }
   }
 
+  // Counts each text in window.__benchWatch (set by a scenario, all the same length) in a socket's
+  // output, to check what a shell's replay repeats
+  const latin1 = new TextDecoder('latin1');
+  function countWatched(socket, bytes) {
+    const watch = window.__benchWatch;
+    if (!watch?.length) return;
+    const text = socket.watchTail + latin1.decode(bytes);
+    for (const marker of watch) {
+      for (let i = text.indexOf(marker); i >= 0; i = text.indexOf(marker, i + marker.length)) {
+        socket.watched[marker] = (socket.watched[marker] ?? 0) + 1;
+      }
+    }
+    socket.watchTail = text.slice(-(watch[0].length - 1));
+  }
+
   const NativeWebSocket = window.WebSocket;
   window.WebSocket = class extends NativeWebSocket {
     constructor(url, protocols) {
       super(url, protocols);
+      // T3's host page also holds sockets for Warp's settings and its lease, which aren't a pane's.
+      // A lease keeps when it opened and closed and each list it sent
+      const pathname = new URL(url, location.href).pathname;
+      if (pathname === '/api/warp/settings') return;
+      if (pathname === '/api/warp/lease') {
+        const lease = { created: now(), open: null, closed: null, sent: [] };
+        this.__lease = lease;
+        bench.leases.push(lease);
+        this.addEventListener('open', () => (lease.open = now()));
+        this.addEventListener('close', () => (lease.closed = now()));
+        return;
+      }
       const socket = {
         path: new URL(url).pathname,
+        // The T3 thread the pane's shell is tagged with, from the host page's PTY URL
+        thread: new URL(url).searchParams.get('thread'),
+        // The browser tab whose layout lists it, from the same URL
+        page: new URL(url).searchParams.get('page'),
+        // The pane the socket asks the daemon for, and the shell a reconnect asks for
+        pane: new URL(url).searchParams.get('pane'),
+        session: new URL(url).searchParams.get('session'),
         created: now(),
         open: null,
         firstMessage: null,
@@ -140,6 +179,8 @@
         control: [],
         hooks: [],
         carry: null,
+        watched: {},
+        watchTail: '',
       };
       this.__bench = socket;
       bench.sockets.push(socket);
@@ -160,10 +201,12 @@
         } else if (data instanceof ArrayBuffer) {
           socket.rxBytes += data.byteLength;
           scan(socket, new Uint8Array(data), t);
+          countWatched(socket, new Uint8Array(data));
         } else {
           socket.rxBytes += data.size;
           data.arrayBuffer().then((buffer) => {
             scan(socket, new Uint8Array(buffer), t);
+            countWatched(socket, new Uint8Array(buffer));
             runWaiters();
           });
         }
@@ -172,7 +215,10 @@
       runWaiters();
     }
     send(data) {
-      this.__bench.txBytes += typeof data === 'string' ? data.length : (data.byteLength ?? data.size ?? 0);
+      if (this.__lease && typeof data === 'string' && data.startsWith('{"panes"')) {
+        this.__lease.sent.push({ t: now(), panes: JSON.parse(data).panes });
+      }
+      if (this.__bench) this.__bench.txBytes += typeof data === 'string' ? data.length : (data.byteLength ?? data.size ?? 0);
       return super.send(data);
     }
   };
@@ -195,6 +241,13 @@
     if (frameLoop) requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
+  // A frame callback asked for in an iframe's first, empty document is dropped when the host page
+  // replaces that document. The window and its listeners stay, so the clock starts again there
+  if (location.href === 'about:blank') {
+    window.addEventListener('DOMContentLoaded', () => {
+      if (frameLoop && location.href !== 'about:blank') requestAnimationFrame(tick);
+    });
+  }
   bench.setFrameLoop = (on) => {
     if (on && !frameLoop) requestAnimationFrame(tick);
     frameLoop = on;
@@ -265,7 +318,7 @@
       jsHeap: performance.memory
         ? { used: performance.memory.usedJSHeapSize, total: performance.memory.totalJSHeapSize }
         : null,
-      sockets: bench.sockets.map(({ carry, ...socket }) => ({ ...socket, hooks: [...socket.hooks] })),
+      sockets: bench.sockets.map(({ carry, watchTail, ...socket }) => ({ ...socket, hooks: [...socket.hooks], watched: { ...socket.watched } })),
       longTasks: {
         count: tasks.length,
         total: sum(tasks, 'duration'),

@@ -2264,9 +2264,11 @@ impl AISettings {
     }
 
     /// Whether AI Command Search (`#`) is available. Embedded (`remote_tty`) builds answer it
-    /// with the host app's own AI provider, so it doesn't need a Warp account.
+    /// with the host app's own AI provider, so it doesn't need a Warp account. `terminal_only`
+    /// has no host AI, so `#` types a literal `#`.
     pub fn is_ai_command_search_enabled(&self, app: &AppContext) -> bool {
-        cfg!(feature = "remote_tty") || self.is_any_ai_enabled(app)
+        !cfg!(feature = "terminal_only")
+            && (cfg!(feature = "remote_tty") || self.is_any_ai_enabled(app))
     }
 
     pub fn is_any_ai_enabled(&self, app: &AppContext) -> bool {
@@ -2357,7 +2359,8 @@ impl AISettings {
     #[cfg(feature = "remote_tty")]
     pub fn is_prompt_suggestions_enabled(&self, app: &warpui::AppContext) -> bool {
         let host = crate::settings::HostAiSettings::as_ref(app);
-        *host.prompt_suggestions
+        !cfg!(feature = "terminal_only")
+            && *host.prompt_suggestions
             && *host.private_routing
             && AppExecutionMode::as_ref(app).allows_active_ai()
     }
@@ -2393,7 +2396,9 @@ impl AISettings {
     #[cfg(feature = "remote_tty")]
     pub fn is_intelligent_autosuggestions_enabled(&self, app: &warpui::AppContext) -> bool {
         let host = crate::settings::HostAiSettings::as_ref(app);
-        *host.private_routing && AppExecutionMode::as_ref(app).allows_active_ai()
+        !cfg!(feature = "terminal_only")
+            && *host.private_routing
+            && AppExecutionMode::as_ref(app).allows_active_ai()
     }
 
     #[cfg(not(feature = "remote_tty"))]

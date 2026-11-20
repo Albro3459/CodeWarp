@@ -39,6 +39,7 @@ windows.workspace = true
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 gloo.workspace = true
+js-sys = "0.3.69"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 is_executable = "1.0.1"

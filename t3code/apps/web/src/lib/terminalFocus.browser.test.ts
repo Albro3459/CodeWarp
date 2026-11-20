@@ -1,6 +1,7 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 
 import { useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -109,7 +110,8 @@ function mountThread(threadId: string, environmentId = "env") {
     composer,
     drawerState,
     mountTerminal,
-    enter: () => restoreFocusOnThreadEnter(ref, { root, focusComposer: () => composer.focus() }),
+    enter: (focusWarp: (() => boolean) | null = null) =>
+      restoreFocusOnThreadEnter(ref, { root, focusComposer: () => composer.focus(), focusWarp }),
     [Symbol.dispose]: () => root.remove(),
   };
 }
@@ -188,6 +190,72 @@ describe("thread focus restoration", () => {
 
     expect(document.activeElement).toBe(drawer.input);
   });
+
+  // Warp's iframe sits on document.body, outside the thread's root
+  async function mountWarpFrame() {
+    const frame = document.createElement("iframe");
+    frame.setAttribute("data-warp-frame", "");
+    frame.srcdoc = '<textarea style="width:100%;height:100%"></textarea>';
+    const loaded = new Promise((resolve) =>
+      frame.addEventListener("load", resolve, { once: true }),
+    );
+    document.body.append(frame);
+    await loaded;
+    return { frame, [Symbol.dispose]: () => frame.remove() };
+  }
+
+  it("asks Warp for the focus when returning to a thread that was typing in it", async () => {
+    using thread = mountThread("return-warp");
+    using _drawer = thread.mountTerminal("drawer");
+    using warp = await mountWarpFrame();
+    useRightPanelStore.getState().open(thread.ref, "warp");
+    const leave = thread.enter();
+    // A click into the frame fires no focusin on this document, only a blur on its window
+    await userEvent.click(warp.frame);
+    await expect.poll(() => document.activeElement).toBe(warp.frame);
+    leave();
+    enterOtherThread("away-from-warp");
+    thread.composer.focus();
+
+    let warpRequests = 0;
+    const requestWarp = () => {
+      warpRequests++;
+      return true;
+    };
+    using _leave = { [Symbol.dispose]: thread.enter(requestWarp) };
+
+    expect(warpRequests).toBe(1);
+    expect(document.activeElement).toBe(thread.composer);
+  });
+
+  it.each(["hidden", "unavailable"] as const)(
+    "focuses the drawer instead when Warp was last focused but is %s",
+    async (reason) => {
+      using thread = mountThread(`return-warp-${reason}`);
+      using drawer = thread.mountTerminal("drawer");
+      using warp = await mountWarpFrame();
+      useRightPanelStore.getState().open(thread.ref, "warp");
+      const leave = thread.enter();
+      await userEvent.click(warp.frame);
+      await expect.poll(() => document.activeElement).toBe(warp.frame);
+      leave();
+      enterOtherThread(`away-from-warp-${reason}`);
+      if (reason === "hidden") useRightPanelStore.getState().close(thread.ref);
+
+      let warpRequests = 0;
+      const requestWarp = () => {
+        warpRequests++;
+        return true;
+      };
+      using _leave = {
+        // An unavailable Warp turns the request down
+        [Symbol.dispose]: thread.enter(reason === "hidden" ? requestWarp : () => false),
+      };
+
+      expect(warpRequests).toBe(0);
+      expect(document.activeElement).toBe(drawer.input);
+    },
+  );
 
   it("falls back to the composer when the remembered drawer terminal was closed", () => {
     using thread = mountThread("closed-remembered");

@@ -40,8 +40,8 @@ use warpui::elements::{
     Align, Border, ChildAnchor, ChildView, Clipped, ClippedScrollStateHandle, ClippedScrollable,
     ConstrainedBox, Container, CornerRadius, CrossAxisAlignment, DispatchEventResult, Empty,
     EventHandler, Expanded, Fill, Flex, MainAxisSize, OffsetPositioning, ParentAnchor,
-    ParentElement, ParentOffsetBounds, Radius, SavePosition, ScrollbarWidth, Shrinkable, Stack,
-    Text, Wrap,
+    ParentElement, ParentOffsetBounds, Radius, SavePosition, ScrollbarWidth, Shrinkable,
+    SizeConstraintCondition, SizeConstraintSwitch, Stack, Text, Wrap,
 };
 use warpui::fonts::{Properties, Weight};
 use warpui::keymap::{ContextPredicate, EnabledPredicate, FixedBinding};
@@ -156,6 +156,29 @@ const SIDEBAR_WIDTH_WITH_FOOTER: f32 = 248.;
 
 /// Sidebar width in embedded (`remote_tty`) builds.
 const SIDEBAR_WIDTH_EMBEDDED: f32 = 180.;
+
+/// Page that embedded builds open in place of a page missing from the sidebar. `terminal_only`
+/// has no AI page
+const EMBEDDED_FALLBACK_SECTION: SettingsSection = if cfg!(feature = "terminal_only") {
+    SettingsSection::Appearance
+} else {
+    SettingsSection::WarpAgent
+};
+
+/// Whether this build can open the settings file. `terminal_only` has no code editor to open it
+/// in, so it needs the host page's hook
+pub(crate) fn can_open_settings_file() -> bool {
+    #[cfg(target_family = "wasm")]
+    return !cfg!(feature = "terminal_only")
+        || crate::platform::wasm::host_has_function("warpPanelOpenSettingsFile");
+    #[cfg(not(target_family = "wasm"))]
+    !cfg!(feature = "terminal_only")
+}
+
+/// Narrowest settings view embedded builds render: the sidebar plus the page's designed minimum
+/// width. Below it, rows overlap (labels run into their dropdowns and hints), so the view asks for
+/// a wider panel instead.
+const MIN_SETTINGS_WIDTH_EMBEDDED: f32 = SIDEBAR_WIDTH_EMBEDDED + 520.;
 
 /// Returns the sidebar width, widened only when the settings-file footer
 /// is enabled. This keeps the wider layout gated with the footer itself so
@@ -697,13 +720,17 @@ pub fn init_actions_from_parent_view<T: Action + Clone>(
     features_page::init_actions_from_parent_view(app, context, builder);
     warpify_page::init_actions_from_parent_view(app, context, builder);
     privacy_page::init_actions_from_parent_view(app, context, builder);
-    warp_agent_page::init_actions_from_parent_view(app, context, builder);
-    agent_profiles_page::init_actions_from_parent_view(app, context, builder);
-    knowledge_page::init_actions_from_parent_view(app, context, builder);
-    cli_agents_page::init_actions_from_parent_view(app, context, builder);
-    code_indexing_page::init_actions_from_parent_view(app, context, builder);
-    code_editor_review_page::init_actions_from_parent_view(app, context, builder);
-    warp_drive_page::init_actions_from_parent_view(app, context, builder);
+    // `terminal_only` has no AI, agents, code review or Drive, so their toggles stay out of the
+    // command palette
+    if !cfg!(feature = "terminal_only") {
+        warp_agent_page::init_actions_from_parent_view(app, context, builder);
+        agent_profiles_page::init_actions_from_parent_view(app, context, builder);
+        knowledge_page::init_actions_from_parent_view(app, context, builder);
+        cli_agents_page::init_actions_from_parent_view(app, context, builder);
+        code_indexing_page::init_actions_from_parent_view(app, context, builder);
+        code_editor_review_page::init_actions_from_parent_view(app, context, builder);
+        warp_drive_page::init_actions_from_parent_view(app, context, builder);
+    }
 
     if ChannelState::enable_debug_features() || cfg!(windows) {
         ToggleSettingActionPair::add_toggle_setting_action_pairs_as_bindings(
@@ -1479,7 +1506,11 @@ impl SettingsView {
         // Embedded (`remote_tty`) builds have no Warp account, cloud or Warp Agent: the sidebar
         // keeps one plain AI page (with the CLI agent rows) and the local terminal pages.
         if cfg!(feature = "remote_tty") {
-            nav_items = vec![SettingsNavItem::Page(SettingsSection::WarpAgent)];
+            nav_items = if cfg!(feature = "terminal_only") {
+                vec![]
+            } else {
+                vec![SettingsNavItem::Page(SettingsSection::WarpAgent)]
+            };
             nav_items.extend(
                 [
                     SettingsSection::Appearance,
@@ -1507,7 +1538,7 @@ impl SettingsView {
         };
         let initial_page =
             if cfg!(feature = "remote_tty") && !nav_items_contain(&nav_items, initial_page) {
-                SettingsSection::WarpAgent
+                EMBEDDED_FALLBACK_SECTION
             } else {
                 initial_page
             };
@@ -2094,7 +2125,7 @@ impl SettingsView {
         // Embedded builds send links to hidden pages (e.g. the CLI agents page, whose rows live
         // on the AI page there) to the AI page.
         let section = if cfg!(feature = "remote_tty") && !self.is_in_nav(section) {
-            SettingsSection::WarpAgent
+            EMBEDDED_FALLBACK_SECTION
         } else {
             section
         };
@@ -2474,6 +2505,62 @@ impl SettingsView {
         .finish()
     }
 
+    /// Shown instead of the settings in embedded builds when the panel is narrower than
+    /// [`MIN_SETTINGS_WIDTH_EMBEDDED`].
+    fn render_too_narrow(&self, appearance: &Appearance) -> Box<dyn Element> {
+        let theme = appearance.theme();
+        let message = Flex::column()
+            .with_cross_axis_alignment(CrossAxisAlignment::Center)
+            .with_children([
+                Text::new(
+                    "Make the Warp panel wider to use settings",
+                    appearance.ui_font_family(),
+                    appearance.ui_font_size() + 2.,
+                )
+                .with_style(Properties::default().weight(Weight::Semibold))
+                .with_color(theme.active_ui_text_color().into_solid())
+                .finish(),
+                Container::new(
+                    Text::new(
+                        format!(
+                            "Settings need the panel to be at least {} px wide. Drag the \
+                             panel's edge, maximize the panel, or move Warp to the editor \
+                             area. To change settings without widening it, open the settings \
+                             file below.",
+                            MIN_SETTINGS_WIDTH_EMBEDDED as u32
+                        ),
+                        appearance.ui_font_family(),
+                        appearance.ui_font_size(),
+                    )
+                    .with_color(theme.sub_text_color(theme.background()).into_solid())
+                    .finish(),
+                )
+                .with_margin_top(8.)
+                .finish(),
+            ])
+            .finish();
+        let button = ConstrainedBox::new(settings_file_footer::render_open_settings_file_button(
+            appearance,
+            self.footer_mouse_states
+                .too_narrow_open_settings_file_button
+                .clone(),
+        ))
+        .with_width(200.)
+        .finish();
+        Container::new(
+            Flex::column()
+                .with_main_axis_size(MainAxisSize::Max)
+                .with_cross_axis_alignment(CrossAxisAlignment::Center)
+                .with_children([
+                    Expanded::new(1., Align::new(message).finish()).finish(),
+                    Container::new(button).with_margin_top(16.).finish(),
+                ])
+                .finish(),
+        )
+        .with_uniform_padding(24.)
+        .finish()
+    }
+
     fn render_search_zero_state(&self, appearance: &Appearance) -> Box<dyn Element> {
         let theme = appearance.theme();
         Container::new(
@@ -2658,7 +2745,7 @@ impl View for SettingsView {
         // scrollable nav list but inside the same sidebar column so it
         // shares the right-border and SIDEBAR_WIDTH constraint.
         let footer_kind = SettingsFooterKind::choose(
-            FeatureFlag::SettingsFile.is_enabled(),
+            FeatureFlag::SettingsFile.is_enabled() && can_open_settings_file(),
             self.settings_file_error.is_some(),
             self.settings_error_banner_dismissed,
         );
@@ -2703,6 +2790,19 @@ impl View for SettingsView {
             .with_child(Shrinkable::new(1., sidebar).finish())
             .with_child(Shrinkable::new(1., page).finish())
             .finish();
+        // T3's panel starts at 540 px, so its settings stay up below the minimum instead
+        let row = if cfg!(feature = "remote_tty") && !cfg!(feature = "terminal_only") {
+            SizeConstraintSwitch::new(
+                row,
+                vec![(
+                    SizeConstraintCondition::WidthLessThan(MIN_SETTINGS_WIDTH_EMBEDDED),
+                    self.render_too_narrow(appearance),
+                )],
+            )
+            .finish()
+        } else {
+            row
+        };
 
         let mut stack = Stack::new().with_child(
             EventHandler::new(

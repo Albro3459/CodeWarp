@@ -1023,3 +1023,22 @@ fn ai_autodetection_setting_can_be_toggled_on_and_off() {
         });
     });
 }
+
+#[cfg(feature = "terminal_only")]
+#[test]
+fn terminal_only_turns_off_host_ai() {
+    App::test((), |mut app| async move {
+        initialize_settings_for_tests(&mut app);
+        add_ai_enablement_dependencies_for_test(&mut app);
+        app.update(crate::settings::HostAiSettings::register);
+        crate::settings::HostAiSettings::handle(&app).update(&mut app, |settings, ctx| {
+            settings.prompt_suggestions.set_value(true, ctx).unwrap();
+        });
+
+        AISettings::handle(&app).read(&app, |settings, ctx| {
+            assert!(!settings.is_ai_command_search_enabled(ctx));
+            assert!(!settings.is_intelligent_autosuggestions_enabled(ctx));
+            assert!(!settings.is_prompt_suggestions_enabled(ctx));
+        });
+    });
+}

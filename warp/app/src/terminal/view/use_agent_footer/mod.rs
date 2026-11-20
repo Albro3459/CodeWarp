@@ -310,6 +310,11 @@ impl TerminalView {
             return true;
         }
 
+        // `terminal_only` keeps the footer only for Warpify, with no CLI agent footer
+        if cfg!(feature = "terminal_only") {
+            return false;
+        }
+
         let active_block = model.block_list().active_block();
         let cli_agent = CLIAgentSessionsModel::as_ref(app)
             .session(self.view_id)

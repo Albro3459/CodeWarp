@@ -127,3 +127,23 @@ fn header_toolbar_chip_selection_custom_empty_reports_all_absent() {
         assert!(!config.contains_item(&item));
     }
 }
+
+#[cfg(feature = "terminal_only")]
+#[test]
+fn terminal_only_has_no_header_items() {
+    App::test((), |mut app| async move {
+        initialize_settings_for_tests(&mut app);
+
+        app.read(|ctx| {
+            for kind in [
+                HeaderToolbarItemKind::TabsPanel,
+                HeaderToolbarItemKind::ToolsPanel,
+                HeaderToolbarItemKind::AgentManagement,
+                HeaderToolbarItemKind::CodeReview,
+                HeaderToolbarItemKind::NotificationsMailbox,
+            ] {
+                assert!(!kind.is_supported(ctx), "{kind:?} should be unsupported");
+            }
+        });
+    });
+}

@@ -8,6 +8,8 @@ license.workspace = true
 
 [features]
 agent_mode_evals = []
+# Only agents read the command allowlist and denylist, so `terminal_only` skips compiling them
+terminal_only = []
 test-util = ["cloud_objects/test-util"]
 
 [dependencies]

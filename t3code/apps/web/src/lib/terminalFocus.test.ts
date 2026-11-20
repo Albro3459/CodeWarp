@@ -11,6 +11,7 @@ import {
   focusPanelTerminalAfterClose,
   focusTerminal,
   focusTerminalOnNavigation,
+  keepFocusOnNavigation,
   registerTerminalFocusTarget,
   restoreFocusOnThreadEnter,
 } from "./terminalFocus";
@@ -19,12 +20,12 @@ const threadRef = (threadId: string) =>
   scopeThreadRef(EnvironmentId.make("env"), ThreadId.make(threadId));
 
 // Node has no DOM; entry only listens on the root's document for focus changes.
-const enterThread = (ref: ReturnType<typeof threadRef>) =>
+const enterThread = (ref: ReturnType<typeof threadRef>, focusComposer = () => {}) =>
   restoreFocusOnThreadEnter(ref, {
     root: {
       ownerDocument: Object.assign(new EventTarget(), { activeElement: null }),
     } as unknown as HTMLElement,
-    focusComposer: () => {},
+    focusComposer,
   });
 
 describe("focusTerminal", () => {
@@ -215,6 +216,28 @@ describe("focusTerminal", () => {
     leave();
     unregisterDrawer();
     unregisterPanel();
+  });
+
+  it("entering a thread leaves the focus to a navigating handler that focuses it itself", () => {
+    const ref = threadRef("notified");
+    useTerminalUiStateStore.getState().ensureTerminal(ref, "drawer", { open: true, active: true });
+    const drawer = vi.fn(() => true);
+    const unregister = registerTerminalFocusTarget({
+      threadRef: ref,
+      terminalId: "drawer",
+      focus: drawer,
+    });
+    const composer = vi.fn();
+
+    keepFocusOnNavigation(ref);
+    enterThread(ref, composer)();
+    expect(drawer).not.toHaveBeenCalled();
+    expect(composer).not.toHaveBeenCalled();
+
+    // Only the next entry
+    enterThread(ref, composer)();
+    expect(drawer).toHaveBeenCalledTimes(1);
+    unregister();
   });
 
   it("re-entering a thread after in-thread terminal actions focuses the drawer", () => {

@@ -160,3 +160,46 @@ fn test_terminal_page_scroll_bindings_are_editable() {
         });
     });
 }
+
+#[cfg(feature = "terminal_only")]
+#[test]
+fn terminal_only_hides_ai_and_side_panel_bindings() {
+    use crate::util::bindings::{BindingGroup, CommandBinding, is_binding_hidden};
+
+    let binding = |name: &str, group: Option<BindingGroup>| CommandBinding {
+        name: name.to_owned(),
+        group,
+        ..CommandBinding::placeholder(String::new())
+    };
+    let ai_page = binding("workspace:show_ai_settings_page", None);
+    let ai_search = binding(
+        "input:toggle_natural_language_command_search",
+        Some(BindingGroup::WarpAi),
+    );
+    let warpify = binding("terminal:warpify_subshell", None);
+    let command_search = binding("workspace:show_command_search", None);
+    assert!(is_binding_hidden(&ai_page));
+    assert!(is_binding_hidden(&ai_search));
+    assert!(!is_binding_hidden(&warpify));
+    assert!(!is_binding_hidden(&command_search));
+
+    // Code editor, code review and notebook bindings go, while the terminal input editor's keep
+    for name in [
+        "code_review:show_find_bar",
+        "code_view:save_as",
+        "notebookview:reload_file",
+        "editor:find",
+        "editor_view:go_to_line",
+    ] {
+        let is_hidden = is_binding_hidden(&binding(name, None));
+        assert!(is_hidden, "{name} should be hidden");
+    }
+    for name in [
+        "editor_view:backspace",
+        "editor_view:select_all",
+        "editor:delete_word_left",
+    ] {
+        let is_hidden = is_binding_hidden(&binding(name, None));
+        assert!(!is_hidden, "{name} should show");
+    }
+}

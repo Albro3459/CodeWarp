@@ -1,6 +1,8 @@
 // Measurement scenarios for Warp in a browser page. Usage:
 //   node bench/run.mjs <scenario> [bundle dir]
-// The bundle dir defaults to $WARP_BUNDLE. See bench/README.md for what each scenario reports
+// The bundle dir defaults to $WARP_BUNDLE. With BENCH_TARGET=t3 the scenarios drive T3's host page
+// on the dev origin instead (see t3.mjs), which serves the bundle it was started with. See
+// bench/README.md for what each scenario reports
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -20,14 +22,31 @@ import {
   snapshot,
   startServer,
   table,
+  usage,
   watchPeaks,
 } from './lib.mjs';
+import { T3_ORIGIN, checkT3, daemonPid, setT3Settings, t3ServerPid } from './t3.mjs';
 
 const FLOOD = path.join(REPO, 'bench/flood.py');
 const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
 const percentile = (values, p) => [...values].sort((a, b) => a - b)[Math.min(values.length - 1, Math.floor(values.length * p))];
+const T3 = process.env.BENCH_TARGET === 't3';
+
+/** On T3 the PTY host is panelwarp's daemon, which T3 starts on first use and keeps running, so
+ * the server columns are the daemon's, not T3's server. Its shells inherit the environment the
+ * daemon started with, so start it fresh from a dev server with ZDOTDIR pointing at an empty
+ * config to compare with the standalone page: a running daemon survives dev server restarts.
+ * Shells of closed pages stay detached for 10 minutes and count among its children */
+const t3Server = {
+  get pid() {
+    return daemonPid();
+  },
+  pageUrl: `${T3_ORIGIN}/api/warp/`,
+  stop() {},
+};
 
 async function withServer(bundle, options, body) {
+  if (T3) return body(t3Server);
   const server = await startServer(bundle, options);
   try {
     return await body(server);
@@ -49,6 +68,12 @@ async function flood(warp, server, socket, { lines, mode = 'plain', rateKb = 0, 
   const done = `flood-${process.pid}-${++floodId}.json`;
   const before = await sample(warp, server.pid, 'before');
   const stopPeaks = watchPeaks(warp, server.pid);
+  // On T3 the server columns are the PTY daemon's, and T3's own server proxies every frame
+  const t3Pid = T3 ? t3ServerPid() : null;
+  const t3MB = async () => (t3Pid ? ((await usage([t3Pid]))[t3Pid]?.footprint ?? 0) / MB : 0);
+  const t3Before = await t3MB();
+  let t3Peak = t3Before;
+  const t3Watch = t3Pid && setInterval(async () => (t3Peak = Math.max(t3Peak, await t3MB())), 300);
   const since = await pageNow(warp);
   const rate = rateKb ? ` --rate-kb ${rateKb}` : '';
   const command = `${hide ? 'sleep 2; ' : ''}python3 $F --lines ${lines} --mode ${mode}${rate} --done $D/${done}`;
@@ -69,6 +94,7 @@ async function flood(warp, server, socket, { lines, mode = 'plain', rateKb = 0, 
   const tasksAfter = await taskSeconds();
   await sleep(1500);
   const peaks = await stopPeaks();
+  if (t3Watch) clearInterval(t3Watch);
   const [page, busyEnd, after] = [
     await snapshot(warp, since),
     await warp.page.evaluate((t) => window.__bench.busyEnd(t), since),
@@ -105,6 +131,7 @@ async function flood(warp, server, socket, { lines, mode = 'plain', rateKb = 0, 
     rendererGrowMB: after.rendererMB - before.rendererMB,
     rendererPeakMB: peaks.rendererMB,
     serverPeakMB: peaks.serverMB,
+    ...(t3Pid ? { t3ServerMB: t3Before, t3ServerPeakMB: t3Peak } : {}),
     rendererCpuPct: ((after.rendererCpu - before.rendererCpu) / seconds) * 100,
     gpuCpuPct: ((after.gpuCpu - before.gpuCpu) / seconds) * 100,
     serverCpuPct: ((after.serverCpu - before.serverCpu) / seconds) * 100,
@@ -130,10 +157,11 @@ const scenarios = {
   },
 
   /** Time from navigation to each load phase and to the first usable prompt. Cold drops every
-   * cache first. Runs with an empty zsh config, then with the user's own */
+   * cache first. Runs with an empty zsh config, then with the user's own. On T3 only the config
+   * the dev server's shells get */
   async load({ chrome, bundle }) {
     const runs = [];
-    for (const shell of ['empty', 'user']) {
+    for (const shell of T3 ? ['empty'] : ['empty', 'user']) {
       await withServer(bundle, { userShell: shell === 'user' }, async (server) => {
         const plan = shell === 'empty' ? [...Array(5).fill('cold'), ...Array(12).fill('warm')] : Array(8).fill('warm');
         for (const kind of plan) {
@@ -793,25 +821,33 @@ const scenarios = {
 };
 
 const [name, bundleArg] = process.argv.slice(2);
-const bundle = bundleArg || process.env.WARP_BUNDLE;
+// On T3 the bundle is the one the dev server serves, and the argument only labels the run
+const bundle = T3 ? bundleArg || 't3' : bundleArg || process.env.WARP_BUNDLE;
 if (!scenarios[name] || !bundle) {
   console.error(`usage: node bench/run.mjs <${Object.keys(scenarios).join('|')}> [bundle dir]`);
   process.exit(2);
 }
 const chrome = await connectChrome();
+if (T3) await checkT3(chrome);
 // A run that failed leaves its page open, and a second Warp page would skew the numbers
-const stalePages = () => chrome.browser.contexts()[0].pages().filter((page) => page.url().startsWith('http://127.0.0.1:'));
+const stalePages = () =>
+  chrome.browser
+    .contexts()[0]
+    .pages()
+    .filter((page) => page.url().startsWith('http://127.0.0.1:') || page.url().startsWith(T3_ORIGIN));
 for (const page of stalePages()) await page.close();
 let failed = false;
 try {
   const started = Date.now();
   const result = await scenarios[name]({ chrome, bundle: path.resolve(bundle) });
-  if (result) save(name, { scenario: name, chrome: chrome.version, seconds: round((Date.now() - started) / 1000), result });
+  if (result) save(name, { scenario: name, target: T3 ? 't3' : 'standalone', bundle, chrome: chrome.version, seconds: round((Date.now() - started) / 1000), result });
 } catch (error) {
   failed = true;
   console.error(error);
 } finally {
   for (const page of stalePages()) await page.close().catch(() => {});
+  // A scenario's history limits would otherwise stay in T3's settings files
+  if (T3) await setT3Settings(chrome, { MaximumHistoryMemoryMb: null, MaximumTotalHistoryMemoryMb: null }).catch(() => {});
   await chrome.browser.close().catch(() => {});
 }
 process.exit(failed ? 1 : 0);

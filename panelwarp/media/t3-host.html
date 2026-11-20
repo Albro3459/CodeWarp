@@ -1,0 +1,1148 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Warp</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+    canvas { display: block; width: 100vw; height: 100vh; outline: none; }
+    /* While a new thread waits, Warp still shows the old thread's tabs */
+    .thread-waiting canvas { opacity: 0; pointer-events: none; }
+    /* While an unloaded thread's blocks load, the old thread's tabs stay in view but take no clicks */
+    .blocks-loading canvas { pointer-events: none; }
+
+    #loading {
+      position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 18px; background: #0b0b0c;
+      color: #c8c8cc; font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      transition: opacity 0.35s ease;
+    }
+    #loading.done { opacity: 0; pointer-events: none; }
+    #loading.done * { animation: none; }
+    #loading .mark { width: 44px; height: 44px; color: #4aa3df; animation: pulse 1.6s ease-in-out infinite; }
+    #loading .title { font-size: 15px; font-weight: 600; color: #ececf0; letter-spacing: 0.2px; }
+    #loading .bar { width: min(320px, 70vw); height: 4px; border-radius: 2px; background: #1f1f23; overflow: hidden; }
+    #loading .fill {
+      height: 100%; width: 0%; border-radius: 2px; transition: width 0.15s linear;
+      background: linear-gradient(90deg, #2f80c4, #4aa3df, #7cc4f2);
+    }
+    #loading .bar.indeterminate .fill {
+      width: 35%; animation: slide 1.2s ease-in-out infinite;
+    }
+    #loading .status { font-variant-numeric: tabular-nums; color: #8c8c94; min-height: 1.4em; }
+    @keyframes pulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+    @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+    @media (prefers-reduced-motion: reduce) {
+      #loading, #loading .fill { transition: none; }
+      #loading .mark, #loading .bar.indeterminate .fill { animation: none; }
+    }
+  </style>
+</head>
+<body>
+  <div id="loading" role="status" aria-live="polite">
+    <svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"
+         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <rect x="2.5" y="4" width="19" height="16" rx="3"></rect>
+      <path d="M7 9.5l3 2.5-3 2.5"></path><path d="M12.5 15h4.5"></path>
+    </svg>
+    <div class="title">Starting Warp</div>
+    <div class="bar"><div class="fill"></div></div>
+    <div class="status">Loading...</div>
+  </div>
+  <!-- T3 fills this in when it serves the page, from the environment's $SHELL -->
+  <script type="application/json" id="warp-t3-config">__WARP_T3_CONFIG__</script>
+  <script type="module">
+    // T3's host page for Warp, served at /api/warp/ on T3's own origin (docs/warp-surface-plan.md,
+    // decision 7). It shares localStorage with T3, so it only ever touches keys under `warp:`
+    const BUNDLE = '/api/warp/bundle';
+    const STORAGE_PREFIX = 'warp:';
+    const PTY_PREFIX = '#pty_url=';
+    const KEEPALIVE_MS = 20000;
+    const SETTINGS_PATH = '/api/warp/settings';
+    const LEASE_PATH = '/api/warp/lease';
+    const BLOCKS_PATH = '/api/warp/blocks';
+    const BLOCKS_TIMEOUT_MS = 3000;
+    const embedded = window.parent !== window;
+    const toParent = (msg) => window.parent.postMessage(msg, location.origin);
+    const fromParent = (e) => e.source === window.parent && e.origin === location.origin;
+
+    // Read by our Warp build: asset URLs go under BUNDLE and its localStorage keys get the prefix
+    window.warpPanelHost = { assetBase: BUNDLE, storagePrefix: STORAGE_PREFIX };
+    // Imported here rather than statically, so a failed load (an expired session, a bundle being
+    // rebuilt) shows an error instead of a page stuck loading
+    const warpJs = import(`${BUNDLE}/assets/client/wasm/warp.js`);
+    warpJs.catch(() => {}); // Reported by loadWarp
+
+    let config;
+    try {
+      config = JSON.parse(document.getElementById('warp-t3-config').textContent);
+    } catch {
+      // Opened as a raw file, without T3 filling in the config
+      config = { shell: 'zsh', shellPath: '/bin/zsh' };
+    }
+
+    // Warp reads the PTY endpoint from the raw hash (remote_tty/event_loop.rs) for its first pane,
+    // every new pane and every reconnect, and picks its shell bootstrap from `shell=`. The cookie
+    // authenticates the socket, so no token goes in it
+    const ptyUrl = new URL('/api/warp/pty', location.href);
+    ptyUrl.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    ptyUrl.searchParams.set('shell', config.shell);
+    ptyUrl.searchParams.set('shell_path', config.shellPath);
+    let ptyHash = PTY_PREFIX + ptyUrl.href;
+    history.replaceState(history.state, '', ptyHash);
+
+    function setPtyParam(name, value) {
+      const url = new URL(ptyHash.slice(PTY_PREFIX.length));
+      if (value) url.searchParams.set(name, value);
+      else url.searchParams.delete(name);
+      ptyHash = PTY_PREFIX + url.href;
+      history.replaceState(history.state, '', ptyHash);
+    }
+    // A page that opened this one in a popup can still change its hash, and so point Warp's next
+    // pane at its own socket. replaceState never fires hashchange, so only such a change does
+    window.addEventListener('hashchange', () => history.replaceState(history.state, '', ptyHash));
+
+    // The thread T3 shows, from warp-thread: Warp shows its own tabs, and new panes start in its
+    // folder, tagged with its key. Our Warp build sets window.warpPanelShowThread once it runs,
+    // and the latest thread is shown then
+    let thread = null;
+    let showThreadHook;
+    // The key last passed to the hook. T3 sends the thread again on every warp-ready, and showing
+    // it again would tell T3 twice
+    let shownKey = null;
+    Object.defineProperty(window, 'warpPanelShowThread', {
+      configurable: true,
+      get: () => showThreadHook,
+      set(hook) {
+        showThreadHook = hook;
+        shownKey = null;
+        // Warp sets the hook while it starts, so call it after that returns
+        queueMicrotask(showThread);
+      },
+    });
+
+    // Keydowns and soft-keyboard text to Warp are dropped while any hold is on, so typing can't land
+    // in the shell of a thread T3 no longer shows. Keyups still pass, since Warp tracks modifiers
+    // from its own key events, and routed keys still go to T3
+    const keyHolds = new Set();
+
+    // Keys Warp has a tab set for on this page: the saved layout's groups, the key Warp started on
+    // and every key passed to the hook
+    const knownThreads = new Set();
+    // Whether Warp's startup tabs have their thread: Warp started on one, or the first key passed
+    // to the hook took them
+    let startupAdopted = false;
+    // Each thread's terminal panes in the saved layout, and the threads Warp has unloaded: those
+    // the last save flags, or before it, every thread but the one Warp started on. An unloaded
+    // thread's blocks are fetched before Warp shows it
+    let groupPanes = new Map();
+    let unloadedThreads = new Set();
+    // The unloaded thread whose blocks are being fetched
+    let blockFetch = null;
+    // When the user clicks through threads, T3's route changes come 40-110 ms apart, too far apart
+    // for Warp to keep only the last, and each new key starts a shell. So a new key waits until it
+    // has stayed the latest this long (docs/thread-tabs-plan.md, "Switching")
+    const NEW_THREAD_WAIT_MS = 300;
+    // The key waiting, and its timer, which is null while T3 hides the frame
+    let newThreadWait = null;
+    let waitCount = 0;
+    const startWaitTimer = () =>
+      setTimeout(() => {
+        newThreadWait = null;
+        switchThread();
+      }, NEW_THREAD_WAIT_MS);
+
+    function showThread() {
+      if (!thread) return;
+      const isNew =
+        thread.key && typeof showThreadHook === 'function' && startupAdopted && !knownThreads.has(thread.key);
+      if (!isNew) {
+        clearTimeout(newThreadWait?.timer);
+        newThreadWait = null;
+        switchThread();
+        return;
+      }
+      // T3 sends the thread again on every warp-ready, and the wait counts from the first
+      if (newThreadWait?.key === thread.key) return;
+      blockFetch = null;
+      holdForBlocks(false);
+      clearTimeout(newThreadWait?.timer);
+      newThreadWait = { key: thread.key, timer: framesHeld ? null : startWaitTimer() };
+      waitCount++;
+      document.documentElement.classList.add('thread-waiting');
+      keyHolds.add('new thread');
+    }
+
+    // Leaving for a thread without Warp, T3 hides the frame and sends no thread. The wait pauses
+    // so the thread passed through gets no shell, and starts over when Warp shows again, since T3
+    // doesn't send a thread again when it was the last one sent
+    function pauseNewThreadWait(hidden) {
+      if (!newThreadWait) return;
+      if (hidden) {
+        clearTimeout(newThreadWait.timer);
+        newThreadWait.timer = null;
+      } else {
+        newThreadWait.timer ??= startWaitTimer();
+      }
+    }
+
+    function switchThread() {
+      if (keyHolds.has('new thread')) {
+        // Shown again two frames after Warp is told, once it has drawn the new tabs, unless a newer
+        // wait started. Scheduled first so a hook that throws can't leave Warp hidden. This
+        // requestAnimationFrame is the wrapper below that holds frames while T3 hides the frame,
+        // so the reveal waits along with Warp's own frames
+        const count = waitCount;
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            if (count !== waitCount) return;
+            document.documentElement.classList.remove('thread-waiting');
+            keyHolds.delete('new thread');
+          }),
+        );
+      }
+      const { key } = thread;
+      if (!key || typeof showThreadHook !== 'function' || !unloadedThreads.has(key)) {
+        showWarpThread(null);
+        return;
+      }
+      // T3 sends the thread again on every warp-ready
+      if (blockFetch?.key === key) return;
+      // Keys and clicks are held meanwhile, since Warp still shows the previous thread
+      const fetching = { key };
+      blockFetch = fetching;
+      holdForBlocks(true);
+      fetchBlocks(groupPanes.get(key) ?? []).then((blocks) => {
+        // The latest thread wins
+        if (blockFetch === fetching) showWarpThread(blocks);
+      });
+    }
+
+    function holdForBlocks(held) {
+      if (held) keyHolds.add('blocks');
+      else keyHolds.delete('blocks');
+      document.documentElement.classList.toggle('blocks-loading', held);
+    }
+
+    function showWarpThread(blocks) {
+      blockFetch = null;
+      holdForBlocks(false);
+      // Every pane reads the hash when it connects, so it changes right before the tabs do. Without
+      // the hook, Warp hasn't started yet or is a build with one tab list for every thread
+      setPtyParam('default_cwd', thread.cwd);
+      if (!thread.key || thread.key === shownKey) return;
+      setPtyParam('thread', thread.key);
+      if (typeof showThreadHook === 'function') {
+        showThreadHook(thread.key, blocks ?? undefined);
+        shownKey = thread.key;
+        knownThreads.add(thread.key);
+        unloadedThreads.delete(thread.key);
+        startupAdopted = true;
+        // T3 keeps a draft for its Warp shells only once Warp has shown it
+        if (embedded) toParent({ type: 'warp-thread-shown', key: thread.key });
+      }
+    }
+
+    // Warp calls it when one of a thread's notifications is clicked (focus_notified_pane in
+    // app/src/workspace/view/tab_sets.rs), the shown thread's too, since T3 may be on a thread
+    // without Warp. T3 opens the thread and sends it back like any thread, and Warp focuses the
+    // notified pane once it shows the thread. Without T3 there's no thread to open, and Warp leaves
+    // the click alone
+    if (embedded) {
+      window.warpPanelOpenThread = (key) => {
+        if (typeof key === 'string' && key) toParent({ type: 'warp-open-thread', key });
+      };
+    }
+
+    // Finished blocks of the panes, as Warp reads them (`{ "<pane>": [block, ...] }`), or null when
+    // there are none or they can't be read in time
+    async function fetchBlocks(panes) {
+      if (!panes.length) return null;
+      try {
+        const response = await fetch(`${BLOCKS_PATH}?panes=${panes.join(',')}`, {
+          cache: 'no-store',
+          signal: AbortSignal.timeout(BLOCKS_TIMEOUT_MS),
+        });
+        if (response.ok) {
+          // A T3 server started before this page was updated has no blocks route, and a built one
+          // answers it with its app page. Anything but a JSON object would make Warp drop the layout
+          const text = await response.text();
+          const blocks = JSON.parse(text);
+          if (blocks && typeof blocks === 'object' && !Array.isArray(blocks)) return text;
+          console.warn("Warp's blocks weren't loaded: not a JSON object");
+          return null;
+        }
+        console.warn(`Warp's blocks weren't loaded: ${response.status}`);
+      } catch (error) {
+        console.warn("Warp's blocks weren't loaded", error);
+      }
+      return null;
+    }
+
+    // Warp hands over each finished block (host_session::save_block in app/src/platform/wasm.rs).
+    // They're saved one at a time, in order, and a failed save loses its block
+    let blockSaves = Promise.resolve();
+    window.warpPanelSaveBlock = (paneHex, json) => {
+      blockSaves = blockSaves.then(async () => {
+        try {
+          const response = await fetch(`${BLOCKS_PATH}/${paneHex}`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: json,
+            signal: AbortSignal.timeout(15000),
+          });
+          if (!response.ok) console.warn(`A Warp block wasn't saved: ${response.status}`);
+        } catch (error) {
+          console.warn("A Warp block wasn't saved", error);
+        }
+      });
+    };
+
+    // Keep idle shells connected through proxies with idle timeouts. Warp's built warp.js
+    // constructs `WebSocket` by its global name and sets
+    // handlers as properties, so this subclass sees every PTY socket. The PTY host ignores `{}`
+    const NativeWebSocket = window.WebSocket;
+    const lastTraffic = new Map();
+    window.WebSocket = class extends NativeWebSocket {
+      constructor(url, protocols) {
+        super(url, protocols);
+        // `{}` means nothing only to the PTY host, the settings route and the lease
+        if (!['/api/warp/pty', SETTINGS_PATH, LEASE_PATH].includes(new URL(url, location.href).pathname)) return;
+        lastTraffic.set(this, performance.now());
+        this.addEventListener('message', () => lastTraffic.set(this, performance.now()));
+        this.addEventListener('close', () => lastTraffic.delete(this));
+      }
+      send(data) {
+        // A send after the socket closed must not track it again
+        if (lastTraffic.has(this)) lastTraffic.set(this, performance.now());
+        return super.send(data);
+      }
+    };
+    setInterval(() => {
+      const now = performance.now();
+      for (const [socket, last] of lastTraffic) {
+        if (socket.readyState === NativeWebSocket.OPEN && now - last >= KEEPALIVE_MS) socket.send('{}');
+      }
+    }, KEEPALIVE_MS / 4);
+
+    // A hidden iframe still gets animation frames, and Warp builds and draws a frame in each one
+    // it asks for (winit's RedrawRequested), so a shell flooding while hidden kept T3's main thread
+    // busy drawing for nobody (docs/warp-surface-plan.md, decision 12). warp.js calls
+    // window.requestAnimationFrame by name, so while the parent says the frame is hidden the
+    // callbacks wait here, and they all run on the first frame after it is shown again. Output is
+    // still parsed while hidden
+    const nativeRequestFrame = window.requestAnimationFrame.bind(window);
+    const nativeCancelFrame = window.cancelAnimationFrame.bind(window);
+    // Held callbacks get negative ids, which never collide with the browser's
+    const heldFrames = new Map();
+    const releasedFrames = new Map();
+    let nextHeldFrame = -1;
+    let framesHeld = false;
+    window.requestAnimationFrame = (callback) => {
+      if (!framesHeld) return nativeRequestFrame(callback);
+      const id = nextHeldFrame--;
+      heldFrames.set(id, callback);
+      return id;
+    };
+    window.cancelAnimationFrame = (id) => {
+      if (heldFrames.delete(id)) return;
+      // A held callback that was released runs under a new id
+      if (releasedFrames.has(id)) {
+        nativeCancelFrame(releasedFrames.get(id));
+        releasedFrames.delete(id);
+        return;
+      }
+      nativeCancelFrame(id);
+    };
+    function holdFrames(held) {
+      framesHeld = held;
+      if (held) return;
+      for (const [id, callback] of heldFrames) {
+        releasedFrames.set(
+          id,
+          nativeRequestFrame((time) => {
+            releasedFrames.delete(id);
+            callback(time);
+          }),
+        );
+      }
+      heldFrames.clear();
+    }
+
+    const loading = {
+      root: document.getElementById('loading'),
+      bar: document.querySelector('#loading .bar'),
+      fill: document.querySelector('#loading .fill'),
+      status: document.querySelector('#loading .status'),
+      set(text, fraction) {
+        this.status.textContent = text;
+        this.bar.classList.toggle('indeterminate', fraction == null);
+        if (fraction != null) this.fill.style.width = `${Math.round(fraction * 100)}%`;
+      },
+      // Hide once Warp has attached its canvas and painted a frame, then drop the overlay so its
+      // animations stop for good
+      finishWhenRendered() {
+        const check = () => {
+          if (!document.querySelector('canvas')) {
+            setTimeout(check, 100);
+            return;
+          }
+          requestAnimationFrame(() =>
+            setTimeout(() => {
+              this.root.classList.add('done');
+              setTimeout(() => this.root.remove(), 400);
+            }, 250),
+          );
+          if (embedded) {
+            toParent({
+              type: 'warp-loaded',
+              timing: loadTiming(),
+              liveSettings: typeof window.warpPanelReloadSettings === 'function',
+            });
+          }
+        };
+        check();
+      },
+    };
+
+    // Start loading the ~50 MB wasm right away, while the parent sends the thread and settings.
+    // The page keeps it in Cache Storage, keyed by the server's ETag, so later loads read it from
+    // disk. Compiling from a Response streams it and lets the browser reuse its compiled code; a
+    // clone of a fresh download drives the progress bar
+    const WASM_URL = `${BUNDLE}/assets/client/wasm/warp_bg.wasm`;
+    const WASM_CACHE = 'warp-wasm';
+    // Milliseconds since navigation at each load phase, sent to the parent with warp-loaded
+    const phases = {};
+    const phase = (name) => (phases[name] ??= Math.round(performance.now()));
+    let wasmSource = 'network';
+    function loadTiming() {
+      phase('rendered');
+      return { ...phases, wasm: wasmSource };
+    }
+    async function cachedWasm() {
+      try {
+        const [etag, cache] = await Promise.all([
+          fetch(WASM_URL, { method: 'HEAD', cache: 'no-store' }).then((r) => r.headers.get('ETag')),
+          caches.open(WASM_CACHE),
+        ]);
+        const cached = await cache.match(WASM_URL);
+        if (etag && cached?.headers.get('ETag') === etag) return { cached };
+        return { cache, etag };
+      } catch {
+        return {}; // No Cache Storage here; download as usual
+      }
+    }
+    const wasmModule = (async () => {
+      const mb = (bytes) => (bytes / 1e6).toFixed(0);
+      const { cached, cache, etag } = await cachedWasm();
+      phase('cacheChecked');
+      let response = cached;
+      if (cached) {
+        wasmSource = 'cache';
+      } else {
+        response = await fetch(WASM_URL, { cache: 'no-store' });
+        if (cache && etag && response.ok && response.headers.get('ETag') === etag) {
+          // Replace older versions; written in the background while Warp starts
+          const copy = response.clone();
+          cache.keys().then((keys) => Promise.all(keys.map((key) => cache.delete(key))))
+            .then(() => cache.put(WASM_URL, copy))
+            .catch(() => {});
+        }
+        // A precompressed wasm arrives brotli-encoded; progress counts the decoded bytes
+        const total =
+          Number(response.headers.get('X-Decoded-Length') || response.headers.get('Content-Length')) || 0;
+        if (response.body && total) {
+          (async () => {
+            const reader = response.clone().body.getReader();
+            let received = 0;
+            for (;;) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              received += value.length;
+              loading.set(`Downloading Warp · ${mb(received)} / ${mb(total)} MB`, received / total);
+            }
+            phase('downloaded');
+            loading.set('Compiling Warp...', null);
+          })().catch(() => {});
+        }
+      }
+      try {
+        return await WebAssembly.compileStreaming(response);
+      } catch {
+        // E.g. a missing application/wasm content type; compile from the bytes instead
+        return WebAssembly.compile(await (await fetch(WASM_URL)).arrayBuffer());
+      }
+    })();
+    wasmModule.catch(() => {}); // Reported by loadWarp
+
+    // Saved layout (decision 11). Warp reads its tabs once at startup, and its panes adopt their
+    // running shells only under the same pane ids, so a reload keeps its shells only if it gets
+    // back the layout this page last saved. Each browser tab keeps its layout under an id in
+    // sessionStorage, which survives a reload and differs between tabs
+    const TAB_ID_KEY = 'warp:tab-id';
+    const TAB_ID = /^[a-z0-9_-]{8,64}$/;
+    const LAYOUT_URL = '/api/warp/layout/';
+    // Resolves to a function that lets the id's lock go, or null if another page holds it. The page
+    // otherwise keeps the lock for its whole life. Web Locks exist only on https and localhost.
+    // Without them a reload still keeps its shells, but a duplicated tab shares the original's id
+    function lockTab(id, waitMs) {
+      if (!navigator.locks) return Promise.resolve(() => {});
+      return new Promise((resolve) => {
+        const options = waitMs ? { signal: AbortSignal.timeout(waitMs) } : { ifAvailable: true };
+        navigator.locks
+          .request(`warp-tab:${id}`, options, (lock) => {
+            if (!lock) resolve(null);
+            else return new Promise((release) => resolve(release));
+          })
+          .catch(() => resolve(null));
+      });
+    }
+    // crypto.randomUUID needs https or localhost too
+    const newTabId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+    async function takeTabId(id) {
+      await lockTab(id);
+      sessionStorage.setItem(TAB_ID_KEY, id);
+      return id;
+    }
+    // A reload, or "Reload Warp", waits for the lock its old document lets go of. A duplicated tab
+    // copies sessionStorage but can't get the lock while the original lives, so it starts fresh
+    // under a new id
+    async function claimTabId() {
+      const saved = sessionStorage.getItem(TAB_ID_KEY);
+      const release = saved && TAB_ID.test(saved) ? await lockTab(saved, 1500) : null;
+      if (release) return { tabId: saved, release };
+      return { tabId: await takeTabId(newTabId()), release: null };
+    }
+    // The saved layout's JSON, null when there is none, or undefined when it can't be read
+    async function fetchLayout(tabId) {
+      try {
+        const response = await fetch(LAYOUT_URL + tabId, { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+        if (response.ok) return await response.text();
+        return response.status === 404 ? null : undefined;
+      } catch {
+        return undefined;
+      }
+    }
+    // Fetched while the wasm downloads. No layout means a fresh start. One that can't be read
+    // (the server restarting, a tunnel error) is tried again, then left for "Restore Warp tabs"
+    // under its id while this page starts fresh under a new one: Warp's first save would
+    // otherwise replace it
+    const layout = (async () => {
+      let { tabId, release } = await claimTabId();
+      let json = await fetchLayout(tabId);
+      if (json === undefined) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        json = await fetchLayout(tabId);
+      }
+      if (json === undefined) {
+        // Its lock goes too, so this tab's "Restore Warp tabs" lists it
+        release?.();
+        tabId = await takeTabId(newTabId());
+        json = null;
+      }
+      // Shells are tagged with the page whose layout lists them, so T3 closes only this page's
+      // shells of a discarded draft. Warp starts after this, so its first pane has the tag
+      setPtyParam('page', tabId);
+      phase('layoutLoaded');
+      return { tabId, json };
+    })();
+
+    // Warp sends the layout when it changes, at most every 2 s (host_session in
+    // app/src/platform/wasm.rs), and never sends it again unchanged, so a failed save is retried
+    // here until it lands. One PUT at a time, and only the newest waiting layout is sent
+    function saveLayouts(tabId) {
+      const url = LAYOUT_URL + tabId;
+      const headers = { 'content-type': 'application/json' };
+      let waiting = null;
+      let sending = false;
+      let retryTimer = null;
+      let retryMs = 2000;
+      const send = async () => {
+        if (sending || retryTimer || waiting === null) return;
+        sending = true;
+        const body = waiting;
+        waiting = null;
+        // keepalive lets a PUT finish after the page goes away, for bodies up to 64 KiB
+        const response = await fetch(url, {
+          method: 'PUT',
+          headers,
+          body,
+          keepalive: new Blob([body]).size <= 60000,
+          signal: AbortSignal.timeout(15000),
+        }).catch(() => null);
+        sending = false;
+        // A server restarting, an expired session, a tunnel error. Other errors won't get better
+        if (!response || response.status >= 500 || [401, 408, 429].includes(response.status)) {
+          waiting ??= body;
+          retryTimer = setTimeout(() => {
+            retryTimer = null;
+            send();
+          }, retryMs);
+          retryMs = Math.min(retryMs * 2, 30000);
+          return;
+        }
+        retryMs = 2000;
+        send();
+      };
+      window.addEventListener('pagehide', () => {
+        if (waiting !== null) fetch(url, { method: 'PUT', headers, body: waiting, keepalive: true }).catch(() => {});
+      });
+      return (json) => {
+        waiting = String(json);
+        send();
+      };
+    }
+
+    // The lease (docs/thread-tabs-plan.md, "Lease"): while this page is open, the PTY host keeps
+    // the shell of every pane in its saved layout, including threads with no socket. The list goes
+    // again each time the lease opens, since Warp saves only when its layout changes
+    let leasePanes = null;
+    let leaseSocket = null;
+    let leaseRetryMs = 1000;
+    const parseLayout = (json) => {
+      try {
+        return JSON.parse(json);
+      } catch {
+        return null;
+      }
+    };
+    // Every terminal pane id in a saved layout or part of one, like a thread's group
+    function layoutPanes(layout) {
+      const panes = new Set();
+      const walk = (value) => {
+        if (!value || typeof value !== 'object') return;
+        if (typeof value.terminal?.uuid === 'string') panes.add(value.terminal.uuid);
+        for (const child of Object.values(value)) walk(child);
+      };
+      walk(layout);
+      return [...panes];
+    }
+    const readGroupPanes = (session) =>
+      new Map(Object.entries(session?.groups ?? {}).map(([key, group]) => [key, layoutPanes(group)]));
+    // The panes Warp restores at startup (host_layout::load): the shown thread's group, or
+    // `windows` in a file without groups
+    function startupPanes(json) {
+      const session = json === null ? null : parseLayout(json);
+      if (!session) return [];
+      const key = thread?.key || session.activeGroup;
+      if (!key || !Object.keys(session.groups ?? {}).length) return layoutPanes(session.windows);
+      return session.groups[key] ? layoutPanes(session.groups[key]) : [];
+    }
+    function sendLease() {
+      if (leasePanes && leaseSocket?.readyState === WebSocket.OPEN) leaseSocket.send(JSON.stringify({ panes: leasePanes }));
+    }
+    function connectLease() {
+      const url = new URL(LEASE_PATH, location.href);
+      url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const socket = new WebSocket(url);
+      leaseSocket = socket;
+      socket.onopen = () => {
+        leaseRetryMs = 1000;
+        sendLease();
+      };
+      // A T3 restart, a new PTY host build or a tunnel drop. The shells' timeouts start meanwhile
+      socket.onclose = () => {
+        setTimeout(connectLease, leaseRetryMs);
+        leaseRetryMs = Math.min(leaseRetryMs * 2, 10000);
+      };
+    }
+    // From startup, the layout fetched, before Warp saves
+    layout.then(({ json }) => {
+      leasePanes ??= json === null ? [] : layoutPanes(parseLayout(json));
+      connectLease();
+    });
+
+    async function loadWarp() {
+      // The startup thread's blocks load with the wasm. Warp only takes those of the panes it
+      // restores, so a thread that changes before it starts gets none
+      const startupBlocks = layout.then(({ json }) => fetchBlocks(startupPanes(json)));
+      const [{ default: init }, module, { tabId, json }, blocks] = await Promise.all([
+        warpJs,
+        wasmModule,
+        layout,
+        startupBlocks,
+      ]);
+      phase('compiled');
+      settingsRead = true;
+      // Read once at startup (host_session::load). Warp shows the group of the thread T3 shows
+      // and keeps the others as snapshots. A file from before thread tabs has no groups, and Warp
+      // gives its tabs to this thread
+      window.warpPanelSession = () => {
+        if (json === null) return null;
+        const session = JSON.parse(json);
+        for (const key of Object.keys(session.groups ?? {})) knownThreads.add(key);
+        if (thread?.key) session.activeGroup = thread.key;
+        // Warp starts on activeGroup, so its startup tabs have their thread. Without a key from T3
+        // (the 5 s fallback start) that's the group saved as shown, if the file has groups
+        if (thread?.key || session.groups) {
+          if (session.activeGroup) knownThreads.add(session.activeGroup);
+          startupAdopted = true;
+        }
+        groupPanes = readGroupPanes(session);
+        unloadedThreads = new Set([...groupPanes.keys()].filter((key) => key !== session.activeGroup));
+        return `{"session":${JSON.stringify(session)},"blocks":${blocks ?? '{}'}}`;
+      };
+      const save = saveLayouts(tabId);
+      window.warpPanelSaveSession = (json) => {
+        save(json);
+        const session = parseLayout(String(json));
+        groupPanes = readGroupPanes(session);
+        unloadedThreads = new Set(
+          Object.entries(session?.groups ?? {}).flatMap(([key, group]) => (group.unloaded ? [key] : [])),
+        );
+        leasePanes = layoutPanes(session);
+        sendLease();
+      };
+      try {
+        await init({ module_or_path: module });
+      } catch (error) {
+        // winit's web event loop starts by throwing this on purpose; Warp is running
+        if (!String(error?.message ?? error).includes('Using exceptions for control flow')) throw error;
+      }
+      phase('initialized');
+      loading.set('Starting your shell...', 1);
+      loading.finishWhenRendered();
+    }
+
+    // The terminal bell (app/src/terminal/audible_bell/web.rs): a short, quiet beep
+    let bellAudio;
+    window.warpPanelBell = () => {
+      bellAudio ??= new AudioContext();
+      const oscillator = bellAudio.createOscillator();
+      const gain = bellAudio.createGain();
+      const now = bellAudio.currentTime;
+      oscillator.frequency.value = 880;
+      gain.gain.setValueAtTime(0.08, now);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.15);
+      oscillator.connect(gain).connect(bellAudio.destination);
+      oscillator.start(now);
+      oscillator.stop(now + 0.15);
+    };
+
+    // Clickable file paths in output (app/src/terminal/view/link_detection.rs): the server checks
+    // which candidates exist, and the parent opens them in T3's file surface
+    const MAX_RESOLVE_CANDIDATES = 512;
+    const MAX_RESOLVE_PATH_LENGTH = 4096;
+    if (embedded) {
+      // Warp starts a new scan for each word under the mouse and drops the last one
+      let resolving = null;
+      window.warpPanelResolvePaths = async (cwd, candidatesJson) => {
+        const candidates = JSON.parse(candidatesJson);
+        // One hover can list the same path many times, and the server takes 512 of up to 4,096
+        // characters. The whole word under the mouse can be longer, and only it is left out
+        const unique = [...new Set(candidates)]
+          .filter((candidate) => candidate && candidate.length <= MAX_RESOLVE_PATH_LENGTH)
+          .slice(0, MAX_RESOLVE_CANDIDATES);
+        resolving?.abort();
+        const controller = (resolving = new AbortController());
+        const response = await fetch('/api/warp/resolve-paths', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ cwd: String(cwd), candidates: unique }),
+          cache: 'no-store',
+          // Warp has no timeout of its own
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
+        });
+        if (!response.ok) throw new Error(`resolve-paths answered ${response.status}`);
+        const resolved = await response.json();
+        if (!Array.isArray(resolved) || resolved.length !== unique.length) {
+          throw new Error('resolve-paths answered the wrong number of paths');
+        }
+        const byCandidate = new Map(unique.map((candidate, index) => [candidate, resolved[index]]));
+        return JSON.stringify(candidates.map((candidate) => byCandidate.get(candidate) ?? null));
+      };
+      window.warpPanelOpenFile = (path, line, column) =>
+        toParent({ type: 'warp-open-file', path: String(path), line: line ?? null, column: column ?? null });
+      window.warpPanelRevealFile = (path) => toParent({ type: 'warp-reveal-file', path: String(path) });
+      // Warp shows its "Open settings file" and "Open keybindings file" buttons only when these
+      // exist. T3's file surface saves the files through the settings store
+      if (config.settingsFiles) {
+        const openSettingsFile = (name) =>
+          toParent({ type: 'warp-open-settings-file', name, path: config.settingsFiles[name] });
+        window.warpPanelOpenSettingsFile = () => openSettingsFile('settings.toml');
+        window.warpPanelOpenKeybindingsFile = () => openSettingsFile('keybindings.yaml');
+      }
+    }
+
+    // Chords the parent wants back (VS Code-style specs, e.g. "cmd+shift+p"), sent with
+    // warp-routed-keys
+    let routedKeys = [];
+
+    function parseSpec(spec) {
+      const parts = spec.toLowerCase().split('+');
+      const key = parts.pop();
+      return {
+        spec,
+        key,
+        cmd: parts.includes('cmd'),
+        ctrl: parts.includes('ctrl'),
+        alt: parts.includes('alt'),
+        shift: parts.includes('shift'),
+      };
+    }
+
+    // e.key is affected by shift/alt on some layouts, so letters and digits compare on e.code
+    function eventKey(e) {
+      if (/^Key[A-Z]$/.test(e.code)) return e.code.slice(3).toLowerCase();
+      if (/^Digit[0-9]$/.test(e.code)) return e.code.slice(5);
+      if (e.code === 'Backquote') return '`';
+      return e.key.toLowerCase();
+    }
+
+    function matchRouted(e) {
+      const key = eventKey(e);
+      return routedKeys.find(
+        (k) =>
+          k.key === key &&
+          k.cmd === e.metaKey &&
+          k.ctrl === e.ctrlKey &&
+          k.alt === e.altKey &&
+          k.shift === e.shiftKey,
+      );
+    }
+
+    // Warp binds these but leaves the browser's action on (is_browser_shortcut in
+    // crates/warpui/src/platform/wasm/mod.rs). In T3, Cmd+[ and Cmd+] go back and forward, which
+    // can switch threads. Compared on e.key, as Warp does
+    function isWarpBrowserChord(e) {
+      if (!e.metaKey || e.ctrlKey || e.altKey) return false;
+      if (e.shiftKey) return e.key === '+' || e.key === '=';
+      return /^[0-9[\]=+-]$/.test(e.key);
+    }
+
+    let swallowKeyup = null;
+    window.addEventListener(
+      'keydown',
+      (e) => {
+        // Synthetic keystrokes from warp-send-key are for Warp itself, never re-routed
+        if (!e.isTrusted) return;
+        // Chrome on macOS sends no keyup for a key pressed with Cmd held, so a routed key's keyup
+        // may never come
+        swallowKeyup = null;
+        const match = embedded && matchRouted(e);
+        if (match) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          swallowKeyup = e.code;
+          toParent({ type: 'warp-routed-key', spec: match.spec });
+          return;
+        }
+        if (keyHolds.size) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          return;
+        }
+        if (isWarpBrowserChord(e)) e.preventDefault();
+      },
+      true,
+    );
+    window.addEventListener(
+      'keyup',
+      (e) => {
+        if (!e.isTrusted || e.code !== swallowKeyup) return;
+        swallowKeyup = null;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      },
+      true,
+    );
+
+    window.addEventListener('focus', () => document.querySelector('canvas')?.focus());
+    // Warp cancels pointerdown, which also cancels the browser's focus change, so a click into the
+    // frame would leave the keyboard with T3. The parent also learns of the click this way: its
+    // window blurs, and it closes its open menus. Touch keeps Warp's own hidden input focused, for
+    // the soft keyboard
+    window.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (e.pointerType === 'mouse') document.querySelector('canvas')?.focus();
+        // During a hold the canvas takes no clicks (thread-waiting and blocks-loading), so nothing
+        // cancels the browser's focus change, which would move the focus to the page
+        if (keyHolds.size) e.preventDefault();
+      },
+      true,
+    );
+    // A soft keyboard's text reaches Warp's hidden input as input and composition events, with no
+    // keydown
+    for (const type of ['input', 'compositionend']) {
+      window.addEventListener(type, (e) => keyHolds.size && e.stopImmediatePropagation(), true);
+    }
+
+    // Warp's settings (decision 10). settings.toml and keybindings.yaml on T3's server hold them,
+    // and localStorage is this browser's working copy. The page gets them over its own socket,
+    // which then carries changes both ways: Warp's writes go up, and changes from other tabs,
+    // other browsers and edits to the files come down
+    // Writes from the server go through the original methods, so the mirror never sends them back
+    const { setItem, removeItem } = Storage.prototype;
+    // What this runtime last loaded or wrote for each `warp:` key, so its own changes don't come
+    // back as a reload. localStorage can't tell: another tab in this browser already holds what
+    // the first one wrote
+    const known = new Map();
+    // Warp's writes the server hasn't saved yet: waiting to go, and sent but not yet confirmed
+    // with `saved`. A copy from the server leaves these alone
+    const unsent = new Map();
+    const inFlight = [];
+    // Warp reads its settings once init() starts
+    let settingsRead = false;
+    let settingsSocket = null;
+    // Whether the session may save settings, from the server's copy. null until it comes
+    let canWrite = null;
+    let reconnectMs = 1000;
+    let settingsArrived;
+    const settingsReady = new Promise((resolve) => {
+      settingsArrived = resolve;
+    });
+    // The server's limits (WarpSettingsHttp.ts). A value it would refuse stays in this browser,
+    // since one bad key closes the socket and loses the rest of the batch
+    const MAX_KEYS = 1000;
+    // The server counts the message's UTF-8 bytes; this leaves room for the wrapper
+    const MAX_BATCH_BYTES = 4 * 1024 * 1024 - 1024;
+    const MAX_VALUE_CHARS = 1024 * 1024;
+    const utf8 = new TextEncoder();
+    const KEY = /^warp:[^\u0000-\u001f\u007f-\u009f]{1,256}$/u;
+
+    function warpKeys() {
+      const keys = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (key.startsWith(STORAGE_PREFIX)) keys.push(key);
+      }
+      return keys;
+    }
+    for (const key of warpKeys()) known.set(key, localStorage.getItem(key));
+    // T3 shares the origin's storage quota, so a full one must not stop Warp from starting
+    function writeSilently(changes) {
+      for (const [key, value] of Object.entries(changes)) {
+        if (!key.startsWith(STORAGE_PREFIX)) continue;
+        try {
+          if (value === null) removeItem.call(localStorage, key);
+          else setItem.call(localStorage, key, String(value));
+        } catch {}
+      }
+    }
+    const pendingKeys = () => new Set([...unsent.keys(), ...inFlight.flatMap((batch) => Object.keys(batch))]);
+    function sendUnsent() {
+      if (canWrite !== true || !unsent.size || settingsSocket?.readyState !== WebSocket.OPEN) return;
+      let batch = {};
+      let bytes = 0;
+      const flush = () => {
+        if (!Object.keys(batch).length) return;
+        settingsSocket.send(JSON.stringify({ type: 'save', changes: batch }));
+        inFlight.push(batch);
+        batch = {};
+        bytes = 0;
+      };
+      for (const [key, value] of unsent) {
+        if (!KEY.test(key) || (value !== null && value.length > MAX_VALUE_CHARS)) continue;
+        const size = utf8.encode(JSON.stringify(key) + JSON.stringify(value)).length + 2;
+        if (size > MAX_BATCH_BYTES) continue;
+        if (Object.keys(batch).length >= MAX_KEYS || bytes + size > MAX_BATCH_BYTES) flush();
+        batch[key] = value;
+        bytes += size;
+      }
+      flush();
+      unsent.clear();
+    }
+    // Values from the server that differ from this runtime's, written silently. Once Warp runs,
+    // our Warp build re-reads its settings (app/src/platform/wasm.rs, host_settings). Each reload
+    // re-reads every setting, so a push that changes nothing here is skipped
+    function applyChanges(changes) {
+      const changed = {};
+      for (const [key, value] of Object.entries(changes)) {
+        if (!key.startsWith(STORAGE_PREFIX) || (typeof value !== 'string' && value !== null)) continue;
+        if (known.get(key) === value || (value === null && !known.has(key))) continue;
+        if (value === null) known.delete(key);
+        else known.set(key, value);
+        changed[key] = value;
+      }
+      if (!Object.keys(changed).length) return;
+      writeSilently(changed);
+      if (settingsRead) window.warpPanelReloadSettings?.();
+    }
+    // The settings files changed, so T3's file surface re-reads them. Batched, since Warp saves
+    // often and each save confirms with `saved`
+    let changedTimer = null;
+    function settingsChanged() {
+      if (!embedded) return;
+      clearTimeout(changedTimer);
+      changedTimer = setTimeout(() => toParent({ type: 'warp-settings-changed' }), 200);
+    }
+    function onSnapshot({ entries, canWrite: writable }) {
+      phase('settingsLoaded');
+      canWrite = writable === true;
+      // A read-only session's changes stay in this browser until the page reloads
+      if (!canWrite) unsent.clear();
+      if (entries === null) {
+        // The server has no files yet, so this browser's keys seed them
+        if (canWrite) for (const key of warpKeys()) unsent.set(key, localStorage.getItem(key));
+      } else if (!settingsRead) {
+        // Before Warp reads them, the server's copy replaces every `warp:` key, so a stale
+        // browser loses to the server
+        const changes = {};
+        for (const key of warpKeys()) if (!Object.hasOwn(entries, key)) changes[key] = null;
+        Object.assign(changes, entries);
+        writeSilently(changes);
+        // A seed from an earlier socket that never got through: another browser seeded first
+        unsent.clear();
+        known.clear();
+        for (const [key, value] of Object.entries(entries)) known.set(key, value);
+      } else {
+        // A copy after Warp started (late, or after a reconnect): what differs, removals included,
+        // except what Warp wrote that the server hasn't saved yet
+        const pending = pendingKeys();
+        const changes = {};
+        for (const key of warpKeys()) if (!Object.hasOwn(entries, key)) changes[key] = null;
+        Object.assign(changes, entries);
+        for (const key of pending) delete changes[key];
+        applyChanges(changes);
+        // The files may have changed while the socket was down
+        settingsChanged();
+      }
+      sendUnsent();
+      settingsArrived();
+    }
+    function connectSettings() {
+      const url = new URL(SETTINGS_PATH, location.href);
+      url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const socket = new WebSocket(url);
+      settingsSocket = socket;
+      socket.onmessage = (e) => {
+        let msg;
+        try {
+          msg = JSON.parse(e.data);
+        } catch {
+          return;
+        }
+        if (msg?.type === 'snapshot') {
+          reconnectMs = 1000;
+          onSnapshot(msg);
+        } else if (msg?.type === 'changes' && msg.changes) {
+          // This page's own write of a key it hasn't seen `saved` for lands on the server last
+          const pending = pendingKeys();
+          applyChanges(Object.fromEntries(Object.entries(msg.changes).filter(([key]) => !pending.has(key))));
+          settingsChanged();
+        } else if (msg?.type === 'saved') {
+          inFlight.shift();
+          settingsChanged();
+        }
+      };
+      socket.onclose = (e) => {
+        if (settingsSocket === socket) settingsSocket = null;
+        // Sent changes the server never confirmed go again, newest last, unless Warp has written
+        // them since
+        const rewritten = new Set(unsent.keys());
+        for (const batch of inFlight.splice(0)) {
+          for (const [key, value] of Object.entries(batch)) if (!rewritten.has(key)) unsent.set(key, value);
+        }
+        // A server without the route, or one restarting: Warp starts from the cached keys, and the
+        // page keeps trying, so the next copy catches it up. One that refused a save (1008) isn't
+        // retried quickly
+        settingsArrived();
+        if (e.code === 1008) reconnectMs = 30000;
+        setTimeout(connectSettings, reconnectMs);
+        reconnectMs = Math.min(reconnectMs * 2, 30000);
+      };
+    }
+    connectSettings();
+
+    // Sends Warp's own writes to the server, batched for 200 ms
+    let flushTimer = null;
+    const queue = (key, value) => {
+      known.set(key, value);
+      if (canWrite === false) return;
+      unsent.set(key, value);
+      clearTimeout(flushTimer);
+      flushTimer = setTimeout(sendUnsent, 200);
+    };
+    const isWarpKey = (storage, key) => storage === localStorage && String(key).startsWith(STORAGE_PREFIX);
+    Storage.prototype.setItem = function (key, value) {
+      setItem.call(this, key, value);
+      if (isWarpKey(this, key)) queue(String(key), String(value));
+    };
+    Storage.prototype.removeItem = function (key) {
+      removeItem.call(this, key);
+      if (isWarpKey(this, key)) queue(String(key), null);
+    };
+    // "Reload Warp" removes the iframe, which would drop a batch still waiting
+    window.addEventListener('pagehide', sendUnsent);
+
+    let started = false;
+    function startWarp() {
+      if (started) return;
+      started = true;
+      phase('starting');
+      // T3's bundle is built with terminal_only, which never asks for a user (RootView::new)
+      loadWarp().catch((error) => {
+        loading.set(`Warp failed to start: ${error?.message || error}`, null);
+        loading.bar.classList.remove('indeterminate');
+      });
+    }
+
+    // Warp starts once it has the settings and, embedded, the thread's folder. After 5 s it starts
+    // with what it has: the cached settings, and no folder if the thread never came
+    let hasThread = !embedded;
+    settingsReady.then(() => {
+      if (hasThread) startWarp();
+    });
+    setTimeout(startWarp, 5000);
+
+    if (embedded) {
+      window.addEventListener('message', (e) => {
+        if (!fromParent(e)) return;
+        const msg = e.data || {};
+        const canvas = document.querySelector('canvas');
+        if (msg.type === 'warp-thread') {
+          // A parent that sends no key gets one tab list, with only the folder following it
+          thread = { key: msg.key || null, cwd: msg.cwd || null };
+          showThread();
+          hasThread = true;
+          settingsReady.then(startWarp);
+        } else if (msg.type === 'warp-visibility') {
+          holdFrames(msg.hidden === true);
+          pauseNewThreadWait(msg.hidden === true);
+        } else if (msg.type === 'warp-focus') {
+          canvas?.focus();
+        } else if (msg.type === 'warp-routed-keys') {
+          routedKeys = msg.keys.map(parseSpec);
+        } else if (msg.type === 'warp-send-key' && canvas && !keyHolds.size) {
+          canvas.focus();
+          // Warp tracks modifiers from their own key events, so press them around the key. Each
+          // event's modifier flags must match what's held at that moment: a Meta keyup still
+          // flagged metaKey leaves Warp thinking Cmd is down, and it drops the next real key
+          const modifiers = [
+            msg.cmd && { key: 'Meta', code: 'MetaLeft', flag: 'metaKey' },
+            msg.ctrl && { key: 'Control', code: 'ControlLeft', flag: 'ctrlKey' },
+            msg.alt && { key: 'Alt', code: 'AltLeft', flag: 'altKey' },
+            msg.shift && { key: 'Shift', code: 'ShiftLeft', flag: 'shiftKey' },
+          ].filter(Boolean);
+          const held = { metaKey: false, ctrlKey: false, altKey: false, shiftKey: false };
+          const send = (type, key, code) =>
+            canvas.dispatchEvent(
+              new KeyboardEvent(type, { key, code, ...held, bubbles: true, cancelable: true }),
+            );
+          for (const modifier of modifiers) {
+            held[modifier.flag] = true;
+            send('keydown', modifier.key, modifier.code);
+          }
+          send('keydown', msg.key, msg.code);
+          send('keyup', msg.key, msg.code);
+          for (const modifier of modifiers.reverse()) {
+            held[modifier.flag] = false;
+            send('keyup', modifier.key, modifier.code);
+          }
+        }
+      });
+      // The only message the parent can count on being heard: it answers each one, including after
+      // a reload inside the frame, with warp-thread, warp-routed-keys and warp-visibility. The
+      // settings files are the ones the parent lets its file surface edit
+      const settingsFiles = config.settingsFiles ?? null;
+      toParent({ type: 'warp-ready', settingsFiles });
+      // Again with the tab id this page holds the lock for, which may differ from the one in a
+      // duplicated tab's copied sessionStorage. The first can't wait for it, since T3 answers it
+      // with the thread whose blocks Warp starts with
+      layout.then(({ tabId }) => toParent({ type: 'warp-ready', settingsFiles, tabId }));
+    }
+  </script>
+</body>
+</html>

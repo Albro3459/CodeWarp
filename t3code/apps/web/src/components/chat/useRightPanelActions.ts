@@ -33,6 +33,7 @@ import { openDeviceSetupDialog } from "./ChatOverlayHosts";
 import { previewEnvironment } from "../../state/preview";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { ChatShortcutCommands } from "./useChatShortcuts";
+import { reloadWarpFrame, requestWarpFocus, restoreWarpLayout } from "../warp/warpFrameHost";
 interface RightPanelActionsInput {
   readonly activeThreadRef: ScopedThreadRef | null;
   readonly activeProject: EnvironmentProject | null;
@@ -59,6 +60,7 @@ interface RightPanelActionsInput {
   readonly activeProjectCwd: string | null;
   readonly onDiffPanelOpen: (() => void) | undefined;
   readonly closeRightPanelSurface: (surface: RightPanelSurface) => void;
+  readonly warpDisabledReason: string | null;
 }
 
 /**
@@ -91,6 +93,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     gitCwd,
     activeProjectCwd,
     onDiffPanelOpen,
+    warpDisabledReason,
   } = input;
 
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
@@ -157,6 +160,29 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     useRightPanelStore.getState().open(activeThreadRef, "device");
   };
   const addDeviceSurfaceStable = useStableCallback(addDeviceSurface);
+  const addWarpSurface = () => {
+    if (!activeThreadRef || warpDisabledReason !== null) return;
+    requestWarpFocus();
+    useRightPanelStore.getState().open(activeThreadRef, "warp");
+  };
+  const addWarpSurfaceStable = useStableCallback(addWarpSurface);
+  const reloadWarpStable = useStableCallback(() => {
+    // Focus waits for the new frame, so the old one being removed can't take it
+    reloadWarpFrame();
+    requestWarpFocus();
+  });
+  const restoreWarpStable = useStableCallback((tabId: string) => {
+    void restoreWarpLayout(tabId)
+      .then(requestWarpFocus)
+      .catch((error: unknown) => {
+        toastManager.add({
+          type: "error",
+          title: "Unable to restore Warp tabs",
+          description:
+            error instanceof Error ? error.message : "Try again when the server is available.",
+        });
+      });
+  });
   const openFileSurface = (relativePath: string) => {
     if (!activeThreadRef || !activeProject) return;
     useRightPanelStore.getState().openFile(activeThreadRef, relativePath);
@@ -204,6 +230,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     if (surface.kind === "terminal") {
       focusTerminal(activeThreadRef, surface.activeTerminalId);
     }
+    if (surface.kind === "warp" && warpDisabledReason === null) requestWarpFocus();
     if (surface.kind === "side-chat") {
       requestWorkspaceFocus({
         area: "panel",
@@ -223,6 +250,9 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     }
     useRightPanelStore.getState().toggleVisibility(activeThreadRef);
     focusActivePanelTerminal(activeThreadRef);
+    if (activeRightPanelSurface?.kind === "warp" && warpDisabledReason === null) {
+      requestWarpFocus();
+    }
   };
   const toggleRightPanelStable = useStableCallback(toggleRightPanel);
   const toggleThreadPanel = () => {
@@ -326,6 +356,9 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     shortcuts,
     activateRightPanelSurfaceStable,
     addDeviceSurfaceStable,
+    addWarpSurfaceStable,
+    reloadWarpStable,
+    restoreWarpStable,
     addDiffSurfaceStable,
     addFilesSurfaceStable,
     addPullRequestSurfaceStable,

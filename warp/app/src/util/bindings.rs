@@ -694,12 +694,99 @@ const HIDDEN_IN_EMBEDDED_BINDINGS: &[&str] = &[
     "workspace:view_changelog",
 ];
 
+/// Bindings `terminal_only` hides on top of [`HIDDEN_IN_EMBEDDED_BINDINGS`]: the AI page, agents,
+/// accounts, files and code, and side panels. Bindings in the Warp AI and Drive object groups go
+/// too.
+const HIDDEN_IN_TERMINAL_ONLY_BINDINGS: &[&str] = &[
+    "Close Env Var Collection",
+    "Close Workflow",
+    "input:enable_auto_detection",
+    "input:set_mode_terminal",
+    "project_buttons:open_repository",
+    "requested_command:edit",
+    "terminal:toggle_autoexecute_mode",
+    "workflowview:save",
+    "workspace:close_panel",
+    "workspace:copy_access_token_to_clipboard",
+    "workspace:install_cli",
+    "workspace:left_panel_agent_conversations",
+    "workspace:new_file",
+    "workspace:open_repository",
+    "workspace:shift_focus_left",
+    "workspace:shift_focus_right",
+    "workspace:show_ai_settings_page",
+    "workspace:show_invite_modal",
+    "workspace:show_settings_account_page",
+    "workspace:show_settings_code_page",
+    "workspace:show_settings_environments_page",
+    "workspace:toggle_files_palette",
+    "workspace:toggle_maximize_code_review_panel",
+    "workspace:uninstall_cli",
+    // Editor bindings only notebooks and the code editor register. The terminal input editor
+    // registers the other `editor:` and `editor_view:` names
+    "editor:edit_link",
+    "editor:find",
+    "editor:next_find_match",
+    "editor:previous_find_match",
+    "editor:select_to_paragraph_end",
+    "editor:select_to_paragraph_start",
+    "editor:toggle_case_sensitive_find",
+    "editor:toggle_regex_find",
+    "editor_view:cursor_at_buffer_end",
+    "editor_view:cursor_at_buffer_start",
+    "editor_view:cut_all_left",
+    "editor_view:debug_copy_buffer",
+    "editor_view:debug_copy_selection",
+    "editor_view:deselect_command",
+    "editor_view:go_to_line",
+    "editor_view:inline_code",
+    "editor_view:log_state",
+    "editor_view:run_commands",
+    "editor_view:select_command",
+    "editor_view:select_next_command",
+    "editor_view:select_previous_command",
+    "editor_view:strikethrough",
+    "editor_view:toggle_comment",
+    "editor_view:toggle_debug_mode",
+    "editor_view:underline",
+    "editor_view:vim_scroll_half_page_down",
+    "editor_view:vim_scroll_half_page_up",
+];
+
+/// Name prefixes of the code editor, code review, notebook and file tree bindings, which
+/// `terminal_only` hides too
+const HIDDEN_IN_TERMINAL_ONLY_PREFIXES: &[&str] = &[
+    "code_diff_view:",
+    "code_editor:",
+    "code_review:",
+    "code_view:",
+    "file_tree:",
+    "notebookview:",
+];
+
 /// Whether a binding belongs to a feature this build doesn't have (see
 /// [`HIDDEN_IN_EMBEDDED_BINDINGS`]; slash commands, named after their command like "/agent", are
 /// off in embedded builds too). Always false outside embedded builds.
-pub fn is_binding_hidden(name: &str) -> bool {
+pub fn is_binding_hidden(binding: &CommandBinding) -> bool {
+    let name = binding.name.as_str();
+    let is_hidden_in_embedded =
+        name.starts_with('/') || HIDDEN_IN_EMBEDDED_BINDINGS.contains(&name);
+    let is_hidden_in_terminal_only = HIDDEN_IN_TERMINAL_ONLY_BINDINGS.contains(&name)
+        || HIDDEN_IN_TERMINAL_ONLY_PREFIXES
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+        || matches!(
+            binding.group,
+            Some(
+                BindingGroup::WarpAi
+                    | BindingGroup::Notebooks
+                    | BindingGroup::Folders
+                    | BindingGroup::EnvVarCollection
+            )
+        );
     cfg!(feature = "remote_tty")
-        && (name.starts_with('/') || HIDDEN_IN_EMBEDDED_BINDINGS.contains(&name))
+        && (is_hidden_in_embedded
+            || (cfg!(feature = "terminal_only") && is_hidden_in_terminal_only))
 }
 
 pub fn filter_bindings_including_keystroke<'a>(

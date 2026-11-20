@@ -1,6 +1,7 @@
 import { ThreadId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -12,6 +13,12 @@ import * as DeviceService from "../device/DeviceService.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
+import * as WarpBlocks from "../warp/WarpBlocks.ts";
+import * as WarpHost from "../warp/WarpHost.ts";
+
+// The daemon answers within about 5 s: 2 s for its shells to exit, and up to 5 s for previous builds
+// at the same time
+const WARP_CLEANUP_TIMEOUT = "10 seconds";
 
 export class ResourceCleanupError extends Schema.TaggedError<ResourceCleanupError>()(
   "ResourceCleanupError",
@@ -51,6 +58,17 @@ export const layer = Layer.effect(
     const fileSystem = yield* FileSystem.FileSystem;
     const config = yield* ServerConfig.ServerConfig;
     const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
+    const warp = yield* WarpHost.WarpHost;
+    const warpBlocks = yield* WarpBlocks.WarpBlocks;
+    // Best effort, so Warp never fails or retries T3's own terminal cleanup
+    const closeWarpThread = (threadId: string) =>
+      warp.closeThread(threadId).pipe(
+        Effect.flatMap((paneIds) => warpBlocks.remove(paneIds)),
+        Effect.timeout(WARP_CLEANUP_TIMEOUT),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not close the thread's Warp shells", { threadId, cause }),
+        ),
+      );
     return {
       cleanupScheduledTasks: Effect.fn("ResourceCleanupService.cleanupScheduledTasks")(function (
         threadId: ThreadId,
@@ -67,13 +85,17 @@ export const layer = Layer.effect(
       cleanupTerminals: Effect.fn("ResourceCleanupService.cleanupTerminals")(function (
         threadId: string,
       ) {
-        return terminals
-          .close({ threadId, deleteHistory: true })
-          .pipe(
-            Effect.mapError(
-              (cause) => new ResourceCleanupError({ operation: "terminal", threadId, cause }),
-            ),
-          );
+        // Warp's shells close after T3's own, even when those fail. Not a finalizer: shutdown
+        // interrupts the Warp step too, and an interrupted cleanup runs again after a restart
+        return terminals.close({ threadId, deleteHistory: true }).pipe(
+          Effect.mapError(
+            (cause) => new ResourceCleanupError({ operation: "terminal", threadId, cause }),
+          ),
+          Effect.exit,
+          Effect.flatMap((exit) =>
+            Exit.hasInterrupts(exit) ? exit : closeWarpThread(threadId).pipe(Effect.andThen(exit)),
+          ),
+        );
       }),
       cleanupPreviews: Effect.fn("ResourceCleanupService.cleanupPreviews")(function (
         threadId: string,

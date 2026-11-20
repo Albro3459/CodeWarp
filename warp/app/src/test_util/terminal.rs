@@ -191,6 +191,9 @@ pub fn initialize_app_for_terminal_view(app: &mut App) {
 
     app.update(experiments::init);
     AltScreenReporting::register(app);
+    // Embedded builds read the host's AI settings instead of Warp's
+    #[cfg(feature = "remote_tty")]
+    app.update(crate::settings::HostAiSettings::register);
 }
 
 /// Creates a window in `app` with a [`TerminalView`] as the root view.

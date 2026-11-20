@@ -88,6 +88,9 @@ pub enum CustomEvent {
         window_id: WindowId,
     },
     RequestNotificationPermissions(#[derivative(Debug = "ignore")] RequestPermissionsCallback),
+    /// The user clicked a browser notification the app sent.
+    #[cfg(target_family = "wasm")]
+    NotificationClicked(crate::notification::NotificationResponse),
     /// Fire a debounced drag-and-drop files event.
     DragAndDropFilesDebounced {
         window_id: winit::window::WindowId,

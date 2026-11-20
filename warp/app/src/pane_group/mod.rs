@@ -493,6 +493,10 @@ pub enum Event {
     Exited {
         add_to_undo_stack: bool,
     },
+    /// A terminal pane's shell ended because the host closed its thread.
+    ThreadClosed {
+        pane_id: PaneId,
+    },
     LeftPanelToggled {
         is_open: bool,
     },
@@ -4306,6 +4310,8 @@ impl PaneGroup {
     }
 
     pub fn set_left_panel_open(&mut self, is_open: bool, ctx: &mut ViewContext<Self>) {
+        // `terminal_only` has no left panel, so restores and toggles leave it closed
+        let is_open = is_open && !cfg!(feature = "terminal_only");
         if self.left_panel_open != is_open {
             self.left_panel_open = is_open;
             ctx.emit(Event::LeftPanelToggled { is_open });
@@ -4532,7 +4538,7 @@ impl PaneGroup {
 
     /// Definitively close the pane. This does not go through the undo close check where we might hide the pane instead of
     /// discarding it.
-    fn discard_pane(&mut self, pane_id: PaneId, ctx: &mut ViewContext<Self>) {
+    pub(crate) fn discard_pane(&mut self, pane_id: PaneId, ctx: &mut ViewContext<Self>) {
         // Skip ownership transfer for child agent panes (their view
         // canonically owns the conversation).
         if !self.is_child_agent_pane(pane_id) {
@@ -6933,7 +6939,6 @@ impl PaneGroup {
     }
 
     /// Returns the count of visible panes (excluding hidden panes).
-    #[cfg(any(test, feature = "integration_tests"))]
     pub fn visible_pane_count(&self) -> usize {
         self.panes.visible_pane_count()
     }
@@ -7779,6 +7784,18 @@ impl PaneGroup {
     ) -> Option<ModelHandle<Box<dyn TerminalManager>>> {
         self.terminal_session_by_pane_index(pane_index)
             .map(|session| session.terminal_manager(app))
+    }
+
+    /// Returns the terminal managers of every terminal pane, including panes hidden while their
+    /// close can be undone.
+    pub fn terminal_managers(
+        &self,
+        app: &AppContext,
+    ) -> Vec<ModelHandle<Box<dyn TerminalManager>>> {
+        self.terminal_pane_ids()
+            .filter_map(|pane_id| self.terminal_session_by_id(pane_id))
+            .map(|session| session.terminal_manager(app))
+            .collect()
     }
 
     // When user clicked on the close tab button, we should wind down the existing panes
