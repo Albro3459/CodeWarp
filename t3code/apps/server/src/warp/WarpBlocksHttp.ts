@@ -12,7 +12,7 @@ import * as WarpBlocks from "./WarpBlocks.ts";
 const BLOCKS_ROUTE = "/api/warp/blocks";
 const BLOCK_ROUTE_PREFIX = `${BLOCKS_ROUTE}/`;
 const MAX_BLOCK_BYTES = 8 * 1024 * 1024;
-const NO_STORE = { "cache-control": "no-store" };
+const RESPONSE_HEADERS = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
 
 const badRequest = () => Effect.succeed(HttpServerResponse.text("Bad Request", { status: 400 }));
 
@@ -22,7 +22,10 @@ const getHandler = Effect.gen(function* () {
   const url = requestUrl(yield* HttpServerRequest.HttpServerRequest);
   const panes = Option.isSome(url) ? (url.value.searchParams.get("panes") ?? "") : "";
   const blocks = yield* (yield* WarpBlocks.WarpBlocks).get(panes.split(","));
-  return HttpServerResponse.text(blocks, { contentType: "application/json", headers: NO_STORE });
+  return HttpServerResponse.text(blocks, {
+    contentType: "application/json",
+    headers: RESPONSE_HEADERS,
+  });
 }).pipe(Effect.catchTags({ WarpBlocksInvalidError: badRequest }));
 
 // POST /api/warp/blocks/<pane> with one finished block, as Warp hands it to the host page

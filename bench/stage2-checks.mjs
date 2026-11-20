@@ -45,9 +45,9 @@ function socketUrl(origin, route) {
   return url;
 }
 
-export function openSocket(origin, route, cookie) {
+export function openSocket(origin, route, cookie, headers = {}) {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(socketUrl(origin, route), { headers: { origin, ...(cookie ? { cookie } : {}) }, handshakeTimeout: 10000 });
+    const ws = new WebSocket(socketUrl(origin, route), { headers: { origin, ...(cookie ? { cookie } : {}), ...headers }, handshakeTimeout: 10000 });
     ws.once('open', () => resolve(ws));
     ws.once('unexpected-response', (_request, response) => {
       response.resume();
@@ -171,14 +171,30 @@ export async function functionalChecks({ run, cookie, proxy, restart, idleMs = 0
     }
   };
   const origin = run.proxyOrigin;
-  await check('anonymous Warp routes require pairing', async () => {
-    for (const route of ['/api/warp/', '/api/warp/bundle/assets/client/wasm/warp.js', '/api/warp/layout/']) {
-      const response = await request(origin, route);
-      assert.equal(response.status, 401, route);
+  const blockPane = randomUUID().replaceAll('-', '');
+  // Every Warp HTTP route and socket. All of them need terminal:operate
+  const warpRoutes = [
+    { route: '/api/warp/' },
+    { route: '/api/warp/bundle/assets/client/wasm/warp.js' },
+    { route: '/api/warp/layout/' },
+    { route: '/api/warp/layout/stage2-origin', method: 'PUT', body: {} },
+    { route: '/api/warp/layout/stage2-origin/restore', method: 'POST' },
+    { route: `/api/warp/blocks?panes=${blockPane}` },
+    { route: `/api/warp/blocks/${blockPane}`, body: {} },
+    { route: `/api/warp/drafts/${randomUUID()}/close`, body: { page: 'stage2-origin' } },
+    { route: '/api/warp/resolve-paths', body: { cwd: run.fixtureDir, candidates: ['a'] } },
+    { route: '/api/warp/settings/file', method: 'PUT', body: { name: 'settings.toml', path: '/nonexistent', expected: '', contents: '' } },
+  ];
+  const warpSockets = ['/api/warp/pty', '/api/warp/lease', '/api/warp/settings'];
+  const expectWarpStatus = async (status, routeCookie, headers) => {
+    for (const { route, method, body } of warpRoutes) {
+      const response = await request(origin, route, { cookie: routeCookie, method, body, headers });
+      assert.equal(response.status, status, `${method ?? (body ? 'POST' : 'GET')} ${route}`);
       await response.body?.cancel();
     }
-    for (const route of ['/api/warp/pty', '/api/warp/settings']) await assert.rejects(openSocket(origin, route), /HTTP 401/);
-  });
+    for (const route of warpSockets) await assert.rejects(openSocket(origin, route, routeCookie, headers), new RegExp(`HTTP ${status}`), route);
+  };
+  await check('anonymous Warp routes require pairing', () => expectWarpStatus(401));
   await check('custom web and Warp assets are served through proxy', async () => {
     const page = await request(origin, '/');
     assert.equal(page.status, 200);
@@ -206,10 +222,17 @@ export async function functionalChecks({ run, cookie, proxy, restart, idleMs = 0
   await check('read-only pairing cannot operate Warp', async () => {
     const pairing = await mintPairing(origin, cookie, ['orchestration:read']);
     const reader = await pair(origin, pairing.credential);
-    const response = await request(origin, '/api/warp/layout/', { cookie: reader.cookie });
-    assert.equal(response.status, 403);
-    await response.body?.cancel();
-    await assert.rejects(openSocket(origin, '/api/warp/pty', reader.cookie), /HTTP 403/);
+    await expectWarpStatus(403, reader.cookie);
+  });
+  await check('another origin cannot use the session cookie', async () => {
+    const own = await request(origin, '/api/warp/layout/', { cookie });
+    assert.equal(own.status, 200, 'the cookie works from the app\'s own origin');
+    await own.body?.cancel();
+    // Same-site pages the browser would attach the cookie for: another host name, another port, an opaque origin
+    const { port } = new URL(origin);
+    const foreign = [`http://localhost:${port}`, `http://127.0.0.1:${Number(port) === 1 ? 2 : 1}`, 'null'];
+    for (const page of foreign) await expectWarpStatus(401, cookie, { origin: page, 'sec-fetch-site': 'same-site' });
+    return { origins: foreign.length, routes: warpRoutes.length, sockets: warpSockets.length };
   });
   await check('revocation closes live PTY and settings sockets', async () => {
     const pairing = await mintPairing(origin, cookie);

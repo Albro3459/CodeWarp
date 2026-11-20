@@ -136,7 +136,7 @@ const settingsHandler = Effect.gen(function* () {
 
 // Two 1 MiB texts with room for JSON escaping
 const MAX_FILE_BODY_BYTES = 4 * 1024 * 1024;
-const NO_STORE = { "cache-control": "no-store" };
+const RESPONSE_HEADERS = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
 
 const decodeFileEdit = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
@@ -175,7 +175,7 @@ const fileHandler = Effect.gen(function* () {
     case "conflict":
       return HttpServerResponse.jsonUnsafe(
         { current: written.current },
-        { status: 409, headers: NO_STORE },
+        { status: 409, headers: RESPONSE_HEADERS },
       );
     case "invalid":
       return HttpServerResponse.jsonUnsafe({ message: written.message }, { status: 422 });

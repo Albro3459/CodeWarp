@@ -36,6 +36,8 @@ The runner used a private sandbox, synthetic project, two empty durable threads,
 
 The runtime checks cover anonymous access denial, scoped denial, pairing, revocation closing PTY/settings sockets, built frontend and compressed wasm delivery, ETag revalidation, compression disabled, typing, proxy reconnect, slow output with independent T3 traffic, and shell survival across a captured-server restart.
 
+On November 19 the anonymous and read-only checks were widened to every Warp route and socket, and a new check sends the real session cookie to each of them from another host, another port and a `null` origin through the proxy. All 8 proxy runtime checks passed, without the ten-minute idle option. See [the thread tabs plan's security notes](thread-tabs-plan.md#security) for how T3 refuses those requests.
+
 The primary's browser pass verified:
 
 - W opens a shell in the synthetic thread directory, tabs and splits work, bounded output accepts Ctrl-C, and T3's composer accepts text without submitting a provider turn

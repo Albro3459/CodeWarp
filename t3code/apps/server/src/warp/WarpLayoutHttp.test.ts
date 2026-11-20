@@ -167,6 +167,7 @@ it.layer(
       expect(list.status).toBe(200);
       expect(list.headers.get("content-type")).toBe("application/json");
       expect(list.headers.get("cache-control")).toBe("no-store");
+      expect(list.headers.get("x-content-type-options")).toBe("nosniff");
       const listed = (yield* Effect.promise(() => list.json())) as Array<{
         tabId: string;
         updatedAt: unknown;

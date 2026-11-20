@@ -55,6 +55,7 @@ const hostPageHandler = Effect.gen(function* () {
       // A site that opened the page in a popup could otherwise change its #pty_url= hash
       "cross-origin-opener-policy": "same-origin",
       "cache-control": "no-cache",
+      "x-content-type-options": "nosniff",
     },
   });
 }).pipe(Effect.catchTags({ WarpNotConfiguredError: notConfigured }));
