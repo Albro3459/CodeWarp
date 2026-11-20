@@ -69,10 +69,6 @@
 
     // Read by our Warp build: asset URLs go under BUNDLE and its localStorage keys get the prefix
     window.warpPanelHost = { assetBase: BUNDLE, storagePrefix: STORAGE_PREFIX };
-    // Imported here rather than statically, so a failed load (an expired session, a bundle being
-    // rebuilt) shows an error instead of a page stuck loading
-    const warpJs = import(`${BUNDLE}/assets/client/wasm/warp.js`);
-    warpJs.catch(() => {}); // Reported by loadWarp
 
     let config;
     try {
@@ -81,6 +77,14 @@
       // Opened as a raw file, without T3 filling in the config
       config = { shell: 'zsh', shellPath: '/bin/zsh' };
     }
+
+    // warp.js only works with its own wasm, so both URLs carry the build T3 serves. A cache then
+    // never hands over a warp.js from an older build
+    const VERSION = config.bundleVersion ? `?v=${config.bundleVersion}` : '';
+    // Imported here rather than statically, so a failed load (an expired session, a bundle being
+    // rebuilt) shows an error instead of a page stuck loading
+    const warpJs = import(`${BUNDLE}/assets/client/wasm/warp.js${VERSION}`);
+    warpJs.catch(() => {}); // Reported by loadWarp
 
     // Warp reads the PTY endpoint from the raw hash (remote_tty/event_loop.rs) for its first pane,
     // every new pane and every reconnect, and picks its shell bootstrap from `shell=`. The cookie
@@ -407,10 +411,10 @@
     };
 
     // Start loading the ~50 MB wasm right away, while the parent sends the thread and settings.
-    // The page keeps it in Cache Storage, keyed by the server's ETag, so later loads read it from
-    // disk. Compiling from a Response streams it and lets the browser reuse its compiled code; a
-    // clone of a fresh download drives the progress bar
-    const WASM_URL = `${BUNDLE}/assets/client/wasm/warp_bg.wasm`;
+    // The page keeps it in Cache Storage under its versioned URL, so later loads of the same build
+    // read it from disk. Compiling from a Response streams it and lets the browser reuse its
+    // compiled code; a clone of a fresh download drives the progress bar
+    const WASM_URL = `${BUNDLE}/assets/client/wasm/warp_bg.wasm${VERSION}`;
     const WASM_CACHE = 'warp-wasm';
     // Milliseconds since navigation at each load phase, sent to the parent with warp-loaded
     const phases = {};
@@ -421,28 +425,26 @@
       return { ...phases, wasm: wasmSource };
     }
     async function cachedWasm() {
+      // Without a version, a cached wasm could be from any build
+      if (!VERSION) return {};
       try {
-        const [etag, cache] = await Promise.all([
-          fetch(WASM_URL, { method: 'HEAD', cache: 'no-store' }).then((r) => r.headers.get('ETag')),
-          caches.open(WASM_CACHE),
-        ]);
+        const cache = await caches.open(WASM_CACHE);
         const cached = await cache.match(WASM_URL);
-        if (etag && cached?.headers.get('ETag') === etag) return { cached };
-        return { cache, etag };
+        return cached ? { cached } : { cache };
       } catch {
         return {}; // No Cache Storage here; download as usual
       }
     }
     const wasmModule = (async () => {
       const mb = (bytes) => (bytes / 1e6).toFixed(0);
-      const { cached, cache, etag } = await cachedWasm();
+      const { cached, cache } = await cachedWasm();
       phase('cacheChecked');
       let response = cached;
       if (cached) {
         wasmSource = 'cache';
       } else {
         response = await fetch(WASM_URL, { cache: 'no-store' });
-        if (cache && etag && response.ok && response.headers.get('ETag') === etag) {
+        if (cache && response.ok) {
           // Replace older versions; written in the background while Warp starts
           const copy = response.clone();
           cache.keys().then((keys) => Promise.all(keys.map((key) => cache.delete(key))))

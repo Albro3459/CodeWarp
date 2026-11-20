@@ -127,9 +127,10 @@ it.layer(
     }),
   );
 
-  it.effect("writes the shell and settings files into the host page, escaped for a script", () =>
+  it.effect("writes the host page config, escaped for a script", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
       const { stateDir } = yield* ServerConfig.ServerConfig;
       const settingsFiles = JSON.stringify({
         "settings.toml": `${stateDir}/warp/settings/settings.toml`,
@@ -154,6 +155,20 @@ it.layer(
       expect(yield* page("/tmp/</script><b>/bash")).toContain(
         '{"shell":"bash","shellPath":"/tmp/\\u003c/script>\\u003cb>/bash",',
       );
+
+      // Each build of warp.js or the wasm gets a new version
+      const wasmDir = path.join(bundleDir, "assets", "client", "wasm");
+      yield* fs.makeDirectory(wasmDir, { recursive: true });
+      // Node reads a numeric time in seconds
+      const writeBundleFile = (name: string, content: string, mtimeSeconds: number) =>
+        fs
+          .writeFileString(path.join(wasmDir, name), content)
+          .pipe(Effect.andThen(fs.utimes(path.join(wasmDir, name), mtimeSeconds, mtimeSeconds)));
+      yield* writeBundleFile("warp.js", "old", 1);
+      yield* writeBundleFile("warp_bg.wasm", "wasm", 2);
+      expect(yield* page("/bin/zsh")).toContain(',"bundleVersion":"3-3e8-4-7d0"}');
+      yield* writeBundleFile("warp.js", "newer", 3);
+      expect(yield* page("/bin/zsh")).toContain(',"bundleVersion":"5-bb8-4-7d0"}');
     }),
   );
 
