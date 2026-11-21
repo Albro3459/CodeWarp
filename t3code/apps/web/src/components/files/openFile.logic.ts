@@ -2,7 +2,9 @@ import type { FileRef } from "@t3tools/contracts";
 import { inferHomeFromCwd } from "@t3tools/shared/fileLinks";
 
 import { joinFilePath, normalizeFilePath } from "./filePath";
-import { isSshFileLink, parseSshFileLink } from "./sshFileLink";
+import { isSshFileLink } from "@t3tools/shared/sshFileLink";
+
+import { parseSshFileLink } from "./sshFileLink";
 
 /**
  * The file a link, mention or path names: relative to the thread's `root`, absolute, `~/`, or a

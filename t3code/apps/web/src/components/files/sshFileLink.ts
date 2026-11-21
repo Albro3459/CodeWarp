@@ -1,52 +1,26 @@
 import { FileHostId, type FileRef, fileRefLabel, isSshFileHost } from "@t3tools/contracts";
+import { formatSshFileLink, readSshFileLink } from "@t3tools/shared/sshFileLink";
 import * as Schema from "effect/Schema";
 
 import { fileMentionPath, normalizeFilePath } from "./filePath";
 
-const SSH_FILE_LINK_PREFIX = "t3-ssh://";
 const isFileHostId = Schema.is(FileHostId);
-
-export const isSshFileLink = (value: string) => value.startsWith(SSH_FILE_LINK_PREFIX);
-
-/**
- * How mentions, comments and agents name a file on an SSH host:
- * `t3-ssh://user@hostname/path?host=<id>`, as the server's `t3_files_*` tools write it. Parentheses
- * are encoded too, so the link works as a markdown destination
- */
-export function sshFileLink(ref: FileRef, label: string | undefined): string {
-  const authority = label ?? ref.host;
-  const at = authority.indexOf("@");
-  const encodedAuthority =
-    at === -1
-      ? authority
-      : `${encodeURIComponent(authority.slice(0, at))}@${authority.slice(at + 1)}`;
-  const encodedPath = ref.path
-    .split("/")
-    .map((segment) => encodeURIComponent(segment).replaceAll("(", "%28").replaceAll(")", "%29"))
-    .join("/");
-  return `${SSH_FILE_LINK_PREFIX}${encodedAuthority}${encodedPath}?host=${ref.host}`;
-}
 
 /** The file a `t3-ssh://` link names and its `user@hostname`, or null when it names none */
 export function parseSshFileLink(
   link: string,
 ): { readonly ref: FileRef; readonly label: string | undefined } | null {
-  if (!isSshFileLink(link)) return null;
-  try {
-    const url = new URL(link);
-    const host = url.searchParams.get("host");
-    const path = normalizeFilePath(decodeURIComponent(url.pathname));
-    if (host === null || !isFileHostId(host) || !isSshFileHost(host) || path === null) return null;
-    return {
-      ref: { host, path },
-      label:
-        url.username && url.hostname
-          ? `${decodeURIComponent(url.username)}@${url.hostname}`
-          : undefined,
-    };
-  } catch {
+  const read = readSshFileLink(link);
+  if (
+    read === null ||
+    read.host === null ||
+    !isFileHostId(read.host) ||
+    !isSshFileHost(read.host)
+  ) {
     return null;
   }
+  const path = normalizeFilePath(read.path);
+  return path === null ? null : { ref: { host: read.host, path }, label: read.label };
 }
 
 /** `user@hostname:/path` for a `t3-ssh://` link, else the path as given */
@@ -66,5 +40,5 @@ export function fileReferencePath(
 ): string {
   return ref.host === "local"
     ? fileMentionPath(ref.path, workspaceRoot)
-    : sshFileLink(ref, hostLabel);
+    : formatSshFileLink(ref, hostLabel);
 }

@@ -1066,6 +1066,24 @@ describe("rightPanelStore", () => {
     expect(state.activeSurfaceId).toBe("file:local:/repo/x.ts");
   });
 
+  it("leaves a tab in place when its draft couldn't move with it", () => {
+    const store = useRightPanelStore.getState();
+    store.reconcileFileSurfaces(refA, "/repo/worktrees/feature");
+    store.openFileRef(refA, { host: "local", path: "/repo/x.ts" });
+    store.openFileRef(refA, { host: "local", path: "/repo/worktrees/feature/x.ts" });
+    store.openFileRef(refA, { host: "local", path: "/repo/worktrees/feature/y.ts" });
+    store.activateSurface(refA, "file:local:/repo/worktrees/feature/x.ts");
+
+    store.reconcileFileSurfaces(refA, ROOT, new Set(["file:local:/repo/worktrees/feature/x.ts"]));
+    const state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(state.surfaces.map((surface) => surface.id)).toEqual([
+      "file:local:/repo/x.ts",
+      "file:local:/repo/worktrees/feature/x.ts",
+      "file:local:/repo/y.ts",
+    ]);
+    expect(state.activeSurfaceId).toBe("file:local:/repo/worktrees/feature/x.ts");
+  });
+
   it("keeps file tabs and attachments when the thread has no folder", () => {
     const attachment = {
       type: "file" as const,

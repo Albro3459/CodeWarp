@@ -124,7 +124,8 @@ import { primaryServerKeybindingsAtom } from "~/state/server";
 import { hasCommandForKeyDown } from "~/shortcuts/dispatcher";
 import { basenameOfPath } from "~/pierre-icons";
 import { composerFileLinkBasename } from "@t3tools/shared/composerTrigger";
-import { isSshFileLink, sshFileLinkDisplay } from "~/components/files/sshFileLink";
+import { isSshFileLink } from "@t3tools/shared/sshFileLink";
+import { sshFileLinkHover } from "~/components/files/fileHosts";
 import { PierreEntryIcon } from "~/components/chat/PierreEntryIcon";
 import { WorkspaceEntryTooltip } from "./chat/WorkspaceEntryIcon";
 import { FileTagChipContent } from "./chat/FileTagChip";
@@ -332,7 +333,7 @@ function ComposerMentionNodeView({ node }: NodeViewProps) {
         <TooltipTrigger render={chip} />
         <TooltipPopup side="top">
           {sshFile ? (
-            sshFileLinkDisplay(path)
+            sshFileLinkHover(path, actions.environmentId ?? null)
           ) : (
             <WorkspaceEntryTooltip
               path={path}

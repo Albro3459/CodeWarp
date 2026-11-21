@@ -1,4 +1,5 @@
 import { composerFileLinkBasename } from "./composerTrigger.ts";
+import { isSshFileLink } from "./sshFileLink.ts";
 import { markdownMathRanges } from "./markdownMath.ts";
 
 export type ComposerInlineToken =
@@ -48,16 +49,16 @@ function collectMentionTokens(text: string): ComposerInlineToken[] {
     const label = (match[2] ?? "").replace(/\\(.)/g, "$1");
     const encodedPath = match[3] ?? "";
     // A file on an SSH host keeps its encoded link, whose `?host=` names the session
-    const isSshFileLink = encodedPath.startsWith("t3-ssh://");
+    const sshFileLink = isSshFileLink(encodedPath);
     let path = encodedPath;
-    if (!isSshFileLink) {
+    if (!sshFileLink) {
       try {
         path = decodeURIComponent(encodedPath);
       } catch {}
     }
     const basename = composerFileLinkBasename(path);
     const hasExternalScheme =
-      !isSshFileLink && URI_SCHEME_REGEX.test(path) && !WINDOWS_DRIVE_PATH_REGEX.test(path);
+      !sshFileLink && URI_SCHEME_REGEX.test(path) && !WINDOWS_DRIVE_PATH_REGEX.test(path);
     if (!path || hasExternalScheme || label !== basename) {
       continue;
     }

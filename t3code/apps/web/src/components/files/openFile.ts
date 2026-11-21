@@ -1,5 +1,6 @@
 import type { FileRef, ScopedThreadRef } from "@t3tools/contracts";
 
+import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { selectThreadRightPanelState, threadFileRoot, useRightPanelStore } from "~/rightPanelStore";
 
 import { cachedFileHostLabel } from "./fileHosts";
@@ -48,14 +49,31 @@ export function openFile(
 export function followThreadFolder(threadRef: ScopedThreadRef, root: string | null): void {
   const panels = useRightPanelStore.getState();
   const { fileRoot, surfaces } = selectThreadRightPanelState(panels.byThreadKey, threadRef);
+  // A tab whose edits can't move stays on the old path, so they keep a tab and the unsaved guard
+  const keep = new Set<string>();
   if (root !== null && fileRoot !== undefined && fileRoot !== root) {
     for (const surface of surfaces) {
       const moved = rebaseFileSurface(surface, fileRoot, root);
       if (moved === surface || surface.kind !== "file" || moved.kind !== "file") continue;
-      if (surface.ref && moved.ref && moved.ref.path !== surface.ref.path) {
-        moveUnsavedFileEdits(threadRef.environmentId, surface.ref, moved.ref);
+      if (
+        surface.ref &&
+        moved.ref &&
+        moved.ref.path !== surface.ref.path &&
+        !moveUnsavedFileEdits(threadRef.environmentId, surface.ref, moved.ref)
+      ) {
+        keep.add(surface.id);
       }
     }
   }
-  panels.reconcileFileSurfaces(threadRef, root);
+  if (keep.size > 0) {
+    toastManager.add(
+      stackedThreadToast({
+        type: "warning",
+        title: "Edits kept on the old path",
+        description:
+          "The thread's new folder already has unsaved edits to the same files, so their tabs stay on the old path with yours.",
+      }),
+    );
+  }
+  panels.reconcileFileSurfaces(threadRef, root, keep);
 }

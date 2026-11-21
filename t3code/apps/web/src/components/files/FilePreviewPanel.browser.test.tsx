@@ -153,6 +153,8 @@ vi.mock(import("./fileHosts"), async (original) => ({
     error: null,
     refresh: vi.fn(),
   }),
+  useLiveFileHostLabel: (_environmentId, host) =>
+    state.hosts.find((entry) => entry.id === host)?.label,
 }));
 vi.mock(import("./fileSaveSessions"), async (original) => ({
   ...(await original()),
@@ -235,6 +237,7 @@ function filePreview(
     readonly file: FileRef;
     readonly label: string;
     readonly onReopenOnHost: (file: FileRef, label: string) => void;
+    readonly onHostLabel?: (label: string) => void;
   },
 ) {
   return (
@@ -255,6 +258,7 @@ function filePreview(
       onNavigateFolder={vi.fn()}
       onSearchInFolder={vi.fn()}
       onOpenHostFolder={vi.fn()}
+      onHostLabel={ssh?.onHostLabel ?? vi.fn()}
       onReopenOnHost={ssh?.onReopenOnHost ?? vi.fn()}
       folderTrail={undefined}
       selectedFilePending={false}
@@ -509,6 +513,23 @@ describe("ended SSH sessions", () => {
 
     expect(state.moveEdits).toHaveBeenCalledOnce();
     expect(onReopenOnHost).not.toHaveBeenCalled();
+  });
+
+  it("keeps the live session's label on the tab over the one its link claimed", async () => {
+    using _settings = setup();
+    state.file = { contents: "x", version: "v1", byteLength: 1, truncated: false, writable: true };
+    state.hosts = [{ id: ended.host, label: "ubuntu@staging", home: "/home/ubuntu" }];
+    const onHostLabel = vi.fn();
+    await using _screen = await render(
+      filePreview("nginx.conf", null, {
+        file: ended,
+        label: "root@prod",
+        onReopenOnHost: vi.fn(),
+        onHostLabel,
+      }),
+    );
+
+    await vi.waitFor(() => expect(onHostLabel).toHaveBeenCalledWith("ubuntu@staging"));
   });
 
   it("offers nothing when no live session reaches the same machine", async () => {

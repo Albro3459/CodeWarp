@@ -138,7 +138,7 @@ import { changeFile, moveUnsavedFileEdits, useFileSaveSession } from "./fileSave
 import { FileHostEnded } from "./FileHostEnded";
 import { fileReferencePath } from "./sshFileLink";
 import { FileHostPicker } from "./FileHostPicker";
-import { useFileHostLabel, useFileRefreshRevision } from "./fileHosts";
+import { useFileRefreshRevision, useLiveFileHostLabel } from "./fileHosts";
 import FileSaveStatus from "./FileSaveStatus";
 import { revisionedQuery } from "~/state/revisionedQuery";
 import {
@@ -174,6 +174,8 @@ interface FilePreviewPanelProps {
   onOpenFile: (file: FileRef) => void;
   onNavigateFolder: (folder: FileRef, folderTrail: string, keepSource: boolean) => void;
   onSearchInFolder: (folder: FileRef) => void;
+  /** Keeps the live session's label on the tab */
+  onHostLabel: (label: string) => void;
   /** Opens a folder from the host picker */
   onOpenHostFolder: (folder: FileRef, label?: string) => void;
   /** Moves the tab to the same path on a live session, after its own ended */
@@ -1205,6 +1207,7 @@ export default function FilePreviewPanel({
   onSearchInFolder,
   onOpenHostFolder,
   onReopenOnHost,
+  onHostLabel,
   folderTrail,
   selectedFilePending,
   workspaceMutationId: threadWorkspaceMutationId,
@@ -1216,7 +1219,12 @@ export default function FilePreviewPanel({
   const fileRef = attachment === undefined ? requestedFile : null;
   const isLocal = fileRef?.host === "local";
   const isSsh = fileRef !== null && !isLocal;
-  const hostLabel = useFileHostLabel(environmentId, fileRef?.host ?? null, tabHostLabel);
+  const liveHostLabel = useLiveFileHostLabel(environmentId, fileRef?.host ?? null);
+  const hostLabel = liveHostLabel ?? tabHostLabel;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes the live session's label to the persisted tab, so an ended session is matched by what T3 saw rather than what a link claimed
+  useEffect(() => {
+    if (liveHostLabel !== undefined && liveHostLabel !== tabHostLabel) onHostLabel(liveHostLabel);
+  }, [liveHostLabel, tabHostLabel, onHostLabel]);
   const refreshRevision = useFileRefreshRevision(
     environmentId,
     fileRef?.host ?? null,

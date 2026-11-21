@@ -246,7 +246,9 @@ import {
 } from "./chat/MarkdownCodeBlock.logic";
 import { reportMarkdownActionFailure } from "./chat/markdownActionFailure";
 import { normalizeFilePath } from "~/components/files/filePath";
-import { isSshFileLink, parseSshFileLink } from "~/components/files/sshFileLink";
+import { isSshFileLink } from "@t3tools/shared/sshFileLink";
+import { sshFileLinkHover } from "~/components/files/fileHosts";
+import { parseSshFileLink } from "~/components/files/sshFileLink";
 import { openFile } from "~/components/files/openFile";
 
 const isAssetNotFoundError = Schema.is(AssetWorkspaceAssetNotFoundError);
@@ -1304,7 +1306,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
         <a
           {...props}
           href={href}
-          title={fileRefLabel(sshFile.ref, sshFile.label)}
+          title={sshFileLinkHover(href, environmentId)}
           onClick={(event) => {
             event.preventDefault();
             if (threadRef) openFile(threadRef, href);

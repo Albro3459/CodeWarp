@@ -295,6 +295,9 @@ export function RightPanelSurfaceContent(props: {
                     : undefined,
                 )
             }
+            onHostLabel={(label) =>
+              useRightPanelStore.getState().setFileSurfaceLabel(threadRef, surface.id, label)
+            }
             onOpenHostFolder={(folder, label) =>
               useRightPanelStore.getState().openFileRef(threadRef, folder, {
                 isFolder: true,

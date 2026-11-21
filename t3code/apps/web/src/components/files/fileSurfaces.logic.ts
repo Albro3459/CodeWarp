@@ -50,15 +50,19 @@ export function rebaseFileSurface(
   };
 }
 
-/** Moves every local file tab, keeping the first of any that land on the same file */
+/**
+ * Moves every local file tab but those in `keep`, keeping the first of any that land on the same
+ * file
+ */
 export function rebaseFileSurfaces(
   surfaces: readonly RightPanelSurface[],
   from: string,
   to: string,
+  keep: ReadonlySet<string> = new Set(),
 ): RightPanelSurface[] {
   const seen = new Set<string>();
   return surfaces.flatMap((surface) => {
-    const moved = rebaseFileSurface(surface, from, to);
+    const moved = keep.has(surface.id) ? surface : rebaseFileSurface(surface, from, to);
     if (seen.has(moved.id)) return [];
     seen.add(moved.id);
     return [moved];

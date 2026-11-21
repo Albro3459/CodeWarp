@@ -69,7 +69,8 @@ import {
 import { TimelineRowCtx } from "./timelineRowContext";
 import { userMessageFileLabel } from "./TimelineUserMessageRow.logic";
 import { openFile } from "../files/openFile";
-import { isSshFileLink, sshFileLinkDisplay } from "../files/sshFileLink";
+import { isSshFileLink } from "@t3tools/shared/sshFileLink";
+import { sshFileLinkDisplay } from "../files/sshFileLink";
 
 function UserMessageMentionChip(props: {
   record: Extract<KnownComposerContextRecord, { kind: "mention" }>;

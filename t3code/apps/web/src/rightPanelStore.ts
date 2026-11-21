@@ -207,6 +207,8 @@ interface RightPanelStoreState {
       readonly label?: string;
     },
   ) => void;
+  /** Keeps the live session's label on an SSH tab, which a later ended session is matched by */
+  setFileSurfaceLabel: (ref: ScopedThreadRef, surfaceId: string, label: string) => void;
   openAttachment: (ref: ScopedThreadRef, attachment: ChatFileAttachment) => void;
   openPullRequest: (
     ref: ScopedThreadRef,
@@ -256,7 +258,12 @@ interface RightPanelStoreState {
    * Records the thread's folder, null once it's known to have none, and moves local file tabs
    * opened under its previous folder
    */
-  reconcileFileSurfaces: (ref: ScopedThreadRef, root: string | null) => void;
+  reconcileFileSurfaces: (
+    ref: ScopedThreadRef,
+    root: string | null,
+    /** Tabs left where they are, whose unsaved edits couldn't move */
+    keep?: ReadonlySet<string>,
+  ) => void;
   show: (ref: ScopedThreadRef) => void;
   close: (ref: ScopedThreadRef) => void;
   setMaximized: (ref: ScopedThreadRef, maximized: boolean) => void;
@@ -1083,6 +1090,17 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             return { ...current, isOpen: true, activeSurfaceId: target.id, surfaces };
           }),
         ),
+      setFileSurfaceLabel: (ref, surfaceId, label) =>
+        set((state) =>
+          automaticUpdate(state, scopedThreadKey(ref), (current) => ({
+            ...current,
+            surfaces: current.surfaces.map((surface) =>
+              surface.id === surfaceId && surface.kind === "file" && surface.ref !== undefined
+                ? { ...surface, label }
+                : surface,
+            ),
+          })),
+        ),
       openAttachment: (ref, attachment) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) =>
@@ -1277,7 +1295,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             };
           }),
         ),
-      reconcileFileSurfaces: (ref, root) =>
+      reconcileFileSurfaces: (ref, root, keep) =>
         set((state) => {
           const threadKey = scopedThreadKey(ref);
           threadFileRoots.set(threadKey, root);
@@ -1285,7 +1303,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             const from = current.fileRoot;
             const moves = root !== null && from !== undefined && from !== root;
             const rebased = moves
-              ? rebaseFileSurfaces(current.surfaces, from, root)
+              ? rebaseFileSurfaces(current.surfaces, from, root, keep)
               : current.surfaces;
             // Without a folder, paths saved relative to one can't open
             const surfaces =
@@ -1303,7 +1321,9 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               (surface) => surface.id === current.activeSurfaceId,
             );
             const movedActiveId =
-              active && moves ? rebaseFileSurface(active, from, root).id : current.activeSurfaceId;
+              active && moves && !keep?.has(active.id)
+                ? rebaseFileSurface(active, from, root).id
+                : current.activeSurfaceId;
             const activeSurfaceId =
               active === undefined || surfaces.some((surface) => surface.id === movedActiveId)
                 ? movedActiveId

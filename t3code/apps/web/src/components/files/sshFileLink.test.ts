@@ -2,35 +2,17 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 
-import {
-  fileReferencePath,
-  parseSshFileLink,
-  sshFileLink,
-  sshFileLinkDisplay,
-} from "./sshFileLink";
+import { fileReferencePath, parseSshFileLink, sshFileLinkDisplay } from "./sshFileLink";
 
-describe("sshFileLink", () => {
+describe("parseSshFileLink", () => {
   const host = "ssh-3f9a2c41d0e87b55";
 
-  it("writes the link the server's t3_files_* tools write", () => {
-    expect(sshFileLink({ host, path: "/etc/nginx/nginx.conf" }, "ubuntu@test-host")).toBe(
-      "t3-ssh://ubuntu@test-host/etc/nginx/nginx.conf?host=ssh-3f9a2c41d0e87b55",
-    );
-    expect(sshFileLink({ host, path: "/srv/My File (draft)#2?.md" }, "deploy bot@box")).toBe(
-      "t3-ssh://deploy%20bot@box/srv/My%20File%20%28draft%29%232%3F.md?host=ssh-3f9a2c41d0e87b55",
-    );
-  });
-
-  it.each([
-    ["/etc/nginx/nginx.conf", "ubuntu@test-host"],
-    ["/", "ubuntu@test-host"],
-    ["/srv/My File (draft)#2?.md", "deploy bot@box"],
-    ["/home/pi/100%/naïve.md", "pi@raspberrypi"],
-    ["/etc/hosts", undefined],
-  ])("reads back %j on %j", (path, label) => {
-    expect(parseSshFileLink(sshFileLink({ host, path }, label))).toEqual({
-      ref: { host, path },
-      label,
+  it("reads the file and label a link names, normalizing its path", () => {
+    expect(
+      parseSshFileLink(`t3-ssh://ubuntu@test-host/etc/./nginx/../hosts?host=${host}`),
+    ).toEqual({
+      ref: { host, path: "/etc/hosts" },
+      label: "ubuntu@test-host",
     });
   });
 

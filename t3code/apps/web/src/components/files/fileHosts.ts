@@ -1,5 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import { AuthTerminalOperateScope, type EnvironmentId, type FileHostId } from "@t3tools/contracts";
+import {
+  AuthTerminalOperateScope,
+  type EnvironmentId,
+  type FileHostId,
+  fileRefLabel,
+} from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useEffect, useRef, useState } from "react";
@@ -10,31 +15,15 @@ import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
 
 import { fileRefreshRevision, sshHostWrittenBy } from "./fileHosts.logic";
+import { parseSshFileLink } from "./sshFileLink";
 
 const ZERO_ATOM = Atom.make(0);
 
-// Focus coming back from Warp's or a preview's iframe never left T3, so it re-reads nothing
+// Counts focus coming back from Warp's iframe too, where a file may have been edited with vim
 const windowFocusCountAtom = Atom.make((get) => {
-  let blurredIntoFrame = false;
-  const onBlur = () => {
-    // The frame becomes the active element only after the window's blur
-    setTimeout(() => {
-      blurredIntoFrame = document.activeElement instanceof HTMLIFrameElement;
-    });
-  };
-  const onFocus = () => {
-    if (blurredIntoFrame) {
-      blurredIntoFrame = false;
-      return;
-    }
-    get.setSelf(Option.getOrElse(get.self<number>(), () => 0) + 1);
-  };
-  window.addEventListener("blur", onBlur);
+  const onFocus = () => get.setSelf(Option.getOrElse(get.self<number>(), () => 0) + 1);
   window.addEventListener("focus", onFocus);
-  get.addFinalizer(() => {
-    window.removeEventListener("blur", onBlur);
-    window.removeEventListener("focus", onFocus);
-  });
+  get.addFinalizer(() => window.removeEventListener("focus", onFocus));
   return 0;
 }).pipe(Atom.keepAlive, Atom.withLabel("file-hosts:window-focus-count"));
 
@@ -92,15 +81,15 @@ export function useFileHosts(environmentId: EnvironmentId, enabled = true) {
   };
 }
 
-/** `user@hostname` for an SSH host: the live session's, else the one the tab kept */
-export function useFileHostLabel(
+/** The live session's `user@hostname`, undefined on this machine or once the session ends */
+export function useLiveFileHostLabel(
   environmentId: EnvironmentId,
   host: FileHostId | null,
-  label: string | undefined,
 ): string | undefined {
   const { hosts } = useFileHosts(environmentId, host !== null && host !== "local");
-  if (host === null || host === "local") return undefined;
-  return hosts.find((entry) => entry.id === host)?.label ?? label;
+  return host === null || host === "local"
+    ? undefined
+    : hosts.find((entry) => entry.id === host)?.label;
 }
 
 /** The live session's label from the last host list read, without asking the server */
@@ -115,6 +104,18 @@ export function cachedFileHostLabel(
   return Option.getOrUndefined(AsyncResult.value(appAtomRegistry.get(atom)))?.hosts.find(
     (entry) => entry.id === host,
   )?.label;
+}
+
+/**
+ * `user@hostname:/path` for a `t3-ssh://` link, naming the live session when T3 knows it, since a
+ * link's own label is only what its writer claimed. Other paths come back as given
+ */
+export function sshFileLinkHover(path: string, environmentId: EnvironmentId | null): string {
+  const parsed = parseSshFileLink(path);
+  if (parsed === null) return path;
+  const live =
+    environmentId === null ? undefined : cachedFileHostLabel(environmentId, parsed.ref.host);
+  return fileRefLabel(parsed.ref, live ?? parsed.label);
 }
 
 /** Re-reads an SSH host's open files and folders once an agent's `t3_files_write` there finishes */

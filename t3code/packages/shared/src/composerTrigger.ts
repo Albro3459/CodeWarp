@@ -1,3 +1,5 @@
+import { isSshFileLink, readSshFileLink } from "./sshFileLink.ts";
+
 export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
 export type ComposerSlashCommand = "model" | "plan" | "default";
 
@@ -10,13 +12,9 @@ export interface ComposerTrigger {
 
 /** A mention's file name. A `t3-ssh://` link's comes from its path, before the `?host=` */
 export function composerFileLinkBasename(path: string): string {
-  if (path.startsWith("t3-ssh://")) {
-    try {
-      const segments = new URL(path).pathname.split("/");
-      return decodeURIComponent(segments.at(-1) ?? "");
-    } catch {
-      return path;
-    }
+  if (isSshFileLink(path)) {
+    const sshPath = readSshFileLink(path)?.path;
+    return sshPath === undefined ? path : sshPath.slice(sshPath.lastIndexOf("/") + 1);
   }
   const separatorIndex = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
   return separatorIndex >= 0 ? path.slice(separatorIndex + 1) : path;
@@ -40,7 +38,7 @@ function encodeMarkdownLinkDestination(path: string): string {
 /** `[name](path)`. A `t3-ssh://` link goes in as is, since it's already encoded */
 export function serializeComposerFileLink(path: string): string {
   const label = escapeMarkdownLinkLabel(composerFileLinkBasename(path));
-  const destination = path.startsWith("t3-ssh://") ? path : encodeMarkdownLinkDestination(path);
+  const destination = isSshFileLink(path) ? path : encodeMarkdownLinkDestination(path);
   return `[${label}](${destination})`;
 }
 
