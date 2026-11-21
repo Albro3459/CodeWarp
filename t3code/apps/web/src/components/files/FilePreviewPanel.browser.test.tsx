@@ -1,5 +1,5 @@
 import { DEFAULT_THEMES, preloadHighlighter } from "@pierre/diffs";
-import { EnvironmentId, ThreadId, type ProjectReadFileResult } from "@t3tools/contracts";
+import { EnvironmentId, type FilesReadResult, ThreadId } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { StrictMode, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -14,8 +14,8 @@ import {
 } from "~/lib/workspaceFocus";
 
 const state = vi.hoisted(() => ({
-  file: null as ProjectReadFileResult | null,
-  optimistic: null as ProjectReadFileResult | null,
+  file: null as FilesReadResult | null,
+  optimistic: null as FilesReadResult | null,
   writeFile: vi.fn(),
   assetUrl: { _tag: "Loading" } as import("~/assets/assetUrls").AssetUrlState,
   mintUrl: vi.fn<() => Promise<string | null>>(),
@@ -137,9 +137,9 @@ vi.mock(import("./FileBrowserPanel"), () => ({
 vi.mock(import("../DiffWorkerPoolProvider"), () => ({
   DiffWorkerPoolProvider: ({ children }: { children?: ReactNode }) => <>{children}</>,
 }));
-vi.mock(import("./projectFilesQueryState"), async (original) => ({
+vi.mock(import("./fileData"), async (original) => ({
   ...(await original()),
-  useProjectFileQuery: () => ({
+  useFileQuery: () => ({
     data: state.file,
     error: null,
     isPending: false,
@@ -148,17 +148,19 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
     isFile: true,
     refresh: vi.fn(),
   }),
-  getOptimisticProjectFileQueryData: () => state.optimistic,
-  getUnsavedProjectFileQueryData: () => null,
-  setProjectFileQueryData: (
-    _environmentId: EnvironmentId,
-    _cwd: string,
-    relativePath: string,
-    contents: string,
-  ) => {
-    state.optimistic = { relativePath, contents, truncated: false, byteLength: contents.length };
+  getFileData: () => state.optimistic ?? state.file,
+  getUnsavedFileContents: () => null,
+  setFileQueryData: (_environmentId, _ref, contents) => {
+    state.optimistic = {
+      contents,
+      version: state.file?.version ?? "",
+      truncated: false,
+      byteLength: contents.length,
+      writable: true,
+    };
   },
-  confirmProjectFileQueryData: () => true,
+  confirmFileQueryData: () => true,
+  refreshFile: () => {},
 }));
 
 import FilePreviewPanel from "./FilePreviewPanel";
@@ -176,7 +178,7 @@ function setup() {
   state.openedBrowserUrls = [];
   let mints = 0;
   state.mintUrl.mockReset().mockImplementation(async () => `/assets/report.docx?mint=${++mints}`);
-  state.writeFile.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  state.writeFile.mockReset().mockResolvedValue(AsyncResult.success({ version: "v2" }));
   return {
     [Symbol.dispose]() {
       for (const [index, key] of keys.entries()) {
@@ -190,10 +192,11 @@ function setup() {
 
 function markdownPreview(truncated: boolean, contents = "- [ ] Keep the rest of this file\n") {
   state.file = {
-    relativePath: "tasks.md",
     contents,
+    version: "v1",
     byteLength: truncated ? 1_200_000 : contents.length,
     truncated,
+    writable: true,
   };
   return filePreview("tasks.md");
 }
@@ -202,9 +205,9 @@ function filePreview(relativePath: string, workspaceMutationId: string | null = 
   return (
     <FilePreviewPanel
       environmentId={environmentId}
-      cwd="/workspace"
-      projectName="Project"
-      relativePath={relativePath}
+      workspaceRoot="/workspace"
+      file={{ host: "local", path: `/workspace/${relativePath}` }}
+      isFolder={false}
       threadRef={threadRef}
       composerDraftTarget={threadRef}
       keybindings={[]}
@@ -214,6 +217,7 @@ function filePreview(relativePath: string, workspaceMutationId: string | null = 
       revealRequestId={0}
       onOpenFile={vi.fn()}
       onNavigateFolder={vi.fn()}
+      onSearchInFolder={vi.fn()}
       folderTrail={undefined}
       onPendingChange={vi.fn()}
       selectedFilePending={false}
@@ -259,10 +263,11 @@ describe("source file focus", () => {
     using _focus = { [Symbol.dispose]: focus.dispose };
     expect(focus.focus("panel")).toBe(true);
     state.file = {
-      relativePath: "server.ts",
       contents: "const server = 1;\n",
+      version: "v1",
       byteLength: 18,
       truncated: false,
+      writable: true,
     };
     await screen.rerender(panel());
     await vi.waitFor(editorHasFocus);
@@ -298,10 +303,11 @@ describe("source file focus", () => {
     using _style = { [Symbol.dispose]: () => style.remove() };
     await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
     state.file = {
-      relativePath: "server.ts",
       contents: "const server = 1;\n",
+      version: "v1",
       byteLength: 18,
       truncated: false,
+      writable: true,
     };
     await using screen = await render(
       <div {...workspaceAreaProps("panel", 1, "Workspace panel")} style={{ width: 900 }}>
@@ -342,7 +348,13 @@ describe("source file scroll", () => {
     await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
     const sourceFile = (relativePath: string, lines: number) => {
       const contents = Array.from({ length: lines }, (_, i) => `const line${i} = ${i};`).join("\n");
-      state.file = { relativePath, contents, byteLength: contents.length, truncated: false };
+      state.file = {
+        contents,
+        version: "v1",
+        byteLength: contents.length,
+        truncated: false,
+        writable: true,
+      };
       // The app mounts under StrictMode, whose remount must not wipe the saved offset.
       return (
         <StrictMode>
@@ -395,9 +407,9 @@ describe("rendered Markdown task saves", () => {
     expect(state.writeFile).toHaveBeenCalledExactlyOnceWith({
       environmentId,
       input: {
-        cwd: "/workspace",
-        relativePath: "tasks.md",
+        ref: { host: "local", path: "/workspace/tasks.md" },
         contents: "- [x] Keep the rest of this file\n",
+        expectedVersion: "v1",
       },
     });
   });
@@ -466,7 +478,8 @@ describe("open file in preview browser", () => {
   it("mints a fresh asset URL on every click so the browser cannot reuse cached bytes", async () => {
     using _settings = setup();
     state.file = {
-      relativePath: "page.html",
+      version: "page-v1",
+      writable: true,
       contents: "<h1>page</h1>",
       byteLength: 13,
       truncated: false,

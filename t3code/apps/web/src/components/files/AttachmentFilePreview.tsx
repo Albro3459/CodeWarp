@@ -106,7 +106,10 @@ export function AttachmentFilePreview(props: {
     | { environmentId: EnvironmentId; attachmentId: string }
     | {
         environmentId: EnvironmentId;
-        resource: Extract<AssetResource, { _tag: "media-file" | "draft-workspace-file" }>;
+        resource: Extract<
+          AssetResource,
+          { _tag: "media-file" | "draft-workspace-file" | "host-file" }
+        >;
       };
   htmlRender?: boolean;
   threadRef?: ScopedThreadRef;

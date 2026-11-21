@@ -561,12 +561,12 @@ describe("ChatMarkdown workspace file opens", () => {
       await act(async () => screen.container.querySelector("a")!.click());
       expect(workspaceSearch).toHaveBeenCalledOnce();
 
-      useRightPanelStore.getState().openFile(host, "picker-note.txt");
+      useRightPanelStore.getState().openFileRef(host, { host: "local", path: "/repo/picker-note.txt" });
       await act(async () => resolvePending(result));
 
       expect(
         selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, host),
-      ).toMatchObject({ kind: "file", relativePath: "picker-note.txt" });
+      ).toMatchObject({ kind: "file", ref: { host: "local", path: "/repo/picker-note.txt" } });
     },
   );
 

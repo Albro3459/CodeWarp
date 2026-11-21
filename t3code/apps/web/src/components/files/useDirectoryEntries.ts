@@ -1,17 +1,26 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import type { EnvironmentId, ProjectEntry } from "@t3tools/contracts";
+import type { EnvironmentId, FileRef, FilesListFolder, ProjectEntry } from "@t3tools/contracts";
 import { useAtomMount, useAtomSubscribe } from "@effect/atom-react";
-import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
 import { environmentCatalog } from "~/connection/catalog";
 import { m } from "~/i18n/messages";
-import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { projectEnvironment } from "~/state/projects";
 
-export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
+import { listFolders } from "./fileData";
+import { joinFilePath } from "./filePath";
+
+// The server's cap on folders per request
+const LIST_BATCH_LIMIT = 64;
+
+type FolderAnswer = { readonly folder: FilesListFolder } | { readonly error: string };
+
+/**
+ * Folders under `root` by path relative to it, "" for the root. Folders asked for in the same
+ * task share one request, so expanding every folder lists one depth per call
+ */
+export function useDirectoryEntries(environmentId: EnvironmentId, root: FileRef) {
   const [directories, setDirectories] = useState(new Map<string, readonly ProjectEntry[]>());
   const [errors, setErrors] = useState(new Map<string, string>());
   const [pending, setPending] = useState(1);
@@ -21,90 +30,107 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
   // Source of truth for `directories`, so a listing can purge folders it no longer holds.
   const listings = useRef(new Map<string, readonly ProjectEntry[]>());
   const requests = useRef(new Map<string, Promise<void>>());
-  const detachedRequests = useRef(new Map<string, Promise<void>>());
   const followUpRefreshes = useRef(new Map<string, Promise<void>>());
   const loaded = useRef(new Set<string>());
   const requested = useRef(new Set<string>());
   const active = useRef(true);
-  const running = useRef(0);
-  const waiting = useRef<Array<() => void>>([]);
+  const queued = useRef(new Map<string, (answer: FolderAnswer) => void>());
+
+  const flush = () => {
+    const batch = [...queued.current];
+    queued.current.clear();
+    for (let start = 0; start < batch.length; start += LIST_BATCH_LIMIT) {
+      const chunk = batch.slice(start, start + LIST_BATCH_LIMIT);
+      void listFolders(
+        environmentId,
+        root.host,
+        chunk.map(([directoryPath]) => joinFilePath(root.path, directoryPath)),
+      ).then((result) => {
+        chunk.forEach(([, answer], index) => {
+          const folder = result._tag === "Success" ? result.value.folders[index] : undefined;
+          if (folder) {
+            answer({ folder });
+            return;
+          }
+          const cause = result._tag === "Success" ? null : Cause.squash(result.cause);
+          answer({ error: thrownErrorMessage(cause, m) ?? m(msg("Unable to load folder.")) });
+        });
+      });
+    }
+  };
+
+  const list = (directoryPath: string) =>
+    new Promise<FolderAnswer>((resolve) => {
+      if (queued.current.size === 0) queueMicrotask(flush);
+      queued.current.set(directoryPath, resolve);
+    });
+
+  const fail = (directoryPath: string, message: string) => {
+    loaded.current.delete(directoryPath);
+    setErrors((previous) => new Map(previous).set(directoryPath, message));
+  };
+
+  const apply = (directoryPath: string, answer: FolderAnswer) => {
+    if ("error" in answer) return fail(directoryPath, answer.error);
+    const { folder } = answer;
+    if (folder._tag === "failed") {
+      return fail(
+        directoryPath,
+        folder.reason === "missing"
+          ? "This folder doesn't exist."
+          : folder.reason === "denied"
+            ? "Permission denied."
+            : "Unable to load folder.",
+      );
+    }
+    const prefix = directoryPath === "" ? "" : `${directoryPath}/`;
+    const children = folder.entries.map((entry): ProjectEntry => ({
+      path: `${prefix}${entry.name}`,
+      kind: entry.kind,
+      ...(entry.ignored ? { ignored: true } : {}),
+    }));
+    const next = new Map(listings.current).set(directoryPath, children);
+    const childDirectories = new Set(
+      children.filter((entry) => entry.kind === "directory").map((entry) => entry.path),
+    );
+    const removed = [...requested.current].filter((path) => {
+      if (path === directoryPath || !path.startsWith(prefix)) return false;
+      const slash = path.indexOf("/", prefix.length);
+      return !childDirectories.has(slash === -1 ? path : path.slice(0, slash));
+    });
+    for (const path of removed) {
+      next.delete(path);
+      loaded.current.delete(path);
+      requested.current.delete(path);
+      requests.current.delete(path);
+      followUpRefreshes.current.delete(path);
+    }
+    listings.current = next;
+    setDirectories(next);
+    if (removed.length > 0)
+      setLoadingDirectories((previous) => {
+        const remaining = new Set(previous);
+        for (const path of removed) remaining.delete(path);
+        return remaining;
+      });
+    setErrors((previous) => {
+      const remaining = new Map(previous);
+      for (const path of [directoryPath, ...removed]) remaining.delete(path);
+      return remaining;
+    });
+  };
 
   const startRequest = (directoryPath: string, refresh: boolean): Promise<void> => {
     loaded.current.add(directoryPath);
     requested.current.add(directoryPath);
-    const atom = projectEnvironment.listEntries({ environmentId, input: { cwd, directoryPath } });
-    const detached = detachedRequests.current.get(directoryPath);
-    const request = (async () => {
-      // A shared query still waiting would join the removed folder's read.
-      if (detached) await detached;
-      if (running.current >= 4) await new Promise<void>((resolve) => waiting.current.push(resolve));
-      else running.current++;
-      const result = active.current
-        ? await executeAtomQuery(appAtomRegistry, atom, {
-            refresh: true,
-            reportFailure: false,
-            reportDefect: false,
-          })
-        : undefined;
-      const next = waiting.current.shift();
-      if (next) next();
-      else running.current--;
-      return result;
-    })()
-      .then((result) => {
+    const request = list(directoryPath)
+      .then((answer) => {
         // A request is dropped from `requests` when its folder disappears, so its read is stale.
-        if (!active.current || !result || requests.current.get(directoryPath) !== request) return;
-        if (result._tag === "Success") {
-          const children = result.value.entries.filter(
-            (entry) =>
-              entry.path.slice(0, Math.max(0, entry.path.lastIndexOf("/"))) === directoryPath,
-          );
-          const next = new Map(listings.current).set(directoryPath, children);
-          const childDirectories = new Set(
-            children.filter((entry) => entry.kind === "directory").map((entry) => entry.path),
-          );
-          const prefix = directoryPath === "" ? "" : `${directoryPath}/`;
-          const removed = [...requested.current].filter((path) => {
-            if (path === directoryPath || !path.startsWith(prefix)) return false;
-            const slash = path.indexOf("/", prefix.length);
-            return !childDirectories.has(slash === -1 ? path : path.slice(0, slash));
-          });
-          for (const path of removed) {
-            next.delete(path);
-            loaded.current.delete(path);
-            requested.current.delete(path);
-            const detachedRequest = requests.current.get(path);
-            if (detachedRequest) detachedRequests.current.set(path, detachedRequest);
-            requests.current.delete(path);
-            followUpRefreshes.current.delete(path);
-          }
-          listings.current = next;
-          setDirectories(next);
-          if (removed.length > 0)
-            setLoadingDirectories((previous) => {
-              const remaining = new Set(previous);
-              for (const path of removed) remaining.delete(path);
-              return remaining;
-            });
-          setErrors((previous) => {
-            const remaining = new Map(previous);
-            for (const path of [directoryPath, ...removed]) remaining.delete(path);
-            return remaining;
-          });
-        } else {
-          loaded.current.delete(directoryPath);
-          const cause = Cause.squash(result.cause);
-          setErrors((previous) =>
-            new Map(previous).set(
-              directoryPath,
-              thrownErrorMessage(cause, m) ?? m(msg("Unable to load folder.")),
-            ),
-          );
+        if (active.current && requests.current.get(directoryPath) === request) {
+          apply(directoryPath, answer);
         }
       })
       .finally(() => {
-        if (detachedRequests.current.get(directoryPath) === request)
-          detachedRequests.current.delete(directoryPath);
         const current = requests.current.get(directoryPath) === request;
         if (current) requests.current.delete(directoryPath);
         if (!active.current) return;

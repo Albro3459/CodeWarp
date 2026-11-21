@@ -21,9 +21,9 @@ const { search } = vi.hoisted(() => ({
     invalidRegex: false,
     truncated: false,
     matches: [
-      { path: "a.ts", lineNumber: 1, lineContent: "計画", matchRanges: [] },
-      { path: "b.ts", lineNumber: 2, lineContent: "計画", matchRanges: [] },
-      { path: "c.ts", lineNumber: 3, lineContent: "計画", matchRanges: [] },
+      { path: "/workspace/a.ts", lineNumber: 1, lineContent: "計画", matchRanges: [] },
+      { path: "/workspace/b.ts", lineNumber: 2, lineContent: "計画", matchRanges: [] },
+      { path: "/workspace/c.ts", lineNumber: 3, lineContent: "計画", matchRanges: [] },
     ],
   },
 }));
@@ -44,13 +44,15 @@ vi.mock("~/state/session", async (original) => ({
   ...(await original<typeof import("~/state/session")>()),
   readEnvironmentScope: () => true,
 }));
-vi.mock("~/state/queries", async (original) => ({
-  ...(await original<typeof import("~/state/queries")>()),
-  useProjectContentSearch: () => search,
+vi.mock("../files/fileData", async (original) => ({
+  ...(await original<typeof import("../files/fileData")>()),
+  useFileContentSearch: () => search,
 }));
 
 it("ignores composing keys in the search", async () => {
-  using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile").mockImplementation(() => {});
+  using openFile = vi
+    .spyOn(useRightPanelStore.getState(), "openFileRef")
+    .mockImplementation(() => {});
   const onOpenChange = vi.fn();
   await using _screen = await render(<ProjectContentSearchDialog onOpenChange={onOpenChange} />);
   const input = page.getByRole("combobox");
@@ -70,5 +72,9 @@ it("ignores composing keys in the search", async () => {
 
   await userEvent.keyboard("{Enter}");
   expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
-  expect(openFile).toHaveBeenCalledExactlyOnceWith(threadRef, "a.ts", 1);
+  expect(openFile).toHaveBeenCalledExactlyOnceWith(
+    threadRef,
+    { host: "local", path: "/workspace/a.ts" },
+    { line: 1 },
+  );
 });

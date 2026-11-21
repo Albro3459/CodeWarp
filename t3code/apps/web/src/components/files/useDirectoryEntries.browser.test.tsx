@@ -1,18 +1,16 @@
 import { RegistryContext } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
-import * as Effect from "effect/Effect";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { EnvironmentId, type ProjectEntry } from "@t3tools/contracts";
+import { EnvironmentId, type FilesListResult, type ProjectEntry } from "@t3tools/contracts";
 import { useEffect } from "react";
 import { act, render } from "../../../test/render";
 import { expect, it, vi } from "vite-plus/test";
 
-const { listEntries, mocks } = vi.hoisted(() => ({
-  listEntries: vi.fn(),
+const { listFolders, mocks } = vi.hoisted(() => ({
+  listFolders: vi.fn(),
   mocks: {
     reconnect: false,
-    generation: 0,
     reachable: null as unknown as Atom.Writable<boolean>,
     connectedSession: null as unknown as Atom.Writable<number>,
   },
@@ -22,67 +20,71 @@ vi.mock("~/connection/catalog", () => ({
     sessionGenerationAtom: () => Atom.make((get) => get(mocks.connectedSession)),
   },
 }));
-vi.mock("~/state/projects", () => {
-  const queries = new Map<string, ReturnType<typeof makeQuery>>();
-  const makeQuery = (request: unknown) => Atom.make(Effect.promise(() => listEntries(request)));
-  return {
-    projectEnvironment: {
-      listEntries: (request: unknown) =>
-        mocks.reconnect
-          ? Atom.make((get) =>
-              get(mocks.reachable)
-                ? AsyncResult.success({
-                    entries: [{ path: "README.md", kind: "file" }],
-                    truncated: false,
-                  })
-                : AsyncResult.failure(Cause.fail(new Error("Environment is reconnecting."))),
-            )
-          : (() => {
-              const key = JSON.stringify([mocks.generation, request]);
-              let query = queries.get(key);
-              if (!query) {
-                query = makeQuery(request);
-                queries.set(key, query);
-              }
-              return query;
-            })(),
-    },
-  };
-});
+vi.mock("./fileData", () => ({ listFolders }));
 
 import { useDirectoryEntries } from "./useDirectoryEntries";
 
+const ROOT = "/workspace";
+
+const listed = (path: string, entries: readonly ProjectEntry[]) => ({
+  _tag: "listed" as const,
+  path,
+  entries: entries.map((entry) => ({
+    name: entry.path.slice(entry.path.lastIndexOf("/") + 1),
+    kind: entry.kind,
+  })),
+  truncated: false,
+  writable: true,
+});
+
 function setup() {
   mocks.reconnect = false;
-  mocks.generation++;
   mocks.reachable = Atom.make(false);
   mocks.connectedSession = Atom.make(1);
   let view!: ReturnType<typeof useDirectoryEntries>;
-  const calls: Array<{ path: string; resolve: (entries: readonly ProjectEntry[]) => void }> = [];
-  let activeQueries = 0;
-  let peakQueries = 0;
+  /** One per request, with the folders it lists relative to the root */
+  const calls: Array<{
+    paths: readonly string[];
+    resolve: (byPath: Readonly<Record<string, readonly ProjectEntry[]>>) => void;
+  }> = [];
   function HookProbe() {
-    const result = useDirectoryEntries(EnvironmentId.make("files-test"), "/workspace");
+    const result = useDirectoryEntries(EnvironmentId.make("files-test"), {
+      host: "local",
+      path: ROOT,
+    });
     useEffect(() => {
       view = result;
     });
     return null;
   }
 
+  /** Answers a one-folder request */
   async function settle(index: number, entries: readonly ProjectEntry[] = []) {
-    await act(async () => calls[index]!.resolve(entries));
+    const call = calls[index]!;
+    expect(call.paths).toHaveLength(1);
+    await act(async () => call.resolve({ [call.paths[0]!]: entries }));
   }
 
-  listEntries.mockReset().mockImplementation((request) => {
-    activeQueries++;
-    peakQueries = Math.max(peakQueries, activeQueries);
+  listFolders.mockReset().mockImplementation((_environmentId, _host, paths: string[]) => {
+    const relative = paths.map((path) => (path === ROOT ? "" : path.slice(ROOT.length + 1)));
+    if (mocks.reconnect) {
+      return Promise.resolve(
+        appAtomRegistry.get(mocks.reachable)
+          ? AsyncResult.success({
+              folders: [listed(paths[0]!, [{ path: "README.md", kind: "file" }])],
+            } satisfies FilesListResult)
+          : AsyncResult.failure(Cause.fail(new Error("Environment is reconnecting."))),
+      );
+    }
     return new Promise((resolve) => {
       calls.push({
-        path: request.input.directoryPath,
-        resolve: (entries) => {
-          activeQueries--;
-          resolve({ entries });
-        },
+        paths: relative,
+        resolve: (byPath) =>
+          resolve(
+            AsyncResult.success({
+              folders: paths.map((path, index) => listed(path, byPath[relative[index]!] ?? [])),
+            } satisfies FilesListResult),
+          ),
       });
     });
   });
@@ -96,15 +98,6 @@ function setup() {
     calls,
     get view() {
       return view;
-    },
-    get activeQueries() {
-      return activeQueries;
-    },
-    resetPeakQueries() {
-      peakQueries = activeQueries;
-    },
-    get peakQueries() {
-      return peakQueries;
     },
   };
 }
@@ -170,7 +163,7 @@ it("shares the follow-up promise and does not resolve callers before the final l
   expect(completed).toBe(true);
 });
 
-it("retains the four-query concurrency bound across directories and refreshes", async () => {
+it("lists every folder asked for in the same task in one request", async () => {
   const folders = Array.from({ length: 8 }, (_, index) => ({
     path: `folder-${index}`,
     kind: "directory" as const,
@@ -182,27 +175,14 @@ it("retains the four-query concurrency bound across directories and refreshes", 
   await act(async () => {
     for (const folder of folders) void state.view.load(folder.path);
   });
-  for (let index = 1; index < state.calls.length; index++) {
-    await state.settle(index);
-  }
-  expect(state.activeQueries).toBe(0);
-  const refreshStart = state.calls.length;
-  state.resetPeakQueries();
+  expect(state.calls).toHaveLength(2);
+  expect(state.calls[1]!.paths).toEqual(folders.map((folder) => folder.path));
+  await act(async () => state.calls[1]!.resolve({}));
+
   await act(async () => state.view.refresh());
-  expect(state.peakQueries).toBe(4);
-  expect(state.activeQueries).toBe(4);
-  await act(async () => {
-    for (let index = 0; index < 20; index++) state.view.refresh();
-  });
-  for (let index = refreshStart; index < state.calls.length; index++) {
-    await state.settle(index, state.calls[index]!.path === "" ? folders : []);
-    expect(state.activeQueries).toBeLessThanOrEqual(4);
-  }
-  expect(state.peakQueries).toBe(4);
-  expect(new Set(state.calls.map((call) => call.path)).size).toBe(9);
-  for (const path of ["", ...folders.map((folder) => folder.path)]) {
-    expect(state.calls.filter((call) => call.path === path).length).toBeLessThanOrEqual(3);
-  }
+  expect(state.calls).toHaveLength(3);
+  expect(state.calls[2]!.paths).toEqual(["", ...folders.map((folder) => folder.path)]);
+  await act(async () => state.calls[2]!.resolve({ "": folders }));
   expect(state.view.isPending).toBe(false);
 });
 
@@ -217,7 +197,10 @@ it("does not start a queued follow-up after unmount", async () => {
 });
 
 function ReconnectProbe() {
-  const directory = useDirectoryEntries(EnvironmentId.make("env-files"), "/repo");
+  const directory = useDirectoryEntries(EnvironmentId.make("env-files"), {
+    host: "local",
+    path: ROOT,
+  });
   return (
     <output>{directory.error ?? directory.entries.map((entry) => entry.path).join(",")}</output>
   );
@@ -241,7 +224,7 @@ it("reads a folder that failed while unreachable again once a new session is up"
   await expect.element(screen.getByText("README.md")).toBeInTheDocument();
 });
 
-it("reloads a removed folder when it reappears under the same name", async () => {
+it("drops a removed folder's answer and lists it again when it reappears", async () => {
   const state = setup();
   // The hook probe does not navigate.
   await using _screen = await render(<state.Probe />, { router: false });
@@ -252,26 +235,20 @@ it("reloads a removed folder when it reappears under the same name", async () =>
   });
   await state.settle(1, [{ path: "src/old.ts", kind: "file" }]);
 
-  await act(async () => {
-    state.view.refresh();
-    void state.view.load("src", true);
-  });
-  await state.settle(2, []);
+  await act(async () => state.view.refresh());
+  expect(state.calls[2]!.paths).toEqual(["", "src"]);
+  await act(async () =>
+    state.calls[2]!.resolve({ "": [], src: [{ path: "src/old.ts", kind: "file" }] }),
+  );
   expect(state.view.entries).toEqual([]);
 
   await act(async () => state.view.refresh());
-  await state.settle(4, [folder]);
+  await state.settle(3, [folder]);
+  expect(state.view.entries).toEqual([folder]);
   await act(async () => {
     void state.view.load("src");
   });
-  const replacementRefresh = state.view.load("src", true);
-  await state.settle(3, [{ path: "src/old.ts", kind: "file" }]);
-  expect(state.view.load("src", true)).toBe(replacementRefresh);
-  expect(state.view.entries).toEqual([folder]);
-  expect(state.view.loadingDirectories.has("src")).toBe(true);
-  await state.settle(5, [{ path: "src/new.ts", kind: "file" }]);
-  await state.settle(6, [{ path: "src/new.ts", kind: "file" }]);
-  await replacementRefresh;
+  await state.settle(4, [{ path: "src/new.ts", kind: "file" }]);
   expect(state.view.entries).toEqual([folder, { path: "src/new.ts", kind: "file" }]);
   expect(state.view.isPending).toBe(false);
 });

@@ -5,14 +5,14 @@ import type {
   ContextMenuItem as TreeContextMenuItem,
   ContextMenuOpenContext as TreeContextMenuOpenContext,
 } from "@pierre/trees";
-import type { EnvironmentId, ProjectEntry } from "@t3tools/contracts";
+import type { EnvironmentId, FileRef, ProjectEntry } from "@t3tools/contracts";
 import { FileTree, useFileTree, useFileTreeSearch, useFileTreeSelector } from "@pierre/trees/react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
-import { T, useGT, useMessages } from "gt-react";
-import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";
+import { T, useGT } from "gt-react";
+import { ChevronsDownUpIcon, ChevronsUpDownIcon, CornerLeftUpIcon } from "lucide-react";
 import { type Ref, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -29,7 +29,8 @@ import { readLocalApi } from "~/localApi";
 import { T3_PIERRE_ICONS } from "~/pierre-icons";
 import { PIERRE_TREE_UNSAFE_CSS, pierreTreeStyle } from "~/pierre-tree-theme";
 
-import { joinHostPath } from "./filePath";
+import { useFileNameSearch, useWindowFocusRefresh } from "./fileData";
+import { fileMentionPath, joinFilePath, relativeFilePath } from "./filePath";
 import { createFileTreeDragMentionController } from "./fileTreeDragMention";
 import {
   areAllDirectoriesExpanded,
@@ -41,20 +42,22 @@ import {
 import { buildFileTreePathUpdates, shouldRebuildFileTree } from "./fileTreePathReconciliation";
 import { loadFileAncestors } from "./loadFileAncestors";
 import { useDirectoryEntries } from "./useDirectoryEntries";
-import { useProjectPathSearch } from "~/state/queries";
 import { isMacPlatform } from "~/lib/utils";
 import { type PreviewAction, subscribePreviewAction } from "../preview/previewActionBus";
 
 interface FileBrowserPanelProps {
   environmentId: EnvironmentId;
-  cwd: string;
-  projectName: string;
+  /** The folder the tree shows */
+  root: FileRef;
+  /** The thread's folder: mentions inside it stay relative, and workspace mutations refresh it */
+  workspaceRoot: string | null;
+  /** Relative to `root` */
   selectedPath: string | null;
   selectedPathRevealId: number;
-  onOpenFile: (relativePath: string) => void;
-  /** Host-folder entries use absolute paths. Avoid full traversal: disable expand-all and search only
-   * loaded folders. */
-  hostFolder?: boolean;
+  onOpenFile: (file: FileRef) => void;
+  /** Shows a `..` row */
+  onNavigateUp?: () => void;
+  onSearchInFolder?: (folder: FileRef) => void;
   onRefreshSelectedFile?: () => void;
   workspaceMutationId: string | null;
   answersPanelFind?: boolean;
@@ -153,20 +156,25 @@ function buildTreeEntries(
 
 export default function FileBrowserPanel({
   environmentId,
-  cwd,
-  projectName,
+  root,
+  workspaceRoot,
   selectedPath,
   selectedPathRevealId,
   onOpenFile,
+  onNavigateUp,
+  onSearchInFolder,
   onRefreshSelectedFile,
   workspaceMutationId,
-  hostFolder = false,
   answersPanelFind = false,
 }: FileBrowserPanelProps) {
-  const panelPath = (relativePath: string) =>
-    hostFolder ? joinHostPath(cwd, relativePath) : relativePath;
   const gt = useGT();
-  const messages = useMessages();
+  const panelRef = (relativePath: string): FileRef => ({
+    host: root.host,
+    path: joinFilePath(root.path, relativePath),
+  });
+  const mentionOf = (relativePath: string) =>
+    fileMentionPath(panelRef(relativePath).path, root.host === "local" ? workspaceRoot : null);
+  const rootLabel = root.path.slice(root.path.lastIndexOf("/") + 1) || root.path;
   const { resolvedTheme } = useTheme();
   const composerRef = useComposerHandleContext();
   const fileContextMenu = useFileContextMenu(environmentId);
@@ -178,17 +186,16 @@ export default function FileBrowserPanel({
     error,
     isPending,
     loadingDirectories,
-  } = useDirectoryEntries(environmentId, cwd);
+  } = useDirectoryEntries(environmentId, root);
   const [query, setQuery] = useState("");
   const [expandAll, setExpandAll] = useState(false);
-  const pathSearch = useProjectPathSearch(
-    { environmentId, cwd: hostFolder ? null : cwd, query: query.slice(0, 256) },
-    200,
-    undefined,
-    messages,
-  );
+  const pathSearch = useFileNameSearch(environmentId, root, query, 200);
+  const searchEntries = pathSearch.matches.flatMap((match): ProjectEntry[] => {
+    const path = relativeFilePath(match.path, root.path);
+    return path ? [{ path, kind: match.kind }] : [];
+  });
   const { entries, entryKinds, treePaths, directoryPaths, expandableDirectoryPaths } =
-    buildTreeEntries(directoryEntries, pathSearch.entries, pathSearch.isPending, query);
+    buildTreeEntries(directoryEntries, searchEntries, pathSearch.isPending, query);
   const entryKindsRef = useRef(entryKinds);
   const previousTreePathsRef = useRef<readonly string[] | null>(null);
   const syncingSelectionRef = useRef(false);
@@ -209,21 +216,29 @@ export default function FileBrowserPanel({
         return;
       }
       const relativePath = item.path.replace(/\/$/, "");
-      const mention = serializeComposerFileLink(panelPath(relativePath));
+      const isDirectory = item.path.endsWith("/");
+      const mention = serializeComposerFileLink(mentionOf(relativePath));
       const pointer = contextMenuPointerRef.current;
       const pointerIsFresh = pointer !== null && performance.now() - pointer.at < 1000;
       const anchorRect = context.anchorElement.getBoundingClientRect();
       const position = pointerIsFresh
         ? { x: pointer.x, y: pointer.y }
         : { x: anchorRect.left, y: anchorRect.bottom };
-      const fileTarget = { environmentId, filePath: relativePath, workspaceRoot: cwd };
-      const fileMenuItems = fileContextMenu.buildItems(fileTarget);
+      const fileTarget = {
+        environmentId,
+        filePath: panelRef(relativePath).path,
+        workspaceRoot: undefined,
+      };
+      const fileMenuItems = root.host === "local" ? fileContextMenu.buildItems(fileTarget) : [];
       // The app menu owns focus; the tree's outside-click handler would dismiss it before click.
       context.close({ restoreFocus: !pointerIsFresh });
       void settlePromise(async () => {
         const clicked = await api.contextMenu.show(
           [
             ...fileMenuItems,
+            ...(isDirectory && onSearchInFolder
+              ? [{ id: "search-in-folder", label: gt("Search in folder") }]
+              : []),
             { id: "copy-mention", label: gt("Copy mention") },
             { id: "add-to-chat", label: gt("Add to chat") },
           ],
@@ -235,6 +250,10 @@ export default function FileBrowserPanel({
           fileMenuItems.some((entry) => entry.id === clicked) || clicked.startsWith("editor:");
         if (isFileMenuAction) {
           await fileContextMenu.activate(clicked as FileContextMenuAction, fileTarget);
+          return;
+        }
+        if (clicked === "search-in-folder") {
+          onSearchInFolder?.(panelRef(relativePath));
           return;
         }
         if (clicked === "copy-mention") {
@@ -275,9 +294,7 @@ export default function FileBrowserPanel({
   );
 
   const loadingDirectoriesRef = useRef(loadingDirectories);
-  const dragMention = createFileTreeDragMentionController(
-    hostFolder ? { mentionPath: (path: string) => joinHostPath(cwd, path) } : {},
-  );
+  const dragMention = createFileTreeDragMentionController({ mentionPath: mentionOf });
   const { model } = useFileTree({
     composition: {
       contextMenu: {
@@ -303,7 +320,7 @@ export default function FileBrowserPanel({
       const selectedPath = selectedPaths.at(-1)?.replace(/\/$/, "");
       if (selectedPath && entryKindsRef.current.get(selectedPath) === "file") {
         treeSelectionPathRef.current = selectedPath;
-        onOpenFile(panelPath(selectedPath));
+        onOpenFile(panelRef(selectedPath));
       }
     },
     paths: [],
@@ -357,7 +374,7 @@ export default function FileBrowserPanel({
     return subscribePreviewAction(onPanelAction);
   }, [answersPanelFind]);
   const expandedPathsRef = useRef(new Set<string>());
-  const expansionRoot = `${environmentId}:${cwd}`;
+  const expansionRoot = `${environmentId}:${root.host}:${root.path}`;
   // Folders expanded when the panel last unmounted; each reopens once lazy loading lists it.
   const [pendingExpandedPaths] = useState(() => new Set(readExpandedDirectories(expansionRoot)));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the Pierre tree model to load directories as they are expanded
@@ -432,14 +449,20 @@ export default function FileBrowserPanel({
     if (query.trim()) pathSearch.refresh();
     onRefreshSelectedFile?.();
   };
+  const refreshListing = () => {
+    refresh();
+    if (query.trim()) pathSearch.refresh();
+  };
   useWorkspaceMutationRefresh({
     mutationId: workspaceMutationId,
-    refresh: () => {
-      refresh();
-      if (query.trim()) pathSearch.refresh();
-    },
-    resourceKey: `files:${environmentId}:${cwd}`,
+    refresh: refreshListing,
+    resourceKey: `files:${environmentId}:${root.host}:${root.path}`,
   });
+  const insideWorkspace =
+    root.host === "local" &&
+    workspaceRoot !== null &&
+    relativeFilePath(root.path, workspaceRoot) !== null;
+  useWindowFocusRefresh(!insideWorkspace, refreshListing);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies tree path changes to the imperative Pierre tree model as a reset or batch update
   useEffect(() => {
@@ -544,7 +567,7 @@ export default function FileBrowserPanel({
   return (
     <div
       className="flex min-h-0 flex-1 flex-col bg-background"
-      data-file-browser-panel={`${environmentId}:${cwd}`}
+      data-file-browser-panel={`${environmentId}:${root.host}:${root.path}`}
       // Capture runs before the tree's shadow-internal row handler opens the menu.
       onContextMenuCapture={(event) => {
         contextMenuPointerRef.current = { x: event.clientX, y: event.clientY, at: event.timeStamp };
@@ -572,12 +595,12 @@ export default function FileBrowserPanel({
         <FileSearchField
           ref={searchInputRef}
           name="project-files-search"
-          ariaLabel={gt("Search {projectName} files", { projectName })}
+          ariaLabel={gt("Search {projectName} files", { projectName: rootLabel })}
           value={search.value}
           onValueChange={handleSearchValueChange}
           onClose={closeSearch}
         />
-        {directoryPaths.length > 0 && !hostFolder ? (
+        {directoryPaths.length > 0 ? (
           <Tooltip>
             <TooltipTrigger
               render={
@@ -634,6 +657,17 @@ export default function FileBrowserPanel({
           <T>Loading files…</T>
         </div>
       )}
+      {onNavigateUp && !query.trim() ? (
+        <button
+          type="button"
+          onClick={onNavigateUp}
+          aria-label="Parent folder"
+          className="flex h-6 shrink-0 cursor-pointer items-center gap-1.5 px-3 text-left font-mono text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          <CornerLeftUpIcon className="size-3.5" />
+          ..
+        </button>
+      ) : null}
       {hasNoSearchMatches ? (
         ready && !isPending && !pathSearch.isPending && !error && !pathSearch.error ? (
           <div role="status" className="px-3 py-4 text-xs text-muted-foreground">
@@ -643,7 +677,7 @@ export default function FileBrowserPanel({
       ) : (
         <FileTree
           model={model}
-          aria-label={gt("{projectName} files", { projectName })}
+          aria-label={gt("{projectName} files", { projectName: rootLabel })}
           className="min-h-0 flex-1 overflow-hidden"
           style={pierreTreeStyle(resolvedTheme)}
         />

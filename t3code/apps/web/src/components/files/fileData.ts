@@ -24,7 +24,7 @@ import { useEnvironmentQuery } from "~/state/query";
 import { useDebouncedValue } from "~/state/queries";
 import { revisionedQuery } from "~/state/revisionedQuery";
 
-import { joinHostPath as joinFilePath } from "./filePath";
+import { joinFilePath } from "./filePath";
 
 /** Every file the panel shows goes through here, keyed by `FileRef`, on any host */
 

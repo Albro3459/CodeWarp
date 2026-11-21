@@ -13,7 +13,9 @@ const state = vi.hoisted(() => ({
   contentRequests: vi.fn(),
   contentError: null as string | null,
   contentData: {
-    matches: [{ path: "src/index.ts", lineNumber: 3, lineContent: "a match", matchRanges: [] }],
+    matches: [
+      { path: "/repo/src/index.ts", lineNumber: 3, lineContent: "a match", matchRanges: [] },
+    ],
     truncated: false,
   },
 }));
@@ -41,9 +43,13 @@ vi.mock("./projects", () => ({
       return state.searchAtom;
     },
   },
-  projectContentSearch: (target: unknown) => {
-    state.contentRequests(target);
-    return state.contentAtom;
+}));
+vi.mock("./files", () => ({
+  filesEnvironment: {
+    searchContents: (target: unknown) => {
+      state.contentRequests(target);
+      return state.contentAtom;
+    },
   },
 }));
 vi.mock("../rpc/atomRegistry", () => ({ appAtomRegistry: {} }));
@@ -73,7 +79,8 @@ vi.mock("./query", () => ({
   }),
 }));
 
-import { useComposerPathSearch, useProjectContentSearch } from "./queries";
+import { useFileContentSearch } from "../components/files/fileData";
+import { useComposerPathSearch } from "./queries";
 
 const target = {
   environmentId: EnvironmentId.make("test-environment"),
@@ -91,13 +98,14 @@ beforeEach(() => {
   state.contentError = null;
 });
 
-const contentTarget = {
-  ...target,
+const contentOptions = {
   query: " a match ",
   caseSensitive: true,
   wholeWord: true,
   useRegex: false,
 };
+const useContentSearch = (options: typeof contentOptions) =>
+  useFileContentSearch(target.environmentId, { host: "local", path: "/repo" }, options);
 
 it.each([
   { query: "", expected: "" },
@@ -127,7 +135,7 @@ it.each([
 
 it("explains an overlong content query instead of sending it", () => {
   state.session = { authenticated: true, scopes: [AuthFilesystemReadScope] };
-  const result = useProjectContentSearch({ ...contentTarget, query: "a".repeat(257) });
+  const result = useContentSearch({ ...contentOptions, query: "a".repeat(257) });
 
   expect(state.contentRequests).not.toHaveBeenCalled();
   expect(result.matches).toEqual([]);
@@ -137,8 +145,8 @@ it("explains an overlong content query instead of sending it", () => {
 
 it("shows content-search denial before typing and never issues an unauthorized request", () => {
   state.session = { authenticated: true, scopes: [] };
-  for (const query of ["", contentTarget.query]) {
-    const result = useProjectContentSearch({ ...contentTarget, query });
+  for (const query of ["", contentOptions.query]) {
+    const result = useContentSearch({ ...contentOptions, query });
     expect(state.contentRequests).not.toHaveBeenCalled();
     expect(result).toMatchObject({
       canReadFiles: false,
@@ -154,7 +162,7 @@ it("shows content-search denial before typing and never issues an unauthorized r
 it("keeps confirmed content access during revalidation and drops results when it is revoked", () => {
   state.session = { authenticated: true, scopes: [AuthFilesystemReadScope] };
   state.sessionWaiting = true;
-  expect(useProjectContentSearch(contentTarget)).toMatchObject({
+  expect(useContentSearch(contentOptions)).toMatchObject({
     matches: state.contentData.matches,
     isPending: false,
   });
@@ -162,7 +170,7 @@ it("keeps confirmed content access during revalidation and drops results when it
   state.contentRequests.mockClear();
   state.sessionWaiting = false;
   state.session = { authenticated: true, scopes: [] };
-  const result = useProjectContentSearch(contentTarget);
+  const result = useContentSearch(contentOptions);
   expect(state.contentRequests).not.toHaveBeenCalled();
   expect(result).toMatchObject({
     canReadFiles: false,
@@ -176,7 +184,7 @@ it("keeps confirmed content access during revalidation and drops results when it
 it("fails closed after a session check fails, even with a cached grant and matches", () => {
   state.session = { authenticated: true, scopes: [AuthFilesystemReadScope] };
   state.sessionError = "The session has expired.";
-  const result = useProjectContentSearch(contentTarget);
+  const result = useContentSearch(contentOptions);
   expect(state.contentRequests).not.toHaveBeenCalled();
   expect(result).toMatchObject({
     canReadFiles: false,

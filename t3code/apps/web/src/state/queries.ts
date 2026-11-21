@@ -14,17 +14,12 @@ import {
   type ThreadSearchResultsState,
   type ThreadSearchScope,
 } from "@t3tools/client-runtime/state/thread-search";
-import {
-  ProjectSearchContentsError,
-  PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH,
-  THREAD_SEARCH_QUERY_MAX_LENGTH,
-} from "@t3tools/contracts";
+import { THREAD_SEARCH_QUERY_MAX_LENGTH } from "@t3tools/contracts";
 import { messageSearchTokens } from "@t3tools/shared/paletteSearch";
 import { type VcsRefTarget } from "@t3tools/client-runtime/state/vcs";
 import type {
   EnvironmentId,
   OrchestrationV2GetTurnItemResult,
-  ProjectContentMatch,
   ProjectEntry,
   ProjectEntryKind,
   ThreadId,
@@ -33,7 +28,6 @@ import type {
   VcsRef,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useEffect, useState } from "react";
 
@@ -43,21 +37,16 @@ import { useFilesystemReadAccess } from "./filesystem";
 import { orchestrationEnvironment } from "./orchestration";
 import { olderSettledThreads, threadFamilies } from "./threads";
 import { isPaginatedBranchesNextPagePending } from "./paginatedBranches";
-import { projectContentSearch, projectEnvironment } from "./projects";
+import { projectEnvironment } from "./projects";
 import { useEnvironmentQuery } from "./query";
 import { vcsEnvironment } from "./vcs";
 
 const PROJECT_PATH_SEARCH_DEBOUNCE_MS = 120;
 const COMPOSER_PATH_SEARCH_LIMIT = 80;
-const PROJECT_CONTENT_SEARCH_DEBOUNCE_MS = 120;
-const PROJECT_CONTENT_SEARCH_LIMIT = 500;
-const PROJECT_CONTENT_SEARCH_SCAN_RETRY_MS = 30_000;
-const isProjectSearchContentsError = Schema.is(ProjectSearchContentsError);
 const THREAD_SEARCH_DEBOUNCE_MS = 120;
 const VCS_REF_LIST_LIMIT = 100;
 const EMPTY_REFS: ReadonlyArray<VcsRef> = [];
 const EMPTY_PROJECT_ENTRIES: ReadonlyArray<ProjectEntry> = [];
-const EMPTY_CONTENT_MATCHES: ReadonlyArray<ProjectContentMatch> = [];
 const INITIAL_BRANCH_CURSORS = [undefined] as const;
 const EMPTY_THREAD_SEARCH_MATCHES: ReadonlyArray<EnvironmentThreadSearchMatch> = Object.freeze([]);
 const EMPTY_THREAD_SEARCH_ATOM = Atom.make<ThreadSearchResultsState>({
@@ -371,92 +360,6 @@ export function useComposerPathSearch(
     { allowEmptyQuery: true },
     resolve,
   );
-}
-
-interface ProjectContentSearchTarget {
-  readonly environmentId: EnvironmentId | null;
-  readonly cwd: string | null;
-  readonly query: string;
-  readonly caseSensitive: boolean;
-  readonly wholeWord: boolean;
-  readonly useRegex: boolean;
-}
-
-export function useProjectContentSearch(
-  target: ProjectContentSearchTarget,
-  resolve: MessageResolver = m,
-) {
-  const hasTarget = target.environmentId !== null && target.cwd !== null;
-  const fileAccess = useFilesystemReadAccess(target.environmentId, resolve);
-  const canReadFiles = hasTarget && fileAccess.canReadFiles;
-  const isCheckingAccess = hasTarget && fileAccess.isPending;
-  // Preserve query whitespace; trim only to detect blank input.
-  const query = target.query;
-  const hasQuery = query.trim().length > 0;
-  const queryTooLong = query.length > PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH;
-  const debouncedQuery = useDebouncedValue(query, PROJECT_CONTENT_SEARCH_DEBOUNCE_MS);
-  const result = useEnvironmentQuery(
-    canReadFiles &&
-      target.environmentId !== null &&
-      target.cwd !== null &&
-      hasQuery &&
-      !queryTooLong &&
-      debouncedQuery.trim().length > 0 &&
-      debouncedQuery.length <= PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH
-      ? projectContentSearch({
-          environmentId: target.environmentId,
-          input: {
-            cwd: target.cwd,
-            query: debouncedQuery,
-            limit: PROJECT_CONTENT_SEARCH_LIMIT,
-            caseSensitive: target.caseSensitive,
-            wholeWord: target.wholeWord,
-            useRegex: target.useRegex,
-          },
-        })
-      : null,
-    resolve,
-  );
-  // Only once the timeout has come back: a refresh restarts a search still in flight.
-  const settledScanTimeout =
-    !result.isPending &&
-    isProjectSearchContentsError(result.failure) &&
-    result.failure.failure === "search_index_scan_timed_out"
-      ? result.failure
-      : null;
-  const { refresh } = result;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retry timer: nothing tells the client when the server's first scan ends
-  useEffect(() => {
-    if (settledScanTimeout === null) return;
-    const timer = window.setTimeout(refresh, PROJECT_CONTENT_SEARCH_SCAN_RETRY_MS);
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [refresh, settledScanTimeout]);
-
-  return {
-    canReadFiles,
-    isCheckingAccess,
-    matches: result.data?.matches ?? EMPTY_CONTENT_MATCHES,
-    error:
-      !hasTarget || isCheckingAccess
-        ? null
-        : !canReadFiles
-          ? (fileAccess.error ?? resolve(msg("This connection cannot search host files.")))
-          : queryTooLong
-            ? resolve(
-                msg("Search is limited to {count} characters.", {
-                  count: PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH,
-                }),
-              )
-            : result.error,
-    isPending:
-      isCheckingAccess ||
-      (canReadFiles && hasQuery && !queryTooLong && (query !== debouncedQuery || result.isPending)),
-    hasQuery,
-    truncated: result.data?.truncated ?? false,
-    invalidRegex: target.useRegex && result.data?.regexFallbackError !== undefined,
-  };
 }
 
 export function useCheckpointDiff(
