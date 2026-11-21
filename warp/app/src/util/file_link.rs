@@ -13,6 +13,20 @@ pub struct FileLink {
     pub absolute_path: PathBuf,
     pub is_dir: bool,
     pub line_and_column_num: Option<LineAndColumnArg>,
+    /// Set when the path is on the other end of a Warpified SSH session
+    pub remote: Option<RemoteFileHost>,
+}
+
+/// The machine a remote file link's path is on, reached through the ControlMaster socket of the
+/// SSH session Warp's wrapper started. The host runs its commands through that socket.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteFileHost {
+    pub socket_path: String,
+    pub user: String,
+    pub hostname: String,
+    /// The remote home folder, for `~` paths
+    pub home: Option<String>,
 }
 
 impl FileLink {

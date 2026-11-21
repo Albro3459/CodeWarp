@@ -106,9 +106,24 @@ mod ffi {
         #[wasm_bindgen(js_name = "warpPanelResolvePaths", catch)]
         pub fn resolve_paths(cwd: &str, candidates_json: &str) -> Result<js_sys::Promise, JsValue>;
 
+        #[wasm_bindgen(js_name = "warpPanelResolveRemotePaths", catch)]
+        pub fn resolve_remote_paths(
+            remote_json: &str,
+            cwd: &str,
+            candidates_json: &str,
+        ) -> Result<js_sys::Promise, JsValue>;
+
         #[wasm_bindgen(js_name = "warpPanelOpenFile", catch)]
         pub fn open_file(path: &str, line: Option<u32>, column: Option<u32>)
         -> Result<(), JsValue>;
+
+        #[wasm_bindgen(js_name = "warpPanelOpenRemoteFile", catch)]
+        pub fn open_remote_file(
+            remote_json: &str,
+            path: &str,
+            line: Option<u32>,
+            column: Option<u32>,
+        ) -> Result<(), JsValue>;
 
         #[wasm_bindgen(js_name = "warpPanelRevealFile", catch)]
         pub fn reveal_file(path: &str) -> Result<(), JsValue>;
@@ -324,17 +339,26 @@ pub struct HostResolvedPath {
 
 /// Resolves possible file paths found in terminal output via the host's
 /// `window.warpPanelResolvePaths(cwd, candidatesJson)`: relative paths against `cwd`, `~` to the
-/// home directory. Resolves to one entry per candidate, in order: the path if it exists, else
-/// None. All None if the host doesn't provide it or fails.
+/// home directory. With `remote_json` (a [`RemoteFileHost`]) the host checks them on that
+/// machine instead, via `window.warpPanelResolveRemotePaths(remoteJson, cwd, candidatesJson)`.
+/// Resolves to one entry per candidate, in order: the path if it exists, else None. All None if
+/// the host doesn't provide it or fails.
+///
+/// [`RemoteFileHost`]: crate::util::file_link::RemoteFileHost
 pub async fn resolve_paths_in_host(
     cwd: String,
     candidates: Vec<String>,
+    remote_json: Option<String>,
 ) -> Vec<Option<HostResolvedPath>> {
     let unresolved = || candidates.iter().map(|_| None).collect();
     let Ok(candidates_json) = serde_json::to_string(&candidates) else {
         return unresolved();
     };
-    let Ok(promise) = ffi::resolve_paths(&cwd, &candidates_json) else {
+    let promise = match &remote_json {
+        Some(remote_json) => ffi::resolve_remote_paths(remote_json, &cwd, &candidates_json),
+        None => ffi::resolve_paths(&cwd, &candidates_json),
+    };
+    let Ok(promise) = promise else {
         return unresolved();
     };
     let Some(json) = wasm_bindgen_futures::JsFuture::from(promise)
@@ -354,6 +378,20 @@ pub async fn resolve_paths_in_host(
 /// Returns false if the host doesn't provide `window.warpPanelOpenFile`.
 pub fn open_file_in_host(path: &str, line: Option<u32>, column: Option<u32>) -> bool {
     ffi::open_file(path, line, column).is_ok()
+}
+
+/// Opens a file or folder on another machine (`remote_json`, a [`RemoteFileHost`]) in the host,
+/// at `line`/`column` (1-based) if given. Returns false if the host doesn't provide
+/// `window.warpPanelOpenRemoteFile`.
+///
+/// [`RemoteFileHost`]: crate::util::file_link::RemoteFileHost
+pub fn open_remote_file_in_host(
+    remote_json: &str,
+    path: &str,
+    line: Option<u32>,
+    column: Option<u32>,
+) -> bool {
+    ffi::open_remote_file(remote_json, path, line, column).is_ok()
 }
 
 /// Reveals a file or directory in the host's file explorer (VS Code's Explorer).
