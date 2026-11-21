@@ -19,7 +19,6 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { liveThreadShell } from "../../McpToolAccess.testkit.ts";
 import * as FilesHandlers from "./handlers.ts";
-import { formatSshFileLink, parseSshFileLink } from "./handlers.ts";
 import { FilesToolkit } from "./tools.ts";
 
 const OLD_HOST = "ssh-0123456789abcdef";
@@ -147,15 +146,39 @@ const run = <A>(
     ),
   );
 
-it("reads and writes t3-ssh links in the form chat carries them", () => {
-  const link = formatSshFileLink("ubuntu@web-1", NEW_HOST, "/srv/my site/a?b#c.conf");
-  expect(link).toBe(`t3-ssh://ubuntu@web-1/srv/my%20site/a%3Fb%23c.conf?host=${NEW_HOST}`);
-  expect(parseSshFileLink(link)).toEqual({
-    host: NEW_HOST,
-    path: "/srv/my site/a?b#c.conf",
-    label: "ubuntu@web-1",
-  });
-  expect(parseSshFileLink("t3-ssh://ubuntu@web-1/a%zz")).toBeNull();
+it.effect("answers with the link chat carries, parentheses encoded", () => {
+  const world = makeWorld();
+  return run(threadCaller(supervisedThreadId), world, (call) =>
+    Effect.gen(function* () {
+      expect(
+        yield* call("t3_files_read", { path: "/srv/my site/a (1)?#.conf", host: NEW_HOST }),
+      ).toMatchObject({
+        url: `t3-ssh://ubuntu@web-1/srv/my%20site/a%20%281%29%3F%23.conf?host=${NEW_HOST}`,
+      });
+    }),
+  );
+});
+
+it.effect("refuses a host whose label isn't the link's, naming both", () => {
+  const world = makeWorld();
+  return run(threadCaller(fullAccessThreadId), world, (call) =>
+    Effect.gen(function* () {
+      expect(yield* call("t3_files_read", { path: LINK, host: OTHER_HOST })).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringMatching(/ubuntu@web-1.*pi@raspberrypi|pi@raspberrypi.*ubuntu@web-1/),
+      });
+      expect(
+        yield* call("t3_files_write", {
+          path: LINK,
+          host: OTHER_HOST,
+          contents: "a",
+          version: "v1",
+        }),
+      ).toMatchObject({ code: "invalid_request" });
+      expect(world.reads).toEqual([]);
+      expect(world.writes).toEqual([]);
+    }),
+  );
 });
 
 it.effect("reads a linked file on its host, and a host and path, with the caller's scopes", () => {
@@ -238,7 +261,21 @@ it.effect("answers an ended session with live hosts of its label, and never retr
         reason: "host-ended",
         hosts: [{ host: NEW_HOST }, { host: OTHER_HOST }],
       });
-      expect(world.reads.map(({ input }) => input.ref.host)).toEqual([OLD_HOST, OLD_HOST]);
+      // An ended host passed over a live link's own is the one named
+      expect(
+        yield* call("t3_files_read", {
+          path: `t3-ssh://ubuntu@web-1/etc/hosts?host=${NEW_HOST}`,
+          host: OLD_HOST,
+        }),
+      ).toMatchObject({
+        reason: "host-ended",
+        message: expect.stringContaining(`The SSH session to ${OLD_HOST} ended`),
+      });
+      expect(world.reads.map(({ input }) => input.ref.host)).toEqual([
+        OLD_HOST,
+        OLD_HOST,
+        OLD_HOST,
+      ]);
     }),
   );
 });
@@ -288,6 +325,16 @@ it.effect.each([
         yield* call("t3_files_write", { path: LINK, host: NEW_HOST, contents: "a", version: "v1" }),
       ).toMatchObject({ code });
       expect(world.writes).toEqual([]);
+      if (code === "capability_denied") {
+        expect(
+          yield* call("t3_files_write", {
+            path: LINK,
+            host: NEW_HOST,
+            contents: "a",
+            version: "v1",
+          }),
+        ).toMatchObject({ message: expect.stringContaining("Saving files on SSH hosts") });
+      }
     }),
   );
 });

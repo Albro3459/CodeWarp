@@ -499,6 +499,32 @@ describe.each(
   );
 });
 
+describe("parseHello", () => {
+  const hello = (hostname: string) =>
+    new TextEncoder().encode(
+      `motd\nt3-files-script-1f0c9e2a\nubuntu\n${hostname}\n/home/ubuntu\nLinux\n1\n1\nstat-c\nend\n`,
+    );
+
+  it.effect("reads a hostname of letters, digits, dots, dashes and underscores", () =>
+    Effect.gen(function* () {
+      expect(yield* FilesScript.parseHello(hello("Web-1.prod_eu"))).toMatchObject({
+        user: "ubuntu",
+        hostname: "Web-1.prod_eu",
+      });
+    }),
+  );
+
+  // The hostname labels the host in links and picks the live session for an ended one's edits
+  it.effect.each(["web 1", "web/1", "web@1", "web?host=ssh-0000000000000001", "", "wéb"])(
+    "refuses the host when hello names it %j",
+    (hostname) =>
+      Effect.gen(function* () {
+        const result = yield* Effect.result(FilesScript.parseHello(hello(hostname)));
+        expect(result._tag).toBe("Failure");
+      }),
+  );
+});
+
 describe("runLocal", () => {
   it.live("runs the script under sh and answers once the end line arrives", () =>
     Effect.gen(function* () {

@@ -490,6 +490,7 @@ const endOf = (lines: ReadonlyArray<Uint8Array>) => {
 };
 
 const NUMBER = /^\d+$/;
+const HOSTNAME = /^[A-Za-z0-9._-]+$/;
 
 export type HostHello = {
   readonly user: string;
@@ -505,6 +506,8 @@ export const parseHello = Effect.fn("FilesScript.parseHello")(function* (output:
   const lines = answerLines(output)?.map((line) => lenientDecoder.decode(line));
   if (lines?.length !== 8 || lines[7] !== "end") return yield* failedAnswer();
   const [user = "", hostname = "", home = "", os = "", rg, timeout, mtime = ""] = lines;
+  // The hostname labels the host in `t3-ssh://` links and matches an ended session to a live one
+  if (!HOSTNAME.test(hostname)) return yield* failedAnswer();
   return {
     user,
     hostname,

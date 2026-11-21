@@ -12,6 +12,7 @@ import {
   FilesError,
   OrchestratorMcpFailure,
 } from "@t3tools/contracts";
+import { formatSshFileLink, isSshFileLink, readSshFileLink } from "@t3tools/shared/sshFileLink";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -22,14 +23,13 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import type { Caller } from "../../threadAccess.ts";
 import { FilesToolError, FilesToolkit } from "./tools.ts";
 
-const LINK_PREFIX = "t3-ssh://";
 const DEFAULT_LIMIT = 100;
 const LINKED_REFUSAL = "reach the user's SSH sessions";
 
 type Target = {
   readonly host: SshHosts.SshHostId;
   readonly path: FilePath;
-  /** `user@hostname` from a link, which stays known after its session ends */
+  /** `host`'s `user@hostname`, from a link or the live session, which stays known after it ends */
   readonly label: string | undefined;
 };
 
@@ -45,36 +45,11 @@ const normalize = (path: string) => {
   return normalized.length > 1 ? normalized.replace(/\/+$/, "") : normalized;
 };
 
-/** What a `t3-ssh://user@hostname/path?host=<id>` link names, or null when it isn't one */
-export const parseSshFileLink = (link: string) => {
-  try {
-    const url = new URL(link);
-    return {
-      host: url.searchParams.get("host"),
-      path: decodeURIComponent(url.pathname),
-      label:
-        url.username && url.hostname
-          ? `${decodeURIComponent(url.username)}@${url.hostname}`
-          : undefined,
-    };
-  } catch {
-    return null;
-  }
-};
-
-export const formatSshFileLink = (label: string, host: FileHostId, path: string) => {
-  const at = label.indexOf("@");
-  const authority =
-    at === -1 ? label : `${encodeURIComponent(label.slice(0, at))}@${label.slice(at + 1)}`;
-  const encodedPath = path.split("/").map(encodeURIComponent).join("/");
-  return `${LINK_PREFIX}${authority}${encodedPath}?host=${host}`;
-};
-
 const resolveTarget = Effect.fnUntraced(function* (params: {
   readonly path: string;
   readonly host?: string;
 }) {
-  const link = params.path.startsWith(LINK_PREFIX) ? parseSshFileLink(params.path) : undefined;
+  const link = isSshFileLink(params.path) ? readSshFileLink(params.path) : undefined;
   if (link === null) return yield* invalid(`${params.path} isn't a valid t3-ssh:// link.`);
   const host = params.host ?? link?.host ?? undefined;
   if (host === undefined || !isFileHostId(host)) {
@@ -91,7 +66,22 @@ const resolveTarget = Effect.fnUntraced(function* (params: {
       `${path} isn't an absolute path. \`t3_files_hosts\` gives each host's home.`,
     );
   }
-  return { host, path, label: link?.label } satisfies Target;
+  if (link?.label === undefined || host === link.host) {
+    return { host, path, label: link?.label } satisfies Target;
+  }
+  // A `host` over the link's own must reach the machine the link names
+  const sshHosts = yield* SshHosts.SshHosts;
+  const live = yield* sshHosts.host(host).pipe(Effect.option);
+  if (live._tag === "Some" && live.value.label !== link.label) {
+    return yield* invalid(
+      `The link names ${link.label}, but \`host\` ${host} is ${live.value.label}. Pass a \`host\` from \`t3_files_hosts\` with the link's label, or ask the user which machine they mean.`,
+    );
+  }
+  return {
+    host,
+    path,
+    label: live._tag === "Some" ? live.value.label : undefined,
+  } satisfies Target;
 });
 
 const toolHost = ({ id, label, home }: FileHost) => ({ host: id, label, home });
@@ -136,7 +126,7 @@ const mapFailures =
 const linkFor = Effect.fnUntraced(function* (target: Target) {
   const sshHosts = yield* SshHosts.SshHosts;
   const { label } = yield* sshHosts.host(target.host).pipe(mapFailures(target));
-  return formatSshFileLink(label, target.host, target.path);
+  return formatSshFileLink(target, label);
 });
 
 /** What t3_files_write's rule grants, so `writable` answers whether that call would pass */
@@ -227,23 +217,31 @@ export const layer = McpToolAccess.toLayer(FilesToolkit, {
       };
     }),
   ),
-  t3_files_write: McpToolAccess.writesEnvironment((params) =>
-    Effect.gen(function* () {
-      const scope = yield* McpInvocationContext.McpInvocationContext;
-      yield* McpInvocationContext.requireThreadScope(scope, "t3_files_write");
-      const target = yield* resolveTarget(params);
-      const files = yield* Files.Files;
-      const { version } = yield* files
-        .write(
-          {
-            ref: { host: target.host, path: target.path },
-            contents: params.contents,
-            expectedVersion: params.version,
-          },
-          writeScopes,
-        )
-        .pipe(mapFailures(target));
-      return { url: yield* linkFor(target), version };
-    }),
+  t3_files_write: McpToolAccess.writesEnvironment(
+    (params) =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        yield* McpInvocationContext.requireThreadScope(scope, "t3_files_write");
+        const target = yield* resolveTarget(params);
+        const files = yield* Files.Files;
+        const { version } = yield* files
+          .write(
+            {
+              ref: { host: target.host, path: target.path },
+              contents: params.contents,
+              expectedVersion: params.version,
+            },
+            writeScopes,
+          )
+          .pipe(mapFailures(target));
+        return { url: yield* linkFor(target), version };
+      }),
+    {
+      refusal: {
+        linked: "save files on the user's SSH hosts",
+        fullAccess:
+          "Saving files on SSH hosts needs a live full-access/default calling thread or a full-access client.",
+      },
+    },
   ),
 });
