@@ -1,8 +1,11 @@
-import type {
-  EnvironmentId,
-  KeybindingCommand,
-  KeybindingShortcut,
-  ResolvedKeybindingsConfig,
+import {
+  type EnvironmentId,
+  FileHostId,
+  type FileRef,
+  isSshFileHost,
+  type KeybindingCommand,
+  type KeybindingShortcut,
+  type ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
 import {
   EVENT_CODE_SHORTCUT_KEYS,
@@ -11,9 +14,11 @@ import {
 } from "@t3tools/shared/keybindings";
 import { isAbsolutePath, workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { msg } from "gt-react";
+import * as Schema from "effect/Schema";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 import { effectiveShortcutsForCommand } from "../../keybindings";
+import { normalizeFilePath } from "../files/filePath";
 
 // The iframe talks to the server that served this page, so a thread elsewhere would get a shell
 // on the wrong machine, in a folder that does not exist there
@@ -168,6 +173,38 @@ export function warpFileTarget(
   if (!isLineNumber(line) || !isLineNumber(column)) return null;
   return {
     path: workspaceRelativeFilePath(path, workspaceRoot) ?? path,
+    line: line !== null && line > 0 ? line : undefined,
+  };
+}
+
+const MAX_HOST_LABEL_LENGTH = 512;
+const isFileHostId = Schema.is(FileHostId);
+
+/**
+ * A file or folder Cmd+clicked in a Warpified SSH session, on the host the server resolved for it.
+ * The path comes from terminal output and the label from the remote shell, so a malformed message
+ * gives null
+ */
+export function warpRemoteFileTarget(message: unknown): {
+  readonly ref: FileRef;
+  readonly label: string;
+  readonly line: number | undefined;
+} | null {
+  if (typeof message !== "object" || message === null) return null;
+  const { type, host, label, path, line, column } = message as Record<string, unknown>;
+  if (type !== "warp-open-remote-file") return null;
+  if (typeof host !== "string" || !isFileHostId(host) || !isSshFileHost(host)) return null;
+  if (typeof label !== "string" || label.length === 0 || label.length > MAX_HOST_LABEL_LENGTH) {
+    return null;
+  }
+  if (typeof path !== "string" || path.length > MAX_FILE_PATH_LENGTH || path.includes("\0")) {
+    return null;
+  }
+  const normalized = normalizeFilePath(path);
+  if (normalized === null || !isLineNumber(line) || !isLineNumber(column)) return null;
+  return {
+    ref: { host, path: normalized },
+    label,
     line: line !== null && line > 0 ? line : undefined,
   };
 }

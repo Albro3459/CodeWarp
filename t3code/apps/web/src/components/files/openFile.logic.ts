@@ -43,3 +43,16 @@ export function resolveFileTarget(target: string, root: string | null): FileRef 
   );
   return path === null ? null : { host: "local", path };
 }
+
+/** The `user@hostname` a `t3-ssh://` URL names, which keeps a tab's title once its session ends */
+export function sshTargetLabel(target: string): string | undefined {
+  if (!target.startsWith("t3-ssh://")) return undefined;
+  try {
+    const url = new URL(target);
+    return url.username && url.hostname
+      ? `${decodeURIComponent(url.username)}@${url.hostname}`
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}

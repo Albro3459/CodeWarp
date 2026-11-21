@@ -1,24 +1,38 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { FileRef, ScopedThreadRef } from "@t3tools/contracts";
 
 import { selectThreadRightPanelState, threadFileRoot, useRightPanelStore } from "~/rightPanelStore";
 
 import { moveUnsavedFileEdits } from "./fileSaveSessions";
 import { rebaseFileSurface } from "./fileSurfaces.logic";
-import { resolveFileTarget } from "./openFile.logic";
+import { resolveFileTarget, sshTargetLabel } from "./openFile.logic";
+
+/** A file a caller already resolved, like a Warp link on an SSH host, with the host's label */
+export interface ResolvedFileTarget {
+  readonly ref: FileRef;
+  readonly label?: string;
+}
 
 /**
  * Opens a path in the thread's panel: relative to the thread's folder, absolute, `~/`, or a
  * `t3-ssh://` URL. The only place a path becomes a `FileRef`. False when it names no file
  */
-export function openFile(threadRef: ScopedThreadRef, target: string, line?: number): boolean {
+export function openFile(
+  threadRef: ScopedThreadRef,
+  target: string | ResolvedFileTarget,
+  line?: number,
+): boolean {
   const root = threadFileRoot(threadRef);
-  const ref = resolveFileTarget(target, root);
+  const ref = typeof target === "string" ? resolveFileTarget(target, root) : target.ref;
   if (ref === null) return false;
+  const label = typeof target === "string" ? sshTargetLabel(target) : target.label;
   const isFolder =
-    target === "." || target.endsWith("/") || (ref.host === "local" && ref.path === root);
+    typeof target === "string"
+      ? target === "." || target.endsWith("/") || (ref.host === "local" && ref.path === root)
+      : false;
   useRightPanelStore.getState().openFileRef(threadRef, ref, {
     ...(line === undefined ? {} : { line }),
     ...(isFolder ? { isFolder } : {}),
+    ...(label === undefined ? {} : { label }),
   });
   return true;
 }
