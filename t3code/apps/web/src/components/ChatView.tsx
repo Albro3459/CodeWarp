@@ -1231,11 +1231,14 @@ export default function ChatView(props: ChatViewProps) {
     useRightPanelStore.getState().reconcileFileSurfaces(activeThreadRef, activeProject !== null);
   }, [activeEnvironmentBootstrapComplete, activeProject, activeThreadRef]);
 
-  const warpUnavailableReason = warpDisabledReason({
-    threadEnvironmentId: activeThread?.environmentId ?? null,
-    primaryEnvironmentId: primaryEnvironment?.environmentId ?? null,
-    canOperateTerminal,
-  });
+  const warpUnavailableReason = warpDisabledReason(
+    {
+      threadEnvironmentId: activeThread?.environmentId ?? null,
+      primaryEnvironmentId: primaryEnvironment?.environmentId ?? null,
+      canOperateTerminal,
+    },
+    messages,
+  );
   const activeEnvironment =
     activeThread == null ? null : (environmentById.get(activeThread.environmentId) ?? null);
   const activeEnvironmentUnavailable =

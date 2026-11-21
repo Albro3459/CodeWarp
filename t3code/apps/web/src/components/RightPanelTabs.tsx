@@ -443,8 +443,9 @@ function RightPanelEmptyState(props: {
     ...(props.onAddWarp
       ? [
           {
+            // oxlint-disable-next-line t3code/no-untranslated-copy -- product name
             label: "Warp",
-            description: "Run your shell in Warp, in this thread's folder.",
+            description: msg("Run your shell in Warp, in this thread's folder."),
             icon: SquareChevronRight,
             shortcut: "W",
             available: props.warpDisabledReason == null,
@@ -647,6 +648,7 @@ function surfaceTitle(
     case "side-chat":
       return resolve(msg("Side chat"));
     case "warp":
+      // oxlint-disable-next-line t3code/no-untranslated-copy -- product name
       return "Warp";
     case "preview": {
       const snapshot = surface.resourceId ? sessions[surface.resourceId] : null;
@@ -1277,6 +1279,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
     ...(props.onAddWarp
       ? [
           {
+            // oxlint-disable-next-line t3code/no-untranslated-copy -- product name
             label: "Warp",
             icon: SquareChevronRight,
             shortcut: "W",
@@ -1314,13 +1317,15 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
       items.push({ id: "copy-path", label: gt("Copy path") });
     }
     if (surface.kind === "warp" && props.onReloadWarp) {
-      items.push({ id: "reload-warp", label: "Reload Warp" });
+      items.push({ id: "reload-warp", label: gt("Reload Warp") });
     }
     if (surface.kind === "warp" && props.onListWarpLayouts && props.onRestoreWarp) {
       for (const layout of await props.onListWarpLayouts()) {
         items.push({
           id: `restore-warp:${layout.tabId}`,
-          label: `Restore Warp tabs from ${SAVED_LAYOUT_TIME.format(layout.updatedAt)}`,
+          label: gt("Restore Warp tabs from {time}", {
+            time: SAVED_LAYOUT_TIME.format(layout.updatedAt),
+          }),
         });
       }
     }

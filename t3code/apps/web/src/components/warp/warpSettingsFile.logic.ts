@@ -1,6 +1,9 @@
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
+import { msg } from "gt-react";
+
+import { m } from "../../i18n/messages";
 
 export type WarpSettingsFileName = "settings.toml" | "keybindings.yaml";
 
@@ -125,7 +128,7 @@ export function warpSettingsSaveResult(
   if (status === 204) return AsyncResult.success(undefined);
   const current = status === 409 ? bodyField(body, "current") : null;
   const message = status === 422 ? bodyField(body, "message") : null;
-  const answer = body.trim() || `The server answered ${status}.`;
+  const answer = body.trim() || m(msg("The server answered {status}.", { status }));
   const error: WarpSettingsSaveError =
     current !== null
       ? { reason: "conflict", current }
@@ -134,12 +137,12 @@ export function warpSettingsSaveResult(
         : status < 300
           ? {
               reason: "failed",
-              message: "The server didn't save the file. Reload the page to retry.",
+              message: m(msg("The server didn't save the file. Reload the page to retry.")),
             }
           : status === 401
-            ? { reason: "failed", message: "Your session expired. Sign in again to save." }
+            ? { reason: "failed", message: m(msg("Your session expired. Sign in again to save.")) }
             : status === 403
-              ? { reason: "failed", message: "This session can't change Warp's settings." }
+              ? { reason: "failed", message: m(msg("This session can't change Warp's settings.")) }
               : { reason: status >= 500 ? "unanswered" : "failed", message: answer };
   return AsyncResult.failure(Cause.fail(error));
 }

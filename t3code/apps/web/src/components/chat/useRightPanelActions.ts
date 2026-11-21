@@ -180,9 +180,11 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       .catch((error: unknown) => {
         toastManager.add({
           type: "error",
-          title: "Unable to restore Warp tabs",
+          title: m(msg("Unable to restore Warp tabs")),
           description:
-            error instanceof Error ? error.message : "Try again when the server is available.",
+            error instanceof Error
+              ? error.message
+              : m(msg("Try again when the server is available.")),
         });
       });
   });

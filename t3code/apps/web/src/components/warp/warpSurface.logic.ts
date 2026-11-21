@@ -10,22 +10,29 @@ import {
   US_SHIFTED_TO_UNSHIFTED_KEYS,
 } from "@t3tools/shared/keybindings";
 import { isAbsolutePath, workspaceRelativeFilePath } from "@t3tools/shared/path";
+import { msg } from "gt-react";
 
+import { m, type MessageResolver } from "../../i18n/messages";
 import { effectiveShortcutsForCommand } from "../../keybindings";
 
 // The iframe talks to the server that served this page, so a thread elsewhere would get a shell
 // on the wrong machine, in a folder that does not exist there
-export function warpDisabledReason(input: {
-  readonly threadEnvironmentId: EnvironmentId | null;
-  readonly primaryEnvironmentId: EnvironmentId | null;
-  readonly canOperateTerminal: boolean;
-}): string | null {
+export function warpDisabledReason(
+  input: {
+    readonly threadEnvironmentId: EnvironmentId | null;
+    readonly primaryEnvironmentId: EnvironmentId | null;
+    readonly canOperateTerminal: boolean;
+  },
+  resolve: MessageResolver = m,
+): string | null {
   if (
     input.threadEnvironmentId === null ||
     input.threadEnvironmentId !== input.primaryEnvironmentId
   )
-    return "Warp runs on the machine serving this page.";
-  if (!input.canOperateTerminal) return "Warp needs terminal access on this environment.";
+    return resolve(msg("Warp runs on the machine serving this page."));
+  if (!input.canOperateTerminal) {
+    return resolve(msg("Warp needs terminal access on this environment."));
+  }
   return null;
 }
 
