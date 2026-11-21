@@ -758,26 +758,29 @@
       };
       window.warpPanelResolvePaths = (cwd, candidatesJson) =>
         resolvePaths('/api/warp/resolve-paths', { cwd: String(cwd) }, candidatesJson, 5000);
-      // The host id and label from the last resolve through each SSH session's socket. The parent
-      // gets the id, never the socket path
+      // The host id and label from the last resolve per SSH socket and the hostname Warp gave the
+      // block, since one pane's socket serves `ssh a` then `ssh b`. The parent gets the id, never
+      // the socket path
       const sshHosts = new Map();
-      const rememberSshHost = (socketPath, answer) => {
-        sshHosts.set(socketPath, { host: answer.host, label: answer.label });
+      const sshHostKey = (socketPath, hostname) => `${socketPath}\n${hostname ?? ''}`;
+      const rememberSshHost = (key, answer) => {
+        sshHosts.set(key, { host: answer.host, label: answer.label });
         return answer.paths;
       };
       // Paths in a Warpified SSH session's output, checked on its host through its own connection
       window.warpPanelResolveRemotePaths = (remoteJson, cwd, candidatesJson) => {
-        const { socketPath, home } = JSON.parse(remoteJson);
+        const { socketPath, hostname, home } = JSON.parse(remoteJson);
         return resolvePaths(
           SSH_RESOLVE_URL,
-          { socketPath, cwd: String(cwd), home: home ?? null },
+          { socketPath, hostname: hostname ?? null, cwd: String(cwd), home: home ?? null },
           candidatesJson,
           10000,
-          (answer) => rememberSshHost(socketPath, answer),
+          (answer) => rememberSshHost(sshHostKey(socketPath, hostname), answer),
         );
       };
       window.warpPanelOpenRemoteFile = (remoteJson, path, line, column) => {
-        const { socketPath } = JSON.parse(remoteJson);
+        const { socketPath, hostname } = JSON.parse(remoteJson);
+        const key = sshHostKey(socketPath, hostname);
         const open = ({ host, label }) =>
           toParent({
             type: 'warp-open-remote-file',
@@ -787,20 +790,26 @@
             line: line ?? null,
             column: column ?? null,
           });
-        const known = sshHosts.get(socketPath);
+        const known = sshHosts.get(key);
         if (known) return open(known);
         // A link opened before any hover resolved through this socket asks for the host alone
         fetch(SSH_RESOLVE_URL, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ socketPath, cwd: '/', home: null, candidates: [] }),
+          body: JSON.stringify({
+            socketPath,
+            hostname: hostname ?? null,
+            cwd: '/',
+            home: null,
+            candidates: [],
+          }),
           cache: 'no-store',
           signal: AbortSignal.timeout(10000),
         })
           .then((response) => (response.ok ? response.json() : null))
           .then((answer) => {
             if (answer) {
-              rememberSshHost(socketPath, answer);
+              rememberSshHost(key, answer);
               open(answer);
             }
           })
