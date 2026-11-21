@@ -16,9 +16,14 @@ pub(super) enum CliTelemetryEvent {
         task_id: Option<String>,
         /// Which execution harness was selected (e.g. "oz", "claude").
         harness: String,
+        /// The `--harness-transport` the run asked for (`"acp"` or `"pty"`), when given. The
+        /// transport the run actually got is reported to the server separately.
+        requested_transport: Option<&'static str>,
     },
     /// Executing `warp agent run-ambient`
     AgentRunAmbient,
+    /// Executing `warp agent run-cloud-standby`
+    AgentRunCloudStandby,
     /// Executing `warp agent profile list`
     AgentProfileList,
     /// Executing `warp agent list`
@@ -45,6 +50,7 @@ pub(super) enum CliTelemetryEvent {
     EnvironmentGet,
     /// Executing `warp environment image list`
     EnvironmentImageList,
+    EnvironmentCheckout,
     /// Executing `warp mcp list`
     MCPList,
     /// Executing `warp model list`
@@ -76,15 +82,25 @@ pub(super) enum CliTelemetryEvent {
     /// Executing `warp run get <id> --conversation`
     RunConversationGet,
     /// Executing `warp run message watch`
-    RunMessageWatch { harness: &'static str },
+    RunMessageWatch {
+        harness: &'static str,
+    },
     /// Executing `warp run message send`
-    RunMessageSend { harness: &'static str },
+    RunMessageSend {
+        harness: &'static str,
+    },
     /// Executing `warp run message list`
-    RunMessageList { harness: &'static str },
+    RunMessageList {
+        harness: &'static str,
+    },
     /// Executing `warp run message read`
-    RunMessageRead { harness: &'static str },
+    RunMessageRead {
+        harness: &'static str,
+    },
     /// Executing `warp run message mark-delivered`
-    RunMessageMarkDelivered { harness: &'static str },
+    RunMessageMarkDelivered {
+        harness: &'static str,
+    },
     /// Executing `warp login`
     Login,
     /// Executing `warp logout`
@@ -142,11 +158,17 @@ pub(super) enum CliTelemetryEvent {
     /// Executing `warp harness-support ping`
     HarnessSupportPing,
     /// Executing `warp harness-support report-artifact`
-    HarnessSupportReportArtifact { artifact_type: &'static str },
+    HarnessSupportReportArtifact {
+        artifact_type: &'static str,
+    },
     /// Executing `warp harness-support notify-user`
     HarnessSupportNotifyUser,
+    /// Executing `warp harness-support wait-for-events`
+    HarnessSupportWaitForEvents,
     /// Executing `warp harness-support finish-task`
-    HarnessSupportFinishTask { success: bool },
+    HarnessSupportFinishTask {
+        success: bool,
+    },
     /// Executing `warp harness-support report-shutdown`
     HarnessSupportReportShutdown,
     /// Executing `warp runner list`
@@ -172,14 +194,17 @@ impl TelemetryEvent for CliTelemetryEvent {
                 has_environment,
                 task_id,
                 harness,
+                requested_transport,
             } => Some(json!({
                 "gui": gui,
                 "requested_mcp_servers": requested_mcp_servers,
                 "has_environment": has_environment,
                 "task_id": task_id,
                 "harness": harness,
+                "requested_transport": requested_transport,
             })),
             CliTelemetryEvent::AgentRunAmbient => None,
+            CliTelemetryEvent::AgentRunCloudStandby => None,
             CliTelemetryEvent::AgentProfileList => None,
             CliTelemetryEvent::AgentList => None,
             CliTelemetryEvent::AgentGet => None,
@@ -193,6 +218,7 @@ impl TelemetryEvent for CliTelemetryEvent {
             CliTelemetryEvent::EnvironmentUpdate => None,
             CliTelemetryEvent::EnvironmentGet => None,
             CliTelemetryEvent::EnvironmentImageList => None,
+            CliTelemetryEvent::EnvironmentCheckout => None,
             CliTelemetryEvent::MCPList => None,
             CliTelemetryEvent::ModelList => None,
             CliTelemetryEvent::MemoryStoreList => None,
@@ -247,6 +273,7 @@ impl TelemetryEvent for CliTelemetryEvent {
                 Some(json!({ "artifact_type": artifact_type }))
             }
             CliTelemetryEvent::HarnessSupportNotifyUser => None,
+            CliTelemetryEvent::HarnessSupportWaitForEvents => None,
             CliTelemetryEvent::HarnessSupportFinishTask { success } => {
                 Some(json!({ "success": success }))
             }
@@ -280,6 +307,9 @@ impl TelemetryEventDesc for CliTelemetryEventDiscriminants {
         match self {
             CliTelemetryEventDiscriminants::AgentRun => "CLI.Execute.Agent.Run",
             CliTelemetryEventDiscriminants::AgentRunAmbient => "CLI.Execute.Agent.RunAmbient",
+            CliTelemetryEventDiscriminants::AgentRunCloudStandby => {
+                "CLI.Execute.Agent.RunCloudStandby"
+            }
             CliTelemetryEventDiscriminants::AgentProfileList => "CLI.Execute.Agent.Profile.List",
             CliTelemetryEventDiscriminants::AgentList => "CLI.Execute.Agent.List",
             CliTelemetryEventDiscriminants::AgentGet => "CLI.Execute.Agent.Get",
@@ -294,6 +324,9 @@ impl TelemetryEventDesc for CliTelemetryEventDiscriminants {
             CliTelemetryEventDiscriminants::EnvironmentGet => "CLI.Execute.Environment.Get",
             CliTelemetryEventDiscriminants::EnvironmentImageList => {
                 "CLI.Execute.Environment.Image.List"
+            }
+            CliTelemetryEventDiscriminants::EnvironmentCheckout => {
+                "CLI.Execute.EnvironmentCheckout"
             }
             CliTelemetryEventDiscriminants::MCPList => "CLI.Execute.MCP.List",
             CliTelemetryEventDiscriminants::ModelList => "CLI.Execute.Model.List",
@@ -371,6 +404,9 @@ impl TelemetryEventDesc for CliTelemetryEventDiscriminants {
             CliTelemetryEventDiscriminants::HarnessSupportNotifyUser => {
                 "CLI.Execute.HarnessSupport.NotifyUser"
             }
+            CliTelemetryEventDiscriminants::HarnessSupportWaitForEvents => {
+                "CLI.Execute.HarnessSupport.WaitForEvents"
+            }
             CliTelemetryEventDiscriminants::HarnessSupportFinishTask => {
                 "CLI.Execute.HarnessSupport.FinishTask"
             }
@@ -389,6 +425,9 @@ impl TelemetryEventDesc for CliTelemetryEventDiscriminants {
             CliTelemetryEventDiscriminants::AgentRun => "Ran an agent from the Warp CLI",
             CliTelemetryEventDiscriminants::AgentRunAmbient => {
                 "Ran an ambient agent from the Warp CLI"
+            }
+            CliTelemetryEventDiscriminants::AgentRunCloudStandby => {
+                "Prepared a pre-warmed cloud sandbox from the Warp CLI"
             }
             CliTelemetryEventDiscriminants::AgentProfileList => {
                 "Listed agent profiles from the Warp CLI"
@@ -416,6 +455,9 @@ impl TelemetryEventDesc for CliTelemetryEventDiscriminants {
             }
             CliTelemetryEventDiscriminants::EnvironmentImageList => {
                 "Listed available base images from the Warp CLI"
+            }
+            CliTelemetryEventDiscriminants::EnvironmentCheckout => {
+                "Prepared structured environment checkouts"
             }
             CliTelemetryEventDiscriminants::MCPList => "Listed MCP servers from the Warp CLI",
             CliTelemetryEventDiscriminants::ModelList => "Listed models from the Warp CLI",
@@ -535,6 +577,9 @@ impl TelemetryEventDesc for CliTelemetryEventDiscriminants {
             CliTelemetryEventDiscriminants::HarnessSupportNotifyUser => {
                 "Sent a user notification via harness-support from the Warp CLI"
             }
+            CliTelemetryEventDiscriminants::HarnessSupportWaitForEvents => {
+                "Registered an event wait via harness-support from the Warp CLI"
+            }
             CliTelemetryEventDiscriminants::HarnessSupportFinishTask => {
                 "Reported task completion via harness-support from the Warp CLI"
             }
@@ -556,6 +601,7 @@ impl TelemetryEventDesc for CliTelemetryEventDiscriminants {
             Self::HarnessSupportPing
             | Self::HarnessSupportReportArtifact
             | Self::HarnessSupportNotifyUser
+            | Self::HarnessSupportWaitForEvents
             | Self::HarnessSupportFinishTask => EnablementState::Flag(FeatureFlag::AgentHarness),
             Self::ArtifactUpload | Self::ArtifactGet | Self::ArtifactDownload => {
                 EnablementState::Flag(FeatureFlag::ArtifactCommand)

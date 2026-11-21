@@ -1,5 +1,6 @@
 pub mod api_keys;
 pub mod codebase_context_config;
+pub mod execution_config;
 pub mod free_available_models;
 pub mod get_ai_conversation_format;
 pub mod get_ai_credit_availability;
@@ -35,6 +36,7 @@ pub mod suggest_cloud_environment_image;
 pub mod sync_merkle_tree;
 pub mod task_attachments;
 pub mod task_git_credentials;
+pub mod task_restricted_git_credentials;
 pub mod task_secrets;
 pub mod tui_onboarding_markers;
 pub mod user_github_info;

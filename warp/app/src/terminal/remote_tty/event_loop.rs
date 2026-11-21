@@ -22,6 +22,7 @@ use websocket::{Message, Sink, Stream, WebSocket, WebsocketMessage as _};
 
 use crate::settings::SshSettings;
 use crate::terminal::bootstrap::init_shell_script_for_shell;
+use crate::terminal::event::ObservedExitStatus;
 use crate::terminal::event_listener::ChannelEventListener;
 use crate::terminal::model::ansi::Processor;
 use crate::terminal::model::session::SessionId;
@@ -513,7 +514,9 @@ impl EventLoop {
             }
             // The PTY host ends the shell (the pane was closed for good).
             EventLoopMessage::Shutdown => Some(Outgoing::Text(r#"{"close":true}"#.to_owned())),
-            EventLoopMessage::ChildExited | EventLoopMessage::Disconnect => None,
+            EventLoopMessage::ShutdownForReplacement
+            | EventLoopMessage::ChildExited
+            | EventLoopMessage::Disconnect => None,
         }
     }
 
@@ -559,7 +562,9 @@ impl EventLoop {
                 // As on desktop: the pane closes (or shows the exit banner) once its shell ends.
                 self.terminal_model
                     .lock()
-                    .exit(ExitReason::ShellProcessExited);
+                    .exit(ExitReason::ShellProcessExited {
+                        status: ObservedExitStatus::Code(code),
+                    });
             }
             Ok(HostControl::ThreadClosed) => {
                 log::info!("Remote shell closed with its thread");

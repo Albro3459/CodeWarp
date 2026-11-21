@@ -7,6 +7,7 @@ use instant::Instant;
 use parking_lot::Mutex;
 use persistence::model::{AgentConversationData, ChargedUsageTotals, ConversationUsageMetadata};
 use warp_cli::agent::Harness;
+use warp_core::execution_mode::{AppExecutionMode, ExecutionMode};
 use warp_core::features::FeatureFlag;
 use warpui::{App, EntityId, ModelHandle, SingletonEntity};
 
@@ -43,6 +44,7 @@ use crate::auth::AuthStateProvider;
 use crate::cloud_object::{Owner, Revision, ServerMetadata, ServerPermissions};
 use crate::server::ids::ServerId;
 use crate::server::server_api::presigned_upload::HttpStatusError;
+use crate::server::team_scope::RequestTeamScope;
 use crate::test_util::ai_agent_tasks::{create_api_task, create_message};
 use crate::test_util::settings::initialize_history_persistence_for_tests;
 use crate::workspace::{WorkspaceAction, WorkspaceRegistry};
@@ -750,6 +752,27 @@ fn create_test_model() -> AgentConversationsModel {
 }
 
 #[test]
+fn filter_fetch_skips_sdk_runs() {
+    App::test((), |mut app| async move {
+        app.add_singleton_model(|ctx| AppExecutionMode::new(ExecutionMode::Sdk, false, ctx));
+        let model = app.add_singleton_model(|_| create_test_model());
+
+        // No ServerApiProvider is installed, so trying to create a request would panic.
+        model.update(&mut app, |model, ctx| {
+            model.fetch_tasks_for_filters(
+                &AgentManagementFilters {
+                    owners: OwnerFilter::All,
+                    ..Default::default()
+                },
+                "user-a",
+                RequestTeamScope::from_scope(&TeamlessScopeForTest),
+                ctx,
+            );
+        });
+    });
+}
+
+#[test]
 fn local_conversation_sync_finishes_initial_load_without_starting_cloud_load() {
     App::test((), |mut app| async move {
         let _interactive_management_guard =
@@ -1002,7 +1025,7 @@ fn create_server_conversation_metadata(
             context_window_usage: 0.0,
             credits_spent: 0.0,
             platform_credits_spent: 0.0,
-            total_provider_cost_in_cents: None,
+            total_billed_cost_in_cents: None,
             credits_spent_for_last_block: None,
             charged_usage_for_last_block: None,
             total_charged_usage: None,

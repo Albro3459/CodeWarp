@@ -5,7 +5,7 @@ use std::sync::Arc;
 use parking_lot::FairMutex;
 use pathfinder_geometry::vector::Vector2F;
 use settings::Setting as _;
-use warpui::{AppContext, SingletonEntity};
+use warpui::{AppContext, ModelContext, SingletonEntity};
 
 use super::event_listener::ChannelEventListener;
 use super::model::block::BlockSize;
@@ -20,6 +20,7 @@ use crate::ai::blocklist::telemetry_banner::should_collect_ai_ugc_telemetry;
 use crate::appearance::Appearance;
 use crate::pane_group::pane::DetachType;
 use crate::settings::{BlockVisibilitySettings, DebugSettings, InputModeSettings};
+use crate::terminal::shell_recovery::{CloudShellRecoveryRequest, ShellReplacementRequest};
 
 pub trait TerminalManager: Any {
     /// Returns the backing terminal model.
@@ -36,6 +37,29 @@ pub trait TerminalManager: Any {
     /// Closes the connection to a shell that keeps running without this terminal, for good. Only
     /// remote PTYs have one.
     fn disconnect(&self, _app: &mut AppContext) {}
+
+    fn recover_cloud_shell(
+        &mut self,
+        _request: CloudShellRecoveryRequest,
+        _ctx: &mut ModelContext<Box<dyn TerminalManager>>,
+    ) -> bool {
+        false
+    }
+
+    fn replace_shell(
+        &mut self,
+        _request: ShellReplacementRequest,
+        _ctx: &mut ModelContext<Box<dyn TerminalManager>>,
+    ) -> anyhow::Result<()> {
+        anyhow::bail!("this terminal does not support shell replacement")
+    }
+
+    fn on_session_bootstrapped(
+        &mut self,
+        _session_id: crate::terminal::model::session::SessionId,
+        _ctx: &mut ModelContext<Box<dyn TerminalManager>>,
+    ) {
+    }
 
     /// Returns this [`TerminalManager`] as an [`Any`], to support downcasting.
     fn as_any(&self) -> &dyn Any;

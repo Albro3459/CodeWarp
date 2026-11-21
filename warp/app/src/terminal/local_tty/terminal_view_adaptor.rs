@@ -23,7 +23,9 @@ use session_sharing_protocol::sharer::{
 use warp_core::execution_mode::AppExecutionMode;
 use warp_core::send_telemetry_from_ctx;
 use warp_errors::report_error;
-use warpui::{AppContext, ModelHandle, SingletonEntity, ViewContext, ViewHandle, WindowId};
+use warpui::{
+    AppContext, ModelContext, ModelHandle, SingletonEntity, ViewContext, ViewHandle, WindowId,
+};
 
 use super::terminal_manager::{TerminalManager, TerminalSurfaceInit, TerminalSurfaceResult};
 use crate::NetworkStatus;
@@ -134,6 +136,24 @@ fn accept_agent_prompt(
     participant_id: ParticipantId,
     ctx: &mut AppContext,
 ) {
+    // warp-server-injected follow-ups carry the query itself. Viewer-typed prompts and older
+    // relays leave it unset; those are attributed to the viewer from presence so the server
+    // never records them as the sharer's own input. A payload that does not decode is sent
+    // with an explicit unavailable origin and falls back to `prompt` + `attachments`.
+    let base = match request.user_query_b64.as_deref() {
+        Some(encoded) => BaseUserQuery::decode_b64(encoded)
+            .unwrap_or_else(|| BaseUserQuery::unattributed("user_query_unavailable")),
+        None => {
+            let presence = terminal_view
+                .as_ref(ctx)
+                .shared_session_presence_manager()
+                .map(|manager| manager.as_ref(ctx));
+            let profile =
+                presence.and_then(|presence| presence.participant_profile(&participant_id));
+            BaseUserQuery::for_viewer(profile)
+        }
+    };
+
     let terminal_view_id = terminal_view.id();
     let has_active_cli_agent = CLIAgentSessionsModel::as_ref(ctx)
         .session(terminal_view_id)
@@ -146,7 +166,7 @@ fn accept_agent_prompt(
         // strategies are applied. Bypasses the rich-input-UI side effects
         // (telemetry, draft clear, editor buffer clear, pending-image consumption).
         terminal_view.update(ctx, |view, ctx| {
-            view.submit_text_to_cli_agent_pty(request.prompt.clone(), ctx);
+            view.submit_text_to_cli_agent_pty(base.format_third_party_prompt(&request.prompt), ctx);
         });
         return;
     }
@@ -173,31 +193,13 @@ fn accept_agent_prompt(
             queue.queue(
                 task_id,
                 QueuedCliHarnessPrompt {
-                    prompt: request.prompt.clone(),
+                    prompt: base.format_third_party_prompt(&request.prompt),
                     participant_id: participant_id.clone(),
                 },
             );
         });
         return;
     }
-
-    // warp-server-injected follow-ups carry the query itself. Viewer-typed prompts and older
-    // relays leave it unset; those are attributed to the viewer from presence so the server
-    // never records them as the sharer's own input. A payload that does not decode is sent
-    // with an explicit unavailable origin and falls back to `prompt` + `attachments`.
-    let base = match request.user_query_b64.as_deref() {
-        Some(encoded) => BaseUserQuery::decode_b64(encoded)
-            .unwrap_or_else(|| BaseUserQuery::unattributed("user_query_unavailable")),
-        None => {
-            let presence = terminal_view
-                .as_ref(ctx)
-                .shared_session_presence_manager()
-                .map(|manager| manager.as_ref(ctx));
-            let profile =
-                presence.and_then(|presence| presence.participant_profile(&participant_id));
-            BaseUserQuery::for_viewer(profile)
-        }
-    };
 
     // Execute the agent prompt in the Oz-harness case.
     terminal_view.update(ctx, |view, ctx| {
@@ -1193,6 +1195,21 @@ impl TerminalManager<TerminalView> {
                     );
                 });
             }
+            NetworkEvent::ReconnectLimitReached { reason } => {
+                Self::shared_session_terminated(
+                    &terminal_view,
+                    shared_session_model_clone.clone(),
+                    model.clone(),
+                    ctx,
+                );
+
+                terminal_view.update(ctx, |view, ctx| {
+                    view.show_persistent_toast(reason.to_string(), ToastFlavor::Error, ctx);
+                    ctx.emit(TerminalViewEvent::SharedSessionFailed {
+                        reason: reason.to_string(),
+                    });
+                });
+            }
             NetworkEvent::ControlActionRequested {
                 participant_id,
                 request_id,
@@ -1245,12 +1262,17 @@ impl TerminalManager<TerminalView> {
                     ControlAction::CancelConversation {
                         server_conversation_token,
                     } => {
-                        terminal_view.update(ctx, |view, ctx| {
+                        let cancelled = terminal_view.update(ctx, |view, ctx| {
                             view.handle_shared_session_cancel_action(
                                 *server_conversation_token,
                                 ctx,
-                            );
+                            )
                         });
+                        if !cancelled {
+                            log::info!(
+                                "event=control_action_ignored request_id={request_id:?} reason=no_turn_in_progress"
+                            );
+                        }
                     }
                 }
             }
@@ -2205,6 +2227,28 @@ impl TerminalManager<TerminalView> {
 impl TerminalManagerTrait for TerminalManager<TerminalView> {
     fn model(&self) -> Arc<FairMutex<TerminalModel>> {
         self.model.clone()
+    }
+    fn recover_cloud_shell(
+        &mut self,
+        request: crate::terminal::shell_recovery::CloudShellRecoveryRequest,
+        ctx: &mut ModelContext<Box<dyn TerminalManagerTrait>>,
+    ) -> bool {
+        TerminalManager::recover_cloud_shell(self, request, ctx)
+    }
+    fn replace_shell(
+        &mut self,
+        request: crate::terminal::shell_recovery::ShellReplacementRequest,
+        ctx: &mut ModelContext<Box<dyn TerminalManagerTrait>>,
+    ) -> anyhow::Result<()> {
+        TerminalManager::replace_shell(self, request, ctx)
+    }
+
+    fn on_session_bootstrapped(
+        &mut self,
+        session_id: crate::terminal::model::session::SessionId,
+        ctx: &mut ModelContext<Box<dyn TerminalManagerTrait>>,
+    ) {
+        TerminalManager::on_session_bootstrapped(self, session_id, ctx);
     }
 
     fn on_view_detached(
