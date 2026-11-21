@@ -118,6 +118,7 @@ T3 serves `/api/warp/bundle/*` and the host page itself, from a configured bundl
 - Effect's `HttpStaticServer` already handles the wasm MIME type, ETag and 304. A small branch serves the `.br` copy with `Content-Encoding: br` when the browser accepts brotli, and `X-Decoded-Length` from the raw file's size. T3's compression middleware skips any response that already has a `Content-Encoding`, and compresses the rest (brotli first, then gzip), wasm included.
 - The bundle is built from `warp/` with the `release-wasm` profile and `remote_tty`, then `wasm-opt -Os --strip-debug --strip-producers`, then brotli copies of the wasm and fallback fonts. About 50 MB of wasm before brotli. The raw files stay next to the `.br` copies. `panelwarp/scripts/package.sh` deletes the raw wasm, so the build step here does not reuse it as is.
 - The host page keeps its Cache Storage copy, so a second load reads no wasm from the network.
+- T3 fills in a bundle version from the size and time of `warp.js` and the wasm, and the page puts it in both URLs. A cache in front of T3 may not honor `no-cache` (Cloudflare turns it into a 4 hour max-age), and a `warp.js` from an older build fails against a newer wasm.
 - The page and bundle load even after the daemon has exited for being idle. Nothing large is committed or copied into T3's web build.
 
 ### 7. T3's host page
@@ -127,7 +128,7 @@ A new `panelwarp/media/t3-host.html`. It keeps host.html's generic part (loader,
 - It never calls `localStorage.clear()`. host.html does that on every settings snapshot, which on T3's origin would wipe T3's own state. T3's page replaces only the `warp:*` keys.
 - It drops the VS Code workarounds: the clipboard and `window.open` overrides, the Cmd+V intercept, the `Notification` override, and the AI, agents, confirm and file hooks only the extension answers. Some of those wait up to 60 s for an answer that would never come. Same-origin clipboard and links work natively.
 - **What Warp needs before it starts.** Warp reads `shell=` from the URL to pick its bootstrap, and the first pane must open in the thread's folder.
-  - The shell kind and path: T3 writes them into the page when it serves it, from the environment's `$SHELL`. This works from step 2 on.
+  - The shell kind and path: T3 writes them into the page when it serves it, from T3's terminal shell setting (`T3CODE_TERMINAL_SHELL`) when Warp supports it, else the environment's `$SHELL`. This works from step 2 on.
   - The cwd: the parent sends `warp-thread` as soon as the iframe asks, since it already has the thread.
   - The settings: the page fetches them itself (decision 10). Only these can arrive late. Until the settings route exists, the page starts from the keys it has without waiting. Empty entries would mean "replace with nothing" and wipe them on every load, so the server sends `null` while it has no files.
 - It builds `#pty_url=` from `location`: `wss:` on https, the `/api/warp/pty` path, the shell, and `default_cwd`.

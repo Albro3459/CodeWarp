@@ -8,6 +8,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as ServerConfig from "../config.ts";
 import * as WarpHost from "./WarpHost.ts";
@@ -23,9 +24,14 @@ const makeDirs = Effect.gen(function* () {
   return { bundleDir, panelwarpDir, pagePath: path.join(panelwarpDir, "media", "t3-host.html") };
 });
 
-const makeHost = (env: Record<string, string>, start?: WarpHost.StartPtyHost) =>
+const makeHost = (
+  env: Record<string, string>,
+  start?: WarpHost.StartPtyHost,
+  processEnv: NodeJS.ProcessEnv = {},
+) =>
   WarpHost.make(start).pipe(
     Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown(env)),
+    Effect.provideService(HostProcess.Environment, processEnv),
   );
 
 it.layer(
@@ -127,9 +133,10 @@ it.layer(
     }),
   );
 
-  it.effect("writes the shell and settings files into the host page, escaped for a script", () =>
+  it.effect("writes the host page config, escaped for a script", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
       const { stateDir } = yield* ServerConfig.ServerConfig;
       const settingsFiles = JSON.stringify({
         "settings.toml": `${stateDir}/warp/settings/settings.toml`,
@@ -140,12 +147,20 @@ it.layer(
         pagePath,
         '<script type="application/json" id="warp-t3-config">__WARP_T3_CONFIG__</script>',
       );
-      const page = (shell: string) =>
-        makeHost({
-          T3CODE_WARP_BUNDLE_DIR: bundleDir,
-          T3CODE_PANELWARP_DIR: panelwarpDir,
-          SHELL: shell,
-        }).pipe(Effect.flatMap((host) => host.hostPage));
+      const binDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-warp-host-bin-" });
+      for (const name of ["bash", "fish", "nu"]) {
+        yield* fs.writeFileString(path.join(binDir, name), "#!/bin/sh\n");
+        yield* fs.chmod(path.join(binDir, name), 0o755);
+      }
+      const page = (shell: string, terminalShell?: string, envPath = binDir) =>
+        makeHost(
+          { T3CODE_WARP_BUNDLE_DIR: bundleDir, T3CODE_PANELWARP_DIR: panelwarpDir, SHELL: shell },
+          undefined,
+          {
+            PATH: envPath,
+            ...(terminalShell === undefined ? {} : { T3CODE_TERMINAL_SHELL: terminalShell }),
+          },
+        ).pipe(Effect.flatMap((host) => host.hostPage));
 
       expect(yield* page("/opt/homebrew/bin/fish")).toBe(
         `<script type="application/json" id="warp-t3-config">{"shell":"fish","shellPath":"/opt/homebrew/bin/fish","settingsFiles":${settingsFiles}}</script>`,
@@ -154,6 +169,39 @@ it.layer(
       expect(yield* page("/tmp/</script><b>/bash")).toContain(
         '{"shell":"bash","shellPath":"/tmp/\\u003c/script>\\u003cb>/bash",',
       );
+
+      // T3's terminal shell setting, when Warp supports it and it resolves
+      expect(yield* page("/bin/zsh", path.join(binDir, "bash"))).toContain(
+        `{"shell":"bash","shellPath":"${binDir}/bash",`,
+      );
+      expect(yield* page("/bin/zsh", "fish")).toContain(
+        `{"shell":"fish","shellPath":"${binDir}/fish",`,
+      );
+      expect(yield* page("/bin/bash", path.join(binDir, "nu"))).toContain(
+        '{"shell":"bash","shellPath":"/bin/bash",',
+      );
+      expect(yield* page("/bin/bash", path.join(binDir, "missing", "fish"))).toContain(
+        '{"shell":"bash","shellPath":"/bin/bash",',
+      );
+      expect(yield* page("/bin/bash", "  ")).toContain('{"shell":"bash","shellPath":"/bin/bash",');
+      // A relative PATH entry finds fish at a relative path, which the PTY host can't start
+      expect(yield* page("/bin/bash", "fish", path.relative(process.cwd(), binDir))).toContain(
+        '{"shell":"bash","shellPath":"/bin/bash",',
+      );
+
+      // Each build of warp.js or the wasm gets a new version
+      const wasmDir = path.join(bundleDir, "assets", "client", "wasm");
+      yield* fs.makeDirectory(wasmDir, { recursive: true });
+      // Node reads a numeric time in seconds
+      const writeBundleFile = (name: string, content: string, mtimeSeconds: number) =>
+        fs
+          .writeFileString(path.join(wasmDir, name), content)
+          .pipe(Effect.andThen(fs.utimes(path.join(wasmDir, name), mtimeSeconds, mtimeSeconds)));
+      yield* writeBundleFile("warp.js", "old", 1);
+      yield* writeBundleFile("warp_bg.wasm", "wasm", 2);
+      expect(yield* page("/bin/zsh")).toContain(',"bundleVersion":"3-3e8-4-7d0"}');
+      yield* writeBundleFile("warp.js", "newer", 3);
+      expect(yield* page("/bin/zsh")).toContain(',"bundleVersion":"5-bb8-4-7d0"}');
     }),
   );
 

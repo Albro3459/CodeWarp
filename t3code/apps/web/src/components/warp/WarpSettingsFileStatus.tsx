@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { T, Var } from "gt-react";
 
 import { fileSaveKey, type FileSaveTarget } from "../files/fileSaveSessions";
 import { Button } from "../ui/button";
@@ -23,7 +24,7 @@ export default function WarpSettingsFileStatus({
   if (isWaitingForWarp) {
     return (
       <div role="status" className="shrink-0 border-b px-3 py-1.5 text-2xs text-muted-foreground">
-        Open Warp in this tab to edit this file.
+        <T>Open Warp in this tab to edit this file.</T>
       </div>
     );
   }
@@ -36,25 +37,29 @@ export default function WarpSettingsFileStatus({
       {error.reason === "conflict" ? (
         <>
           <span className="min-w-0 flex-1">
-            Not saved: this file changed since you started editing.
+            <T>Not saved: this file changed since you started editing.</T>
           </span>
           <Button
             variant="warning-outline"
             size="micro"
             onClick={() => reloadWarpSettingsFile(target, error.current)}
           >
-            Discard my edits
+            <T>Discard my edits</T>
           </Button>
           <Button
             variant="warning-outline"
             size="micro"
             onClick={() => overwriteWarpSettingsFile(target, error.current)}
           >
-            Save mine over it
+            <T>Save mine over it</T>
           </Button>
         </>
       ) : (
-        <span className="min-w-0 flex-1 break-words">Not saved: {error.message}</span>
+        <span className="min-w-0 flex-1 break-words">
+          <T>
+            Not saved: <Var>{error.message}</Var>
+          </T>
+        </span>
       )}
     </div>
   );

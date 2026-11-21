@@ -130,7 +130,7 @@ fnm exec --using 26.13.1 node /Users/alexbrodsky/GitHub/t3-code-warp/bench/stage
   control --run-file "$stage2_run" --command check
 ```
 
-The runtime check uses the proxy origin and its own paired session. It checks anonymous routes/upgrades, scoped denial, browser-session pairing, revocation closing live PTY/settings sockets, custom web/JS/brotli wasm MIME/decoded length/ETag revalidation, compression disabled, shell input, proxy reconnect, bounded output/Ctrl-C while T3 stays responsive, and shell survival across a runner-owned source server restart. The T3 socket protocol version comes from that isolated environment's descriptor. Results go to `functional-results.json`, including partial results on failure. Run this before the manual browser pass. It consumes one of the three allowed server restarts. A new serve run resets the budget with a fresh sandbox.
+The runtime check uses the proxy origin and its own paired session. It checks anonymous routes/upgrades, scoped denial and another origin's use of the session cookie on every Warp route and socket, browser-session pairing, revocation closing live PTY/settings sockets, custom web/JS/brotli wasm MIME/decoded length/ETag revalidation, compression disabled, shell input, proxy reconnect, bounded output/Ctrl-C while T3 stays responsive, and shell survival across a runner-owned source server restart. The T3 socket protocol version comes from that isolated environment's descriptor. Results go to `functional-results.json`, including partial results on failure. Run this before the manual browser pass. It consumes one of the three allowed server restarts. A new serve run resets the budget with a fresh sandbox.
 
 | Control command | Effect |
 | --- | --- |

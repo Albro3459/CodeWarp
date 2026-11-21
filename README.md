@@ -4,7 +4,7 @@ Warp as a surface in T3 Code. This repo holds the three codebases the work chang
 
 | Folder | What | Imported from | Licence |
 | --- | --- | --- | --- |
-| `t3code/` | T3 Code | `pingdotgg/t3code`, tag `v0.1.10` (`7d32075`) | MIT |
+| `t3code/` | T3 Code | `pingdotgg/t3code`, tag `v0.1.11` (`59651c1`) | MIT |
 | `warp/` | Warp, the terminal app that builds to wasm | `warpdotdev/warp` at `c75f182`, with the 75 panelwarp patches applied on top as commits | AGPL-3.0, some crates MIT |
 | `panelwarp/` | PTY host, page host and VS Code extension | `Albro3459/panelwarp`, branch `dev` (`be26673`) | AGPL-3.0 |
 | `bench/` | Harness that measures Warp in a browser page | | |
@@ -65,6 +65,14 @@ T3 Code, to a new release tag:
 ```sh
 git fetch --depth 1 upstream-t3 refs/tags/v0.1.10:refs/upstream/t3code/v0.1.10
 git subtree merge --prefix=t3code --squash refs/upstream/t3code/v0.1.10
+```
+
+Warp's UI strings have keys in T3's translation catalogs (`t3code/apps/web/src/i18n/translations/*.json`). When those files conflict, take upstream's copies and regenerate them, which adds the Warp keys back with English values:
+
+```sh
+git checkout --theirs -- t3code/apps/web/src/i18n/translations
+(cd t3code/apps/web && vp run i18n:generate)
+(cd t3code && vp run i18n:check)
 ```
 
 Warp, to a newer upstream commit:

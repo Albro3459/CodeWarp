@@ -341,9 +341,9 @@
       },
       resources: performance
         .getEntriesByType('resource')
-        .filter((entry) => /warp(_bg\.wasm|\.js)$/.test(entry.name))
+        .filter((entry) => /warp(_bg\.wasm|\.js)(\?|$)/.test(entry.name))
         .map((entry) => ({
-          name: entry.name.split('/').pop(),
+          name: new URL(entry.name).pathname.split('/').pop(),
           start: entry.startTime,
           responseStart: entry.responseStart,
           responseEnd: entry.responseEnd,

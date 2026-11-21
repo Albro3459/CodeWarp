@@ -12,6 +12,8 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Mime from "effect/http/Mime";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 
 import type { PaneTransfer } from "./WarpLayout.ts";
 
@@ -148,20 +150,28 @@ const sendControl = (url: URL, message: string) =>
     return Effect.sync(() => socket.terminate());
   });
 
+// Mirrors panelwarp's `shellLaunch`: Warp supports zsh, bash and fish
+const warpShell = (shellPath: string | undefined) => {
+  const name = (shellPath ?? "").replace(/^.*\//, "").replace(/^-/, "");
+  return shellPath && (name === "zsh" || name === "bash" || name === "fish")
+    ? { shell: name, shellPath }
+    : undefined;
+};
+
 /**
- * The shell mirrors panelwarp's `shellLaunch`: Warp supports zsh, bash and fish. The settings
- * files' paths go with the page's requests to open them in T3's file editor.
+ * T3's terminal shell setting wins when Warp supports it, then `$SHELL`. The settings files'
+ * paths go with the page's requests to open them in T3's file editor.
  */
 const hostPageConfig = (
+  terminalShell: string | undefined,
   shell: string | undefined,
   settingsFiles: Record<SettingsFileName, string>,
+  bundleVersion: string | undefined,
 ) => {
-  const name = (shell ?? "").replace(/^.*\//, "").replace(/^-/, "");
   const config = {
-    ...(shell && (name === "zsh" || name === "bash" || name === "fish")
-      ? { shell: name, shellPath: shell }
-      : { shell: "zsh", shellPath: "/bin/zsh" }),
+    ...(warpShell(terminalShell) ?? warpShell(shell) ?? { shell: "zsh", shellPath: "/bin/zsh" }),
     settingsFiles,
+    bundleVersion,
   };
   // Sits inside a <script> element
   return JSON.stringify(config).replaceAll("<", "\\u003c");
@@ -179,11 +189,16 @@ export const make = Effect.fn("WarpHost.make")(function* (
   const rawBundleDir = yield* Config.String("T3CODE_WARP_BUNDLE_DIR").pipe(Config.option);
   const rawPanelwarpDir = yield* Config.String("T3CODE_PANELWARP_DIR").pipe(Config.option);
   const shell = yield* Config.String("SHELL").pipe(Config.option);
+  // The live env, like T3's own terminals. Config keeps a copy from before fixPath adds the login
+  // shell's PATH
+  const processEnv = yield* HostProcess.Environment;
+  const platform = yield* HostProcess.Platform;
+  const resolveExecutable = yield* SpawnExecutableResolution;
   const detachTimeoutMs = yield* Config.Int("T3CODE_WARP_DETACH_TIMEOUT_MS").pipe(Config.option);
-  const pageConfig = hostPageConfig(Option.getOrUndefined(shell), {
+  const settingsFiles = {
     "settings.toml": settingsFilePath(path, stateDir, "settings.toml"),
     "keybindings.yaml": settingsFilePath(path, stateDir, "keybindings.yaml"),
-  });
+  };
 
   const isDirectory = (dir: string) =>
     fileSystem.stat(dir).pipe(
@@ -203,12 +218,43 @@ export const make = Effect.fn("WarpHost.make")(function* (
     return { bundleDir, panelwarpDir };
   });
 
+  const mtime = (info: FileSystem.File.Info) =>
+    Option.getOrElse(
+      Option.map(info.mtime, (date) => date.getTime()),
+      () => 0,
+    );
+
+  // Changes with each build. The page puts it in the URLs of warp.js and its wasm, so a cache
+  // can't pair a warp.js from an older build with a newer wasm (Cloudflare turns our no-cache
+  // into a 4 hour max-age)
+  const bundleVersion = (bundleDir: string) =>
+    Effect.forEach(["warp.js", "warp_bg.wasm"], (name) =>
+      fileSystem
+        .stat(path.join(bundleDir, "assets", "client", "wasm", name))
+        .pipe(Effect.map((info) => `${info.size.toString(16)}-${mtime(info).toString(16)}`)),
+    ).pipe(
+      Effect.map((parts) => parts.join("-")),
+      Effect.orElseSucceed(() => undefined),
+    );
+
   const hostPage = Effect.gen(function* () {
-    const { panelwarpDir } = yield* paths;
+    const { bundleDir, panelwarpDir } = yield* paths;
     const html = yield* fileSystem
       .readFileString(path.join(panelwarpDir, "media", "t3-host.html"))
       .pipe(Effect.mapError(() => new WarpNotConfiguredError()));
-    return html.replaceAll(CONFIG_TOKEN, () => pageConfig);
+    // Resolved like T3's own terminals. The PTY host starts shells in the thread's folder, so a
+    // relative result would break every tab
+    const configuredShell = processEnv.T3CODE_TERMINAL_SHELL?.trim();
+    const resolvedShell = configuredShell
+      ? resolveExecutable(configuredShell, platform, processEnv)
+      : undefined;
+    const config = hostPageConfig(
+      resolvedShell && path.isAbsolute(resolvedShell) ? resolvedShell : undefined,
+      Option.getOrUndefined(shell),
+      settingsFiles,
+      yield* bundleVersion(bundleDir),
+    );
+    return html.replaceAll(CONFIG_TOKEN, () => config);
   }).pipe(Effect.withSpan("WarpHost.hostPage"));
 
   // A file inside root after resolving symlinks, or undefined
@@ -220,11 +266,6 @@ export const make = Effect.fn("WarpHost.make")(function* (
       ? { path: real.value, info: info.value }
       : undefined;
   });
-  const mtime = (info: FileSystem.File.Info) =>
-    Option.getOrElse(
-      Option.map(info.mtime, (date) => date.getTime()),
-      () => 0,
-    );
 
   const bundleFile = Effect.fn("WarpHost.bundleFile")(function* (
     relativePath: string,

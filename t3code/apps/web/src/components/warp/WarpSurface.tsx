@@ -1,4 +1,5 @@
 import type { ResolvedKeybindingsConfig, ScopedThreadRef } from "@t3tools/contracts";
+import { msg, T, useMessages } from "gt-react";
 import { TerminalSquare } from "lucide-react";
 import { use, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 
@@ -20,9 +21,9 @@ import {
 import { warpRoutedShortcuts } from "./warpSurface.logic";
 
 const STATUS_MESSAGES: Partial<Record<WarpFrameStatus, string>> = {
-  "not-configured": "This server has no Warp bundle configured.",
-  "not-allowed": "This session cannot open Warp. It needs terminal access.",
-  failed: "Could not reach Warp on this server.",
+  "not-configured": msg("This server has no Warp bundle configured."),
+  "not-allowed": msg("This session cannot open Warp. It needs terminal access."),
+  failed: msg("Could not reach Warp on this server."),
 };
 // The sheet's slide-in moves the slot without resizing anything, so follow it frame by frame
 const FOLLOW_SETTLED_FRAMES = 4;
@@ -57,6 +58,7 @@ export default function WarpSurface(props: {
 }) {
   const { threadRef, isDraft, cwd, keybindings, disabledReason } = props;
   const threadKey = threadRef.threadId;
+  const messages = useMessages();
   const background = use(BackgroundThreadContext);
   const status = useSyncExternalStore(subscribeWarpFrame, getWarpFrameStatus);
   const shown = props.visible && !background && disabledReason === null && status === "ready";
@@ -164,7 +166,8 @@ export default function WarpSurface(props: {
     setWarpRoutedKeys(warpRoutedShortcuts(keybindings, navigator.platform));
   }, [keybindings]);
 
-  const message = disabledReason ?? STATUS_MESSAGES[status];
+  const statusMessage = STATUS_MESSAGES[status];
+  const message = disabledReason ?? (statusMessage ? messages(statusMessage) : undefined);
   return (
     <div ref={attachSlot} data-warp-slot data-testid="warp-slot" className="flex min-h-0 flex-1">
       {message ? (
@@ -173,7 +176,9 @@ export default function WarpSurface(props: {
             <TerminalSquare />
           </EmptyMedia>
           <EmptyHeader>
-            <EmptyTitle>Warp unavailable</EmptyTitle>
+            <EmptyTitle>
+              <T>Warp unavailable</T>
+            </EmptyTitle>
             <EmptyDescription>{message}</EmptyDescription>
           </EmptyHeader>
         </Empty>

@@ -13,7 +13,7 @@ const MAX_CANDIDATES = 512;
 const MAX_PATH_LENGTH = 4096;
 // Room for a full list of the longest paths, with JSON escaping doubling Windows backslashes
 const MAX_BODY_BYTES = 5 * 1024 * 1024;
-const NO_STORE = { "cache-control": "no-store" };
+const RESPONSE_HEADERS = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
 
 const decodeRequest = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
@@ -48,7 +48,7 @@ const resolvePathsHandler = Effect.gen(function* () {
     input.value.cwd,
     input.value.candidates,
   );
-  return HttpServerResponse.jsonUnsafe(resolved, { headers: NO_STORE });
+  return HttpServerResponse.jsonUnsafe(resolved, { headers: RESPONSE_HEADERS });
 });
 
 export const layer = HttpRouter.use((router) =>
