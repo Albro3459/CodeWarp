@@ -155,6 +155,21 @@ export const reads = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>)
 export const readsAsCaller = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
   declare((params: P) => requireThreadCaller.pipe(Effect.flatMap(() => handle(params))), undefined);
 
+/** Reads as the calling thread, which work a fenced link started may not. */
+export const readsAsLocalCaller = <P, A, E, R>(
+  what: string,
+  handle: (params: P, caller: Caller) => Effect.Effect<A, E, R>,
+) =>
+  declare(
+    (params: P) =>
+      requireThreadCaller.pipe(
+        Effect.andThen(loadCaller()),
+        Effect.tap((caller) => assertNotLinked(caller, what)),
+        Effect.flatMap((caller) => handle(params, caller)),
+      ),
+    undefined,
+  );
+
 export const actsAsCaller = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
   declare(
     (params: P) =>
