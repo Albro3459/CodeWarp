@@ -197,8 +197,14 @@ const make = Effect.gen(function* () {
     scopes: ReadonlyArray<AuthEnvironmentScope>,
   ) {
     if (!scopes.includes(AuthFilesystemWriteScope)) return false;
-    const required = yield* writeScopes(absolutePath, realPath, kind);
-    if (!required.every((scope) => scopes.includes(scope))) return false;
+    // Terminal access, with the settings scope for Warp's files, saves anywhere
+    const isUnrestricted =
+      scopes.includes(AuthTerminalOperateScope) &&
+      (kind === "directory" || scopes.includes(AuthSettingsWriteScope));
+    if (!isUnrestricted) {
+      const required = yield* writeScopes(absolutePath, realPath, kind);
+      if (!required.every((scope) => scopes.includes(scope))) return false;
+    }
     if (kind === "directory") return true;
     return yield* Effect.promise(() =>
       NodeFSP.access(realPath, NodeFS.constants.W_OK).then(
