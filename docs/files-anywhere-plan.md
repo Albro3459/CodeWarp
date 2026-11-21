@@ -167,6 +167,7 @@ Where each check runs:
 - Nothing re-matches a stale id on its own. A tool called with an ended host returns `host-ended` with the live hosts that share its label, and the agent has to pass the new id. Two machines can share a default label like `pi@raspberrypi`.
 - `t3-ssh://` passes `ChatMarkdown`'s URL transform, and those links open in the panel from replies, the composer and context chips.
 - New MCP tools: `t3_files_hosts`, `t3_files_list`, `t3_files_read`, `t3_files_search` and `t3_files_write`, for SSH hosts only. Agents already use their own tools on T3's machine. All five require a local thread caller (not a linked environment's agent): no existing wrapper does both for reads, so they combine `requireThreadCaller` with `assertNotLinked`. `t3_files_write` uses `writesEnvironment`, which also refuses threads without full access. Writes need the version from a read, and a conflict returns the current text and version.
+- Supervised and plan-mode threads can read SSH files with no approval prompt, as agents read local files. Saving needs a full-access thread.
 - The tool descriptions and any agent instructions about `t3-ssh` links are model-facing text. Step 5 adds `mcp-tool-use` eval cases for them and updates `AgentContextBudget.test.ts`. The eval's free `--dry-run` and `--context` modes run here. Paid runs need an API key this checkout doesn't have, so they're recorded as not run.
 
 ## Remote script
@@ -237,3 +238,34 @@ Each step is one or more commits with its tests, reviewed before the next step b
 - A file over 1 MiB opens read-only in the large-text viewer, as upstream does today.
 - BusyBox remotes are only tested where BusyBox is installed. This Mac has none.
 - fish as the remote login shell is untested.
+- Unsaved edits live in memory. The web app asks before a reload or close while any are unsaved, but the desktop app doesn't, since its window doesn't handle Electron's `will-prevent-unload` yet.
+- Case-insensitive name search outside an fff index folds ASCII letters only, so `À` doesn't find `à.txt`.
+- A host whose `uname -n` has characters outside `[A-Za-z0-9._-]` can't be used. Its `hello` fails and isn't cached, so each scan tries it again.
+- SSH HTML previews reload, losing their scroll, when a turn ends or an agent writes on that host.
+
+## Results
+
+Built Nov 20, 2026, in 37 commits on `warp-files-anywhere` (152 files, +12,985 −3,068), each step reviewed by an xHigh agent and its findings fixed before the next built on it.
+
+How it differs from the plan above:
+
+- The script's answers grew so short output is detected: `read` answers `file <writable> <size> <count> <version>`, a conflict `conflict <count|-> <version>`, and `stat` ends with `end`. Every request starts with the op, the mtime tool and a search timeout. `find` answers `d|f <path>` and takes a name or path mode. `grep` takes letter flags, and `rg` marks each match with bytes 1 and 2, so match ranges come from rg's own engine and no user regex ever runs in the server.
+- Local exact `host-file` claims reuse `media-file-exact`, which pins the file's identity. Only the folder claim is new. Over SSH, a folder claim also refuses symlinked files and files whose real folder isn't under the claim's.
+- `/api/warp/ssh/resolve-paths` also takes the block's `hostname`, and answers 410 when it isn't the host's `uname -n`, so output from `ssh a` can't open on `ssh b` in the same pane.
+- Tabs store the live host's label once T3 sees it, and a link's own label never replaces it. The MCP tools refuse a link whose label isn't its host's.
+- `t3-ssh` links are built and parsed in one place, `t3code/packages/shared/src/sshFileLink.ts`.
+- The MCP tools are deferred behind `tool_search`. The tool list grows from 49,736 to 52,152 bytes, so CI's context-budget check needs the `agent-context-increase` label.
+
+Tests:
+
+- **Server:** the files service, script, SSH registry, assets, HTTP routes, auth and MCP tools. The script runs through bash, zsh, dash, ksh, csh and tcsh as login shells, with dash and `bash --posix` as `sh`. A stub `ssh` covers framing, ranges, aborts and the queues. A loopback `sshd` with `MaxSessions 3` covers a real master: refusals that aren't an ended session, `kill -9` of the master, and a replaced master.
+- **Web:** unit and browser tests for tabs and their migration, `openFile`, saves and conflicts, the tree, SSH labels, ended sessions and links.
+- **Evals:** four `mcp-tool-use` cases. Only the free `--dry-run` and `--context` modes ran, since this checkout has no API key.
+- **Bench:** `surface.mjs links` passes 28 of 28 on an isolated server with `BENCH_SSH_HOST` set to the test host: 13 local checks and 15 over SSH, from Cmd+click through both conflicts, `..` to `/`, the host picker, an ended session, and "Open in the current session".
+- **Real app:** a local pass covered the tree to `/`, every preview kind, saves, both conflict buttons, search, reload and reopen. An SSH pass covered every preview kind on the host, saves, the tree, the host picker, Copy path, search, mentions and the ended session.
+- **Agents in the real app:** on the test host, a supervised Haiku thread read a mentioned file through `t3_files_read`, and its `t3_files_write` was refused for lacking full access, as designed. Against a throwaway `sshd` on this Mac's loopback, a full-access Haiku thread read and saved through the tools. The panel showed its new line, and a second write with a stale version got the conflict and asked before retrying. Writes through a full-access agent weren't run on the test host, since that agent could also use its own shell there.
+
+Found while testing:
+
+- In a Warpified SSH session, Warp runs hidden commands right after each prompt, and a line typed in that moment is lost. The bench waits for them to finish. Someone typing fast could hit it too. It's Warp's behaviour, outside this branch.
+- Browser automation that doesn't hold Cmd through the click can't open Warp's links, but a real Cmd+click does.
