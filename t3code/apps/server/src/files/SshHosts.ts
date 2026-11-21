@@ -186,13 +186,18 @@ const make = Effect.gen(function* () {
     FilesScript.REMOTE_COMMAND,
   ];
 
-  const spawnSsh = (socketPath: string, input: Uint8Array) =>
-    spawner.spawn(
-      ChildProcess.make(sshCommand, sshArgs(socketPath), {
-        stdin: { stream: Stream.make(input), endOnDone: true },
-        stderr: "ignore",
-        forceKillAfter: "1 second",
-      }),
+  /** Checks the master is still the entry's right before each session, after any wait */
+  const spawnSsh = (entry: Entry, input: Uint8Array) =>
+    checkLive(entry).pipe(
+      Effect.andThen(
+        spawner.spawn(
+          ChildProcess.make(sshCommand, sshArgs(entry.socketPath), {
+            stdin: { stream: Stream.make(input), endOnDone: true },
+            stderr: "ignore",
+            forceKillAfter: "1 second",
+          }),
+        ),
+      ),
     );
 
   /** Asks the master whether it's alive without opening a session */
@@ -223,19 +228,25 @@ const make = Effect.gen(function* () {
 
   /** Exit 255 is ssh's own failure: the master is gone, or sshd refused another session */
   const isEnded = Effect.fnUntraced(function* (entry: Entry) {
+    // A new master at the path ended this one, whatever the new one says
+    const isSameMaster = yield* checkLive(entry).pipe(
+      Effect.as(true),
+      Effect.catchTags({ FilesError: () => Effect.succeed(false) }),
+    );
+    if (!isSameMaster) return true;
     if (yield* isMasterAlive(entry.socketPath)) return false;
     entry.ended = true;
     return true;
   });
 
   const collect = Effect.fnUntraced(function* (
-    socketPath: string,
+    entry: Entry,
     input: Uint8Array,
     timeout: Duration.Duration,
   ) {
     const collected = yield* Effect.scoped(
       Effect.gen(function* () {
-        const child = yield* spawnSsh(socketPath, input);
+        const child = yield* spawnSsh(entry, input);
         let output = new Uint8Array(0);
         // Once per chunk, under the operation's span
         yield* child.stdout.pipe(
@@ -266,7 +277,7 @@ const make = Effect.gen(function* () {
   ) {
     for (let attempt = 0; ; attempt++) {
       const { output, exitCode } = yield* entry.operations.withPermits(1)(
-        collect(entry.socketPath, input, timeout),
+        collect(entry, input, timeout),
       );
       const parsed = yield* parse(output).pipe(Effect.result);
       if (parsed._tag === "Success") return parsed.success;
@@ -375,11 +386,11 @@ const make = Effect.gen(function* () {
 
   /** Starts ssh in `scope` and reads up to the answer's first line */
   const startStream = Effect.fnUntraced(function* (
-    socketPath: string,
+    entry: Entry,
     input: Uint8Array,
     scope: Scope.Scope,
   ) {
-    const child = yield* spawnSsh(socketPath, input).pipe(Scope.provide(scope));
+    const child = yield* spawnSsh(entry, input).pipe(Scope.provide(scope));
     const pull = yield* Stream.toPull(child.stdout).pipe(Scope.provide(scope));
     let buffered = new Uint8Array(0);
     while (buffered.byteLength <= MAX_HEAD_BYTES) {
@@ -403,12 +414,13 @@ const make = Effect.gen(function* () {
       // Closed by the body when it ends, or by the caller's scope on an abort
       const streamScope = yield* Scope.fork(yield* Effect.scope, "sequential");
       return yield* Effect.gen(function* () {
-        yield* Effect.acquireRelease(entry.streams.take(1), () => entry.streams.release(1)).pipe(
-          Scope.provide(streamScope),
-        );
+        // A client that gives up while waiting for a slot stops waiting
+        yield* Effect.acquireRelease(entry.streams.take(1), () => entry.streams.release(1), {
+          interruptible: true,
+        }).pipe(Scope.provide(streamScope));
         for (let attempt = 0; ; attempt++) {
           const attemptScope = yield* Scope.fork(streamScope, "sequential");
-          const started = yield* startStream(entry.socketPath, input, attemptScope).pipe(
+          const started = yield* startStream(entry, input, attemptScope).pipe(
             Effect.mapError((cause) => (cause._tag === "FilesError" ? cause : failed(cause))),
             Effect.timeoutOption(FIRST_BYTE_TIMEOUT),
           );

@@ -93,6 +93,12 @@ describe.each(
         (yield* FilesScript.parseFind(run(FilesScript.findRequest({ root, query: "*", max: 50 }))))
           .found,
       ).toEqual([]);
+      // Under LC_ALL=C a bracket would hold é's bytes one by one, and à shares the first
+      NodeFS.writeFileSync(NodePath.join(root, "à.txt"), "");
+      const accented = (query: string) =>
+        FilesScript.parseFind(run(FilesScript.findRequest({ root, query, max: 50 })));
+      expect((yield* accented("é")).found).toEqual([{ path: "./sub/café.txt", isDir: false }]);
+      expect((yield* accented("à")).found).toEqual([{ path: "./à.txt", isDir: false }]);
     }),
   );
 
@@ -253,7 +259,8 @@ describe.each(
     const bin = NodePath.join(folder, "bin");
     NodeFS.mkdirSync(home);
     NodeFS.mkdirSync(bin);
-    const noise = "echo 'Welcome!'; echo 'not a t3-files-script-1f0c9e2a'";
+    // The last line has no newline, so the marker can't count on starting one
+    const noise = "echo 'Welcome!'; printf 'not a t3-files-script-1f0c9e2a'";
     NodeFS.writeFileSync(NodePath.join(home, ".zshenv"), `${noise}\n`);
     NodeFS.writeFileSync(NodePath.join(home, ".cshrc"), `${noise}\n`);
     NodeFS.writeFileSync(NodePath.join(home, ".bash_env"), `${noise}\n`);
@@ -415,10 +422,14 @@ describe.each(
       const empty = NodePath.join(root, "empty.bin");
       NodeFS.writeFileSync(digits, "0123456789");
       NodeFS.writeFileSync(empty, "");
-      const bytes = (path: string, range: { first?: number; last?: number }) =>
+      const bytes = (
+        path: string,
+        range: { first?: number; last?: number },
+        options?: { headOnly?: boolean; within?: string },
+      ) =>
         Effect.gen(function* () {
           const split = FilesScript.splitAnswerHead(
-            run(FilesScript.bytesRequest(path, range, "none")),
+            run(FilesScript.bytesRequest(path, range, "none", options)),
           );
           if (split === null) return null;
           const head = yield* FilesScript.parseBytesHead(split.header).pipe(
@@ -443,6 +454,25 @@ describe.each(
       expect(yield* bytes(empty, { last: 1 })).toEqual({ _tag: "unsatisfiable", size: 0 });
       // A FIFO would never end
       expect(yield* bytes(NodePath.join(root, "pipe"), {})).toBe("not-file");
+      expect(yield* bytes(digits, { first: 2 }, { headOnly: true })).toEqual({
+        start: 2,
+        count: 8,
+        body: "",
+      });
+      // A folder claim's files stay under its real folder
+      const site = NodePath.join(folder, "site");
+      NodeFS.mkdirSync(NodePath.join(site, "css"), { recursive: true });
+      NodeFS.mkdirSync(NodePath.join(folder, "outside"));
+      NodeFS.writeFileSync(NodePath.join(site, "css", "a.css"), "p {}");
+      NodeFS.writeFileSync(NodePath.join(folder, "outside", "x.css"), "leak");
+      NodeFS.symlinkSync(NodePath.join(site, "css"), NodePath.join(site, "styles"));
+      NodeFS.symlinkSync(NodePath.join(folder, "outside"), NodePath.join(site, "out"));
+      NodeFS.symlinkSync(NodePath.join(site, "css", "a.css"), NodePath.join(site, "link.css"));
+      const inSite = (name: string) => bytes(NodePath.join(site, name), {}, { within: site });
+      expect(yield* inSite("css/a.css")).toMatchObject({ count: 4, body: "p {}" });
+      expect(yield* inSite("styles/a.css")).toMatchObject({ count: 4, body: "p {}" });
+      expect(yield* inSite("out/x.css")).toBe("denied");
+      expect(yield* inSite("link.css")).toBe("denied");
 
       const found = yield* FilesScript.parseFind(
         run(FilesScript.findRequest({ root, query: "note", max: 50, timeoutSeconds: 5 })),

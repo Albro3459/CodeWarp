@@ -250,6 +250,8 @@ export type ResolvedAsset =
       readonly kind: "ssh-file";
       readonly host: SshHosts.SshHostId;
       readonly path: string;
+      /** A folder claim's folder, which the file must really be under */
+      readonly within?: string;
       readonly download?: boolean;
       readonly fileName?: string;
       readonly mimeType?: string;
@@ -1213,11 +1215,12 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
   if (!isPreviewDependencyPath(decodedPath, path)) return null;
   if (claims.kind === "host-file-folder") {
     if (claims.host !== "local") {
-      // Segments with a dot are refused above, so the file stays under the folder
+      // Segments with a dot are refused above; the host checks where links lead
       return {
         kind: "ssh-file",
         host: claims.host,
         path: posix.join(claims.folderPath, decodedPath),
+        within: claims.folderPath,
       } satisfies ResolvedAsset;
     }
     const folderFile = yield* resolveCanonicalFile(path.join(claims.folderPath, decodedPath)).pipe(

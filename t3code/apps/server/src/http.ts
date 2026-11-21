@@ -317,17 +317,32 @@ export const sshAssetResponse = Effect.fn("sshAssetResponse")(function* (
       ? requestedByteRange(rangeHeader)
       : null;
   const files = yield* Files.Files;
-  const read = yield* files.readBytes({ host: asset.host, path: asset.path }, range ?? {});
+  const ref = { host: asset.host, path: asset.path };
+  const within = asset.within === undefined ? {} : { within: asset.within };
+  const ifNoneMatch =
+    method === "GET" && range === null ? requestHeaders["if-none-match"] : undefined;
+  const etagOf = (version: string | null) =>
+    version === null ? undefined : `W/"${version.replaceAll(" ", "-")}"`;
+  // HEAD and revalidation ask for the answer's first line alone, without a stream slot
+  const head =
+    method === "HEAD" || ifNoneMatch !== undefined
+      ? yield* files.readBytes(ref, range ?? {}, { ...within, headOnly: true })
+      : null;
+  if (head?._tag === "bytes" && ifNoneMatch !== undefined && etagOf(head.version) === ifNoneMatch) {
+    return HttpServerResponse.empty({ status: 304, headers: { ...headers, ETag: ifNoneMatch } });
+  }
+  const read =
+    head !== null && (method === "HEAD" || head._tag === "unsatisfiable")
+      ? head
+      : yield* files.readBytes(ref, range ?? {}, within);
   if (read._tag === "unsatisfiable") {
     return HttpServerResponse.empty({
       status: 416,
       headers: { ...headers, "Content-Range": `bytes */${read.size}` },
     });
   }
-  headers.ETag = `W/"${read.version.replaceAll(" ", "-")}"`;
-  if (range === null && requestHeaders["if-none-match"] === headers.ETag) {
-    return HttpServerResponse.empty({ status: 304, headers });
-  }
+  const etag = etagOf(read.version);
+  if (etag !== undefined) headers.ETag = etag;
   headers["Content-Type"] ??= Option.getOrElse(
     Mime.getType(asset.path),
     () => "application/octet-stream",

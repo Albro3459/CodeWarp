@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- a listening Unix socket stands in for Warp's ControlMaster, and ssh and sshd run as real processes
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -51,7 +52,8 @@ const BIG_FILE_BYTES = 16 * 1024 * 1024;
 /**
  * Stands in for ssh: runs the remote command with a local shell after printing rc-file noise.
  * Files beside the socket steer it: `.dead` for a master that's gone, `.busy` for sessions sshd
- * refuses, `.slots` to count sessions at once. Every run is logged, and each session's pid
+ * refuses (announced on the `.refused` FIFO when there is one), `.slots` to count sessions at
+ * once. Every run is logged, and each session's pid
  */
 const STUB_SSH = `#!/bin/sh
 for arg; do
@@ -64,7 +66,11 @@ case " $* " in *" -O check "*) [ -e "$socket.dead" ] && exit 255; exit 0 ;; esac
 echo $$ >> "$socket.pids"
 if [ -s "$socket.busy" ]; then
   n=$(cat "$socket.busy")
-  if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$socket.busy"; exit 255; fi
+  if [ "$n" -gt 0 ]; then
+    echo $((n - 1)) > "$socket.busy"
+    [ -p "$socket.refused" ] && echo refused > "$socket.refused"
+    exit 255
+  fi
 fi
 if [ -d "$socket.slots" ]; then
   touch "$socket.slots/$$"
@@ -146,6 +152,8 @@ const makeRemote = Effect.gen(function* () {
   NodeFS.writeFileSync(NodePath.join(folder, "image.bin"), new Uint8Array([0, 1, 2]));
   NodeFS.writeFileSync(NodePath.join(folder, "big.txt"), "a".repeat(1024 * 1024 + 10));
   NodeFS.writeFileSync(NodePath.join(folder, "digits.bin"), "0123456789");
+  // The text cap falls inside an é
+  NodeFS.writeFileSync(NodePath.join(folder, "split.txt"), `a${"é".repeat(600_000)}`);
   NodeFS.writeFileSync(NodePath.join(root, "huge.bin"), new Uint8Array(BIG_FILE_BYTES));
   return { root, folder, at: (name: string) => NodePath.join(folder, name) };
 });
@@ -184,6 +192,7 @@ const exerciseOperations = Effect.fnUntraced(function* (host: SshHosts.SshHostId
         { name: "image.bin", kind: "file" },
         { name: "it's $(touch pwned).txt", kind: "file" },
         { name: "notes.txt", kind: "file" },
+        { name: "split.txt", kind: "file" },
         { name: "sub", kind: "directory" },
       ],
       truncated: false,
@@ -212,6 +221,10 @@ const exerciseOperations = Effect.fnUntraced(function* (host: SshHosts.SshHostId
   );
   const big = yield* files.read({ ref: ref("big.txt") }, WRITE);
   expect([big.contents.length, big.truncated, big.writable]).toEqual([1024 * 1024, true, false]);
+  // The character the cap split is dropped, and nothing of it reaches the next read
+  const split = yield* files.read({ ref: ref("split.txt") }, WRITE);
+  expect(split.contents).toBe(`a${"é".repeat(524_287)}`);
+  expect((yield* files.read({ ref: ref("notes.txt") }, WRITE)).contents).toBe("Hello, World\n");
 
   const saved = yield* files.write(
     { ref: ref("notes.txt"), contents: "Hello, edited\n", expectedVersion: read.version },
@@ -447,6 +460,9 @@ it.layer(NodeServices.layer, { excludeTestServices: true })(
           const third = yield* Effect.scoped(files.readBytes(huge, { last: 1 })).pipe(
             Effect.forkChild,
           );
+          // A client that gives up while waiting for a slot stops waiting
+          const abandoned = yield* Effect.scoped(files.readBytes(huge, {})).pipe(Effect.forkChild);
+          yield* Fiber.interrupt(abandoned);
           yield* Scope.close(first, Exit.void);
           expect(yield* Fiber.join(third)).toMatchObject({
             _tag: "bytes",
@@ -495,6 +511,48 @@ it.layer(NodeServices.layer, { excludeTestServices: true })(
       }).pipe(Effect.scoped),
     );
 
+    it.effect("never runs a retried or queued request on the next master at the same path", () =>
+      Effect.gen(function* () {
+        const { home, sidecar, replaceMaster } = yield* makeHome;
+        yield* useStubSsh;
+        yield* Effect.gen(function* () {
+          const files = yield* Files.Files;
+          const host = yield* onlyHost;
+          const remote = yield* makeRemote;
+
+          // sshd refuses the first try, and `ssh b` replaces the master before the retry
+          NodeChildProcess.execFileSync("mkfifo", [sidecar("refused")]);
+          NodeFS.writeFileSync(sidecar("busy"), "1");
+          const retried = yield* files
+            .read({ ref: { host, path: remote.at("notes.txt") } }, READ)
+            .pipe(Effect.flip, Effect.forkChild);
+          yield* Effect.promise(() => NodeFSP.readFile(sidecar("refused"), "utf8"));
+          yield* replaceMaster;
+          const runs = lines(sidecar("pids")).length;
+          expect((yield* Fiber.join(retried)).reason).toBe("host-ended");
+          expect(lines(sidecar("pids"))).toHaveLength(runs);
+
+          // A stream waiting for a slot while the master is replaced
+          const next = yield* onlyHost;
+          const huge = { host: next, path: NodePath.join(remote.root, "huge.bin") };
+          const held = yield* Scope.make();
+          yield* files.readBytes(huge, {}).pipe(Scope.provide(held));
+          yield* files.readBytes(huge, {}).pipe(Scope.provide(held));
+          const queued = yield* Effect.scoped(files.readBytes(huge, {})).pipe(
+            Effect.flip,
+            Effect.forkChild,
+          );
+          // A whole round trip, long after the queued stream reached the slot's queue
+          yield* files.stat({ host: next, paths: [remote.root] });
+          yield* replaceMaster;
+          const queuedRuns = lines(sidecar("pids")).length;
+          yield* Scope.close(held, Exit.void);
+          expect((yield* Fiber.join(queued)).reason).toBe("host-ended");
+          expect(lines(sidecar("pids"))).toHaveLength(queuedRuns);
+        }).pipe(Effect.provide(layerFiles(home)));
+      }).pipe(Effect.scoped),
+    );
+
     it.effect("resolves Warp's links on the session's host and names the host", () =>
       Effect.gen(function* () {
         const { home, socketPath } = yield* makeHome;
@@ -502,16 +560,24 @@ it.layer(NodeServices.layer, { excludeTestServices: true })(
         yield* Effect.gen(function* () {
           const files = yield* Files.Files;
           const remote = yield* makeRemote;
-          const request = yield* resolveRoute(files, [AuthTerminalOperateScope]);
+          const request = yield* resolveRoute(files, READ);
           const viewer = yield* resolveRoute(files, [AuthOrchestrationOperateScope]);
+          const terminalOnly = yield* resolveRoute(files, [AuthTerminalOperateScope]);
           const anonymous = yield* resolveRoute(
             files,
             [],
             new EnvironmentAuth.ServerAuthMissingCredentialError({}),
           );
-          const valid = { socketPath, cwd: remote.folder, home: remote.root, candidates: [] };
+          const valid = {
+            socketPath,
+            hostname: NodeOS.hostname(),
+            cwd: remote.folder,
+            home: remote.root,
+            candidates: [],
+          };
           expect((yield* anonymous(valid)).status).toBe(401);
           expect((yield* viewer(valid)).status).toBe(403);
+          expect((yield* terminalOnly(valid)).status).toBe(403);
           for (const body of [
             "",
             { ...valid, cwd: "relative" },
@@ -536,6 +602,14 @@ it.layer(NodeServices.layer, { excludeTestServices: true })(
           expect(
             yield* request({ ...valid, socketPath: NodePath.join(home, ".ssh", "79") }),
           ).toEqual({ status: 410, body: { reason: "host-ended" } });
+          // Output from an earlier host in the pane names this socket too
+          expect(yield* request({ ...valid, hostname: "elsewhere" })).toEqual({
+            status: 410,
+            body: { reason: "host-ended" },
+          });
+          const shortName = NodeOS.hostname().split(".")[0]!.toUpperCase();
+          expect((yield* request({ ...valid, hostname: shortName })).status).toBe(200);
+          expect((yield* request({ ...valid, hostname: null })).status).toBe(200);
 
           const resolved = yield* request({
             ...valid,
@@ -610,9 +684,24 @@ it.layer(NodeServices.layer, { excludeTestServices: true })(
           });
           const whole = yield* respond({});
           expect(whole).toMatchObject({ status: 200, body: "0123456789" });
+          // Revalidation and HEAD answer from the first line alone, even with every stream slot taken
+          const files = yield* Files.Files;
+          const held = yield* Scope.make();
+          yield* files.readBytes({ host, path: asset.path }, {}).pipe(Scope.provide(held));
+          yield* files.readBytes({ host, path: asset.path }, {}).pipe(Scope.provide(held));
           expect(yield* respond({ "if-none-match": whole.headers.etag! })).toMatchObject({
             status: 304,
             body: "",
+          });
+          expect(yield* respond({}, "HEAD")).toMatchObject({
+            status: 200,
+            body: "",
+            headers: { "content-length": "10", etag: whole.headers.etag },
+          });
+          yield* Scope.close(held, Exit.void);
+          expect(yield* respond({ "if-none-match": 'W/"other"' })).toMatchObject({
+            status: 200,
+            body: "0123456789",
           });
           // A range the client can't validate gets the whole file
           expect(yield* respond({ range: "bytes=0-1", "if-range": "x" })).toMatchObject({
@@ -780,7 +869,13 @@ it.layer(NodeServices.layer, { excludeTestServices: true })("SSH hosts over real
         const files = yield* Files.Files;
         expect((yield* files.hosts).hosts).toEqual([]);
         const ended = yield* files
-          .resolveSshPaths({ socketPath, cwd: "/", home: null, candidates: ["/tmp"] })
+          .resolveSshPaths({
+            socketPath,
+            hostname: null,
+            cwd: "/",
+            home: null,
+            candidates: ["/tmp"],
+          })
           .pipe(Effect.flip);
         expect(ended.reason).toBe("host-ended");
       }).pipe(Effect.provide(layerFiles(home)));

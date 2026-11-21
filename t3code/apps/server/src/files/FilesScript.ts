@@ -18,7 +18,8 @@ const MAX_LINE_BYTES = 400;
  */
 const SCRIPT = `LC_ALL=C
 export LC_ALL
-printf '%s\\n' '${SCRIPT_MARKER}'
+# rc-file output may not end its last line
+printf '\\n%s\\n' '${SCRIPT_MARKER}'
 nl='
 '
 fail() { printf 'error %s\\n' "$1"; exit 0; }
@@ -120,10 +121,19 @@ bytes)
   IFS= read -r p
   IFS= read -r first
   IFS= read -r last
+  IFS= read -r body
+  IFS= read -r within
   [ -e "$p" ] || fail missing
   # A FIFO or a device would never end
   [ -f "$p" ] || fail not-file
   [ -r "$p" ] || fail denied
+  # A folder claim serves only what's really under its folder
+  if [ -n "$within" ]; then
+    [ -L "$p" ] && fail denied
+    d=$(cd "\${p%/*}/" 2>/dev/null && pwd -P) || fail missing
+    r=$(cd "$within" 2>/dev/null && pwd -P) || fail missing
+    case $d/ in "\${r%/}"/*) ;; *) fail denied ;; esac
+  fi
   s=$(size_of "$p")
   [ -n "$s" ] || fail denied
   if [ -z "$first" ] && [ -z "$last" ]; then
@@ -142,7 +152,7 @@ bytes)
   fi
   t=$(mtime_of "$p")
   printf 'bytes %s %s %s %s\\n' "$s" "\${t:-0}" "$a" "$c"
-  [ "$c" -eq 0 ] || tail -c "+$((a + 1))" < "$p" | head -c "$c"
+  [ "$body" = 0 ] || [ "$c" -eq 0 ] || tail -c "+$((a + 1))" < "$p" | head -c "$c"
   ;;
 write)
   IFS= read -r p
@@ -322,12 +332,27 @@ export const listRequest = (paths: ReadonlyArray<string>, max: number) =>
 export const readRequest = (path: string, max: number, mtime: MtimeTool) =>
   scriptInput("read", [path, String(max)], { mtime });
 
-/** An HTTP range's ends: a suffix length when only `last` is given */
+/**
+ * An HTTP range's ends, a suffix length when only `last` is given. `headOnly` answers without the
+ * bytes, and `within` refuses a file whose real folder isn't under that one
+ */
 export const bytesRequest = (
   path: string,
   range: { readonly first?: number; readonly last?: number },
   mtime: MtimeTool,
-) => scriptInput("bytes", [path, String(range.first ?? ""), String(range.last ?? "")], { mtime });
+  options?: { readonly headOnly?: boolean; readonly within?: string },
+) =>
+  scriptInput(
+    "bytes",
+    [
+      path,
+      String(range.first ?? ""),
+      String(range.last ?? ""),
+      options?.headOnly ? "0" : "1",
+      options?.within ?? "",
+    ],
+    { mtime },
+  );
 
 const UTF8_BOM = "﻿";
 
@@ -353,15 +378,14 @@ export const writeRequest = (input: {
   );
 };
 
-/** A case-insensitive substring glob for find's `-name` or `-path` */
+/**
+ * A substring glob for find's `-name` or `-path`, case-insensitive for ASCII letters. Under
+ * LC_ALL=C a bracket holds bytes, so `[éÉ]` would match any name sharing a byte with them
+ */
 const nameGlob = (query: string) =>
   `*${Array.from(query, (char) => {
     if ("*?[\\".includes(char)) return `\\${char}`;
-    const lower = char.toLowerCase();
-    const upper = char.toUpperCase();
-    return lower === upper || lower.length !== 1 || upper.length !== 1
-      ? char
-      : `[${lower}${upper}]`;
+    return /^[a-z]$/i.test(char) ? `[${char.toLowerCase()}${char.toUpperCase()}]` : char;
   }).join("")}*`;
 
 export const findRequest = (input: {
@@ -634,6 +658,15 @@ export const parseBytesHead = Effect.fn("FilesScript.parseBytesHead")(function* 
   }
   if (kind !== "bytes" || numbers.length !== 4) return yield* failedAnswer();
   return { _tag: "bytes", size, mtime, start, count } satisfies BytesHead;
+});
+
+/** The first line of an answer whose bytes weren't asked for */
+export const parseAnswerHead = Effect.fn("FilesScript.parseAnswerHead")(function* (
+  output: Uint8Array,
+) {
+  const split = splitAnswerHead(output);
+  if (split === null || split.body.byteLength > 0) return yield* failedAnswer();
+  return split.header;
 });
 
 /**

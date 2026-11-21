@@ -69,8 +69,8 @@ export type FileBytes =
       readonly size: number;
       readonly start: number;
       readonly count: number;
-      /** Size and mtime, for ETags */
-      readonly version: string;
+      /** Size and mtime, for ETags. Null when the host has no way to read an mtime */
+      readonly version: string | null;
       /** Exactly `count` bytes, or a failure if the file shrank */
       readonly body: Stream.Stream<Uint8Array, FilesError>;
     }
@@ -110,11 +110,13 @@ export class Files extends Context.Service<
     ) => Effect.Effect<FilesSearchContentsResult, FilesError>;
     /**
      * Streams a byte range of a file on an SSH host: `first` to `last`, or the last `last` bytes.
-     * The ssh child lives in the caller's scope
+     * The ssh child lives in the caller's scope. `headOnly` answers with an empty body, and
+     * `within` refuses a file whose real folder isn't under that one
      */
     readonly readBytes: (
       ref: { readonly host: SshHosts.SshHostId; readonly path: string },
       range: { readonly first?: number; readonly last?: number },
+      options?: { readonly headOnly?: boolean; readonly within?: string },
     ) => Effect.Effect<FileBytes, FilesError, Scope.Scope>;
     /**
      * Resolves paths under the mouse in a Warp SSH session's output: `~` against the remote home
@@ -122,6 +124,8 @@ export class Files extends Context.Service<
      */
     readonly resolveSshPaths: (input: {
       readonly socketPath: string;
+      /** The host Warp says the output came from, which must still be the socket's */
+      readonly hostname: string | null;
       readonly cwd: string;
       readonly home: string | null;
       readonly candidates: ReadonlyArray<string>;
@@ -166,16 +170,21 @@ const sshFailure = (path: string) => (error: FilesError | FilesScript.FilesScrip
 // The script reads one value per line
 const isSendable = (value: string) => !value.includes("\n");
 
-const fatalDecoder = new TextDecoder("utf-8", { fatal: true });
-
 /** Text the way this machine's reads decode it, or null for binary */
 const decodeText = (bytes: Uint8Array, truncated: boolean) => {
   if (bytes.includes(0)) return null;
   try {
-    return fatalDecoder.decode(bytes, { stream: truncated });
+    // A fresh decoder, since a streaming one keeps the split character for its next call
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes, { stream: truncated });
   } catch {
     return null;
   }
+};
+
+/** Warp and `uname -n` can disagree on case and on a short name against the full one */
+const isSameHostname = (reported: string, actual: string) => {
+  const [left, right] = [reported.toLowerCase(), actual.toLowerCase()];
+  return left === right || left.startsWith(`${right}.`) || right.startsWith(`${left}.`);
 };
 
 /** Where a path in remote output points. Null when it can't be sent to the remote script */
@@ -727,12 +736,20 @@ const make = Effect.gen(function* () {
   );
 
   const readBytes: Files["Service"]["readBytes"] = Effect.fn("Files.readBytes")(
-    function* (ref, range) {
-      if (!isSendable(ref.path))
+    function* (ref, range, options) {
+      if (!isSendable(ref.path) || !isSendable(options?.within ?? "")) {
         return yield* new FilesError({ reason: "missing", path: ref.path });
-      const { head, body } = yield* sshHosts
-        .stream(ref.host, ({ tools }) => FilesScript.bytesRequest(ref.path, range, tools.mtime))
-        .pipe(Effect.mapError(sshFailure(ref.path)));
+      }
+      const request = ({ tools }: SshHosts.SshHost) =>
+        FilesScript.bytesRequest(ref.path, range, tools.mtime, options);
+      const { head, body } = options?.headOnly
+        ? {
+            head: yield* sshHosts
+              .run(ref.host, request, SSH_LIST_TIMEOUT, FilesScript.parseAnswerHead)
+              .pipe(Effect.mapError(sshFailure(ref.path))),
+            body: Stream.empty,
+          }
+        : yield* sshHosts.stream(ref.host, request).pipe(Effect.mapError(sshFailure(ref.path)));
       const parsed = yield* FilesScript.parseBytesHead(head).pipe(
         Effect.mapError(scriptFailure(ref.path)),
       );
@@ -759,15 +776,20 @@ const make = Effect.gen(function* () {
         size: parsed.size,
         start: parsed.start,
         count: parsed.count,
-        version: `m ${parsed.size} ${parsed.mtime}`,
-        body: parsed.count === 0 ? Stream.empty : counted,
+        // With no mtime, a same-size edit would look unchanged
+        version: parsed.mtime === 0 ? null : `m ${parsed.size} ${parsed.mtime}`,
+        body: parsed.count === 0 || options?.headOnly ? Stream.empty : counted,
       };
     },
   );
 
   const resolveSshPaths: Files["Service"]["resolveSshPaths"] = Effect.fn("Files.resolveSshPaths")(
-    function* ({ socketPath, cwd, home, candidates }) {
+    function* ({ socketPath, hostname, cwd, home, candidates }) {
       const host = yield* sshHosts.fromSocket(socketPath);
+      // Output from an earlier `ssh a` in the pane names the socket `ssh b` now holds
+      if (hostname !== null && !isSameHostname(hostname, host.tools.hostname)) {
+        return yield* new FilesError({ reason: "host-ended" });
+      }
       const absolutePaths = candidates.map((candidate) => remoteAbsolutePath(cwd, home, candidate));
       const unique = [...new Set(absolutePaths.filter((value) => value !== null))];
       const { kinds } =

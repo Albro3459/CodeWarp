@@ -1423,6 +1423,7 @@ describe("AssetAccess", () => {
         kind: "ssh-file",
         host: LIVE_SSH_HOST,
         path: "/home/me/site/css/site.css",
+        within: "/home/me/site",
       });
       for (const refused of [".env", "notes.txt", "../site/index.html", "a/../../x.css"]) {
         expect(yield* resolveAsset(remoteSite, refused)).toBeNull();
