@@ -573,81 +573,71 @@ it.effect("separates host file URLs from readable attachment URLs", () =>
   }),
 );
 
-it.effect("asks terminal access for files on SSH hosts, which Warp's terminal already reaches", () =>
-  Effect.gen(function* () {
-    const filesMethods: ReadonlyArray<string> = [
-      WS_METHODS.filesHosts,
-      WS_METHODS.filesList,
-      WS_METHODS.filesStat,
-      WS_METHODS.filesRead,
-      WS_METHODS.filesWrite,
-      WS_METHODS.filesSearchNames,
-      WS_METHODS.filesSearchContents,
-      WS_METHODS.assetsCreateUrl,
-    ];
-    const group = WsRpcGroup.omit(
-      ...[...WsRpcGroup.requests.keys()].filter(
-        (
-          tag,
-        ): tag is Exclude<
-          keyof typeof RPC_REQUIRED_SCOPES,
-          | typeof WS_METHODS.filesHosts
-          | typeof WS_METHODS.filesList
-          | typeof WS_METHODS.filesStat
-          | typeof WS_METHODS.filesRead
-          | typeof WS_METHODS.filesWrite
-          | typeof WS_METHODS.filesSearchNames
-          | typeof WS_METHODS.filesSearchContents
-          | typeof WS_METHODS.assetsCreateUrl
-        > => !filesMethods.includes(tag),
-      ),
-    );
-    const handlers = group.toLayer({
-      [WS_METHODS.filesHosts]: () => Effect.succeed({ hosts: [] }),
-      [WS_METHODS.filesList]: () => Effect.succeed({ folders: [] }),
-      [WS_METHODS.filesStat]: () => Effect.succeed({ kinds: [] }),
-      [WS_METHODS.filesRead]: () =>
-        Effect.succeed({
-          contents: "",
-          version: "v",
-          byteLength: 0,
-          truncated: false,
-          writable: true,
-        }),
-      [WS_METHODS.filesWrite]: () => Effect.succeed({ version: "v" }),
-      [WS_METHODS.filesSearchNames]: () => Effect.succeed({ matches: [], truncated: false }),
-      [WS_METHODS.filesSearchContents]: () => Effect.succeed({ matches: [], truncated: false }),
-      [WS_METHODS.assetsCreateUrl]: () =>
-        Effect.succeed({ relativeUrl: "/api/assets/file", expiresAt: 1 }),
-    });
-    const ssh = "ssh-0123456789abcdef" as const;
-    /** Every host-taking call, each answering the scope it was denied, or null */
-    const callsWith = Effect.fn(function* (scopes: ReadonlyArray<AuthEnvironmentScope>) {
-      const client = yield* RpcTest.makeClient(group).pipe(
-        Effect.provide(Layer.mergeAll(handlers, RpcAuthorization.layer(scopes))),
+it.effect(
+  "asks terminal access for files on SSH hosts, which Warp's terminal already reaches",
+  () =>
+    Effect.gen(function* () {
+      const filesMethods: ReadonlyArray<string> = [
+        WS_METHODS.filesHosts,
+        WS_METHODS.filesList,
+        WS_METHODS.filesStat,
+        WS_METHODS.filesRead,
+        WS_METHODS.filesWrite,
+        WS_METHODS.filesSearchNames,
+        WS_METHODS.filesSearchContents,
+        WS_METHODS.assetsCreateUrl,
+      ];
+      const group = WsRpcGroup.omit(
+        ...[...WsRpcGroup.requests.keys()].filter(
+          (
+            tag,
+          ): tag is Exclude<
+            keyof typeof RPC_REQUIRED_SCOPES,
+            | typeof WS_METHODS.filesHosts
+            | typeof WS_METHODS.filesList
+            | typeof WS_METHODS.filesStat
+            | typeof WS_METHODS.filesRead
+            | typeof WS_METHODS.filesWrite
+            | typeof WS_METHODS.filesSearchNames
+            | typeof WS_METHODS.filesSearchContents
+            | typeof WS_METHODS.assetsCreateUrl
+          > => !filesMethods.includes(tag),
+        ),
       );
-      const deniedScope = <A, E>(effect: Effect.Effect<A, E>) =>
-        effect.pipe(
-          Effect.as(null),
-          Effect.catch((error) =>
-            Effect.succeed((error as { requiredPermission?: string }).requiredPermission),
-          ),
+      const handlers = group.toLayer({
+        [WS_METHODS.filesHosts]: () => Effect.succeed({ hosts: [] }),
+        [WS_METHODS.filesList]: () => Effect.succeed({ folders: [] }),
+        [WS_METHODS.filesStat]: () => Effect.succeed({ kinds: [] }),
+        [WS_METHODS.filesRead]: () =>
+          Effect.succeed({
+            contents: "",
+            version: "v",
+            byteLength: 0,
+            truncated: false,
+            writable: true,
+          }),
+        [WS_METHODS.filesWrite]: () => Effect.succeed({ version: "v" }),
+        [WS_METHODS.filesSearchNames]: () => Effect.succeed({ matches: [], truncated: false }),
+        [WS_METHODS.filesSearchContents]: () => Effect.succeed({ matches: [], truncated: false }),
+        [WS_METHODS.assetsCreateUrl]: () =>
+          Effect.succeed({ relativeUrl: "/api/assets/file", expiresAt: 1 }),
+      });
+      const ssh = "ssh-0123456789abcdef" as const;
+      /** Every host-taking call, each answering the scope it was denied, or null */
+      const callsWith = Effect.fn(function* (scopes: ReadonlyArray<AuthEnvironmentScope>) {
+        const client = yield* RpcTest.makeClient(group).pipe(
+          Effect.provide(Layer.mergeAll(handlers, RpcAuthorization.layer(scopes))),
         );
-      return {
-        hosts: deniedScope(client[WS_METHODS.filesHosts]({})),
-        write: (host: "local" | typeof ssh) =>
-          deniedScope(
-            client[WS_METHODS.filesWrite]({
-              ref: { host, path: "/a" },
-              contents: "",
-              expectedVersion: "v",
-            }),
-          ),
-        all: (host: "local" | typeof ssh) =>
-          Effect.all([
-            deniedScope(client[WS_METHODS.filesList]({ host, paths: ["/"] })),
-            deniedScope(client[WS_METHODS.filesStat]({ host, paths: ["/"] })),
-            deniedScope(client[WS_METHODS.filesRead]({ ref: { host, path: "/a" } })),
+        const deniedScope = <A, E>(effect: Effect.Effect<A, E>) =>
+          effect.pipe(
+            Effect.as(null),
+            Effect.catch((error) =>
+              Effect.succeed((error as { requiredPermission?: string }).requiredPermission),
+            ),
+          );
+        return {
+          hosts: deniedScope(client[WS_METHODS.filesHosts]({})),
+          write: (host: "local" | typeof ssh) =>
             deniedScope(
               client[WS_METHODS.filesWrite]({
                 ref: { host, path: "/a" },
@@ -655,50 +645,62 @@ it.effect("asks terminal access for files on SSH hosts, which Warp's terminal al
                 expectedVersion: "v",
               }),
             ),
-            deniedScope(
-              client[WS_METHODS.filesSearchNames]({ host, root: "/", query: "a", limit: 1 }),
-            ),
-            deniedScope(
-              client[WS_METHODS.filesSearchContents]({
-                host,
-                root: "/",
-                query: "a",
-                limit: 1,
-                caseSensitive: false,
-                wholeWord: false,
-                useRegex: false,
-              }),
-            ),
-            deniedScope(
-              client[WS_METHODS.assetsCreateUrl]({
-                resource: { _tag: "host-file", host, path: "/a.png" },
-              }),
-            ),
-          ]),
-      };
-    });
+          all: (host: "local" | typeof ssh) =>
+            Effect.all([
+              deniedScope(client[WS_METHODS.filesList]({ host, paths: ["/"] })),
+              deniedScope(client[WS_METHODS.filesStat]({ host, paths: ["/"] })),
+              deniedScope(client[WS_METHODS.filesRead]({ ref: { host, path: "/a" } })),
+              deniedScope(
+                client[WS_METHODS.filesWrite]({
+                  ref: { host, path: "/a" },
+                  contents: "",
+                  expectedVersion: "v",
+                }),
+              ),
+              deniedScope(
+                client[WS_METHODS.filesSearchNames]({ host, root: "/", query: "a", limit: 1 }),
+              ),
+              deniedScope(
+                client[WS_METHODS.filesSearchContents]({
+                  host,
+                  root: "/",
+                  query: "a",
+                  limit: 1,
+                  caseSensitive: false,
+                  wholeWord: false,
+                  useRegex: false,
+                }),
+              ),
+              deniedScope(
+                client[WS_METHODS.assetsCreateUrl]({
+                  resource: { _tag: "host-file", host, path: "/a.png" },
+                }),
+              ),
+            ]),
+        };
+      });
 
-    const files = yield* callsWith([AuthFilesystemReadScope, AuthFilesystemWriteScope]);
-    expect(yield* files.all("local")).toEqual(Array(7).fill(null));
-    expect(yield* files.all(ssh)).toEqual(Array(7).fill(AuthTerminalOperateScope));
-    expect(yield* files.hosts).toBe(AuthTerminalOperateScope);
+      const files = yield* callsWith([AuthFilesystemReadScope, AuthFilesystemWriteScope]);
+      expect(yield* files.all("local")).toEqual(Array(7).fill(null));
+      expect(yield* files.all(ssh)).toEqual(Array(7).fill(AuthTerminalOperateScope));
+      expect(yield* files.hosts).toBe(AuthTerminalOperateScope);
 
-    const terminal = yield* callsWith([
-      AuthFilesystemReadScope,
-      AuthFilesystemWriteScope,
-      AuthTerminalOperateScope,
-    ]);
-    expect(yield* terminal.all(ssh)).toEqual(Array(7).fill(null));
-    expect(yield* terminal.hosts).toBeNull();
+      const terminal = yield* callsWith([
+        AuthFilesystemReadScope,
+        AuthFilesystemWriteScope,
+        AuthTerminalOperateScope,
+      ]);
+      expect(yield* terminal.all(ssh)).toEqual(Array(7).fill(null));
+      expect(yield* terminal.hosts).toBeNull();
 
-    // Terminal access doesn't stand in for the file scopes
-    expect(yield* (yield* callsWith([AuthTerminalOperateScope])).hosts).toBe(
-      AuthFilesystemReadScope,
-    );
-    const readOnly = yield* callsWith([AuthFilesystemReadScope, AuthTerminalOperateScope]);
-    expect(yield* readOnly.write("local")).toBe(AuthFilesystemWriteScope);
-    expect(yield* readOnly.write(ssh)).toBe(AuthFilesystemWriteScope);
-  }),
+      // Terminal access doesn't stand in for the file scopes
+      expect(yield* (yield* callsWith([AuthTerminalOperateScope])).hosts).toBe(
+        AuthFilesystemReadScope,
+      );
+      const readOnly = yield* callsWith([AuthFilesystemReadScope, AuthTerminalOperateScope]);
+      expect(yield* readOnly.write("local")).toBe(AuthFilesystemWriteScope);
+      expect(yield* readOnly.write(ssh)).toBe(AuthFilesystemWriteScope);
+    }),
 );
 
 it.effect("denies manual cleanup before the handler without settings permission", () =>
