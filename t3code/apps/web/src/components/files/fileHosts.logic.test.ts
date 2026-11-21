@@ -1,7 +1,7 @@
 import type { FileHost } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { fileRefreshRevision, liveHostWithLabel } from "./fileHosts.logic";
+import { fileRefreshRevision, liveHostWithLabel, sshHostWrittenBy } from "./fileHosts.logic";
 
 describe("fileRefreshRevision", () => {
   const triggers = { focusCount: 0, hostRevision: 0, settledRunId: "run-1" };
@@ -63,5 +63,42 @@ describe("liveHostWithLabel", () => {
     ],
   ])("offers nothing with %s", (_case, hosts, label) => {
     expect(liveHostWithLabel(hosts, ended, label)).toBeNull();
+  });
+});
+
+describe("sshHostWrittenBy", () => {
+  const host = "ssh-3f9a2c41d0e87b55";
+  const write = (fields: Record<string, unknown>) => ({
+    type: "dynamic_tool",
+    status: "completed",
+    toolName: "mcp__t3-code__t3_files_write",
+    input: { path: "/etc/hosts", host, contents: "x", version: "v1" },
+    ...fields,
+  });
+
+  it.each([
+    ["a host and path", write({})],
+    [
+      "a t3-ssh link",
+      write({ input: { path: `t3-ssh://ubuntu@test-host/etc/hosts?host=${host}` } }),
+    ],
+    ["another provider's prefix", write({ toolName: "t3-code.t3_files_write" })],
+    [
+      "Cursor's envelope",
+      write({ input: { toolName: "t3_files_write", args: { path: "/a", host } } }),
+    ],
+  ])("finds the host from %s", (_case, item) => {
+    expect(sshHostWrittenBy(item)).toBe(host);
+  });
+
+  it.each([
+    ["a call still running", write({ status: "running" })],
+    ["a read", write({ toolName: "mcp__t3-code__t3_files_read" })],
+    ["another server's tool", write({ toolName: "mcp__other__t3_files_write" })],
+    ["a command", { type: "command_execution", status: "completed" }],
+    ["a local host", write({ input: { path: "/etc/hosts", host: "local" } })],
+    ["no host", write({ input: { path: "/etc/hosts" } })],
+  ])("ignores %s", (_case, item) => {
+    expect(sshHostWrittenBy(item)).toBeNull();
   });
 });

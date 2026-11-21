@@ -1,4 +1,10 @@
-import type { FileHost, FileHostId, FileRef } from "@t3tools/contracts";
+import { type FileHost, FileHostId, type FileRef, isSshFileHost } from "@t3tools/contracts";
+import { resolveT3McpToolDefinition } from "@t3tools/shared/t3McpToolPresentation";
+import * as Schema from "effect/Schema";
+
+import { parseSshFileLink } from "./sshFileLink";
+
+const isFileHostId = Schema.is(FileHostId);
 
 /** What re-reads an SSH file or folder, since no workspace mutation covers another machine */
 export interface SshRefreshTriggers {
@@ -40,4 +46,31 @@ export function liveHostWithLabel(
 ): FileHost | null {
   if (label === undefined || ref.host === "local") return null;
   return hosts.find((host) => host.id !== ref.host && host.label === label) ?? null;
+}
+
+const asRecord = (value: unknown) =>
+  typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null;
+
+/**
+ * The SSH host an agent's finished `t3_files_write` call saved to, from its `host` or the
+ * `?host=` of a `t3-ssh://` path. Null for any other item
+ */
+export function sshHostWrittenBy(item: {
+  readonly type: string;
+  readonly status: string;
+  readonly toolName?: string | null;
+  readonly input?: unknown;
+}): FileHostId | null {
+  if (item.type !== "dynamic_tool" || item.status !== "completed") return null;
+  if (resolveT3McpToolDefinition(item.toolName)?.summaryAction !== "files-write") return null;
+  const raw = asRecord(item.input);
+  // Cursor keeps the MCP envelope around the arguments
+  const input = typeof raw?.toolName === "string" ? asRecord(raw.args) : raw;
+  const host =
+    typeof input?.host === "string"
+      ? input.host
+      : typeof input?.path === "string"
+        ? parseSshFileLink(input.path)?.ref.host
+        : undefined;
+  return host !== undefined && isFileHostId(host) && isSshFileHost(host) ? host : null;
 }

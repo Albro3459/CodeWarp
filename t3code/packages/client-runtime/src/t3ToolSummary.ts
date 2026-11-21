@@ -1804,6 +1804,41 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "files-hosts": {
+      const count = selected.length;
+      label = done
+        ? resolve(msg("Listed SSH sessions {count} times", { count }))
+        : resolve(msg("Tried to list SSH sessions {count} times", { count }));
+      break;
+    }
+    case "files-list": {
+      const count = selected.length;
+      label = done
+        ? resolve(msg("Listed {count} folders over SSH", { count }))
+        : resolve(msg("Tried to list {count} folders over SSH", { count }));
+      break;
+    }
+    case "files-read": {
+      const count = selected.length;
+      label = done
+        ? resolve(msg("Read {count} files over SSH", { count }))
+        : resolve(msg("Tried to read {count} files over SSH", { count }));
+      break;
+    }
+    case "files-search": {
+      const count = selected.length;
+      label = done
+        ? resolve(msg("Searched files over SSH {count} times", { count }))
+        : resolve(msg("Tried to search files over SSH {count} times", { count }));
+      break;
+    }
+    case "files-write": {
+      const count = selected.length;
+      label = done
+        ? resolve(msg("Saved {count} files over SSH", { count }))
+        : resolve(msg("Tried to save {count} files over SSH", { count }));
+      break;
+    }
   }
   return { label, failedCount };
 }

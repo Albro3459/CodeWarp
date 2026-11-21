@@ -188,6 +188,7 @@ import {
   useRightPanelStore,
 } from "../rightPanelStore";
 import { fileSaveKey, pendingFileSavesAtom } from "./files/fileSaveSessions";
+import { useAgentFileWriteRefresh } from "./files/fileHosts";
 import { followThreadFolder } from "./files/openFile";
 import { isPreviewSupportedInRuntime, useThreadPreviewState } from "../previewStateStore";
 import { previewRuntimeTabId } from "../browser/previewRuntimeTabId";
@@ -1691,6 +1692,7 @@ export default function ChatView(props: ChatViewProps) {
     !serverThreadHistory.hasMoreHistory &&
     findRevertCheckpoint(serverProjection?.checkpoints ?? [], 0) !== undefined;
 
+  useAgentFileWriteRefresh(environmentId, serverVisibleTurnItems);
   const workspaceMutationId = deriveWorkspaceMutationId(
     serverVisibleTurnItems,
     turnDiffSummaries.at(-1)?.completedAt ?? null,

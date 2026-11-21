@@ -88,7 +88,12 @@ export type T3McpToolSummaryAction =
   | "device"
   | "html-preview"
   | "html-render"
-  | "send-to-user";
+  | "send-to-user"
+  | "files-hosts"
+  | "files-list"
+  | "files-read"
+  | "files-search"
+  | "files-write";
 
 export interface T3McpToolDefinition {
   readonly displayName: string;
@@ -439,6 +444,11 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   html_preview: tool(["Preview", "Previewing", "Previewed", "an HTML page"], "html-preview"),
   html_render: tool(["Render", "Rendering", "Rendered", "an HTML page"], "html-render"),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
+  t3_files_hosts: tool(["List", "Listing", "Listed", "SSH sessions"], "files-hosts"),
+  t3_files_list: tool(["List", "Listing", "Listed", "a folder over SSH"], "files-list"),
+  t3_files_read: tool(["Read", "Reading", "Read", "a file over SSH"], "files-read"),
+  t3_files_search: tool(["Search", "Searching", "Searched", "files over SSH"], "files-search"),
+  t3_files_write: tool(["Save", "Saving", "Saved", "a file over SSH"], "files-write"),
 };
 
 export const T3_MCP_TOOL_NAMES: ReadonlySet<string> = new Set(Object.keys(T3_MCP_TOOLS));

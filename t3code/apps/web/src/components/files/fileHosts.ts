@@ -2,14 +2,14 @@ import { useAtomValue } from "@effect/atom-react";
 import { AuthTerminalOperateScope, type EnvironmentId, type FileHostId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { filesEnvironment } from "~/state/files";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
 
-import { fileRefreshRevision } from "./fileHosts.logic";
+import { fileRefreshRevision, sshHostWrittenBy } from "./fileHosts.logic";
 
 const ZERO_ATOM = Atom.make(0);
 
@@ -115,4 +115,32 @@ export function cachedFileHostLabel(
   return Option.getOrUndefined(AsyncResult.value(appAtomRegistry.get(atom)))?.hosts.find(
     (entry) => entry.id === host,
   )?.label;
+}
+
+/** Re-reads an SSH host's open files and folders once an agent's `t3_files_write` there finishes */
+export function useAgentFileWriteRefresh(
+  environmentId: EnvironmentId,
+  visibleTurnItems: ReadonlyArray<{
+    readonly item: Parameters<typeof sshHostWrittenBy>[0] & { readonly id: string };
+  }>,
+): void {
+  // Writes already in the thread when it opened changed nothing since its files were read
+  const handledRef = useRef<Set<string> | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- bumps a host's revision atom, outside React, for each newly finished agent write
+  useEffect(() => {
+    const writes = visibleTurnItems.flatMap(({ item }) => {
+      const host = sshHostWrittenBy(item);
+      return host === null ? [] : [{ id: item.id, host }];
+    });
+    const handled = handledRef.current;
+    if (handled === null) {
+      handledRef.current = new Set(writes.map((write) => write.id));
+      return;
+    }
+    for (const write of writes) {
+      if (handled.has(write.id)) continue;
+      handled.add(write.id);
+      bumpFileHostRevision(environmentId, write.host);
+    }
+  }, [environmentId, visibleTurnItems]);
 }
