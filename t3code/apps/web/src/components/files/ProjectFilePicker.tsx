@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { msg, T, useGT, useMessages } from "gt-react";
+import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import { useState, type ReactNode } from "react";
 
 import type { MessageResolver } from "~/i18n/messages";
@@ -118,7 +119,7 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
     ),
     icon: <PierreEntryIcon pathValue={match.path} kind="file" theme={resolvedTheme} />,
     run: async () => {
-      openFile(target.threadRef, match.path);
+      openFile(target.threadRef, resolveWorkspaceFilePath(match.path, target.cwd));
     },
   }));
 

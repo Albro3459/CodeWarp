@@ -3,6 +3,7 @@ import {
   isAbsolutePath,
   isWindowsAbsolutePath,
   normalizeProjectPathForComparison,
+  resolveWorkspaceFilePath,
   workspaceRelativeFilePath,
 } from "@t3tools/shared/path";
 
@@ -111,7 +112,10 @@ export function openDiffFilePrimaryAction({
   if (!workspaceFilePath) return;
 
   if (threadRef) {
-    openFile(threadRef, workspaceFilePath);
+    openFile(
+      threadRef,
+      activeCwd ? resolveWorkspaceFilePath(workspaceFilePath, activeCwd) : workspaceFilePath,
+    );
     return;
   }
 

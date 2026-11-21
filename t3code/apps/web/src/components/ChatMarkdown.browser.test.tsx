@@ -617,6 +617,16 @@ describe("ChatMarkdown workspace file opens", () => {
       });
     }
   });
+
+  // A markdown file outside any project renders with its own folder as cwd
+  it("opens a relative link by its absolute path, without needing the thread's folder", async () => {
+    setup();
+    openFile.mockReset();
+    await using screen = await renderText("[Next](./next.md)", { cwd: "/tmp/notes", threadRef });
+    await act(async () => screen.container.querySelector("a")!.click());
+
+    expect(openFile).toHaveBeenCalledExactlyOnceWith(threadRef, "/tmp/notes/next.md", undefined);
+  });
 });
 
 describe("ChatMarkdown skill chips", () => {

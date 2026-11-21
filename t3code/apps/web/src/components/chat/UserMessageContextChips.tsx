@@ -90,8 +90,7 @@ function UserMessageMentionChip(props: {
             aria-label={gt("Preview {name}", { name: props.record.path })}
             data-markdown-copy={props.copyMarkdown}
             onClick={() => {
-              if (ctx.threadRef)
-                openFile(ctx.threadRef, props.record.path);
+              if (ctx.threadRef) openFile(ctx.threadRef, props.record.path);
             }}
           >
             <WorkspaceEntryIcon

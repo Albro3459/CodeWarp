@@ -156,9 +156,7 @@ export default function WarpSurface(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- file links clicked in the shared iframe open in this thread's file surface
   useEffect(() => {
     if (disabledReason !== null) return;
-    return setWarpFileOpener((path, line) =>
-      openFile(threadRef, path, line),
-    );
+    return setWarpFileOpener((path, line) => openFile(threadRef, path, line));
   }, [threadRef, disabledReason]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells Warp's page which chords to send back to T3

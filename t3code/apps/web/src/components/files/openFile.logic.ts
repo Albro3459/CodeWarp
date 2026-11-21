@@ -1,12 +1,10 @@
 import { FileHostId, type FileRef, isSshFileHost } from "@t3tools/contracts";
+import { inferHomeFromCwd } from "@t3tools/shared/fileLinks";
 import * as Schema from "effect/Schema";
 
 import { joinFilePath, normalizeFilePath } from "./filePath";
 
 const isFileHostId = Schema.is(FileHostId);
-
-// T3 has no home path from the server, so `~/` follows the thread's folder, as chat links do
-const homeOf = (root: string) => /^(?:\/Users\/[^/]+|\/home\/[^/]+|\/root)(?=\/|$)/.exec(root)?.[0];
 
 /**
  * The file a link, mention or path names: relative to the thread's `root`, absolute, `~/`, or a
@@ -37,7 +35,8 @@ export function resolveFileTarget(target: string, root: string | null): FileRef 
     return path === null ? null : { host: "local", path };
   }
   if (root === null) return null;
-  const home = target === "~" || target.startsWith("~/") ? homeOf(root) : null;
+  // T3 has no home path from the server, so `~/` follows the thread's folder, as chat links do
+  const home = target === "~" || target.startsWith("~/") ? inferHomeFromCwd(root) : null;
   if (home === undefined) return null;
   const path = normalizeFilePath(
     home === null ? joinFilePath(root, target) : joinFilePath(home, target.slice(2)),

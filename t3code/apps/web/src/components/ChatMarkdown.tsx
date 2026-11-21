@@ -622,9 +622,7 @@ function useChatMarkdownState({
       httpBaseUrl:
         environmentId === null ? undefined : readPreparedConnection(environmentId)?.httpBaseUrl,
       createAssetUrl,
-      onOpenFile: threadRef
-        ? (path) => openFile(threadRef, path)
-        : undefined,
+      onOpenFile: threadRef ? (path) => openFile(threadRef, path) : undefined,
     }).then(
       (preview) => {
         if (preview && mediaRequestId.current === requestId) {
@@ -896,7 +894,7 @@ function useChatMarkdownState({
   const openFileInPanel = (fileLinkMeta: MarkdownFileLinkMeta, panelPath: string) => {
     if (!threadRef) return;
     const openAt = (path: string) =>
-      openFile(threadRef, path, fileLinkMeta.line);
+      openFile(threadRef, cwd ? resolveWorkspaceFilePath(path, cwd) : path, fileLinkMeta.line);
     if (
       fileLinkMeta.workspaceLookupPath === null ||
       !cwd ||

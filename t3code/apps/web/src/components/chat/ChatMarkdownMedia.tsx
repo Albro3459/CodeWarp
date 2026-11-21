@@ -378,8 +378,7 @@ export function assetMediaActionsSource(input: {
     ...(reference ? { reference } : {}),
     ...(relativePath && (resource._tag === "media-file" || resource._tag === "workspace-file")
       ? {
-          onOpenFile: () =>
-            openFile({ environmentId, threadId: resource.threadId }, relativePath),
+          onOpenFile: () => openFile({ environmentId, threadId: resource.threadId }, relativePath),
         }
       : {}),
   };
