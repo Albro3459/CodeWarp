@@ -1,5 +1,6 @@
-// @effect-diagnostics nodeBuiltinImport:off - native realpath returns the on-disk letter case.
+// @effect-diagnostics nodeBuiltinImport:off - native realpath returns the on-disk letter case, and SSH hosts' paths are POSIX.
 import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
 
 import type { AssetResource } from "@t3tools/contracts";
 import {
@@ -16,6 +17,7 @@ import {
   AssetWorkspacePathValidationError,
   AssetWorkspaceResolutionError,
   AssetWorkspaceRootNormalizationError,
+  FileHostId,
   SOURCE_CONTROL_MEDIA_ASSET,
   ThreadId,
   NativeAppIconReference,
@@ -53,6 +55,7 @@ import * as Stream from "effect/Stream";
 
 import { base64UrlDecodeUtf8, base64UrlEncode } from "../auth/utils.ts";
 import * as AssetSigner from "./AssetSigner.ts";
+import * as SshHosts from "../files/SshHosts.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import { parseAttachmentFileExtension, resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -70,6 +73,8 @@ import { openMediaFile, readMediaFileHeader, type OpenMediaFile } from "./MediaF
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 export const ASSET_ROUTE_PREFIX = "/api/assets";
+
+const posix = NodePath.posix;
 
 const ASSET_TOKEN_TTL_MS = 60 * 60 * 1000;
 const PROJECT_FAVICON_TOKEN_BUCKET_MS = 30 * 60 * 1000;
@@ -150,11 +155,20 @@ const AssetClaimsSchema = Schema.Union([
     inode: Schema.String,
     expiresAt: Schema.Number,
   }),
+  // A file on an SSH host, streamed through its session when fetched.
+  Schema.Struct({
+    version: Schema.Literal(1),
+    kind: Schema.Literal("ssh-file-exact"),
+    host: FileHostId,
+    filePath: Schema.String,
+    download: Schema.optionalKey(Schema.Boolean),
+    expiresAt: Schema.Number,
+  }),
   // Files under the folder of an HTML file outside any workspace, for its relative CSS and images.
   Schema.Struct({
     version: Schema.Literal(1),
     kind: Schema.Literal("host-file-folder"),
-    host: Schema.String,
+    host: FileHostId,
     folderPath: Schema.String,
     expiresAt: Schema.Number,
   }),
@@ -231,6 +245,14 @@ export type ResolvedAsset =
       readonly kind: "bytes";
       readonly bytes: Uint8Array;
       readonly mimeType: string;
+    }
+  | {
+      readonly kind: "ssh-file";
+      readonly host: SshHosts.SshHostId;
+      readonly path: string;
+      readonly download?: boolean;
+      readonly fileName?: string;
+      readonly mimeType?: string;
     }
   | {
       readonly kind: "source-control-media";
@@ -643,12 +665,38 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       break;
     }
     case "host-file": {
-      // SSH hosts arrive with the SSH backend
-      if (input.resource.host !== "local") {
-        return yield* new AssetWorkspaceAssetNotFoundError({
-          resource: input.resource,
-          checkedPath: input.resource.path,
-        });
+      const { host, path: hostPath } = input.resource;
+      if (host !== "local") {
+        const download = input.resource.disposition === "attachment";
+        if (!download && hostPreviewMimeTypeFromExtension(posix.extname(hostPath)) === null) {
+          return yield* new AssetPreviewTypeValidationError({ resource: input.resource });
+        }
+        const resource = input.resource;
+        const sshHost = yield* (yield* SshHosts.SshHosts)
+          .host(host)
+          .pipe(
+            Effect.mapError(
+              () => new AssetWorkspaceAssetNotFoundError({ resource, checkedPath: hostPath }),
+            ),
+          );
+        const folderPath = posix.dirname(hostPath);
+        // A folder claim serves its files to anyone with the URL, so never the home folder or above.
+        const isHomeOrAbove =
+          sshHost.home === folderPath ||
+          sshHost.home.startsWith(folderPath === "/" ? "/" : `${folderPath}/`);
+        claims =
+          !download && /\.html?$/i.test(hostPath) && !isHomeOrAbove
+            ? { version: 1, kind: "host-file-folder", host, folderPath, expiresAt }
+            : {
+                version: 1,
+                kind: "ssh-file-exact",
+                host,
+                filePath: hostPath,
+                ...(download ? { download: true } : {}),
+                expiresAt,
+              };
+        fileName = posix.basename(hostPath);
+        break;
       }
       const finalized = yield* finalizeAbsoluteMediaFileAsset({
         requestedPath: input.resource.path,
@@ -1136,6 +1184,21 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
         } satisfies ResolvedAsset)
       : null;
   }
+  if (claims.kind === "ssh-file-exact") {
+    if (decodedPath !== posix.basename(claims.filePath) || claims.host === "local") return null;
+    const fileName = posix.basename(claims.filePath);
+    const mimeType = claims.download
+      ? "application/octet-stream"
+      : hostPreviewMimeTypeFromExtension(posix.extname(fileName));
+    if (!mimeType) return null;
+    return {
+      kind: "ssh-file",
+      host: claims.host,
+      path: claims.filePath,
+      mimeType,
+      ...(claims.download ? { download: true, fileName } : {}),
+    } satisfies ResolvedAsset;
+  }
   if (claims.kind === "workspace-file-exact") {
     if (decodedPath !== path.basename(claims.relativePath)) return null;
     const exactWorkspaceFile = yield* resolveCanonicalWorkspaceFileForRequest({
@@ -1149,7 +1212,14 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
   }
   if (!isPreviewDependencyPath(decodedPath, path)) return null;
   if (claims.kind === "host-file-folder") {
-    if (claims.host !== "local") return null;
+    if (claims.host !== "local") {
+      // Segments with a dot are refused above, so the file stays under the folder
+      return {
+        kind: "ssh-file",
+        host: claims.host,
+        path: posix.join(claims.folderPath, decodedPath),
+      } satisfies ResolvedAsset;
+    }
     const folderFile = yield* resolveCanonicalFile(path.join(claims.folderPath, decodedPath)).pipe(
       Effect.tapError((cause) =>
         Effect.logError("Failed to resolve canonical asset path.", {

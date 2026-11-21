@@ -7,6 +7,7 @@ import {
   AssetAccessError,
   AssetCreateUrlInput,
   AssetPreviewTypeValidationError,
+  FilesError,
   SOURCE_CONTROL_MEDIA_ASSET,
   ThreadId,
   TurnItemId,
@@ -26,6 +27,7 @@ import { HttpClientRequest, HttpClientResponse, HttpServerResponse } from "effec
 import { vi } from "vite-plus/test";
 
 import * as AssetSigner from "./AssetSigner.ts";
+import * as SshHosts from "../files/SshHosts.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import { makeFakeWslHost } from "../testUtils/fakeWsl.ts";
@@ -103,8 +105,32 @@ const oversizedScreenshotItem = {
   },
 };
 
+const LIVE_SSH_HOST = "ssh-00000000000000aa";
+
+// One live SSH host whose home is /home/me; any other id's session ended
+const layerSshHostsTest = Layer.mock(SshHosts.SshHosts)({
+  host: (id) =>
+    id === LIVE_SSH_HOST
+      ? Effect.succeed({
+          id,
+          label: "me@box",
+          home: "/home/me",
+          tools: {
+            user: "me",
+            hostname: "box",
+            home: "/home/me",
+            os: "Linux",
+            rg: false,
+            timeout: true,
+            mtime: "stat-c",
+          },
+        })
+      : Effect.fail(new FilesError({ reason: "host-ended" })),
+});
+
 const layerTest = Layer.mergeAll(
   NodeHttpPlatform.layer,
+  layerSshHostsTest,
   Layer.mock(Orchestrator.OrchestratorV2)({
     getTurnItem: ({ itemId }) =>
       Effect.succeed(
@@ -1369,10 +1395,55 @@ describe("AssetAccess", () => {
         download: true,
       });
 
-      const remote = yield* issueAssetUrl({
-        resource: { _tag: "host-file", host: "ssh-0123456789abcdef", path: "/etc/hosts" },
+      const ended = yield* issueAssetUrl({
+        resource: { _tag: "host-file", host: "ssh-0123456789abcdef", path: "/etc/a.png" },
       }).pipe(Effect.flip);
-      expect(remote._tag).toBe("AssetWorkspaceAssetNotFoundError");
+      expect(ended._tag).toBe("AssetWorkspaceAssetNotFoundError");
+
+      // SSH files stream through their session; the same folder rule holds against the remote home
+      const mintSsh = (filePath: string, disposition?: "attachment") =>
+        issueAssetUrl({
+          resource: {
+            _tag: "host-file",
+            host: LIVE_SSH_HOST,
+            path: filePath,
+            ...(disposition ? { disposition } : {}),
+          },
+        });
+      const remoteImage = tokenOf((yield* mintSsh("/srv/a b/logo.png")).relativeUrl);
+      expect(yield* resolveAsset(remoteImage, "logo.png")).toEqual({
+        kind: "ssh-file",
+        host: LIVE_SSH_HOST,
+        path: "/srv/a b/logo.png",
+        mimeType: "image/png",
+      });
+      expect(yield* resolveAsset(remoteImage, "other.png")).toBeNull();
+      const remoteSite = tokenOf((yield* mintSsh("/home/me/site/index.html")).relativeUrl);
+      expect(yield* resolveAsset(remoteSite, "css/site.css")).toEqual({
+        kind: "ssh-file",
+        host: LIVE_SSH_HOST,
+        path: "/home/me/site/css/site.css",
+      });
+      for (const refused of [".env", "notes.txt", "../site/index.html", "a/../../x.css"]) {
+        expect(yield* resolveAsset(remoteSite, refused)).toBeNull();
+      }
+      for (const atOrAbove of ["/home/me/index.html", "/home/index.html", "/index.html"]) {
+        const exact = tokenOf((yield* mintSsh(atOrAbove)).relativeUrl);
+        expect(yield* resolveAsset(exact, "index.html")).toMatchObject({ kind: "ssh-file" });
+        expect(yield* resolveAsset(exact, "site.css")).toBeNull();
+      }
+      expect((yield* mintSsh("/srv/notes.txt").pipe(Effect.flip))._tag).toBe(
+        "AssetPreviewTypeValidationError",
+      );
+      const remoteDownload = tokenOf((yield* mintSsh("/srv/notes.txt", "attachment")).relativeUrl);
+      expect(yield* resolveAsset(remoteDownload, "notes.txt")).toEqual({
+        kind: "ssh-file",
+        host: LIVE_SSH_HOST,
+        path: "/srv/notes.txt",
+        mimeType: "application/octet-stream",
+        download: true,
+        fileName: "notes.txt",
+      });
     }).pipe(Effect.provide(layerTest)),
   );
 

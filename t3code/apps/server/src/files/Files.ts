@@ -1,6 +1,7 @@
-// @effect-diagnostics nodeBuiltinImport:off - native realpath and access, as the workspace reads use
+// @effect-diagnostics nodeBuiltinImport:off - native realpath and access, as the workspace reads use, and POSIX paths for SSH hosts
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
 
 import {
   AuthFilesystemWriteScope,
@@ -26,10 +27,13 @@ import {
   type FilesWriteResult,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 import { isCommandAvailable } from "@t3tools/shared/shell";
 
@@ -41,17 +45,48 @@ import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
 import * as WorkspaceFileSystem from "../workspace/WorkspaceFileSystem.ts";
 import type { WorkspacePathOutsideRootError } from "../workspace/WorkspacePaths.ts";
 import * as FilesScript from "./FilesScript.ts";
+import * as SshHosts from "./SshHosts.ts";
+
+const posix = NodePath.posix;
 
 const LIST_CONCURRENCY = 4;
 const STAT_CONCURRENCY = 16;
 /** fff's caps, asked for in full when the root is below the indexed workspace and gets filtered */
 const INDEX_NAMES_MAX = 200;
 const INDEX_CONTENTS_MAX = 500;
+// The same caps as this machine's reads and listings
+const TEXT_MAX_BYTES = 1024 * 1024;
+const FOLDER_ENTRIES_MAX = 5000;
+const SSH_LIST_TIMEOUT = Duration.seconds(10);
+const SSH_TRANSFER_TIMEOUT = Duration.seconds(30);
+// The remote `timeout` ends a search before the server stops waiting, so the answer arrives
+const REMOTE_SEARCH_SECONDS = 12;
+
+/** A byte range of a file on an SSH host, for the asset route */
+export type FileBytes =
+  | {
+      readonly _tag: "bytes";
+      readonly size: number;
+      readonly start: number;
+      readonly count: number;
+      /** Size and mtime, for ETags */
+      readonly version: string;
+      /** Exactly `count` bytes, or a failure if the file shrank */
+      readonly body: Stream.Stream<Uint8Array, FilesError>;
+    }
+  | { readonly _tag: "unsatisfiable"; readonly size: number };
+
+/** Paths in a Warp SSH session's output that exist on its host */
+export type SshResolvedPaths = {
+  readonly host: SshHosts.SshHostId;
+  readonly label: string;
+  readonly paths: ReadonlyArray<{ readonly absolutePath: string; readonly isDir: boolean } | null>;
+};
 
 export class Files extends Context.Service<
   Files,
   {
-    /** Live SSH hosts. None until the SSH backend lands */
+    /** Live Warp SSH sessions */
     readonly hosts: Effect.Effect<FilesHostsResult>;
     readonly list: (
       input: FilesListInput,
@@ -73,6 +108,24 @@ export class Files extends Context.Service<
     readonly searchContents: (
       input: FilesSearchContentsInput,
     ) => Effect.Effect<FilesSearchContentsResult, FilesError>;
+    /**
+     * Streams a byte range of a file on an SSH host: `first` to `last`, or the last `last` bytes.
+     * The ssh child lives in the caller's scope
+     */
+    readonly readBytes: (
+      ref: { readonly host: SshHosts.SshHostId; readonly path: string },
+      range: { readonly first?: number; readonly last?: number },
+    ) => Effect.Effect<FileBytes, FilesError, Scope.Scope>;
+    /**
+     * Resolves paths under the mouse in a Warp SSH session's output: `~` against the remote home
+     * Warp reported, relative paths against the block's remote folder
+     */
+    readonly resolveSshPaths: (input: {
+      readonly socketPath: string;
+      readonly cwd: string;
+      readonly home: string | null;
+      readonly candidates: ReadonlyArray<string>;
+    }) => Effect.Effect<SshResolvedPaths, FilesError>;
   }
 >()("t3/files/Files") {}
 
@@ -103,6 +156,38 @@ const readFailure =
 
 const scriptFailure = (path: string) => (error: FilesScript.FilesScriptError) =>
   new FilesError({ reason: error.code, path, cause: error });
+
+/** An SSH operation's failure: the session's own, or its answer's */
+const sshFailure = (path: string) => (error: FilesError | FilesScript.FilesScriptError) =>
+  error._tag === "FilesError"
+    ? new FilesError({ reason: error.reason, path, ...(error.cause ? { cause: error.cause } : {}) })
+    : scriptFailure(path)(error);
+
+// The script reads one value per line
+const isSendable = (value: string) => !value.includes("\n");
+
+const fatalDecoder = new TextDecoder("utf-8", { fatal: true });
+
+/** Text the way this machine's reads decode it, or null for binary */
+const decodeText = (bytes: Uint8Array, truncated: boolean) => {
+  if (bytes.includes(0)) return null;
+  try {
+    return fatalDecoder.decode(bytes, { stream: truncated });
+  } catch {
+    return null;
+  }
+};
+
+/** Where a path in remote output points. Null when it can't be sent to the remote script */
+const remoteAbsolutePath = (cwd: string, home: string | null, candidate: string) => {
+  if (candidate === "") return null;
+  const isHome = candidate === "~" || candidate.startsWith("~/");
+  if (isHome && home === null) return null;
+  const absolutePath = isHome
+    ? posix.resolve(home!, candidate.slice(2))
+    : posix.resolve(cwd, candidate);
+  return isSendable(absolutePath) && !absolutePath.includes("\0") ? absolutePath : null;
+};
 
 const escapeRegExp = (value: string) => value.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
 const WORD_CHARACTER = /[\p{L}\p{N}_]/u;
@@ -149,6 +234,7 @@ const make = Effect.gen(function* () {
   const warpSettings = yield* WarpSettings.WarpSettings;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const isServerInternalPath = yield* makeIsServerInternalPath;
+  const sshHosts = yield* SshHosts.SshHosts;
 
   const realPathOrNull = (value: string) =>
     Effect.promise(() => NodeFSP.realpath(value).catch(() => null));
@@ -167,9 +253,35 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  // SSH hosts arrive with the SSH backend
-  const sshHostEnded = (_host: FileHostId, filePath?: string) =>
-    new FilesError({ reason: "host-ended", ...(filePath ? { path: filePath } : {}) });
+  /** Searches the same way on any host: under local `sh`, or through the host's session */
+  const runSearchScript = <A>(
+    host: FileHostId,
+    root: string,
+    request: (tools: { readonly rg: boolean; readonly timeoutSeconds?: number }) => Uint8Array,
+    parse: (output: Uint8Array) => Effect.Effect<A, FilesScript.FilesScriptError>,
+  ) =>
+    host === "local"
+      ? Effect.flatMap(hasRg, (rg) => runScript(request({ rg }))).pipe(
+          Effect.flatMap(parse),
+          Effect.mapError(scriptFailure(root)),
+        )
+      : sshHosts
+          .run(
+            host,
+            ({ tools }) =>
+              request({
+                rg: tools.rg,
+                ...(tools.timeout ? { timeoutSeconds: REMOTE_SEARCH_SECONDS } : {}),
+              }),
+            FilesScript.SEARCH_TIMEOUT,
+            parse,
+          )
+          .pipe(Effect.mapError(sshFailure(root)));
+
+  // Payload rules already ask terminal access for SSH hosts; a save also needs the write scope
+  const sshWriteScopes = [AuthFilesystemWriteScope, AuthTerminalOperateScope];
+  const canWriteSsh = (scopes: ReadonlyArray<AuthEnvironmentScope>) =>
+    sshWriteScopes.every((scope) => scopes.includes(scope));
 
   /** Warp's settings file at this real path, if it's one */
   const warpSettingsFileName = Effect.fnUntraced(function* (realPath: string) {
@@ -221,7 +333,8 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const hosts: Files["Service"]["hosts"] = Effect.succeed({ hosts: [] }).pipe(
+  const hosts: Files["Service"]["hosts"] = sshHosts.list.pipe(
+    Effect.map((live) => ({ hosts: live.map(({ id, label, home }) => ({ id, label, home })) })),
     Effect.withSpan("Files.hosts"),
   );
 
@@ -258,7 +371,37 @@ const make = Effect.gen(function* () {
   });
 
   const list: Files["Service"]["list"] = Effect.fn("Files.list")(function* (input, scopes) {
-    if (input.host !== "local") return yield* sshHostEnded(input.host);
+    if (input.host !== "local") {
+      const sendable = input.paths.filter(isSendable);
+      const listed =
+        sendable.length === 0
+          ? []
+          : yield* sshHosts
+              .run(
+                input.host,
+                () => FilesScript.listRequest(sendable, FOLDER_ENTRIES_MAX),
+                SSH_LIST_TIMEOUT,
+                (output) => FilesScript.parseList(output, sendable.length),
+              )
+              .pipe(Effect.mapError(sshFailure(input.paths[0]!)));
+      let next = 0;
+      const folders = input.paths.map((folderPath) => {
+        const folder = isSendable(folderPath) ? listed[next++] : undefined;
+        return folder?._tag === "listed"
+          ? {
+              _tag: "listed" as const,
+              path: folderPath,
+              entries: folder.entries.map((entry) => ({
+                name: entry.name,
+                kind: entry.isDir ? ("directory" as const) : ("file" as const),
+              })),
+              truncated: folder.truncated,
+              writable: canWriteSsh(scopes),
+            }
+          : { _tag: "failed" as const, path: folderPath, reason: folder?.code ?? "missing" };
+      });
+      return { folders };
+    }
     const folders = yield* Effect.forEach(
       input.paths,
       (folderPath) => listFolder(folderPath, scopes),
@@ -270,7 +413,26 @@ const make = Effect.gen(function* () {
   });
 
   const stat: Files["Service"]["stat"] = Effect.fn("Files.stat")(function* (input) {
-    if (input.host !== "local") return yield* sshHostEnded(input.host);
+    if (input.host !== "local") {
+      const sendable = input.paths.filter(isSendable);
+      const found =
+        sendable.length === 0
+          ? []
+          : yield* sshHosts
+              .run(
+                input.host,
+                () => FilesScript.statRequest(sendable),
+                SSH_LIST_TIMEOUT,
+                (output) => FilesScript.parseStat(output, sendable.length),
+              )
+              .pipe(Effect.mapError(sshFailure(input.paths[0]!)));
+      let next = 0;
+      return {
+        kinds: input.paths.map((filePath) =>
+          isSendable(filePath) ? (found[next++] ?? "missing") : ("missing" as const),
+        ),
+      };
+    }
     const kinds = yield* Effect.forEach(
       input.paths,
       (filePath) =>
@@ -287,7 +449,27 @@ const make = Effect.gen(function* () {
 
   const read: Files["Service"]["read"] = Effect.fn("Files.read")(function* (input, scopes) {
     const { host, path: filePath } = input.ref;
-    if (host !== "local") return yield* sshHostEnded(host, filePath);
+    if (host !== "local") {
+      if (!isSendable(filePath))
+        return yield* new FilesError({ reason: "missing", path: filePath });
+      const file = yield* sshHosts
+        .run(
+          host,
+          ({ tools }) => FilesScript.readRequest(filePath, TEXT_MAX_BYTES, tools.mtime),
+          SSH_TRANSFER_TIMEOUT,
+          FilesScript.parseRead,
+        )
+        .pipe(Effect.mapError(sshFailure(filePath)));
+      const contents = decodeText(file.bytes, file.truncated);
+      if (contents === null) return yield* new FilesError({ reason: "binary", path: filePath });
+      return {
+        contents,
+        version: file.version,
+        byteLength: file.size,
+        truncated: file.truncated,
+        writable: !file.truncated && file.writable && canWriteSsh(scopes),
+      };
+    }
     const file = yield* workspaceFileSystem
       .readHostFile(filePath)
       .pipe(Effect.mapError(readFailure(filePath)));
@@ -303,7 +485,38 @@ const make = Effect.gen(function* () {
 
   const write: Files["Service"]["write"] = Effect.fn("Files.write")(function* (input, scopes) {
     const { host, path: filePath } = input.ref;
-    if (host !== "local") return yield* sshHostEnded(host, filePath);
+    if (host !== "local") {
+      const missing = sshWriteScopes.find((scope) => !scopes.includes(scope));
+      if (missing !== undefined) return yield* rpcAuthorizationError(missing);
+      if (!isSendable(filePath))
+        return yield* new FilesError({ reason: "missing", path: filePath });
+      // No version holds a newline, and one would shift the script's values
+      if (!isSendable(input.expectedVersion)) {
+        return yield* new FilesError({ reason: "failed", path: filePath });
+      }
+      const answer = yield* sshHosts
+        .run(
+          host,
+          ({ tools }) =>
+            FilesScript.writeRequest({
+              path: filePath,
+              expectedVersion: input.expectedVersion,
+              max: TEXT_MAX_BYTES,
+              contents: input.contents,
+              mtime: tools.mtime,
+            }),
+          SSH_TRANSFER_TIMEOUT,
+          FilesScript.parseWrite,
+        )
+        .pipe(Effect.mapError(sshFailure(filePath)));
+      if (answer.status === "saved") return { version: answer.version };
+      return yield* new FilesError({
+        reason: "conflict",
+        path: filePath,
+        current: answer.bytes === null ? null : decodeText(answer.bytes, false),
+        version: answer.version,
+      });
+    }
     const readCurrent = workspaceFileSystem
       .readHostFile(filePath)
       .pipe(Effect.mapError(readFailure(filePath)));
@@ -362,12 +575,10 @@ const make = Effect.gen(function* () {
     });
 
   const checkSearchRoot = Effect.fnUntraced(function* (host: FileHostId, root: string) {
-    if (host !== "local") return yield* sshHostEnded(host, root);
-    if (yield* isServerInternalPath(root)) {
+    if (host === "local" && (yield* isServerInternalPath(root))) {
       return yield* new FilesError({ reason: "denied", path: root });
     }
-    // The script takes one value per line
-    if (root.includes("\n")) return yield* new FilesError({ reason: "failed", path: root });
+    if (!isSendable(root)) return yield* new FilesError({ reason: "failed", path: root });
   });
 
   const underRoot = (root: string, indexedRoot: string, relativePath: string) => {
@@ -389,7 +600,8 @@ const make = Effect.gen(function* () {
   const searchNames: Files["Service"]["searchNames"] = Effect.fn("Files.searchNames")(
     function* (input) {
       yield* checkSearchRoot(input.host, input.root);
-      const indexedRoot = yield* workspaceEntries.indexedRootFor(input.root, "paths");
+      const indexedRoot =
+        input.host === "local" ? yield* workspaceEntries.indexedRootFor(input.root, "paths") : null;
       if (indexedRoot !== null) {
         const result = yield* workspaceEntries
           .search({
@@ -414,9 +626,18 @@ const make = Effect.gen(function* () {
       }
       // The script reads one value per line, and no name holds a newline it lists
       if (input.query.includes("\n")) return { matches: [], truncated: false };
-      const output = yield* runScript(
-        FilesScript.findRequest({ root: input.root, query: input.query, max: input.limit }),
-      ).pipe(Effect.flatMap(FilesScript.parseFind), Effect.mapError(scriptFailure(input.root)));
+      const output = yield* runSearchScript(
+        input.host,
+        input.root,
+        ({ timeoutSeconds }) =>
+          FilesScript.findRequest({
+            root: input.root,
+            query: input.query,
+            max: input.limit,
+            ...(timeoutSeconds === undefined ? {} : { timeoutSeconds }),
+          }),
+        FilesScript.parseFind,
+      );
       const query = input.query.toLowerCase();
       // The walk finds them in folder order; a name that starts with the query comes first
       const rank = (found: FilesScript.FoundPath) =>
@@ -427,14 +648,20 @@ const make = Effect.gen(function* () {
           path: path.join(input.root, found.path),
           kind: found.isDir ? ("directory" as const) : ("file" as const),
         }));
-      return { matches: yield* dropInternal(matches), truncated: output.truncated };
+      return {
+        matches: input.host === "local" ? yield* dropInternal(matches) : matches,
+        truncated: output.truncated,
+      };
     },
   );
 
   const searchContents: Files["Service"]["searchContents"] = Effect.fn("Files.searchContents")(
     function* (input) {
       yield* checkSearchRoot(input.host, input.root);
-      const indexedRoot = yield* workspaceEntries.indexedRootFor(input.root, "content");
+      const indexedRoot =
+        input.host === "local"
+          ? yield* workspaceEntries.indexedRootFor(input.root, "content")
+          : null;
       if (indexedRoot !== null) {
         const result = yield* workspaceEntries
           .searchContents({
@@ -466,19 +693,21 @@ const make = Effect.gen(function* () {
       // grep reads one line per value, and matches never span lines
       if (input.query.includes("\n")) return { matches: [], truncated: false };
       const matcher = makeLineMatcher(input);
-      const output = yield* runScript(
-        FilesScript.grepRequest({
-          root: input.root,
-          query: input.query,
-          caseSensitive: input.caseSensitive,
-          wholeWord: input.wholeWord,
-          useRegex: matcher.isRegex,
-          useRg: yield* hasRg,
-          max: input.limit,
-        }),
-      ).pipe(
-        Effect.flatMap((bytes) => FilesScript.parseGrep(bytes, input.limit)),
-        Effect.mapError(scriptFailure(input.root)),
+      const output = yield* runSearchScript(
+        input.host,
+        input.root,
+        ({ rg, timeoutSeconds }) =>
+          FilesScript.grepRequest({
+            root: input.root,
+            query: input.query,
+            caseSensitive: input.caseSensitive,
+            wholeWord: input.wholeWord,
+            useRegex: matcher.isRegex,
+            useRg: rg,
+            max: input.limit,
+            ...(timeoutSeconds === undefined ? {} : { timeoutSeconds }),
+          }),
+        (bytes) => FilesScript.parseGrep(bytes, input.limit),
       );
       // A match past a line's cut keeps no range
       const matches = output.matches.map((line) => ({
@@ -488,7 +717,7 @@ const make = Effect.gen(function* () {
         matchRanges: line.ranges ?? matcher.ranges(line.text),
       }));
       return {
-        matches: yield* dropInternal(matches),
+        matches: input.host === "local" ? yield* dropInternal(matches) : matches,
         truncated: output.truncated,
         ...(matcher.regexFallbackError === undefined
           ? {}
@@ -497,7 +726,77 @@ const make = Effect.gen(function* () {
     },
   );
 
-  return Files.of({ hosts, list, stat, read, write, searchNames, searchContents });
+  const readBytes: Files["Service"]["readBytes"] = Effect.fn("Files.readBytes")(
+    function* (ref, range) {
+      if (!isSendable(ref.path))
+        return yield* new FilesError({ reason: "missing", path: ref.path });
+      const { head, body } = yield* sshHosts
+        .stream(ref.host, ({ tools }) => FilesScript.bytesRequest(ref.path, range, tools.mtime))
+        .pipe(Effect.mapError(sshFailure(ref.path)));
+      const parsed = yield* FilesScript.parseBytesHead(head).pipe(
+        Effect.mapError(scriptFailure(ref.path)),
+      );
+      if (parsed._tag === "unsatisfiable") return parsed;
+      let remaining = parsed.count;
+      // Ends after exactly `count` bytes, and fails if the file shrank first
+      const counted = body.pipe(
+        Stream.map((chunk) => {
+          const part = chunk.subarray(0, remaining);
+          remaining -= part.byteLength;
+          return part;
+        }),
+        Stream.takeUntil(() => remaining === 0),
+        Stream.concat(
+          Stream.suspend(() =>
+            remaining > 0
+              ? Stream.fail(new FilesError({ reason: "failed", path: ref.path }))
+              : Stream.empty,
+          ),
+        ),
+      );
+      return {
+        _tag: "bytes" as const,
+        size: parsed.size,
+        start: parsed.start,
+        count: parsed.count,
+        version: `m ${parsed.size} ${parsed.mtime}`,
+        body: parsed.count === 0 ? Stream.empty : counted,
+      };
+    },
+  );
+
+  const resolveSshPaths: Files["Service"]["resolveSshPaths"] = Effect.fn("Files.resolveSshPaths")(
+    function* ({ socketPath, cwd, home, candidates }) {
+      const host = yield* sshHosts.fromSocket(socketPath);
+      const absolutePaths = candidates.map((candidate) => remoteAbsolutePath(cwd, home, candidate));
+      const unique = [...new Set(absolutePaths.filter((value) => value !== null))];
+      const { kinds } =
+        unique.length === 0 ? { kinds: [] } : yield* stat({ host: host.id, paths: unique });
+      const byPath = new Map(unique.map((value, index) => [value, kinds[index]]));
+      return {
+        host: host.id,
+        label: host.label,
+        paths: absolutePaths.map((absolutePath) => {
+          const kind = absolutePath === null ? undefined : byPath.get(absolutePath);
+          return absolutePath !== null && (kind === "file" || kind === "directory")
+            ? { absolutePath, isDir: kind === "directory" }
+            : null;
+        }),
+      };
+    },
+  );
+
+  return Files.of({
+    hosts,
+    list,
+    stat,
+    read,
+    write,
+    searchNames,
+    searchContents,
+    readBytes,
+    resolveSshPaths,
+  });
 });
 
 export const layer = Layer.effect(Files, make);

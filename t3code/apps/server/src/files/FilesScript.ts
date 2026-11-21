@@ -11,11 +11,10 @@ const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 const MAX_LINE_BYTES = 400;
 
 /**
- * The one POSIX sh program every invocation runs, read from stdin. The data after it is the
- * operation, the host's mtime tool and a search time limit, then the operation's values, one per
- * line, and a save's bytes to EOF. Paths are absolute with no newline. Tools' exit codes are
- * ignored: every answer is framed by its own lines. `find` and `grep` walk `.` from the root, so
- * a symlinked root works, and skip `.git`, `node_modules` and names with a newline
+ * The one POSIX sh program every invocation runs, read from stdin, then the operation, the host's
+ * mtime tool, a search time limit and the operation's values, one per line. Answers frame
+ * themselves, so tools' exit codes are ignored. Searches walk `.` from the root and skip `.git`,
+ * `node_modules` and names with a newline
  */
 const SCRIPT = `LC_ALL=C
 export LC_ALL

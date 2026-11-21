@@ -22,6 +22,7 @@ import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
 import * as WorkspaceFileSystem from "../workspace/WorkspaceFileSystem.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as Files from "./Files.ts";
+import * as SshHosts from "./SshHosts.ts";
 
 const WORKSPACE_PREFIX = "t3-files-workspace-";
 // Without rg, grep finds regex matches but can't say where they are in the line
@@ -63,6 +64,7 @@ const layerWorkspaceEntries = WorkspaceEntries.layer.pipe(Layer.provide(Workspac
 
 const layerTest = Files.layer.pipe(
   Layer.provideMerge(layerWorkspaceEntries),
+  Layer.provide(SshHosts.layer),
   Layer.provide(
     WorkspaceFileSystem.layer.pipe(
       Layer.provide(layerKnownWorkspacesTest),
