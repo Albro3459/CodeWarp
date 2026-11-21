@@ -2400,7 +2400,7 @@ fn test_dropped_in_band_block_is_forgotten_when_the_active_block_is_replaced() {
     assert_eq!(block_list.previous_command_exit_code(), Some(7.into()));
 
     // A shell re-init replaces the active block without a command finishing.
-    block_list.reinit_shell();
+    block_list.reinit_shell(None);
     while events_rx.try_recv().is_ok() {}
 
     assert_eq!(block_list.previous_command_exit_code(), Some(0.into()));
