@@ -11,6 +11,7 @@ import { createJSONStorage, persist } from "zustand/middleware";
 
 import { resolveStorage } from "./lib/storage";
 import { randomUUID } from "./lib/utils";
+import { legacyFileSurface } from "./components/files/fileSurfaces.logic";
 import { type RightPanelSurface } from "./rightPanelStore";
 
 export type ClosedView =
@@ -61,7 +62,6 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
   if (!surface || typeof surface.id !== "string") return false;
   switch (surface.kind) {
     case "diff":
-    case "files":
     case "pull-requests":
     case "warp":
       return surface.id === surface.kind;
@@ -69,10 +69,14 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
       return surface.resourceId === null || typeof surface.resourceId === "string";
     case "file":
       return (
-        typeof surface.relativePath === "string" &&
         (surface.revealLine === null || Number.isSafeInteger(surface.revealLine)) &&
         Number.isSafeInteger(surface.revealRequestId) &&
-        (surface.attachment === undefined || isAttachment(surface.attachment))
+        (surface.attachment === undefined
+          ? // Tabs closed before `FileRef` keep their relative path until reopened
+            typeof surface.ref?.host === "string" &&
+            typeof surface.ref.path === "string" &&
+            (surface.folderTrail === undefined || typeof surface.folderTrail === "string")
+          : isAttachment(surface.attachment))
       );
     case "device":
       return (
@@ -140,13 +144,33 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
       storage: createJSONStorage(() =>
         resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
       ),
-      version: 2,
+      version: 3,
       migrate: (persisted) => {
         const entries = (persisted as Partial<Pick<ClosedViewStoreState, "entries">> | null)
           ?.entries;
         return {
           entries: Array.isArray(entries)
-            ? entries.filter(isClosedViewEntry).filter(isPersistentView)
+            ? entries
+                .map((entry: ClosedViewEntry) => {
+                  if (entry?.kind !== "panel-tab" || !entry.surface) return entry;
+                  const legacy = legacyFileSurface(entry.surface);
+                  const saved = entry.surface as {
+                    revealLine?: number | null;
+                    revealRequestId?: number;
+                  };
+                  return legacy === null
+                    ? entry
+                    : {
+                        ...entry,
+                        surface: {
+                          ...legacy,
+                          revealLine: saved.revealLine ?? null,
+                          revealRequestId: saved.revealRequestId ?? 0,
+                        },
+                      };
+                })
+                .filter(isClosedViewEntry)
+                .filter(isPersistentView)
             : [],
         };
       },

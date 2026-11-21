@@ -3,8 +3,11 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import type { OpenPreviewMutation } from "./browser/openFileInPreview";
 import type { ClosedView, ClosedViewEntry } from "./closedViewStore";
 import type { PullRequestListPreferences } from "./components/pullRequest/pullRequestListPreferences";
+import { fileSurfaceId } from "./components/files/fileSurfaces.logic";
+import { resolveFileTarget } from "./components/files/openFile.logic";
 import { openPreviewSession } from "./components/preview/openPreviewSession";
 import {
+  threadFileRoot,
   rightPanelHostRef,
   type RightPanelSurface,
   selectThreadRightPanelState,
@@ -95,7 +98,6 @@ export async function reopenClosedView(
   view: ClosedView,
   options: {
     openPreview: OpenPreviewMutation;
-    workspaceAvailable: boolean;
   },
 ): Promise<boolean> {
   const panels = useRightPanelStore.getState();
@@ -119,33 +121,42 @@ export async function reopenClosedView(
     return true;
   }
   const surface = view.surface;
-  if (
-    !options.workspaceAvailable &&
-    (surface.kind === "files" || (surface.kind === "file" && !surface.attachment))
-  )
-    return false;
   switch (surface.kind) {
     case "preview":
       if (surface.resourceId !== null) return false;
       panels.openBrowser(ref, null);
       break;
-    case "file":
-      if (surface.attachment) panels.openAttachment(ref, surface.attachment);
-      else {
-        panels.openFile(ref, surface.relativePath, surface.revealLine ?? undefined);
-        if (typeof surface.folderTrail === "string") {
-          panels.navigateFolder(ref, surface.id, surface.relativePath, surface.folderTrail);
-        }
+    case "file": {
+      if (surface.attachment) {
+        panels.openAttachment(ref, surface.attachment);
+        break;
       }
-      break;
-    case "files": {
-      const rootAlreadyExists = selectThreadRightPanelState(
+      // Tabs closed before `FileRef` kept a path relative to the thread's folder
+      const file = surface.ref.path.startsWith("/")
+        ? surface.ref
+        : resolveFileTarget(surface.ref.path, threadFileRoot(ref));
+      if (file === null) return false;
+      // A tab still open keeps where it was
+      const alreadyOpen = selectThreadRightPanelState(
         panels.byThreadKey,
         rightPanelHostRef(ref),
-      ).surfaces.some((current) => current.kind === "files");
-      panels.open(ref, "files");
-      if (!rootAlreadyExists && typeof surface.folderTrail === "string") {
-        panels.navigateFolder(ref, surface.id, "", surface.folderTrail);
+      ).surfaces.some((current) => current.id === fileSurfaceId(file));
+      panels.openFileRef(ref, file, {
+        ...(surface.revealLine === null ? {} : { line: surface.revealLine }),
+        ...(surface.isFolder ? { isFolder: true } : {}),
+        ...(surface.label === undefined ? {} : { label: surface.label }),
+      });
+      const folderTrail =
+        surface.folderTrail === undefined
+          ? undefined
+          : surface.folderTrail.startsWith("/")
+            ? surface.folderTrail
+            : resolveFileTarget(surface.folderTrail, threadFileRoot(ref))?.path;
+      if (folderTrail !== undefined && !alreadyOpen) {
+        panels.navigateFile(ref, fileSurfaceId(file), file, {
+          isFolder: surface.isFolder === true,
+          folderTrail,
+        });
       }
       break;
     }

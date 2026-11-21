@@ -12,7 +12,6 @@ import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../test/render";
-import { useRightPanelStore } from "../rightPanelStore";
 
 const state = vi.hoisted(() => ({
   allowed: true,
@@ -27,6 +26,8 @@ const state = vi.hoisted(() => ({
   copy: vi.fn(),
   pullRequests: [] as ThreadPullRequestLink[],
 }));
+
+vi.mock(import("./files/openFile"), () => ({ openFile: state.openFile }));
 
 vi.mock(import("../state/use-atom-query-runner"), async (original) => ({
   ...(await original()),
@@ -140,9 +141,6 @@ function setup() {
   state.openFile.mockReset();
   state.openExternal.mockReset().mockResolvedValue(undefined);
   state.copy.mockReset().mockResolvedValue(undefined);
-  const { openFile } = useRightPanelStore.getState();
-  useRightPanelStore.setState({ openFile: state.openFile });
-  stack.defer(() => useRightPanelStore.setState({ openFile }));
   stack.use(vi.spyOn(navigator.clipboard, "writeText").mockImplementation(state.copy));
   stack.use(
     vi.spyOn(navigator.clipboard, "write").mockImplementation(async (items) => {

@@ -4,7 +4,6 @@ import { TerminalSquare } from "lucide-react";
 import { use, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 
 import { observeResize } from "../../lib/observeResize";
-import { useRightPanelStore } from "../../rightPanelStore";
 import { BackgroundThreadContext } from "../chat/backgroundThread";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import {
@@ -19,6 +18,7 @@ import {
   type WarpFrameStatus,
 } from "./warpFrameHost";
 import { warpRoutedShortcuts } from "./warpSurface.logic";
+import { openFile } from "../files/openFile";
 
 const STATUS_MESSAGES: Partial<Record<WarpFrameStatus, string>> = {
   "not-configured": msg("This server has no Warp bundle configured."),
@@ -157,7 +157,7 @@ export default function WarpSurface(props: {
   useEffect(() => {
     if (disabledReason !== null) return;
     return setWarpFileOpener((path, line) =>
-      useRightPanelStore.getState().openFile(threadRef, path, line),
+      openFile(threadRef, path, line),
     );
   }, [threadRef, disabledReason]);
 

@@ -132,4 +132,75 @@ describe("closedViewStore", () => {
     expect(saved).not.toContain("private.example");
     expect(saved).not.toContain("Private page");
   });
+
+  it("keeps file tabs saved before FileRef, relative until a thread's folder resolves them", async () => {
+    const { storage, name } = useClosedViewStore.persist.getOptions();
+    await storage!.setItem(name!, {
+      state: {
+        entries: [
+          {
+            id: "folder",
+            kind: "panel-tab",
+            threadRef: refA,
+            surface: { id: "files", kind: "files", folderTrail: "apps/web" },
+          },
+          {
+            id: "file",
+            kind: "panel-tab",
+            threadRef: refA,
+            surface: {
+              id: "file:src/app.ts",
+              kind: "file",
+              relativePath: "src/app.ts",
+              revealLine: 4,
+              revealRequestId: 2,
+            },
+          },
+          {
+            id: "host-file",
+            kind: "panel-tab",
+            threadRef: refA,
+            surface: {
+              id: "file:/tmp/notes.md",
+              kind: "file",
+              relativePath: "/tmp/notes.md",
+              revealLine: null,
+              revealRequestId: 1,
+            },
+          },
+        ] as unknown as ClosedViewEntry[],
+      },
+      version: 2,
+    });
+    await useClosedViewStore.persist.rehydrate();
+    expect(
+      useClosedViewStore
+        .getState()
+        .entries.map((entry) => entry.kind === "panel-tab" && entry.surface),
+    ).toEqual([
+      {
+        id: "file:local:",
+        kind: "file",
+        ref: { host: "local", path: "" },
+        isFolder: true,
+        revealLine: null,
+        revealRequestId: 0,
+        folderTrail: "apps/web",
+      },
+      {
+        id: "file:local:src/app.ts",
+        kind: "file",
+        ref: { host: "local", path: "src/app.ts" },
+        revealLine: 4,
+        revealRequestId: 2,
+      },
+      {
+        id: "file:local:/tmp/notes.md",
+        kind: "file",
+        ref: { host: "local", path: "/tmp/notes.md" },
+        revealLine: null,
+        revealRequestId: 1,
+      },
+    ]);
+  });
 });
