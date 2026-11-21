@@ -234,7 +234,8 @@ Each step is one or more commits with its tests, reviewed before the next step b
 
 ## Known limits
 
-- The check-then-write in `write` is a few milliseconds apart, on both backends.
+- Links from a terminal block open on the session Warp reports for that block, after the host name check under Results.
+- A save compares versions just before writing, not atomically, on both backends.
 - A file over 1 MiB opens read-only in the large-text viewer, as upstream does today.
 - BusyBox remotes are only tested where BusyBox is installed. This Mac has none.
 - fish as the remote login shell is untested.
