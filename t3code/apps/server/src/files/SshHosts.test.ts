@@ -121,9 +121,10 @@ const useStubSsh = Effect.gen(function* () {
   yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
 });
 
+// Fresh, so each one stands for a server start with an empty registry
 const layerFiles = (home: string) =>
-  Files.layer.pipe(
-    Layer.provideMerge(SshHosts.layer),
+  Layer.fresh(Files.layer).pipe(
+    Layer.provideMerge(Layer.fresh(SshHosts.layer)),
     Layer.provide(Layer.mock(WorkspaceEntries.WorkspaceEntries)({})),
     Layer.provide(Layer.mock(WorkspaceFileSystem.WorkspaceFileSystem)({})),
     Layer.provide(Layer.mock(WarpSettings.WarpSettings)({})),
@@ -347,6 +348,18 @@ it.layer(NodeServices.layer, { excludeTestServices: true })(
           expect(yield* files.hosts).toEqual(first);
           expect(lines(sidecar("pids"))).toHaveLength(1);
         }).pipe(Effect.provide(layerFiles(home)));
+        // After a restart, the live session answers to its old id before any scan
+        const { hosts } = yield* Effect.flatMap(Files.Files, (files) => files.hosts).pipe(
+          Effect.provide(layerFiles(home)),
+        );
+        yield* Effect.gen(function* () {
+          const files = yield* Files.Files;
+          expect(yield* files.stat({ host: hosts[0]!.id, paths: [home] })).toEqual({
+            kinds: ["directory"],
+          });
+        }).pipe(Effect.provide(layerFiles(home)));
+        // Each start said hello once
+        expect(lines(sidecar("pids"))).toHaveLength(4);
       }).pipe(Effect.scoped),
     );
 

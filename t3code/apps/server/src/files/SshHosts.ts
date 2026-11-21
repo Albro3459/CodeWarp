@@ -304,7 +304,24 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  const scanSockets = Effect.gen(function* () {
+    const names = yield* fileSystem.readDirectory(sshFolder).pipe(Effect.orElseSucceed(() => []));
+    return names
+      .filter((name) => SESSION_NAME.test(name))
+      .map((name) => posix.join(sshFolder, name));
+  });
+
   const liveEntry = Effect.fnUntraced(function* (id: SshHostId) {
+    // Ids outlive a server restart, so one the registry hasn't seen yet may still be live
+    if (!entries.has(id)) {
+      yield* Effect.forEach(
+        yield* scanSockets,
+        (socketPath) => Effect.option(entryFor(socketPath)),
+        {
+          concurrency: SCAN_CONCURRENCY,
+        },
+      );
+    }
     const entry = entries.get(id);
     if (entry === undefined) return yield* hostEnded();
     yield* checkLive(entry);
@@ -312,10 +329,7 @@ const make = Effect.gen(function* () {
   });
 
   const list: SshHosts["Service"]["list"] = Effect.gen(function* () {
-    const names = yield* fileSystem.readDirectory(sshFolder).pipe(Effect.orElseSucceed(() => []));
-    const sockets = names
-      .filter((name) => SESSION_NAME.test(name))
-      .map((name) => posix.join(sshFolder, name));
+    const sockets = yield* scanSockets;
     const hosts = yield* Effect.forEach(
       sockets,
       (socketPath) =>
