@@ -137,6 +137,19 @@ describe("collectComposerInlineTokens", () => {
     ]);
   });
 
+  it("keeps a file on an SSH host as its encoded t3-ssh link", () => {
+    const link = "t3-ssh://ubuntu@test-host/etc/my%20site.conf?host=ssh-3f9a2c41d0e87b55";
+    expect(collectComposerInlineTokens(`Fix [my site.conf](${link}) next`)).toEqual([
+      {
+        type: "mention",
+        value: link,
+        source: `[my site.conf](${link})`,
+        start: 4,
+        end: 4 + `[my site.conf](${link})`.length,
+      },
+    ]);
+  });
+
   it("allows ambiguous scoped paths through explicit quoted mentions", () => {
     expect(collectComposerInlineTokens('Inspect @"expo/ui" next')).toEqual([
       {

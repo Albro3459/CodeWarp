@@ -123,6 +123,9 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { hasCommandForKeyDown } from "~/shortcuts/dispatcher";
 import { basenameOfPath } from "~/pierre-icons";
+import { composerFileLinkBasename } from "@t3tools/shared/composerTrigger";
+import { isSshFileLink, sshFileLinkDisplay } from "~/components/files/sshFileLink";
+import { PierreEntryIcon } from "~/components/chat/PierreEntryIcon";
 import { WorkspaceEntryTooltip } from "./chat/WorkspaceEntryIcon";
 import { FileTagChipContent } from "./chat/FileTagChip";
 import { SkillChipPopover, skillPopoverDescription } from "./chat/SkillInlineText";
@@ -290,13 +293,15 @@ function ComposerMentionNodeView({ node }: NodeViewProps) {
   const gt = useGT();
   const actions = use(ComposerContextActionsContext);
   const path = (node.attrs.path as string) ?? "";
-  const nativeDrag = useNativeFileDrag(actions.environmentId, () =>
+  const sshFile = isSshFileLink(path);
+  const name = sshFile ? composerFileLinkBasename(path) : basenameOfPath(path);
+  const nativeDrag = useNativeFileDrag(sshFile ? null : actions.environmentId, () =>
     resolvePathLinkTarget(path, actions.cwd ?? ""),
   );
   const chip = (
     <ContextChip
       {...nativeDrag}
-      kind={documentChipKindForFileName(path) ?? "mention"}
+      kind={documentChipKindForFileName(name) ?? "mention"}
       dir="ltr"
       render={<button type="button" />}
       onClick={() => actions.openMention(path)}
@@ -309,8 +314,15 @@ function ComposerMentionNodeView({ node }: NodeViewProps) {
         path={path}
         environmentId={actions.environmentId}
         cwd={actions.cwd}
-        label={basenameOfPath(path)}
+        label={name}
         theme={resolvedThemeFromDocument()}
+        {...(sshFile
+          ? {
+              icon: (
+                <PierreEntryIcon pathValue={name} kind="file" theme={resolvedThemeFromDocument()} />
+              ),
+            }
+          : {})}
       />
     </ContextChip>
   );
@@ -319,11 +331,15 @@ function ComposerMentionNodeView({ node }: NodeViewProps) {
       <Tooltip>
         <TooltipTrigger render={chip} />
         <TooltipPopup side="top">
-          <WorkspaceEntryTooltip
-            path={path}
-            environmentId={actions.environmentId}
-            cwd={actions.cwd}
-          />
+          {sshFile ? (
+            sshFileLinkDisplay(path)
+          ) : (
+            <WorkspaceEntryTooltip
+              path={path}
+              environmentId={actions.environmentId}
+              cwd={actions.cwd}
+            />
+          )}
         </TooltipPopup>
       </Tooltip>
     </NodeViewWrapper>

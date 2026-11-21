@@ -627,6 +627,18 @@ describe("ChatMarkdown workspace file opens", () => {
 
     expect(openFile).toHaveBeenCalledExactlyOnceWith(threadRef, "/tmp/notes/next.md", undefined);
   });
+
+  it("keeps a t3-ssh link through the URL transform and opens it in the panel", async () => {
+    setup();
+    openFile.mockReset();
+    const link = "t3-ssh://ubuntu@test-host/etc/nginx/nginx.conf?host=ssh-3f9a2c41d0e87b55";
+    await using screen = await renderText(`See [nginx.conf](${link})`, { cwd: "/repo", threadRef });
+    const anchor = screen.container.querySelector("a")!;
+    expect(anchor.getAttribute("href")).toBe(link);
+    await act(async () => anchor.click());
+
+    expect(openFile).toHaveBeenCalledExactlyOnceWith(threadRef, link);
+  });
 });
 
 describe("ChatMarkdown skill chips", () => {

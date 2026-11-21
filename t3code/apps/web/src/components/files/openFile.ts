@@ -5,7 +5,8 @@ import { selectThreadRightPanelState, threadFileRoot, useRightPanelStore } from 
 import { cachedFileHostLabel } from "./fileHosts";
 import { moveUnsavedFileEdits } from "./fileSaveSessions";
 import { rebaseFileSurface } from "./fileSurfaces.logic";
-import { resolveFileTarget, sshTargetLabel } from "./openFile.logic";
+import { resolveFileTarget } from "./openFile.logic";
+import { parseSshFileLink } from "./sshFileLink";
 
 /** A file a caller already resolved, like a Warp link on an SSH host, with the host's label */
 export interface ResolvedFileTarget {
@@ -30,7 +31,7 @@ export function openFile(
     ref.host === "local"
       ? undefined
       : (cachedFileHostLabel(threadRef.environmentId, ref.host) ??
-        (typeof target === "string" ? sshTargetLabel(target) : target.label));
+        (typeof target === "string" ? parseSshFileLink(target)?.label : target.label));
   const isFolder =
     typeof target === "string"
       ? target === "." || target.endsWith("/") || (ref.host === "local" && ref.path === root)

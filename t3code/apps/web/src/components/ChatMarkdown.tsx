@@ -246,6 +246,7 @@ import {
 } from "./chat/MarkdownCodeBlock.logic";
 import { reportMarkdownActionFailure } from "./chat/markdownActionFailure";
 import { normalizeFilePath } from "~/components/files/filePath";
+import { isSshFileLink, parseSshFileLink } from "~/components/files/sshFileLink";
 import { openFile } from "~/components/files/openFile";
 
 const isAssetNotFoundError = Schema.is(AssetWorkspaceAssetNotFoundError);
@@ -452,6 +453,7 @@ function markdownUrlTransform(href: string) {
   if (parseThreadLinkHref(href)) return href;
   if (isWindowsDrivePathHref(href)) return href;
   if (isLocalEditorFileHref(href)) return href;
+  if (isSshFileLink(href)) return href;
   return rewriteMarkdownFileUriHref(href) ?? defaultUrlTransform(href);
 }
 
@@ -1296,6 +1298,22 @@ const CHAT_MARKDOWN_COMPONENTS = {
         <span>{label}</span>
       );
     }
+    const sshFile = href ? parseSshFileLink(href) : null;
+    if (href && sshFile) {
+      return (
+        <a
+          {...props}
+          href={href}
+          title={fileRefLabel(sshFile.ref, sshFile.label)}
+          onClick={(event) => {
+            event.preventDefault();
+            if (threadRef) openFile(threadRef, href);
+          }}
+        >
+          {children}
+        </a>
+      );
+    }
     const normalizedHref = href ? normalizeMarkdownLinkHrefKey(href) : "";
     const fileLinkMeta = normalizedHref
       ? (markdownFileLinkMetaByHref.get(normalizedHref) ??
@@ -1637,6 +1655,37 @@ const CHAT_MARKDOWN_COMPONENTS = {
     const copyMarkdown = markdownImageCopy(altText, srcString, authoredTitle);
     const { className, style: _style, width, height, ...imageProps } = props;
     const authoredSizeStyle = authoredImageSizeStyle(width, height);
+    const sshMedia = parseSshFileLink(srcString);
+    if (sshMedia && threadRef) {
+      const resource = {
+        _tag: "host-file" as const,
+        host: sshMedia.ref.host,
+        path: sshMedia.ref.path,
+      };
+      const sshKind = mediaKindFromPath(sshMedia.ref.path);
+      return sshKind === "audio" ? (
+        <InlineAudioPreview
+          key={srcString}
+          name={sshMedia.ref.path.slice(sshMedia.ref.path.lastIndexOf("/") + 1) || altText}
+          copyMarkdown={copyMarkdown}
+          environmentId={threadRef.environmentId}
+          resource={resource}
+          onOpen={() => openFile(threadRef, srcString)}
+        />
+      ) : (
+        <ChatMarkdownAssetImage
+          environmentId={threadRef.environmentId}
+          resource={resource}
+          alt={altText}
+          kind={sshKind ?? "image"}
+          copyMarkdown={copyMarkdown}
+          standalone={standalone}
+          style={authoredSizeStyle}
+          workspaceMutationId={workspaceMutationId}
+          onImageExpand={imageExpand}
+        />
+      );
+    }
     const imageSource = classifyMarkdownImageSource(classifiedSrc, imageBaseDir ?? cwd);
     const mediaKind = mediaKindFromPath(classifiedSrc);
     if (mediaKind === "audio") {

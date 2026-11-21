@@ -158,6 +158,11 @@ describe("serializeComposerFileLink", () => {
     expect(parsedLinkLabel(serializeComposerFileLink(path))).toBe(basename);
   });
 
+  it("names a t3-ssh link by its file and keeps the link as encoded", () => {
+    const link = "t3-ssh://ubuntu@test-host/etc/nginx/my%20site.conf?host=ssh-3f9a2c41d0e87b55";
+    expect(serializeComposerFileLink(link)).toBe(`[my site.conf](${link})`);
+  });
+
   it("preserves paths that legitimately start with an at sign", () => {
     expect(serializeComposerFileLink("@scope/package.json")).toBe(
       "[package.json](@scope/package.json)",

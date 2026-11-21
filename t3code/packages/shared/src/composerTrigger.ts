@@ -8,7 +8,16 @@ export interface ComposerTrigger {
   rangeEnd: number;
 }
 
-function composerFileLinkBasename(path: string): string {
+/** A mention's file name. A `t3-ssh://` link's comes from its path, before the `?host=` */
+export function composerFileLinkBasename(path: string): string {
+  if (path.startsWith("t3-ssh://")) {
+    try {
+      const segments = new URL(path).pathname.split("/");
+      return decodeURIComponent(segments.at(-1) ?? "");
+    } catch {
+      return path;
+    }
+  }
   const separatorIndex = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
   return separatorIndex >= 0 ? path.slice(separatorIndex + 1) : path;
 }
@@ -28,9 +37,11 @@ function encodeMarkdownLinkDestination(path: string): string {
     .replaceAll("\\", "%5C");
 }
 
+/** `[name](path)`. A `t3-ssh://` link goes in as is, since it's already encoded */
 export function serializeComposerFileLink(path: string): string {
   const label = escapeMarkdownLinkLabel(composerFileLinkBasename(path));
-  return `[${label}](${encodeMarkdownLinkDestination(path)})`;
+  const destination = path.startsWith("t3-ssh://") ? path : encodeMarkdownLinkDestination(path);
+  return `[${label}](${destination})`;
 }
 
 function clampCursor(text: string, cursor: number): number {

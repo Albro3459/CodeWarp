@@ -32,7 +32,8 @@ import { PIERRE_TREE_UNSAFE_CSS, pierreTreeStyle } from "~/pierre-tree-theme";
 import { useFileNameSearch, useWindowFocusRefresh } from "./fileData";
 import { FileHostEnded } from "./FileHostEnded";
 import { bumpFileHostRevision } from "./fileHosts";
-import { fileMentionPath, joinFilePath, relativeFilePath } from "./filePath";
+import { joinFilePath, relativeFilePath } from "./filePath";
+import { fileReferencePath } from "./sshFileLink";
 import { createFileTreeDragMentionController } from "./fileTreeDragMention";
 import {
   areAllDirectoriesExpanded,
@@ -182,7 +183,7 @@ export default function FileBrowserPanel({
     path: joinFilePath(root.path, relativePath),
   });
   const mentionOf = (relativePath: string) =>
-    fileMentionPath(panelRef(relativePath).path, root.host === "local" ? workspaceRoot : null);
+    fileReferencePath(panelRef(relativePath), hostLabel, workspaceRoot);
   const rootLabel = root.path.slice(root.path.lastIndexOf("/") + 1) || root.path;
   const { resolvedTheme } = useTheme();
   const composerRef = useComposerHandleContext();

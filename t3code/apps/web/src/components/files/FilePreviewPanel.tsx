@@ -136,6 +136,7 @@ import { isMarkdownPreviewFile } from "./filePreviewMode";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskList";
 import { changeFile, moveUnsavedFileEdits, useFileSaveSession } from "./fileSaveSessions";
 import { FileHostEnded } from "./FileHostEnded";
+import { fileReferencePath } from "./sshFileLink";
 import { FileHostPicker } from "./FileHostPicker";
 import { useFileHostLabel, useFileRefreshRevision } from "./fileHosts";
 import FileSaveStatus from "./FileSaveStatus";
@@ -802,8 +803,10 @@ interface EditableFileSurfaceProps {
   environmentId: EnvironmentId;
   projectId?: ProjectId | undefined;
   file: FileRef;
-  /** How chat mentions and comments name the file */
+  /** The file's name for its language */
   name: string;
+  /** How line comments name the file, a `t3-ssh://` link on an SSH host */
+  commentPath: string;
   composerDraftTarget: ScopedThreadRef | DraftId;
   contents: string;
   resolvedTheme: "light" | "dark";
@@ -823,6 +826,7 @@ function EditableFileSurface({
   projectId,
   file: fileRef,
   name,
+  commentPath,
   composerDraftTarget,
   contents,
   resolvedTheme,
@@ -892,7 +896,7 @@ function EditableFileSurface({
           composerDraftTarget,
           buildFileReviewComment({
             id: entry.id,
-            filePath: name,
+            filePath: commentPath,
             startLine: entry.startLine,
             endLine: entry.endLine,
             text: entry.text,
@@ -924,7 +928,7 @@ function EditableFileSurface({
         composerDraftTarget,
         buildFileReviewComment({
           id: entry.id,
-          filePath: name,
+          filePath: commentPath,
           startLine: entry.startLine,
           endLine: entry.endLine,
           text,
@@ -1838,6 +1842,7 @@ export default function FilePreviewPanel({
                 projectId={projectId}
                 file={fileRef}
                 name={previewPath}
+                commentPath={fileReferencePath(fileRef, hostLabel, workspaceRoot)}
                 composerDraftTarget={composerDraftTarget}
                 contents={file.data.contents}
                 resolvedTheme={resolvedTheme}
