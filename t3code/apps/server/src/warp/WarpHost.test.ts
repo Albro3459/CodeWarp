@@ -8,6 +8,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as ServerConfig from "../config.ts";
 import * as WarpHost from "./WarpHost.ts";
@@ -23,9 +24,14 @@ const makeDirs = Effect.gen(function* () {
   return { bundleDir, panelwarpDir, pagePath: path.join(panelwarpDir, "media", "t3-host.html") };
 });
 
-const makeHost = (env: Record<string, string>, start?: WarpHost.StartPtyHost) =>
+const makeHost = (
+  env: Record<string, string>,
+  start?: WarpHost.StartPtyHost,
+  processEnv: NodeJS.ProcessEnv = {},
+) =>
   WarpHost.make(start).pipe(
     Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown(env)),
+    Effect.provideService(HostProcess.Environment, processEnv),
   );
 
 it.layer(
@@ -146,14 +152,15 @@ it.layer(
         yield* fs.writeFileString(path.join(binDir, name), "#!/bin/sh\n");
         yield* fs.chmod(path.join(binDir, name), 0o755);
       }
-      const page = (shell: string, terminalShell?: string) =>
-        makeHost({
-          T3CODE_WARP_BUNDLE_DIR: bundleDir,
-          T3CODE_PANELWARP_DIR: panelwarpDir,
-          SHELL: shell,
-          PATH: binDir,
-          ...(terminalShell === undefined ? {} : { T3CODE_TERMINAL_SHELL: terminalShell }),
-        }).pipe(Effect.flatMap((host) => host.hostPage));
+      const page = (shell: string, terminalShell?: string, envPath = binDir) =>
+        makeHost(
+          { T3CODE_WARP_BUNDLE_DIR: bundleDir, T3CODE_PANELWARP_DIR: panelwarpDir, SHELL: shell },
+          undefined,
+          {
+            PATH: envPath,
+            ...(terminalShell === undefined ? {} : { T3CODE_TERMINAL_SHELL: terminalShell }),
+          },
+        ).pipe(Effect.flatMap((host) => host.hostPage));
 
       expect(yield* page("/opt/homebrew/bin/fish")).toBe(
         `<script type="application/json" id="warp-t3-config">{"shell":"fish","shellPath":"/opt/homebrew/bin/fish","settingsFiles":${settingsFiles}}</script>`,
@@ -177,6 +184,10 @@ it.layer(
         '{"shell":"bash","shellPath":"/bin/bash",',
       );
       expect(yield* page("/bin/bash", "  ")).toContain('{"shell":"bash","shellPath":"/bin/bash",');
+      // A relative PATH entry finds fish at a relative path, which the PTY host can't start
+      expect(yield* page("/bin/bash", "fish", path.relative(process.cwd(), binDir))).toContain(
+        '{"shell":"bash","shellPath":"/bin/bash",',
+      );
 
       // Each build of warp.js or the wasm gets a new version
       const wasmDir = path.join(bundleDir, "assets", "client", "wasm");

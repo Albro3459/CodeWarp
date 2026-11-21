@@ -189,8 +189,9 @@ export const make = Effect.fn("WarpHost.make")(function* (
   const rawBundleDir = yield* Config.String("T3CODE_WARP_BUNDLE_DIR").pipe(Config.option);
   const rawPanelwarpDir = yield* Config.String("T3CODE_PANELWARP_DIR").pipe(Config.option);
   const shell = yield* Config.String("SHELL").pipe(Config.option);
-  const terminalShell = yield* Config.String("T3CODE_TERMINAL_SHELL").pipe(Config.option);
-  const envPath = yield* Config.String("PATH").pipe(Config.option);
+  // The live env, like T3's own terminals. Config keeps a copy from before fixPath adds the login
+  // shell's PATH
+  const processEnv = yield* HostProcess.Environment;
   const platform = yield* HostProcess.Platform;
   const resolveExecutable = yield* SpawnExecutableResolution;
   const detachTimeoutMs = yield* Config.Int("T3CODE_WARP_DETACH_TIMEOUT_MS").pipe(Config.option);
@@ -241,12 +242,14 @@ export const make = Effect.fn("WarpHost.make")(function* (
     const html = yield* fileSystem
       .readFileString(path.join(panelwarpDir, "media", "t3-host.html"))
       .pipe(Effect.mapError(() => new WarpNotConfiguredError()));
-    // Resolved like T3's own terminals, to an absolute path for the PTY host
-    const configuredShell = Option.getOrUndefined(terminalShell)?.trim();
+    // Resolved like T3's own terminals. The PTY host starts shells in the thread's folder, so a
+    // relative result would break every tab
+    const configuredShell = processEnv.T3CODE_TERMINAL_SHELL?.trim();
+    const resolvedShell = configuredShell
+      ? resolveExecutable(configuredShell, platform, processEnv)
+      : undefined;
     const config = hostPageConfig(
-      configuredShell
-        ? resolveExecutable(configuredShell, platform, { PATH: Option.getOrUndefined(envPath) })
-        : undefined,
+      resolvedShell && path.isAbsolute(resolvedShell) ? resolvedShell : undefined,
       Option.getOrUndefined(shell),
       settingsFiles,
       yield* bundleVersion(bundleDir),
