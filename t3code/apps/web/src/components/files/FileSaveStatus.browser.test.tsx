@@ -49,7 +49,7 @@ vi.mock(import("~/state/files"), async () => {
 
 import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
 
-import { optimisticFileAtom } from "./fileData";
+import { getUnsavedFileContents, optimisticFileAtom } from "./fileData";
 import {
   changeFile,
   fileSaveKey,
@@ -225,4 +225,64 @@ describe("FileSaveStatus", () => {
       await expect.element(screen.getByText("Discard my edits")).toBeVisible();
     },
   );
+
+  it("saves a moved draft through the session already open on the target", async () => {
+    const environmentId = EnvironmentId.make("file-save-status-browser");
+    const before: FileSaveTarget = {
+      environmentId,
+      ref: { host: "ssh-0000000000000001", path: "/etc/open.conf" },
+    };
+    const after: FileSaveTarget = {
+      environmentId,
+      ref: { host: "ssh-0000000000000002", path: "/etc/open.conf" },
+    };
+    runAtomCommand.mockReset().mockResolvedValue(AsyncResult.success({ version: "v2" }));
+    await using _screen = await render(
+      <AppAtomRegistryProvider>
+        <SavingEditor target={before} />
+        <SavingEditor target={after} />
+      </AppAtomRegistryProvider>,
+      { router: false }, // no routes involved
+    );
+    {
+      using _timers = fakeTimers();
+      changeFile(before, "mine", "base");
+      expect(moveUnsavedFileEdits(environmentId, before.ref, after.ref)).toBe(true);
+      expect(appAtomRegistry.get(pendingFileSavesAtom).has(fileSaveKey(after))).toBe(true);
+      await vi.runAllTimersAsync();
+    }
+
+    expect(runAtomCommand.mock.calls.map(([, , request]) => request.input)).toEqual([
+      { ref: after.ref, contents: "mine", expectedVersion: "v1" },
+    ]);
+  });
+
+  it("leaves the draft where it is when the target has unsaved edits of its own", async () => {
+    const environmentId = EnvironmentId.make("file-save-status-browser");
+    const before: FileSaveTarget = {
+      environmentId,
+      ref: { host: "ssh-0000000000000001", path: "/etc/busy.conf" },
+    };
+    const after: FileSaveTarget = {
+      environmentId,
+      ref: { host: "ssh-0000000000000002", path: "/etc/busy.conf" },
+    };
+    runAtomCommand
+      .mockReset()
+      .mockResolvedValue(AsyncResult.failure(Cause.fail(new Error("Offline"))));
+    await using _screen = await render(
+      <AppAtomRegistryProvider>
+        <SavingEditor target={before} />
+        <SavingEditor target={after} />
+      </AppAtomRegistryProvider>,
+      { router: false }, // no routes involved
+    );
+    using _timers = fakeTimers();
+    changeFile(after, "theirs", "base");
+    changeFile(before, "mine", "base");
+
+    expect(moveUnsavedFileEdits(environmentId, before.ref, after.ref)).toBe(false);
+    expect(getUnsavedFileContents(environmentId, before.ref)).toBe("mine");
+    expect(getUnsavedFileContents(environmentId, after.ref)).toBe("theirs");
+  });
 });

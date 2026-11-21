@@ -332,23 +332,36 @@ export function openFileSaveTargets(): FileSaveTarget[] {
 /**
  * Moves unsaved edits to where a moved tab now points, as on a worktree handoff, so they never
  * land in the old place. They stay a draft on the version they started from, so the first save
- * there runs the usual conflict check
+ * there runs the usual conflict check. False, moving nothing, when the target has unsaved edits
+ * or a conflict of its own
  */
-export function moveUnsavedFileEdits(environmentId: EnvironmentId, from: FileRef, to: FileRef) {
+export function moveUnsavedFileEdits(
+  environmentId: EnvironmentId,
+  from: FileRef,
+  to: FileRef,
+): boolean {
   const contents = getUnsavedFileContents(environmentId, from);
-  if (contents === null) return;
+  if (contents === null) return true;
   const source = { environmentId, ref: from };
+  const target = { environmentId, ref: to };
   const sourceKey = fileSaveKey(source);
+  const targetKey = fileSaveKey(target);
+  if (
+    getUnsavedFileContents(environmentId, to) !== null ||
+    appAtomRegistry.get(fileSaveErrorAtom(targetKey))?.reason === "conflict"
+  ) {
+    return false;
+  }
   const edit = edits.get(sourceKey);
   const version = edit?.version ?? getFileData(environmentId, from)?.version ?? "";
   fileSaveSessions.reset(source);
   edits.delete(sourceKey);
   unanswered.delete(sourceKey);
+  settleConflict(sourceKey);
   clearFileQueryData(environmentId, from);
   replaceFileQueryData(environmentId, to, contents, version);
-  edits.set(fileSaveKey({ environmentId, ref: to }), {
-    base: edit?.base ?? null,
-    version,
-    latest: contents,
-  });
+  edits.set(targetKey, { base: edit?.base ?? null, version, latest: contents });
+  // A tab already open there never recovers the draft on its own
+  fileSaveSessions.change(target, contents);
+  return true;
 }
