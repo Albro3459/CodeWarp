@@ -278,7 +278,19 @@ async function startInFocusedPane(t3, warp, command) {
     }, typed);
     if (socket >= 0) return { socket, typed };
   }
-  throw new Error(`Warp did not run: ${command}`);
+  // Hook names only, per socket, so a stuck command shows what Warp's shells did meanwhile
+  const seen = await warp.frame.evaluate(
+    (typed) =>
+      window.__bench.sockets
+        .map((s, i) => [i, s.hooks.filter((h) => h.t > typed).map((h) => `${h.name}${h.inBand ? ' (in-band)' : ''} +${Math.round(h.t - typed)}ms`)])
+        .filter(([, hooks]) => hooks.length)
+        .map(([i, hooks]) => `socket ${i}: ${hooks.join(', ')}`)
+        .join('; '),
+    typed,
+  );
+  const shot = path.join(OUT_DIR, `did-not-run-${Date.now()}.png`);
+  await t3.page.screenshot({ path: shot }).catch(() => {});
+  throw new Error(`Warp did not run: ${command}. Hooks since typing it: ${seen || 'none'}. Screenshot ${shot}`);
 }
 
 /** Types a command into whichever Warp pane has the focus and waits for its block to finish.
@@ -1576,10 +1588,15 @@ async function sshLinksChecks(t3, warp, shot) {
   reset();
   try {
     return await sshLinksSteps(t3, warp, shot, session);
+  } catch (error) {
+    await shot('ssh-failed').catch(() => {});
+    throw error;
   } finally {
     try {
       await endSshSession(t3, warp, session);
       reset();
+      const left = onSshHost(`cat ${SSH_DIR}/hello.txt`);
+      expect('hello.txt is left holding "Hello, World"', left === 'Hello, World\n', JSON.stringify(left));
     } finally {
       try {
         execFileSync('ssh', ['-O', 'exit', ...SSH_CONTROL, SSH_HOST], { stdio: 'ignore' });
@@ -1617,21 +1634,49 @@ async function waitRemoteReady(warp, { socket, typed }, timeout) {
   if (!ready.ok) {
     throw new Error(`ssh ${SSH_HOST}: no remote prompt after Warp's bootstrap within ${timeout / 1000} s. Hooks since typing ssh: ${ready.seen.join(', ') || 'none'}`);
   }
-  // Drawn, so the next keys go to the remote prompt
+  await waitShellIdle(warp, socket);
+}
+
+/** Waits until no command runs in the pane on `socket` (its last Preexec, in-band or not, has a
+ * Precmd after it) and no hook came for `quietMs`. After a remote prompt Warp runs a few in-band
+ * generator commands in the remote shell, and a line typed while they run is lost, so Enter runs
+ * an empty command. An InputBuffer hook can come last at an idle prompt */
+async function waitShellIdle(warp, socket, { quietMs = 800, timeout = 20000 } = {}) {
+  const idle = await warp.frame.evaluate(
+    async ([i, quietMs, timeout]) => {
+      const started = performance.now();
+      for (;;) {
+        const { hooks } = window.__bench.sockets[i];
+        const lastIndex = (name) => hooks.findLastIndex((h) => h.name === name);
+        const atPrompt = lastIndex('Precmd') >= 0 && lastIndex('Precmd') > lastIndex('Preexec');
+        if (atPrompt && performance.now() - hooks.at(-1).t >= quietMs) return { ok: true };
+        if (performance.now() - started > timeout) {
+          return { ok: false, tail: window.__bench.sockets[i].hooks.slice(-8).map((h) => `${h.name}${h.inBand ? ' (in-band)' : ''}`) };
+        }
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    },
+    [socket, quietMs, timeout],
+  );
+  if (!idle.ok) throw new Error(`the pane on socket ${socket} never went idle at a prompt within ${timeout / 1000} s. Last hooks: ${idle.tail.join(', ')}`);
+  // Drawn, so the next keys go to the prompt
   await nextFrames(warp);
 }
 
 /** Types `exit` in the session's pane and waits for the local prompt */
 async function exitSsh(t3, warp, session) {
+  await waitShellIdle(warp, session.socket);
   const socket = await runInFocusedPane(t3, warp, 'exit');
   if (socket !== session.socket) throw new Error(`exit ran on socket ${socket}, not the ssh session's ${session.socket}`);
   session.socket = null;
 }
 
 /** Ends a Warp ssh session a failed run left open, so it doesn't stay connected after the page
- * closes. Logs instead of throwing, to keep the run's own error */
+ * closes. Doesn't rely on the pane going idle, and checks the remote shell's ExitShell hook (or
+ * `exit` running). Logs instead of throwing, to keep the run's own error */
 async function endSshSession(t3, warp, session) {
   if (session.socket === null) return;
+  const { socket } = session;
   try {
     // A session cut off while it bootstrapped takes no keys until it's done
     await waitRemoteReady(warp, session, 30000).catch(() => {});
@@ -1644,11 +1689,38 @@ async function endSshSession(t3, warp, session) {
     await frameLocator(t3).focus();
     // Clears a half-typed line or stops a command, so `exit` runs on its own
     await t3.page.keyboard.press('Control+c');
-    await sleep(300);
-    await exitSsh(t3, warp, session);
-    console.log(`ssh: ended the session a failed run left open`);
+    await waitShellIdle(warp, socket, { timeout: 10000 }).catch(() => {});
+    await assertWarpFocused(t3);
+    const typed = await pageNow(warp);
+    await t3.page.keyboard.type('exit');
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await sleep(300);
+      await assertWarpFocused(t3);
+      await t3.page.keyboard.press('Enter');
+      const ended = await warp.frame.evaluate(
+        async ([i, typed]) => {
+          const started = performance.now();
+          while (performance.now() - started < 8000) {
+            const hooks = window.__bench.sockets[i].hooks.filter((h) => h.t > typed && !h.inBand);
+            const ran = hooks.findIndex((h) => h.name === 'Preexec');
+            if (hooks.some((h) => h.name === 'ExitShell') || (ran >= 0 && hooks.slice(ran + 1).some((h) => h.name === 'Precmd'))) return true;
+            await new Promise((resolve) => setTimeout(resolve, 50));
+          }
+          return false;
+        },
+        [socket, typed],
+      );
+      if (ended) {
+        session.socket = null;
+        console.log('ssh: ended the session a failed run left open');
+        return;
+      }
+    }
+    throw new Error('typed exit 3 times and saw neither ExitShell nor exit running');
   } catch (error) {
-    console.error(`ssh: the Warp session to ${SSH_HOST} on socket ${session.socket} may still be connected: ${error.message}`);
+    const shotFile = path.join(OUT_DIR, `ssh-cleanup-${Date.now()}.png`);
+    await t3.page.screenshot({ path: shotFile }).catch(() => {});
+    console.error(`ssh: the Warp session to ${SSH_HOST} on socket ${socket} may still be connected: ${error.message}. Screenshot ${shotFile}`);
   }
 }
 
@@ -1698,6 +1770,7 @@ async function sshLinksSteps(t3, warp, shot, session) {
   };
   /** Prints `text`, hovers it until the host answers `abs`, Cmd+clicks it, and waits for its tab */
   const openRemote = async (name, text, abs, tabName) => {
+    await waitShellIdle(warp, session.socket);
     await printPath(t3, warp, text);
     const point = await hoverUntil(t3, warp, (answer) => answer.remote && answer.result.some((r) => r?.absolutePath === abs));
     if (!point) {
