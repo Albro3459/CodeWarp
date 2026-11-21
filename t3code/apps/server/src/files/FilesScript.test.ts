@@ -210,6 +210,265 @@ describe.each(
   );
 });
 
+const findShell = (name: string) =>
+  [`/bin/${name}`, `/usr/bin/${name}`, `/opt/homebrew/bin/${name}`].find((path) =>
+    NodeFS.existsSync(path),
+  );
+const busybox = NodeChildProcess.spawnSync("/bin/sh", ["-c", "command -v busybox"], {
+  encoding: "utf8",
+}).stdout.trim();
+
+// sshd hands the remote command to the user's login shell, which hands it to the host's `sh`
+const LOGIN_SHELLS = ["bash", "zsh", "dash", "ksh", "csh", "tcsh"].map((name) => ({
+  name,
+  command: findShell(name),
+}));
+const SH_VARIANTS = [
+  { name: "dash", target: findShell("dash"), posix: false },
+  { name: "bash --posix", target: findShell("bash"), posix: true },
+  { name: "BusyBox ash", target: busybox || undefined, posix: false },
+];
+const hasStatC = NodeChildProcess.spawnSync("stat", ["-c", "%Y", "/"]).status === 0;
+const hasTimeout = NodeChildProcess.spawnSync("timeout", ["1", "true"]).status === 0;
+
+describe.each(
+  LOGIN_SHELLS.flatMap((login) =>
+    SH_VARIANTS.map((sh) => {
+      const missing = [login, { name: sh.name, command: sh.target }].find(
+        (shell) => shell.command === undefined,
+      );
+      return {
+        login: login.command,
+        sh,
+        title: `the remote command under ${login.name} with ${sh.name} as sh${missing ? ` (skipped: ${missing.name} isn't installed)` : ""}`,
+        skip: missing !== undefined,
+      };
+    }),
+  ),
+)("$title", ({ login, sh, skip }) => {
+  /** A login shell whose rc files print, as some do under sshd, and a folder whose `sh` is the one under test */
+  const makeRemote = () => {
+    const folder = NodeFS.realpathSync(makeFolder());
+    const home = NodePath.join(folder, "home");
+    const bin = NodePath.join(folder, "bin");
+    NodeFS.mkdirSync(home);
+    NodeFS.mkdirSync(bin);
+    const noise = "echo 'Welcome!'; echo 'not a t3-files-script-1f0c9e2a'";
+    NodeFS.writeFileSync(NodePath.join(home, ".zshenv"), `${noise}\n`);
+    NodeFS.writeFileSync(NodePath.join(home, ".cshrc"), `${noise}\n`);
+    NodeFS.writeFileSync(NodePath.join(home, ".bash_env"), `${noise}\n`);
+    if (sh.posix) {
+      NodeFS.writeFileSync(
+        NodePath.join(bin, "sh"),
+        `#!${sh.target}\nexec ${sh.target} --posix "$@"\n`,
+        {
+          mode: 0o755,
+        },
+      );
+    } else {
+      NodeFS.symlinkSync(sh.target!, NodePath.join(bin, "sh"));
+    }
+    const env = {
+      ...process.env,
+      PATH: `${bin}:${PATH}`,
+      HOME: home,
+      BASH_ENV: NodePath.join(home, ".bash_env"),
+    };
+    const run = (input: Uint8Array) => {
+      const result = NodeChildProcess.spawnSync(login!, ["-c", FilesScript.REMOTE_COMMAND], {
+        input,
+        env,
+        timeout: 10_000,
+      });
+      return new Uint8Array(result.stdout);
+    };
+    const root = NodePath.join(folder, "root");
+    NodeFS.mkdirSync(root);
+    return { folder, home, root, run };
+  };
+
+  it.effect.skipIf(skip)("runs every operation with names as data", () =>
+    Effect.gen(function* () {
+      const { folder, home, root, run } = makeRemote();
+      writeNastyTree(root);
+      const pwned = [NodePath.join(root, "pwned"), NodePath.join(folder, "pwned")];
+      NodeFS.symlinkSync(NodePath.join(root, "sub"), NodePath.join(root, "linked"));
+      NodeFS.mkdirSync(NodePath.join(root, "locked"));
+      NodeFS.writeFileSync(NodePath.join(root, "locked", "inside.txt"), "");
+      NodeFS.chmodSync(NodePath.join(root, "locked"), 0);
+      NodeChildProcess.execFileSync("mkfifo", [NodePath.join(root, "pipe")]);
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => NodeFS.chmodSync(NodePath.join(root, "locked"), 0o755)),
+      );
+
+      expect(yield* FilesScript.parseHello(run(FilesScript.helloRequest()))).toEqual({
+        user: NodeOS.userInfo().username,
+        hostname: NodeOS.hostname(),
+        home,
+        os: NodeOS.type(),
+        rg: hasRg,
+        timeout: hasTimeout,
+        mtime: hasStatC ? "stat-c" : "stat-f",
+      });
+
+      const statPaths = ["", "-note.txt", "missing", "linked", "pipe"].map((name) =>
+        NodePath.join(root, name),
+      );
+      expect(
+        yield* FilesScript.parseStat(run(FilesScript.statRequest(statPaths)), statPaths.length),
+      ).toEqual(["directory", "file", "missing", "directory", "file"]);
+
+      const listed = yield* FilesScript.parseList(
+        run(
+          FilesScript.listRequest(
+            ["", "missing", "locked", "linked"].map((name) => NodePath.join(root, name)),
+            50,
+          ),
+        ),
+        4,
+      );
+      const names = (folder: FilesScript.ListedFolder) =>
+        folder._tag === "listed"
+          ? folder.entries.map((entry) => `${entry.isDir ? "d" : "f"} ${entry.name}`).toSorted()
+          : folder.code;
+      expect(listed.map(names)).toEqual([
+        [
+          "d .git",
+          "d Notes",
+          "d linked",
+          "d locked",
+          "d node_modules",
+          "d sub",
+          "f $(touch pwned) note.txt",
+          "f -note.txt",
+          "f a:note.txt",
+          'f it\'s "note".txt',
+          "f pipe",
+        ],
+        "missing",
+        // Root reads anything, as a remote's root user would
+        NodeOS.userInfo().uid === 0 ? [] : "denied",
+        ["f NOTE.md", "f café.txt"],
+      ]);
+      const capped = yield* FilesScript.parseList(run(FilesScript.listRequest([root], 2)), 1);
+      expect(capped[0]).toMatchObject({ _tag: "listed", truncated: true });
+
+      const note = NodePath.join(root, "-note.txt");
+      const cksum = NodeChildProcess.execFileSync("cksum", { input: NodeFS.readFileSync(note) })
+        .toString()
+        .trim();
+      const read = yield* FilesScript.parseRead(
+        run(FilesScript.readRequest(note, 1024, hasStatC ? "stat-c" : "stat-f")),
+      );
+      expect(read).toEqual({
+        writable: true,
+        size: 20,
+        version: cksum,
+        bytes: new TextEncoder().encode("needle at the start\n"),
+        truncated: false,
+      });
+      const partial = yield* FilesScript.parseRead(
+        run(FilesScript.readRequest(note, 6, hasStatC ? "stat-c" : "stat-f")),
+      );
+      expect(new TextDecoder().decode(partial.bytes)).toBe("needle");
+      expect(partial.version).toMatch(/^m 20 \d+$/);
+      expect(partial.truncated).toBe(true);
+      for (const [name, code] of [
+        ["missing", "missing"],
+        ["sub", "not-file"],
+        ["pipe", "not-file"],
+      ] as const) {
+        const failed = yield* FilesScript.parseRead(
+          run(FilesScript.readRequest(NodePath.join(root, name), 1024, "none")),
+        ).pipe(Effect.flip);
+        expect(failed.code).toBe(code);
+      }
+
+      const save = (path: string, expectedVersion: string, contents: string) =>
+        FilesScript.writeRequest({ path, expectedVersion, max: 1024, contents, mtime: "none" });
+      const saved = yield* FilesScript.parseWrite(run(save(note, read.version, "edited\n")));
+      expect(saved.status).toBe("saved");
+      expect(NodeFS.readFileSync(note, "utf8")).toBe("edited\n");
+      expect(yield* FilesScript.parseWrite(run(save(note, read.version, "mine\n")))).toEqual({
+        status: "conflict",
+        version: saved.version,
+        bytes: new TextEncoder().encode("edited\n"),
+      });
+      // Bytes that arrive short of the count leave the file alone
+      const whole = save(note, saved.version, "mine\n");
+      const short = yield* FilesScript.parseWrite(run(whole.subarray(0, -2))).pipe(Effect.flip);
+      expect(short.code).toBe("failed");
+      expect(NodeFS.readFileSync(note, "utf8")).toBe("edited\n");
+      // A BOM stays unless the new text brings its own
+      const bom = NodePath.join(root, "bom.txt");
+      NodeFS.writeFileSync(bom, "﻿old\n");
+      const bomRead = yield* FilesScript.parseRead(run(FilesScript.readRequest(bom, 1024, "none")));
+      expect((yield* FilesScript.parseWrite(run(save(bom, bomRead.version, "new\n")))).status).toBe(
+        "saved",
+      );
+      expect(NodeFS.readFileSync(bom, "utf8")).toBe("﻿new\n");
+      expect(NodeFS.readdirSync(root).filter((name) => name.startsWith(".t3-warp-save"))).toEqual(
+        [],
+      );
+
+      const digits = NodePath.join(root, "digits.bin");
+      const empty = NodePath.join(root, "empty.bin");
+      NodeFS.writeFileSync(digits, "0123456789");
+      NodeFS.writeFileSync(empty, "");
+      const bytes = (path: string, range: { first?: number; last?: number }) =>
+        Effect.gen(function* () {
+          const split = FilesScript.splitAnswerHead(
+            run(FilesScript.bytesRequest(path, range, "none")),
+          );
+          if (split === null) return null;
+          const head = yield* FilesScript.parseBytesHead(split.header).pipe(
+            Effect.catchTags({ FilesScriptError: (error) => Effect.succeed(error.code) }),
+          );
+          return typeof head === "string" || head._tag === "unsatisfiable"
+            ? head
+            : { start: head.start, count: head.count, body: new TextDecoder().decode(split.body) };
+        });
+      expect(yield* bytes(digits, {})).toEqual({ start: 0, count: 10, body: "0123456789" });
+      expect(yield* bytes(digits, { first: 2, last: 4 })).toEqual({
+        start: 2,
+        count: 3,
+        body: "234",
+      });
+      expect(yield* bytes(digits, { first: 7 })).toEqual({ start: 7, count: 3, body: "789" });
+      expect(yield* bytes(digits, { first: 2, last: 50 })).toMatchObject({ start: 2, count: 8 });
+      expect(yield* bytes(digits, { last: 3 })).toEqual({ start: 7, count: 3, body: "789" });
+      expect(yield* bytes(digits, { last: 50 })).toMatchObject({ start: 0, count: 10 });
+      expect(yield* bytes(digits, { first: 10 })).toEqual({ _tag: "unsatisfiable", size: 10 });
+      expect(yield* bytes(empty, {})).toEqual({ start: 0, count: 0, body: "" });
+      expect(yield* bytes(empty, { last: 1 })).toEqual({ _tag: "unsatisfiable", size: 0 });
+      // A FIFO would never end
+      expect(yield* bytes(NodePath.join(root, "pipe"), {})).toBe("not-file");
+
+      const found = yield* FilesScript.parseFind(
+        run(FilesScript.findRequest({ root, query: "note", max: 50, timeoutSeconds: 5 })),
+      );
+      expect(found.found.map((entry) => entry.path)).toContain("./$(touch pwned) note.txt");
+      const grepped = yield* FilesScript.parseGrep(
+        run(
+          FilesScript.grepRequest({
+            root,
+            query: "needle",
+            caseSensitive: false,
+            wholeWord: false,
+            useRegex: false,
+            useRg: false,
+            max: 50,
+            timeoutSeconds: 5,
+          }),
+        ),
+        50,
+      );
+      expect(grepped.matches.map((match) => match.path)).toContain("./a:note.txt");
+      for (const path of pwned) expect(NodeFS.existsSync(path)).toBe(false);
+    }).pipe(Effect.scoped),
+  );
+});
+
 describe("runLocal", () => {
   it.live("runs the script under sh and answers once the end line arrives", () =>
     Effect.gen(function* () {

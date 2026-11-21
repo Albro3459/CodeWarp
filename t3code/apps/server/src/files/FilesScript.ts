@@ -12,9 +12,10 @@ const MAX_LINE_BYTES = 400;
 
 /**
  * The one POSIX sh program every invocation runs, read from stdin. The data after it is the
- * operation and its values, one per line. Paths are absolute with no newline. `find` and `grep`
- * walk `.` from the root, so a symlinked root works, and skip `.git`, `node_modules` and names
- * with a newline. Every multi-line answer ends with an `end` line
+ * operation, the host's mtime tool and a search time limit, then the operation's values, one per
+ * line, and a save's bytes to EOF. Paths are absolute with no newline. Tools' exit codes are
+ * ignored: every answer is framed by its own lines. `find` and `grep` walk `.` from the root, so
+ * a symlinked root works, and skip `.git`, `node_modules` and names with a newline
  */
 const SCRIPT = `LC_ALL=C
 export LC_ALL
@@ -26,16 +27,171 @@ enter() {
   [ -d "$1" ] || fail missing
   cd "$1" 2>/dev/null || fail denied
 }
+size_of() { wc -c < "$1" 2>/dev/null | tr -d ' '; }
 IFS= read -r op || exit 0
+IFS= read -r mt
+IFS= read -r secs
+to=
+case $secs in [1-9]*) to="timeout $secs" ;; esac
+mtime_of() {
+  case $mt in
+  stat-c) stat -c %Y "$1" ;;
+  stat-f) stat -f %m "$1" ;;
+  date-r) date -r "$1" +%s ;;
+  *) echo 0 ;;
+  esac 2>/dev/null
+}
+# Sets s to the size and v to the version: cksum's CRC and size up to max bytes, past it size and
+# mtime, so a large file isn't read twice
+version_of() {
+  s=$(size_of "$1")
+  [ -n "$s" ] || return 1
+  if [ "$s" -gt "$max" ]; then
+    t=$(mtime_of "$1")
+    v="m $s \${t:-0}"
+  else
+    v=$(cksum < "$1") || return 1
+  fi
+}
+# Stops a search that outran its time limit short of its cap, so the answer says it's partial
+timed_out() { [ -n "$to" ] && [ $(($(date +%s) - started)) -ge "$secs" ]; }
 case $op in
+hello)
+  u=$(id -un 2>/dev/null) || u=$(whoami 2>/dev/null)
+  printf '%s\\n' "$u" "$(uname -n 2>/dev/null)" "$HOME" "$(uname -s 2>/dev/null)"
+  if command -v rg >/dev/null 2>&1; then echo 1; else echo 0; fi
+  if timeout 1 true >/dev/null 2>&1; then echo 1; else echo 0; fi
+  if stat -c %Y / >/dev/null 2>&1; then echo stat-c
+  elif stat -f %m / >/dev/null 2>&1; then echo stat-f
+  elif date -r / +%s >/dev/null 2>&1; then echo date-r
+  else echo none; fi
+  echo end
+  ;;
+stat)
+  IFS= read -r count
+  i=0
+  while [ "$i" -lt "$count" ] && IFS= read -r p; do
+    if [ -d "$p" ]; then echo d; elif [ -e "$p" ]; then echo f; else echo -; fi
+    i=$((i + 1))
+  done
+  echo end
+  ;;
+list)
+  IFS= read -r max
+  IFS= read -r count
+  i=0
+  while [ "$i" -lt "$count" ] && IFS= read -r p; do
+    t=0
+    if [ ! -d "$p" ]; then
+      printf 'error %s missing\\n' "$i"
+    elif [ ! -r "$p" ] || [ ! -x "$p" ]; then
+      printf 'error %s denied\\n' "$i"
+    else
+      printf 'dir %s\\n' "$i"
+      n=0
+      for f in "$p"/* "$p"/.[!.]* "$p"/..?*; do
+        { [ -e "$f" ] || [ -L "$f" ]; } || continue
+        name=\${f##*/}
+        case $name in *"$nl"*) continue ;; esac
+        if [ "$n" -ge "$max" ]; then t=1; break; fi
+        n=$((n + 1))
+        if [ -d "$f" ]; then printf 'd %s\\n' "$name"; else printf 'f %s\\n' "$name"; fi
+      done
+    fi
+    printf 'end %s %s\\n' "$i" "$t"
+    i=$((i + 1))
+  done
+  ;;
+read)
+  IFS= read -r p
+  IFS= read -r max
+  [ -e "$p" ] || fail missing
+  [ -f "$p" ] || fail not-file
+  [ -r "$p" ] || fail denied
+  version_of "$p" || fail denied
+  w=0
+  [ -w "$p" ] && w=1
+  c=$s
+  [ "$c" -gt "$max" ] && c=$max
+  printf 'file %s %s %s %s\\n' "$w" "$s" "$c" "$v"
+  # BSD head fails on -c 0
+  [ "$c" -eq 0 ] || head -c "$c" < "$p"
+  ;;
+bytes)
+  IFS= read -r p
+  IFS= read -r first
+  IFS= read -r last
+  [ -e "$p" ] || fail missing
+  # A FIFO or a device would never end
+  [ -f "$p" ] || fail not-file
+  [ -r "$p" ] || fail denied
+  s=$(size_of "$p")
+  [ -n "$s" ] || fail denied
+  if [ -z "$first" ] && [ -z "$last" ]; then
+    a=0
+    c=$s
+  elif [ -z "$first" ]; then
+    if [ "$s" -eq 0 ] || [ "$last" -eq 0 ]; then printf 'unsatisfiable %s\\n' "$s"; exit 0; fi
+    if [ "$last" -ge "$s" ]; then a=0; else a=$((s - last)); fi
+    c=$((s - a))
+  elif [ "$first" -ge "$s" ]; then
+    printf 'unsatisfiable %s\\n' "$s"
+    exit 0
+  else
+    a=$first
+    if [ -z "$last" ] || [ "$last" -ge "$s" ]; then c=$((s - a)); else c=$((last - a + 1)); fi
+  fi
+  t=$(mtime_of "$p")
+  printf 'bytes %s %s %s %s\\n' "$s" "\${t:-0}" "$a" "$c"
+  [ "$c" -eq 0 ] || tail -c "+$((a + 1))" < "$p" | head -c "$c"
+  ;;
+write)
+  IFS= read -r p
+  IFS= read -r expected
+  IFS= read -r max
+  IFS= read -r keepbom
+  IFS= read -r length
+  [ -e "$p" ] || fail missing
+  [ -f "$p" ] || fail not-file
+  [ -w "$p" ] || fail denied
+  dir=\${p%/*}
+  [ -w "\${dir:-/}" ] || dir=\${TMPDIR:-/tmp}
+  tmp=$(mktemp "\${dir:-/}/.t3-warp-save.XXXXXX") || fail staging
+  trap 'rm -f "$tmp"' EXIT
+  # dash skips EXIT traps when a signal kills it, like SIGPIPE from a dropped channel
+  trap 'exit 1' HUP PIPE TERM
+  bom=$(printf '\\357\\273\\277')
+  if [ "$keepbom" = 1 ] && [ "$(head -c 3 "$p" 2>/dev/null)" = "$bom" ]; then
+    printf '%s' "$bom" > "$tmp" || fail staging
+    length=$((length + 3))
+  fi
+  cat >> "$tmp" || fail staging
+  [ "$(size_of "$tmp")" = "$length" ] || fail short
+  version_of "$p" || fail denied
+  if [ "$v" != "$expected" ]; then
+    case $v in
+    m*) printf 'conflict - %s\\n' "$v" ;;
+    *)
+      printf 'conflict %s %s\\n' "$s" "$v"
+      [ "$s" -eq 0 ] || head -c "$s" < "$p"
+      ;;
+    esac
+    exit 0
+  fi
+  case $v in m*) fail too-large ;; esac
+  cat "$tmp" > "$p" || fail write-failed
+  version_of "$p" || fail denied
+  printf 'saved %s\\n' "$v"
+  ;;
 find)
   IFS= read -r root
   IFS= read -r mode
   IFS= read -r pattern
   IFS= read -r max
   enter "$root"
+  [ -z "$to" ] || started=$(date +%s)
   case $mode in path) match=-path ;; *) match=-name ;; esac
-  find . \\( -name .git -o -name node_modules -o -name "*$nl*" \\) -prune -o "$match" "$pattern" -print 2>/dev/null | {
+  $to find . \\( -name .git -o -name node_modules -o -name "*$nl*" \\) -prune -o "$match" "$pattern" -print 2>/dev/null | {
     n=0
     t=0
     while IFS= read -r p; do
@@ -44,6 +200,7 @@ find)
       n=$((n + 1))
       if [ -d "$p" ]; then printf 'd %s\\n' "$p"; else printf 'f %s\\n' "$p"; fi
     done
+    timed_out && t=1
     printf 'end %s\\n' "$t"
   }
   ;;
@@ -53,6 +210,7 @@ grep)
   IFS= read -r flags
   IFS= read -r max
   enter "$root"
+  [ -z "$to" ] || started=$(date +%s)
   set --
   case $flags in
   *r*)
@@ -63,14 +221,14 @@ grep)
     so=$(printf '\\001')
     eo=$(printf '\\002')
     printf 'rg\\n'
-    rg --no-config --hidden --no-ignore -g '!.git' -g '!node_modules' -g "!*$nl*" -0 -n --no-heading --color never -M ${MAX_LINE_BYTES} --max-columns-preview -r "$so\\\${0}$eo" "$@" -e "$query" -- . 2>/dev/null | head -n "$((max + 1))"
-    printf 'end 0\\n'
+    $to rg --no-config --hidden --no-ignore -g '!.git' -g '!node_modules' -g "!*$nl*" -0 -n --no-heading --color never -M ${MAX_LINE_BYTES} --max-columns-preview -r "$so\\\${0}$eo" "$@" -e "$query" -- . 2>/dev/null | head -n "$((max + 1))"
+    if timed_out; then printf 'end 1\\n'; else printf 'end 0\\n'; fi
     ;;
   *)
     case $flags in *i*) set -- -i ;; esac
     case $flags in *w*) set -- "$@" -w ;; esac
     case $flags in *E*) set -- "$@" -E ;; *) set -- "$@" -F ;; esac
-    find . \\( -name .git -o -name node_modules -o -name "*$nl*" \\) -prune -o -type f -exec grep -l -I "$@" -e "$query" -- {} + 2>/dev/null | {
+    $to find . \\( -name .git -o -name node_modules -o -name "*$nl*" \\) -prune -o -type f -exec grep -l -I "$@" -e "$query" -- {} + 2>/dev/null | {
       n=0
       t=0
       while IFS= read -r f; do
@@ -88,6 +246,7 @@ grep)
         printf '%s\\n' "$lines"
         n=$((n + c))
       done
+      timed_out && t=1
       printf 'end %s\\n' "$t"
     }
     ;;
@@ -98,6 +257,7 @@ esac
 
 const encoder = new TextEncoder();
 const SCRIPT_BYTES = encoder.encode(SCRIPT);
+const MARKER_LINE = encoder.encode(`${SCRIPT_MARKER}\n`);
 
 /**
  * The remote command, the same for every request. Every login shell passes the single-quoted
@@ -105,7 +265,13 @@ const SCRIPT_BYTES = encoder.encode(SCRIPT);
  */
 export const REMOTE_COMMAND = `sh -c 'eval "$(dd bs=1 count=${SCRIPT_BYTES.byteLength} 2>/dev/null)"'`;
 
-export const ScriptErrorCode = Schema.Literals(["missing", "denied", "failed"]);
+export const ScriptErrorCode = Schema.Literals([
+  "missing",
+  "not-file",
+  "denied",
+  "too-large",
+  "failed",
+]);
 export type ScriptErrorCode = typeof ScriptErrorCode.Type;
 
 export class FilesScriptError extends Schema.TaggedError<FilesScriptError>()("FilesScriptError", {
@@ -116,20 +282,76 @@ export class FilesScriptError extends Schema.TaggedError<FilesScriptError>()("Fi
 }) {
   override get message(): string {
     return this.stage === "timeout"
-      ? "The search didn't finish in time."
+      ? "The file script didn't finish in time."
       : `The file script failed (${this.code}).`;
   }
 }
 
 const isFilesScriptError = Schema.is(FilesScriptError);
 
+/** How `hello` found a host's way to read a file's mtime, which POSIX lacks */
+export type MtimeTool = "stat-c" | "stat-f" | "date-r" | "none";
+
 /** The script and its data, as one stdin */
-const scriptInput = (lines: ReadonlyArray<string>) => {
-  const data = encoder.encode(lines.map((line) => `${line}\n`).join(""));
-  const input = new Uint8Array(SCRIPT_BYTES.byteLength + data.byteLength);
+const scriptInput = (
+  op: string,
+  lines: ReadonlyArray<string>,
+  options?: {
+    readonly mtime?: MtimeTool;
+    readonly timeoutSeconds?: number;
+    readonly bytes?: Uint8Array;
+  },
+) => {
+  const header = [op, options?.mtime ?? "none", String(options?.timeoutSeconds ?? 0)];
+  const data = encoder.encode([...header, ...lines].map((line) => `${line}\n`).join(""));
+  const bytes = options?.bytes ?? new Uint8Array();
+  const input = new Uint8Array(SCRIPT_BYTES.byteLength + data.byteLength + bytes.byteLength);
   input.set(SCRIPT_BYTES);
   input.set(data, SCRIPT_BYTES.byteLength);
+  input.set(bytes, SCRIPT_BYTES.byteLength + data.byteLength);
   return input;
+};
+
+export const helloRequest = () => scriptInput("hello", []);
+
+export const statRequest = (paths: ReadonlyArray<string>) =>
+  scriptInput("stat", [String(paths.length), ...paths]);
+
+export const listRequest = (paths: ReadonlyArray<string>, max: number) =>
+  scriptInput("list", [String(max), String(paths.length), ...paths]);
+
+export const readRequest = (path: string, max: number, mtime: MtimeTool) =>
+  scriptInput("read", [path, String(max)], { mtime });
+
+/** An HTTP range's ends: a suffix length when only `last` is given */
+export const bytesRequest = (
+  path: string,
+  range: { readonly first?: number; readonly last?: number },
+  mtime: MtimeTool,
+) => scriptInput("bytes", [path, String(range.first ?? ""), String(range.last ?? "")], { mtime });
+
+const UTF8_BOM = "﻿";
+
+/** A file that starts with a BOM keeps it unless the new text brings its own, as on this machine */
+export const writeRequest = (input: {
+  readonly path: string;
+  readonly expectedVersion: string;
+  readonly max: number;
+  readonly contents: string;
+  readonly mtime: MtimeTool;
+}) => {
+  const bytes = encoder.encode(input.contents);
+  return scriptInput(
+    "write",
+    [
+      input.path,
+      input.expectedVersion,
+      String(input.max),
+      input.contents.startsWith(UTF8_BOM) ? "0" : "1",
+      String(bytes.byteLength),
+    ],
+    { mtime: input.mtime, bytes },
+  );
 };
 
 /** A case-insensitive substring glob for find's `-name` or `-path` */
@@ -147,14 +369,19 @@ export const findRequest = (input: {
   readonly root: string;
   readonly query: string;
   readonly max: number;
+  /** Run under `timeout`, on hosts that have one */
+  readonly timeoutSeconds?: number;
 }) =>
-  scriptInput([
+  scriptInput(
     "find",
-    input.root,
-    input.query.includes("/") ? "path" : "name",
-    nameGlob(input.query),
-    String(input.max),
-  ]);
+    [
+      input.root,
+      input.query.includes("/") ? "path" : "name",
+      nameGlob(input.query),
+      String(input.max),
+    ],
+    input.timeoutSeconds === undefined ? undefined : { timeoutSeconds: input.timeoutSeconds },
+  );
 
 export const grepRequest = (input: {
   readonly root: string;
@@ -164,14 +391,18 @@ export const grepRequest = (input: {
   readonly useRegex: boolean;
   readonly useRg: boolean;
   readonly max: number;
+  readonly timeoutSeconds?: number;
 }) =>
-  scriptInput([
+  scriptInput(
     "grep",
-    input.root,
-    input.query,
-    `${input.caseSensitive ? "" : "i"}${input.wholeWord ? "w" : ""}${input.useRegex ? "E" : ""}${input.useRg ? "r" : ""}`,
-    String(input.max),
-  ]);
+    [
+      input.root,
+      input.query,
+      `${input.caseSensitive ? "" : "i"}${input.wholeWord ? "w" : ""}${input.useRegex ? "E" : ""}${input.useRg ? "r" : ""}`,
+      String(input.max),
+    ],
+    input.timeoutSeconds === undefined ? undefined : { timeoutSeconds: input.timeoutSeconds },
+  );
 
 const fatalDecoder = new TextDecoder("utf-8", { fatal: true });
 const lenientDecoder = new TextDecoder("utf-8");
@@ -185,16 +416,32 @@ const decodePath = (bytes: Uint8Array) => {
   }
 };
 
+/** The answer: everything after the marker line */
+const afterMarker = (output: Uint8Array) => {
+  const buffer = Buffer.from(output.buffer, output.byteOffset, output.byteLength);
+  let index = buffer.indexOf(MARKER_LINE);
+  while (index > 0 && output[index - 1] !== 10) index = buffer.indexOf(MARKER_LINE, index + 1);
+  return index === -1 ? null : output.subarray(index + MARKER_LINE.byteLength);
+};
+
 /** The answer's lines after the marker, without the trailing newline */
 const answerLines = (output: Uint8Array) => {
+  const answer = afterMarker(output);
+  if (answer === null) return null;
   const lines: Array<Uint8Array> = [];
   let start = 0;
-  for (let index = output.indexOf(10); index !== -1; index = output.indexOf(10, start)) {
-    lines.push(output.subarray(start, index));
+  for (let index = answer.indexOf(10); index !== -1; index = answer.indexOf(10, start)) {
+    lines.push(answer.subarray(start, index));
     start = index + 1;
   }
-  const marker = lines.findIndex((line) => lenientDecoder.decode(line) === SCRIPT_MARKER);
-  return marker === -1 ? null : lines.slice(marker + 1);
+  return lines;
+};
+
+/** An answer's first line and the bytes after it */
+const splitHeader = (answer: Uint8Array) => {
+  const end = answer.indexOf(10);
+  if (end === -1) return null;
+  return { header: lenientDecoder.decode(answer.subarray(0, end)), body: answer.subarray(end + 1) };
 };
 
 const failedAnswer = () => new FilesScriptError({ code: "failed", stage: "answer" });
@@ -202,7 +449,14 @@ const failedAnswer = () => new FilesScriptError({ code: "failed", stage: "answer
 const scriptErrorCode = (line: string): ScriptErrorCode | null => {
   if (!line.startsWith("error ")) return null;
   const code = line.slice("error ".length);
-  return code === "missing" || code === "denied" ? code : "failed";
+  return code === "missing" || code === "denied" || code === "not-file" || code === "too-large"
+    ? code
+    : "failed";
+};
+
+const failIfError = (line: string) => {
+  const code = scriptErrorCode(line);
+  return code === null ? Effect.void : Effect.fail(new FilesScriptError({ code, stage: "answer" }));
 };
 
 /** `end <0|1>` closes every multi-line answer; one without it failed */
@@ -212,14 +466,193 @@ const endOf = (lines: ReadonlyArray<Uint8Array>) => {
   return text === "end 0" || text === "end 1" ? { truncated: text === "end 1" } : null;
 };
 
+const NUMBER = /^\d+$/;
+
+export type HostHello = {
+  readonly user: string;
+  readonly hostname: string;
+  readonly home: string;
+  readonly os: string;
+  readonly rg: boolean;
+  readonly timeout: boolean;
+  readonly mtime: MtimeTool;
+};
+
+export const parseHello = Effect.fn("FilesScript.parseHello")(function* (output: Uint8Array) {
+  const lines = answerLines(output)?.map((line) => lenientDecoder.decode(line));
+  if (lines?.length !== 8 || lines[7] !== "end") return yield* failedAnswer();
+  const [user = "", hostname = "", home = "", os = "", rg, timeout, mtime = ""] = lines;
+  return {
+    user,
+    hostname,
+    home,
+    os,
+    rg: rg === "1",
+    timeout: timeout === "1",
+    mtime: mtime === "stat-c" || mtime === "stat-f" || mtime === "date-r" ? mtime : "none",
+  } satisfies HostHello;
+});
+
+export const parseStat = Effect.fn("FilesScript.parseStat")(function* (
+  output: Uint8Array,
+  count: number,
+) {
+  const lines = answerLines(output)?.map((line) => lenientDecoder.decode(line));
+  if (lines?.length !== count + 1 || lines[count] !== "end") return yield* failedAnswer();
+  return lines
+    .slice(0, count)
+    .map((kind): "directory" | "file" | "missing" =>
+      kind === "d" ? "directory" : kind === "f" ? "file" : "missing",
+    );
+});
+
+export type ListedFolder =
+  | {
+      readonly _tag: "listed";
+      readonly entries: ReadonlyArray<{ readonly name: string; readonly isDir: boolean }>;
+      readonly truncated: boolean;
+    }
+  | { readonly _tag: "failed"; readonly code: ScriptErrorCode };
+
+export const parseList = Effect.fn("FilesScript.parseList")(function* (
+  output: Uint8Array,
+  count: number,
+) {
+  const lines = answerLines(output);
+  if (lines === null) return yield* failedAnswer();
+  const folders: Array<ListedFolder> = [];
+  let entries: Array<{ readonly name: string; readonly isDir: boolean }> | null = null;
+  let failed: ScriptErrorCode | null = null;
+  for (const line of lines) {
+    const text = lenientDecoder.decode(line);
+    const index = folders.length;
+    if (text === `dir ${index}`) {
+      entries = [];
+      continue;
+    }
+    if (text.startsWith(`error ${index} `)) {
+      failed = scriptErrorCode(`error ${text.slice(`error ${index} `.length)}`);
+      continue;
+    }
+    const end = /^end (\d+) ([01])$/.exec(text);
+    if (end !== null && Number(end[1]) === index) {
+      if (failed !== null) folders.push({ _tag: "failed", code: failed });
+      else if (entries !== null) {
+        folders.push({ _tag: "listed", entries, truncated: end[2] === "1" });
+      } else return yield* failedAnswer();
+      entries = null;
+      failed = null;
+      continue;
+    }
+    if (entries === null || (line[0] !== 100 && line[0] !== 102) || line[1] !== 32) {
+      return yield* failedAnswer();
+    }
+    const name = decodePath(line.subarray(2));
+    if (name !== null && name !== "" && !name.includes("/")) {
+      entries.push({ name, isDir: line[0] === 100 /* d */ });
+    }
+  }
+  if (folders.length !== count) return yield* failedAnswer();
+  return folders;
+});
+
+export type ReadFile = {
+  readonly writable: boolean;
+  readonly size: number;
+  readonly version: string;
+  /** Up to the cap the request named */
+  readonly bytes: Uint8Array;
+  /** Past the cap, whose version is size and mtime */
+  readonly truncated: boolean;
+};
+
+export const parseRead = Effect.fn("FilesScript.parseRead")(function* (output: Uint8Array) {
+  const answer = afterMarker(output);
+  const split = answer === null ? null : splitHeader(answer);
+  if (split === null) return yield* failedAnswer();
+  yield* failIfError(split.header);
+  const match = /^file ([01]) (\d+) (\d+) (.+)$/.exec(split.header);
+  if (match === null || Number(match[3]) !== split.body.byteLength) {
+    return yield* failedAnswer();
+  }
+  const version = match[4]!;
+  return {
+    writable: match[1] === "1",
+    size: Number(match[2]),
+    version,
+    bytes: split.body,
+    truncated: version.startsWith("m "),
+  } satisfies ReadFile;
+});
+
+export type WriteAnswer =
+  | { readonly status: "saved"; readonly version: string }
+  | {
+      readonly status: "conflict";
+      readonly version: string;
+      /** Null past the text cap */
+      readonly bytes: Uint8Array | null;
+    };
+
+export const parseWrite = Effect.fn("FilesScript.parseWrite")(function* (output: Uint8Array) {
+  const answer = afterMarker(output);
+  const split = answer === null ? null : splitHeader(answer);
+  if (split === null) return yield* failedAnswer();
+  yield* failIfError(split.header);
+  if (split.header.startsWith("saved ") && split.body.byteLength === 0) {
+    return { status: "saved", version: split.header.slice("saved ".length) } satisfies WriteAnswer;
+  }
+  const conflict = /^conflict (\d+|-) (.+)$/.exec(split.header);
+  if (conflict === null) return yield* failedAnswer();
+  const count = conflict[1] === "-" ? null : Number(conflict[1]);
+  if ((count ?? 0) !== split.body.byteLength) return yield* failedAnswer();
+  return {
+    status: "conflict",
+    version: conflict[2]!,
+    bytes: count === null ? null : split.body,
+  } satisfies WriteAnswer;
+});
+
+export type BytesHead =
+  | {
+      readonly _tag: "bytes";
+      readonly size: number;
+      readonly mtime: number;
+      readonly start: number;
+      readonly count: number;
+    }
+  | { readonly _tag: "unsatisfiable"; readonly size: number };
+
+/** The answer line before a byte range's bytes */
+export const parseBytesHead = Effect.fn("FilesScript.parseBytesHead")(function* (line: string) {
+  yield* failIfError(line);
+  const fields = line.split(" ");
+  if (fields.slice(1).some((field) => !NUMBER.test(field))) return yield* failedAnswer();
+  const [kind, ...numbers] = fields;
+  const [size = 0, mtime = 0, start = 0, count = 0] = numbers.map(Number);
+  if (kind === "unsatisfiable" && numbers.length === 1) {
+    return { _tag: "unsatisfiable", size } satisfies BytesHead;
+  }
+  if (kind !== "bytes" || numbers.length !== 4) return yield* failedAnswer();
+  return { _tag: "bytes", size, mtime, start, count } satisfies BytesHead;
+});
+
+/**
+ * Splits streamed output at the end of the answer's first line, once it has arrived: the line and
+ * the bytes after it. Null while more output is needed
+ */
+export const splitAnswerHead = (output: Uint8Array) => {
+  const answer = afterMarker(output);
+  return answer === null ? null : splitHeader(answer);
+};
+
 /** Paths relative to the root, as `./name` */
 export type FoundPath = { readonly path: string; readonly isDir: boolean };
 
 export const parseFind = Effect.fn("FilesScript.parseFind")(function* (output: Uint8Array) {
   const lines = answerLines(output);
   if (lines === null) return yield* failedAnswer();
-  const code = scriptErrorCode(lenientDecoder.decode(lines[0] ?? new Uint8Array()));
-  if (code !== null) return yield* new FilesScriptError({ code, stage: "answer" });
+  yield* failIfError(lenientDecoder.decode(lines[0] ?? new Uint8Array()));
   const end = endOf(lines);
   if (end === null) return yield* failedAnswer();
   const found: Array<FoundPath> = [];
@@ -283,8 +716,7 @@ export const parseGrep = Effect.fn("FilesScript.parseGrep")(function* (
 ) {
   const lines = answerLines(output);
   if (lines === null) return yield* failedAnswer();
-  const code = scriptErrorCode(lenientDecoder.decode(lines[0] ?? new Uint8Array()));
-  if (code !== null) return yield* new FilesScriptError({ code, stage: "answer" });
+  yield* failIfError(lenientDecoder.decode(lines[0] ?? new Uint8Array()));
   const end = endOf(lines);
   if (end === null) return yield* failedAnswer();
   const body = lines.slice(0, -1);
@@ -298,7 +730,7 @@ export const parseGrep = Effect.fn("FilesScript.parseGrep")(function* (
       if (path === null || numbered === null || !path.startsWith("./")) continue;
       matches.push({ path, lineNumber: numbered.lineNumber, ...parseMarkedText(numbered.bytes) });
     }
-    return { matches: matches.slice(0, max), truncated: matches.length > max };
+    return { matches: matches.slice(0, max), truncated: end.truncated || matches.length > max };
   }
   let path: string | null = null;
   for (const line of body) {
