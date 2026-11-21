@@ -165,6 +165,12 @@ it.layer(
         // The app's own origin gets past the cookie check to the scope check
         const own = yield* request(path, init, { cookie: reader, origin: `https://${HOST}` });
         expect(own.status, name).toBe(403);
+        // And the operator cookie works there, so the 401s below come from the origin
+        const operatorOwn = yield* request(path, init, {
+          cookie: operator,
+          origin: `https://${HOST}`,
+        });
+        expect([401, 403], name).not.toContain(operatorOwn.status);
         for (const origin of FOREIGN_ORIGINS) {
           const response = yield* request(path, init, {
             cookie: operator,
