@@ -178,7 +178,10 @@ const fileHandler = Effect.gen(function* () {
         { status: 409, headers: RESPONSE_HEADERS },
       );
     case "invalid":
-      return HttpServerResponse.jsonUnsafe({ message: written.message }, { status: 422 });
+      return HttpServerResponse.jsonUnsafe(
+        { message: written.message },
+        { status: 422, headers: RESPONSE_HEADERS },
+      );
   }
 }).pipe(
   Effect.catchTags({
