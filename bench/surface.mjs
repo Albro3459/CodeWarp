@@ -142,7 +142,8 @@ async function setPanelOpen(t3, open) {
 const warpTab = (t3) => t3.page.locator('[data-right-panel-tab-list]').getByText('Warp', { exact: true });
 
 /** Shows Warp in the right panel: its tab, the launcher's W, or the "+" menu, in that order.
- * Returns which */
+ * Returns which. T3 focuses the composer when a thread opens, and the launcher leaves its keys to a
+ * text field then, so it clicks the launcher's Warp row instead of pressing W */
 async function showWarp(t3) {
   await setPanelOpen(t3, true);
   if (await t3.page.locator('[data-testid=warp-slot]').isVisible()) return 'shown';
@@ -153,8 +154,17 @@ async function showWarp(t3) {
   const launcher = t3.page.locator('[aria-label="Open a surface"]');
   let via = 'menu';
   if ((await launcher.isVisible()) && (await launcher.getAttribute('data-surface-launcher-keys')).includes('W')) {
-    await t3.page.keyboard.press('w');
-    via = 'launcher';
+    // Same check as the launcher's surfaceShortcutTargetsTypingContext
+    const typing = await t3.page.evaluate(
+      () => document.activeElement?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])') != null,
+    );
+    if (typing) {
+      await launcher.locator('button').filter({ hasText: /^Warp/ }).click();
+      via = 'launcher row';
+    } else {
+      await t3.page.keyboard.press('w');
+      via = 'launcher';
+    }
   } else {
     await t3.page.locator('[aria-label="Add panel surface"]').click();
     await t3.page.getByRole('menuitem', { name: /Warp/ }).click();
@@ -1986,17 +1996,27 @@ async function surfaceChecks(chrome) {
   expect('Warp never shows outside the panel', flashes.flashes.length === 0,
     `${flashes.flashes.length} of ${flashes.frames} frames, panel animations ${animations}${flashes.flashes.length ? `, worst ${Math.max(...flashes.flashes.map((f) => f.outside))} px` : ''}`);
 
-  // 4. Switching threads keeps Warp's tabs, and a new tab starts in the new thread's folder
-  const openSockets = async () => (await snapshot(warp)).sockets.filter((s) => s.path === '/api/warp/pty' && s.open && !s.closed).length;
-  const tabsBefore = await openSockets();
+  // 4. Each thread has its own Warp tabs: switching threads keeps the page and the first thread's
+  // shells, the second thread starts its own, and a new tab starts in the new thread's folder
+  const isOpenPty = (s) => s.path === '/api/warp/pty' && s.open && !s.closed;
+  const firstShells = (await snapshot(warp)).sockets.flatMap((s, index) => (isOpenPty(s) ? [{ index, thread: s.thread }] : []));
+  const firstThreads = new Set(firstShells.map((s) => s.thread));
+  const switchedAt = await pageNow(warp);
   await gotoThread(t3, 1);
   await showWarp(t3);
-  await sleep(800);
   await frameLocator(t3).focus();
+  const ownShell = (sockets) => sockets.find((s) => s.created > switchedAt && isOpenPty(s) && s.thread && !firstThreads.has(s.thread));
+  await within(10000, async () => ownShell((await snapshot(warp)).sockets) !== undefined);
   const onSecond = await frameState(t3);
   const cwd2 = await frameCwd(warp);
-  expect('switching threads keeps Warp and its tabs', onSecond.marked && onSecond.doc === doc && (await openSockets()) === tabsBefore,
-    `${tabsBefore} shells before, ${await openSockets()} after, same page ${onSecond.doc === doc}`);
+  const afterSwitch = (await snapshot(warp)).sockets;
+  const firstStillOpen = firstShells.filter((s) => isOpenPty(afterSwitch[s.index])).length;
+  expect('switching threads keeps Warp and the first thread\'s shells',
+    onSecond.marked && onSecond.doc === doc && firstShells.length > 0 && firstStillOpen === firstShells.length,
+    `same page ${onSecond.doc === doc}, ${firstStillOpen} of the first thread's ${firstShells.length} shells still open`);
+  const secondShell = ownShell(afterSwitch);
+  expect('the second thread shows its own tab', secondShell !== undefined,
+    secondShell ? `a shell tagged ${secondShell.thread}, the first thread's are ${[...firstThreads].join(', ')}` : 'no new shell for the second thread');
   const second = await openWarpTab(t3, warp);
   await assertWarpFocused(t3);
   await runCommand(warp, second.socket, `pwd > ${shellFile('surface-pwd-2.txt')}`, { guard: () => assertWarpFocused(t3) });
