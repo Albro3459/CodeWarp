@@ -10,13 +10,13 @@ Warp as a surface in T3 Code. This repo holds the three codebases the work chang
 | `bench/` | Harness that measures Warp in a browser page | | |
 | `docs/` | Browser measurements, the panelwarp host contract and how T3 guards Warp's routes | | |
 
-Each folder keeps its own licence file. This project is not affiliated with Warp or T3.
+Each folder keeps its own licence file. Serving the modified Warp to other people over a network falls under section 13 of the AGPL. This project is not affiliated with Warp or T3.
 
 `warp/` is the only copy of the Warp changes. Upstream panelwarp ships them as patch files in `warp-patches/`, and this repo deletes that folder.
 
 File paths inside `docs/` still point at the old separate checkouts.
 
-Warp in T3 works locally, and CodeLaunch serves the fork on a custom domain behind Cloudflare Access and T3 pairing. [docs/security.md](docs/security.md) covers how T3 keeps Warp's routes to the signed-in user.
+Warp in T3 works locally, and CodeLaunch serves the fork on a custom domain behind Cloudflare Access and T3 pairing. [docs/security.md](docs/security.md) covers how T3 keeps Warp's routes to the signed-in user. Phone pairing and notification delivery over the custom domain haven't been checked.
 
 ## Remotes
 
@@ -42,6 +42,12 @@ Check it with `git remote -v`. The commit identity is not shared. Set it per clo
 ```sh
 git config --local user.name "<name>"
 git config --local user.email "<email>"
+```
+
+`vp i` in `t3code/` points this whole repo's git hooks at `t3code/.vite-hooks`, whose pre-commit formats every staged file, including `docs/`, `panelwarp/` and `bench/`. Turn them off once per clone. The local git config records it, so a later `vp i` leaves them off:
+
+```sh
+(cd t3code && vp hooks disable)
 ```
 
 Updating `t3code/` or `warp/` also needs the upstream commit that was imported last, and a clone does not have it. Fetch it once, with `dir` set to `t3code` and the remote `upstream-t3`, or `warp` and `upstream-warp`:
@@ -119,9 +125,49 @@ Make the fix in `Albro3459/panelwarp` and pull it in here. A fix that started he
 git subtree push --prefix=panelwarp upstream-panelwarp <branch>
 ```
 
+## Running Warp in T3
+
+Tools, on macOS with Apple silicon:
+
+| Tool | Install |
+| --- | --- |
+| fnm and Node 26.13.1, pinned in `.nvmrc` and `t3code/package.json` | `brew install fnm`, then `fnm install 26.13.1` |
+| Vite+ (`vp`, which brings its own pnpm) | `curl -fsSL https://vite.plus \| bash` |
+| rustup and the Rust pinned in `warp/rust-toolchain.toml` | `brew install rustup`, then `rustup toolchain install` and `rustup target add wasm32-unknown-unknown` in `warp/` |
+| wasm-bindgen, exactly 0.2.117 | `cargo install wasm-bindgen-cli --version 0.2.117 --locked` |
+| LLVM, binaryen (`wasm-opt`) and brotli | `brew install llvm binaryen brotli` |
+| cargo-nextest, for Warp's tests | `cargo install cargo-nextest --locked` |
+
+Homebrew's rustup is keg-only, so `/opt/homebrew/opt/rustup/bin` and `~/.cargo/bin` go on the `PATH`.
+
+1. `vp i` in `t3code/`, and `npm ci` in `panelwarp/`. If node-pty's prebuilt `spawn-helper` lacks execute permission, Warp shells fail with `posix_spawnp failed`. Check it with `ls -l panelwarp/node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper` and fix it with `chmod u+x`
+2. Build T3's bundle from the repo root, about 10 minutes. `--t3` builds with `remote_tty,terminal_only`, writes the brotli copies T3 serves and skips the patch export:
+
+   ```sh
+   WARP_SRC="$PWD/warp" WARP_TARGET_DIR="$PWD/warp/target" panelwarp/scripts/build-warp.sh --release --t3 warp/target/t3-bundle/current
+   ```
+
+3. Start the dev server from `t3code/`. With no home set it uses `~/.t3/dev`, seeded read-only from the real database on first start. Don't set `T3CODE_HOME`, `VITE_HTTP_URL` or `VITE_WS_URL`. Agents add `T3CODE_DEV_SEED=0`, so nothing gets seeded from real data:
+
+   ```sh
+   T3CODE_WARP_BUNDLE_DIR="$PWD/../warp/target/t3-bundle/current" T3CODE_PANELWARP_DIR="$PWD/../panelwarp" vp run dev
+   ```
+
+4. Pair a browser with the pairing URL the server logs at startup. For a new one, run this from `t3code/apps/server`. Leave out `--base-dir` and `T3CODE_HOME`, since either one makes it use `~/.t3/userdata`:
+
+   ```sh
+   node src/bin.ts auth pairing create --dev-url http://localhost:5733 --base-url http://localhost:5733 --ttl 1h
+   ```
+
+5. Open a thread, open the right panel and press W
+
+T3 starts panelwarp's PTY daemon on first use, and the daemon outlives dev server restarts. Its shells get the environment it started with. It exits 5 minutes after its last shell, and keeps a closed page's shells for 10 minutes.
+
+Test against `~/.t3/dev`, never `~/.t3/userdata`. CodeLaunch runs T3 on the real data from a service copy of this repo (`T3_WARP_REPO`). That copy needs steps 1 and 2, plus the web client built with `VITE_HTTP_URL= VITE_WS_URL= vp run --filter @t3tools/web build` in `t3code/`. A T3 update that adds database migrations upgrades the real database on its first run there, and the installed T3 may not open it after that.
+
 ## Building and testing
 
-The wasm bundle the page loads, from `warp/`. `wasm-fast` takes about a minute after the first build, `release-wasm` about ten:
+The wasm bundle for the standalone page and the bench, from `warp/`. T3 loads a different build, see "Running Warp in T3". `wasm-fast` takes about a minute after the first build, `release-wasm` about ten:
 
 ```sh
 cd warp
@@ -139,7 +185,7 @@ Tests:
 
 ```sh
 cd warp
-cargo test -p warp --lib -- terminal::model terminal::settings terminal::history_memory_ledger context_chips::prompt workflows
+cargo test -p warp --lib -- terminal::model terminal::remote_tty terminal::settings terminal::history_memory_ledger context_chips::prompt workflows
 cargo test -p warp_terminal --lib -- --test-threads=1
 cd ../panelwarp && npm install && npm test
 WARP_BUNDLE=<bundle dir> node ../bench/run.mjs check
@@ -148,8 +194,10 @@ WARP_BUNDLE=<bundle dir> node ../bench/run.mjs check
 - Warp's own CI runs each test in its own process. Under plain `cargo test` the `warp_terminal` secrets tests fail unless run on one thread, and 7 tests in `terminal::view` fail when the whole module runs together. Both are the same without the changes in this repo
 - The native test build needs Xcode's Metal toolchain: `xcodebuild -downloadComponent MetalToolchain`
 - `bench/run.mjs check` drives the real page in Chrome. See [bench/README.md](bench/README.md)
+- Before committing T3 changes, run its checks from `t3code/` with `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=diff.relative GIT_CONFIG_VALUE_0=true vp run check:changed`. Without `diff.relative`, git prints paths from this repo's root, and the script checks none of T3's files. Confirm the file count it prints
 
 ## Notes
 
 - Warp tracks four files with Git LFS (`crates/input_classifier/models/onnx/`). They are imported as the small pointer files git stores. The wasm builds so far worked with the pointers
-- `panelwarp/scripts/build-warp.sh` and `package.sh` regenerate the patch files from a separate Warp clone. They do not fit this layout. Build from `warp/` as shown above
+- `panelwarp/scripts/build-warp.sh --t3` with `WARP_SRC` at `warp/` builds T3's bundle from this checkout. Without `--t3`, it and `package.sh` regenerate the patch files from a separate Warp clone, which doesn't fit this layout
+- T3's resource monitor needs rustc 1.95 (`sysinfo@0.39.3`), so dev on Warp's 1.92 runs without process telemetry

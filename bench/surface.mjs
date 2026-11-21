@@ -693,7 +693,7 @@ const fileSurfaceState = (t3) =>
   });
 
 const scenarios = {
-  /** Step 2: the host page alone at /api/warp/ reaches a prompt, writes only `warp:` keys, and
+  /** The host page alone at /api/warp/ reaches a prompt, writes only `warp:` keys, and
    * sends nothing off the dev origin, including after 65 s, past Warp's 30 s telemetry flush and
    * 60 s usage report */
   async page({ chrome }) {
@@ -755,9 +755,9 @@ const scenarios = {
     }
   },
 
-  /** Step 5: items 7 and 9 (Reload Warp and a page reload bring back the tabs with their shells),
-   * two browser tabs keep separate layouts, a duplicated tab starts fresh, and "Restore Warp tabs"
-   * brings back a closed tab's shells */
+  /** Reload Warp and a page reload bring back the tabs with their shells, two browser tabs keep
+   * separate layouts, a duplicated tab starts fresh, and "Restore Warp tabs" brings back a closed
+   * tab's shells */
   async layout({ chrome }) {
     const { t3, warp } = await openWarpPage(chrome);
     const { page } = t3;
@@ -855,7 +855,7 @@ const scenarios = {
     return { tabId, otherId, dupId, first, second, otherPid };
   },
 
-  /** Step 6, item 10: a setting or keybinding changed in Warp lands in T3's settings files within a
+  /** A setting or keybinding changed in Warp lands in T3's settings files within a
    * second, another tab in the same browser and another browser pick it up without a reload, an
    * edit to settings.toml reaches running Warps, a fresh browser starts from the files, and the
    * host page writes only `warp:` keys. Moves the settings files aside for the run, which resets
@@ -924,7 +924,7 @@ const scenarios = {
     return leaseChecks(chrome);
   },
 
-  /** Step 3, what `lease` leaves out: a reload on A brings back 10 threads on show with their
+  /** What `lease` leaves out: a reload on A brings back 10 threads on show with their
    * shells and no new-thread wait, a thread with two tabs and a split comes back with its splits,
    * its active tab and its focused pane, and a page that starts on a thread its saved layout has no
    * group for gets no wait either and keeps the other groups. Reports the layout's size. Needs 10
@@ -942,7 +942,7 @@ const scenarios = {
     return unloadChecks(chrome);
   },
 
-  /** Step 4, what `unload` leaves out: typing right after an unloaded thread comes back, its splits,
+  /** What `unload` leaves out: typing right after an unloaded thread comes back, its splits,
    * active tab and focused pane, reopen closed tab after an unload, a reload with threads unloaded,
    * and wasm memory over `BENCH_CYCLES` (6) cycles through 10 threads. Needs 10 threads Warp runs
    * on in the sidebar */
@@ -961,7 +961,7 @@ const scenarios = {
     return fastKeysChecks(chrome);
   },
 
-  /** Step 5: earlier output comes back with an unloaded thread and after a reload, once, on the
+  /** Earlier output comes back with an unloaded thread and after a reload, once, on the
    * same shell. While an unloaded thread's blocks load, typing reaches no shell, a routed key
    * still reaches T3 and no modifier sticks. Blocks that take over 3 s are skipped. Prints the
    * switch time to an unloaded thread with and without blocks. Needs 10 threads Warp runs on */
@@ -969,7 +969,7 @@ const scenarios = {
     return blocksChecks(chrome);
   },
 
-  /** Step 5, what `blocks` leaves out: a reload with output in every thread brings each back once,
+  /** What `blocks` leaves out: a reload with output in every thread brings each back once,
    * the current one at startup and the others on show, and a thread with no stored blocks restores
    * like the rest. Then the blocks GET answers 200 with an HTML page: Warp still starts with the
    * current thread's tabs, every other thread comes back on show with its shells, and the next
@@ -979,7 +979,7 @@ const scenarios = {
     return blockReloadChecks(chrome);
   },
 
-  /** Step 3, "A dead client's lease ends": a lease that stops answering T3's pings closes after
+  /** A dead client's lease ends: a lease that stops answering T3's pings closes after
    * 60 s and its shells then get the detach timeout, while a lease that answers keeps its shell and
    * a closed one starts the timeout. A page paused in the debugger, standing in for a frozen tab,
    * keeps its threads' shells, since the browser answers pings. Needs the dev server started with
@@ -999,27 +999,27 @@ const scenarios = {
     return withBenchThreads(chrome, (made) => archiveChecks(chrome, made));
   },
 
-  /** Step 6: a thread unloaded in one browser tab and live in another is archived. Its shells die
+  /** A thread unloaded in one browser tab and live in another is archived. Its shells die
    * in both and its blocks are gone. Needs 6 threads Warp runs on in the sidebar */
   async archivetabs({ chrome }) {
     return withBenchThreads(chrome, (made) => archiveTabsChecks(chrome, made));
   },
 
-  /** Step 6: a page's sockets are down while its shown thread is archived. Once they're back, the
+  /** A page's sockets are down while its shown thread is archived. Once they're back, the
    * pane gets the exit from the daemon's replay of ended sessions, and nothing retries against a
    * 404. Needs one thread Warp runs on in the sidebar */
   async archiveoffline({ chrome }) {
     return withBenchThreads(chrome, (made) => archiveOfflineChecks(chrome, made));
   },
 
-  /** Step 6 with a Warp bundle from before it (step 5) and the new daemon: an archived thread's
+  /** Archive with a Warp bundle from before archive support and the new daemon: an archived thread's
    * panes still get the exit and close as before, and the last tab is replaced by a new shell.
    * Needs one thread Warp runs on in the sidebar */
   async archiveold({ chrome }) {
     return withBenchThreads(chrome, (made) => archiveOldChecks(chrome, made));
   },
 
-  /** Step 6: a program that prints on SIGHUP in a shown thread. Archived, its last output reaches
+  /** A program that prints on SIGHUP in a shown thread. Archived, its last output reaches
    * the pane before "thread_closed" and the banner: a zsh trap, and a child program with a SIGHUP
    * handler. A zsh trap waiting on a long foreground `sleep` can't run before the SIGKILL 2 s
    * later, which the bench reports too. Needs one thread Warp runs on in the sidebar */
@@ -1027,7 +1027,7 @@ const scenarios = {
     return withBenchThreads(chrome, (made) => archiveHupChecks(chrome, made));
   },
 
-  /** Step 7, drafts: a draft shown in Warp is listed and kept, and its shells close when it's
+  /** Drafts: a draft shown in Warp is listed and kept, and its shells close when it's
    * discarded and the undo ends, after a reload during the undo, or when its project is removed.
    * Undo, sending it, another browser tab and a duplicated tab close nothing they shouldn't.
    * Creates two projects with a thread each and removes them at the end. Sends one draft, which
@@ -1036,7 +1036,7 @@ const scenarios = {
     return withDraftProjects(chrome, (made) => draftsChecks(chrome, made));
   },
 
-  /** Step 7, what `drafts` leaves out. A tab duplicated with window.open, which copies its
+  /** What `drafts` leaves out. A tab duplicated with window.open, which copies its
    * sessionStorage, posts one warp-thread-shown for its first thread, and "Reload Warp" on the
    * same thread posts one more. A draft with text discarded from its row during Warp's 300 ms
    * new-thread wait, at a few offsets into it: whether Warp still shows it, when its shell closes
@@ -1045,7 +1045,7 @@ const scenarios = {
     return withDraftProjects(chrome, (made) => draftShownChecks(chrome, made));
   },
 
-  /** Step 8: a hidden thread's OSC 9 notification shows, as a browser notification while Warp
+  /** A hidden thread's OSC 9 notification shows, as a browser notification while Warp
    * isn't focused and a toast while it is, and a click on either opens that thread in T3 with Warp
    * shown and the notified pane focused. A click on the shown thread's notification only focuses
    * its pane. After an archive a click does nothing, and after an unload it opens the thread with
@@ -1109,10 +1109,10 @@ const scenarios = {
     }
   },
 
-  /** Step 4, item 8: a shell in the surface keeps running while T3's server restarts, and its pane
+  /** A shell in the surface keeps running while T3's server restarts, and its pane
    * reconnects to it. Prints when to restart the server, then waits for it. Restart only the server
    * (`touch t3code/apps/server/src/bin.ts`, which node --watch picks up): a restart of all of
-   * `vp run dev` restarts Vite too, whose client then reloads the page, which is item 9 */
+   * `vp run dev` restarts Vite too, whose client then reloads the page, which `layout` covers */
   async restart({ chrome }) {
     const t3 = await openT3(chrome, '/');
     const { page } = t3;
@@ -2113,8 +2113,8 @@ async function threadsChecks(chrome) {
   const drawn = switches.filter((s) => s.messageToFrame !== null);
   const clickToFrame = stats(drawn.map((s) => s.clickToMessage + s.messageToFrame));
   const messageToFrame = stats(drawn.map((s) => s.messageToFrame));
-  // Step 1 measured a 23-28 ms median and 30-36 ms p95, from the message to the second frame
-  expect('switching between known threads is as fast as in step 1', drawn.length === switches.length && messageToFrame.median <= 35,
+  // The first runs measured a 23-28 ms median and 30-36 ms p95, from the message to the second frame
+  expect('switching between known threads stays fast', drawn.length === switches.length && messageToFrame.median <= 35,
     `${drawn.length} of ${switches.length} switches called Warp's hook, ${round(messageToFrame.median)} ms median, ${round(messageToFrame.p95)} ms p95 to the second frame`);
   console.log('switch to a live thread, ms (median / p95 / max)');
   table([
@@ -4707,7 +4707,7 @@ async function archiveHupChecks(chrome, made) {
   await page.close();
 }
 
-/** The archiveold scenario's checks, against a T3 serving a Warp bundle from before step 6 */
+/** The archiveold scenario's checks, against a T3 serving a Warp bundle from before archive support */
 async function archiveOldChecks(chrome, made) {
   const { t3, warp, e, openedShelf } = await openWithControl(chrome);
   const { page } = t3;

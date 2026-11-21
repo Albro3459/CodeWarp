@@ -82,7 +82,7 @@ The probe adds a frame clock that costs about 2.5% of a core. The `idle` scenari
 
 ### Stage 2 isolated production runner
 
-Use this runner for the Stage 2 custom frontend/proxy pass. It starts the source CLI with the Node version in `.nvmrc` (26.13.1) and the built web client, not Vite. It creates a private fresh sandbox outside Git, an explicit `--base-dir <sandbox>/t3`, synthetic home/project, and two free high loopback ports. Results, server logs, browser pairing links and browser profile paths stay in that sandbox. It does not call CodeLaunch, cloud login, Connect setup, Tunnel or live lifecycle scripts.
+Stage 2 serves the fork's built web client and server together on a custom domain through a Cloudflare Tunnel. This runner checks that setup locally, with a proxy in place of the tunnel. It starts the source CLI with the Node version in `.nvmrc` (26.13.1) and the built web client, not Vite. It creates a private fresh sandbox outside Git, an explicit `--base-dir <sandbox>/t3`, synthetic home/project, and two free high loopback ports. Results, server logs, browser pairing links and browser profile paths stay in that sandbox. It does not call CodeLaunch, cloud login, Connect setup, Tunnel or live lifecycle scripts.
 
 The source launcher normally loads repository env files. A runner-only preload suppresses those two reads and observes lazy daemon spawns. The child gets a small explicit environment with its sandbox home, empty zsh config and telemetry disabled. No live env, credentials or real T3 data are copied. The preload captures each daemon PID and nonce at spawn, while the runner captures the source server PID directly. Cleanup signals only captured processes after identity checks. A daemon is never selected for cleanup just because its PID appeared in a state file. The runner preserves lazy startup and records `lazyBeforeUse` before any Warp request.
 
@@ -100,7 +100,7 @@ fnm exec --using 26.13.1 bash /Users/alexbrodsky/GitHub/t3-code-warp/panelwarp/s
   --release --t3 "$stage2_build/bundle"
 ```
 
-The T3 build skips the obsolete patch exporter before invocation. Packaging moves the native profile's `warp.js`, so do not reuse the normal target directory. `--thin` can be used for an intermediate functional pass, but record that choice. This machine's M3 Air 24 GB measurements cannot be compared directly with the Stage 1 M4 Pro 48 GB measurements.
+The T3 build skips the obsolete patch exporter before invocation. Packaging moves the native profile's `warp.js`, so do not reuse the normal target directory. `--thin` can be used for an intermediate functional pass, but note that choice with the run's results. This machine's M3 Air 24 GB measurements cannot be compared directly with the Stage 1 M4 Pro 48 GB measurements.
 
 Run the focused fixtures without T3 or a browser:
 
@@ -160,12 +160,12 @@ The control surface is a private Unix socket inside the sandbox, separate from p
 
 For existing T3 bench scenarios, use all three explicit values from `bench-env.private.json`: `BENCH_STAGE2_RUN_FILE`, `BENCH_T3_STATE_DIR`, and `BENCH_T3_ORIGIN`. The helper checks canonical paths, the manifest's captured server PID/start time, the runtime file and the explicit proxy origin. A safe sandbox ending in `userdata` is accepted. Set `BENCH_OUT_DIR` and `BENCH_PROFILE_DIR` to the private paths in that file too. These scenarios use their own Chrome automation, so the primary should prefer the Browser panel manual pass unless additional measurements are needed. The legacy `pty restart` and `surface restart` scenarios still wait for a manual restart and are not Stage 2 restart checks.
 
-The primary's browser pass still needs these checks, recorded separately from fixture/runtime checks:
+The primary's browser pass still needs these checks, which the fixture and runtime checks don't cover:
 
 - Before W, no Warp daemon/WASM request. Create a synthetic project using `fixtureDir` and at least two threads without starting a paid provider turn
 - W opens a usable shell in that thread's directory. Typing, bounded output/Ctrl-C, tabs/splits, thread switches and the T3 composer remain usable
 - Ordinary reload, Reload Warp, `restart`, and proxy `disconnect` keep the expected shells. Run the real ten-minute attached idle option at least once. Detached expiry belongs to the focused daemon timer checks
-- Independent browser contexts keep distinct layouts. Restore a detached layout into a new tab identity, reload it, and check live/attached source, reconnect ordering, ambiguity and repeated restore behavior using the Step 2 implementation's focused tests and the browser UI
+- Independent browser contexts keep distinct layouts. Restore a detached layout into a new tab identity, reload it, and check live/attached source, reconnect ordering, ambiguity and repeated restore behavior using the layout restore's focused tests and the browser UI
 - Settings and keybindings reach another browser. A read-only session cannot operate Warp, and revoking a paired test browser closes its sockets
 - One Warp runtime per T3 browser tab, no hidden drawing, cold/cached usable-prompt timing and wasm transfer size. Record server memory/backlog and T3 responsiveness under `slow`, and browser/version alongside the machine info from `status`
 - Network requests stay on the runner proxy origin. No localhost URL is baked into the build, and no request uses the official hosted frontend

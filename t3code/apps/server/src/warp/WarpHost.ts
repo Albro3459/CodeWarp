@@ -135,7 +135,7 @@ const sendControl = (url: URL, message: string) =>
       socket.close();
     });
     socket.on("unexpected-response", (request, response) => {
-      // Daemons from before /control answer 404 (steps 3 to 5) or 400 (stage 1), and have no
+      // Daemons from before /control answer 404, or 400 from the oldest builds, and have no
       // thread tags to close
       const status = response.statusCode ?? 0;
       resume(

@@ -870,8 +870,8 @@ async function startServer({
   leaseWss.on('connection', (ws) => {
     lastActivity = Date.now();
     leases.set(ws, new Set());
-    // Shells still in a previous build's PTY host get the list too. Stage 1 builds refuse /lease
-    // (their ws server takes only /create), and their shells keep the usual timeout
+    // Shells still in a previous build's PTY host get the list too. Builds from before the lease
+    // refuse /lease (their ws server takes only /create), and their shells keep the usual timeout
     let list = null;
     const forwards = previousHosts
       .filter((host) => isAlive(host.pid))
@@ -931,7 +931,7 @@ async function startServer({
   }
 
   /** Sends a control message on to a previous build and resolves to the panes it closed. A build
-   * from before /control (stage 1, steps 3 to 5) refuses it and has nothing to close */
+   * from before /control refuses it and has nothing to close */
   function forwardControl(host, message) {
     return new Promise((resolve) => {
       const url = new URL(host.ptyBaseUrl);
