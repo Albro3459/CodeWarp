@@ -723,13 +723,15 @@
     };
 
     // Clickable file paths in output (app/src/terminal/view/link_detection.rs): the server checks
-    // which candidates exist, and the parent opens them in T3's file surface
+    // which candidates exist, on the remote machine for a Warpified SSH session, and the parent
+    // opens them in T3's file surface
     const MAX_RESOLVE_CANDIDATES = 512;
     const MAX_RESOLVE_PATH_LENGTH = 4096;
+    const SSH_RESOLVE_URL = '/api/warp/ssh/resolve-paths';
     if (embedded) {
       // Warp starts a new scan for each word under the mouse and drops the last one
       let resolving = null;
-      window.warpPanelResolvePaths = async (cwd, candidatesJson) => {
+      const resolvePaths = async (url, request, candidatesJson, timeoutMs, pathsOf = (answer) => answer) => {
         const candidates = JSON.parse(candidatesJson);
         // One hover can list the same path many times, and the server takes 512 of up to 4,096
         // characters. The whole word under the mouse can be longer, and only it is left out
@@ -738,21 +740,71 @@
           .slice(0, MAX_RESOLVE_CANDIDATES);
         resolving?.abort();
         const controller = (resolving = new AbortController());
-        const response = await fetch('/api/warp/resolve-paths', {
+        const response = await fetch(url, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ cwd: String(cwd), candidates: unique }),
+          body: JSON.stringify({ ...request, candidates: unique }),
           cache: 'no-store',
           // Warp has no timeout of its own
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]),
         });
-        if (!response.ok) throw new Error(`resolve-paths answered ${response.status}`);
-        const resolved = await response.json();
+        if (!response.ok) throw new Error(`${url} answered ${response.status}`);
+        const resolved = pathsOf(await response.json());
         if (!Array.isArray(resolved) || resolved.length !== unique.length) {
-          throw new Error('resolve-paths answered the wrong number of paths');
+          throw new Error(`${url} answered the wrong number of paths`);
         }
         const byCandidate = new Map(unique.map((candidate, index) => [candidate, resolved[index]]));
         return JSON.stringify(candidates.map((candidate) => byCandidate.get(candidate) ?? null));
+      };
+      window.warpPanelResolvePaths = (cwd, candidatesJson) =>
+        resolvePaths('/api/warp/resolve-paths', { cwd: String(cwd) }, candidatesJson, 5000);
+      // The host id and label from the last resolve through each SSH session's socket. The parent
+      // gets the id, never the socket path
+      const sshHosts = new Map();
+      const rememberSshHost = (socketPath, answer) => {
+        sshHosts.set(socketPath, { host: answer.host, label: answer.label });
+        return answer.paths;
+      };
+      // Paths in a Warpified SSH session's output, checked on its host through its own connection
+      window.warpPanelResolveRemotePaths = (remoteJson, cwd, candidatesJson) => {
+        const { socketPath, home } = JSON.parse(remoteJson);
+        return resolvePaths(
+          SSH_RESOLVE_URL,
+          { socketPath, cwd: String(cwd), home: home ?? null },
+          candidatesJson,
+          10000,
+          (answer) => rememberSshHost(socketPath, answer),
+        );
+      };
+      window.warpPanelOpenRemoteFile = (remoteJson, path, line, column) => {
+        const { socketPath } = JSON.parse(remoteJson);
+        const open = ({ host, label }) =>
+          toParent({
+            type: 'warp-open-remote-file',
+            host,
+            label,
+            path: String(path),
+            line: line ?? null,
+            column: column ?? null,
+          });
+        const known = sshHosts.get(socketPath);
+        if (known) return open(known);
+        // A link opened before any hover resolved through this socket asks for the host alone
+        fetch(SSH_RESOLVE_URL, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ socketPath, cwd: '/', home: null, candidates: [] }),
+          cache: 'no-store',
+          signal: AbortSignal.timeout(10000),
+        })
+          .then((response) => (response.ok ? response.json() : null))
+          .then((answer) => {
+            if (answer) {
+              rememberSshHost(socketPath, answer);
+              open(answer);
+            }
+          })
+          .catch(() => {});
       };
       window.warpPanelOpenFile = (path, line, column) =>
         toParent({ type: 'warp-open-file', path: String(path), line: line ?? null, column: column ?? null });
