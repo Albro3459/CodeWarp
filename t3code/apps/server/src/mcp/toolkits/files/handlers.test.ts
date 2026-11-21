@@ -181,6 +181,24 @@ it.effect("refuses a host whose label isn't the link's, naming both", () => {
   );
 });
 
+it.effect("refuses a link whose label isn't its own host's", () => {
+  const world = makeWorld();
+  return run(threadCaller(fullAccessThreadId), world, (call) =>
+    Effect.gen(function* () {
+      const forged = `t3-ssh://root@prod/srv/app.conf?host=${NEW_HOST}`;
+      expect(yield* call("t3_files_read", { path: forged })).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringMatching(/root@prod.*ubuntu@web-1/),
+      });
+      expect(
+        yield* call("t3_files_write", { path: forged, contents: "a", version: "v1" }),
+      ).toMatchObject({ code: "invalid_request" });
+      expect(world.reads).toEqual([]);
+      expect(world.writes).toEqual([]);
+    }),
+  );
+});
+
 it.effect("reads a linked file on its host, and a host and path, with the caller's scopes", () => {
   const world = makeWorld();
   return run(threadCaller(supervisedThreadId), world, (call) =>

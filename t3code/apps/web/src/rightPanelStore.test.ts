@@ -862,6 +862,16 @@ describe("rightPanelStore", () => {
     });
   });
 
+  it("keeps an SSH tab's stored label when a link to the same host claims another", () => {
+    const store = useRightPanelStore.getState();
+    const ref = { host: "ssh-0000000000000003", path: "/srv/app.conf" } as const;
+    store.openFileRef(refA, ref, { label: "ubuntu@staging" });
+    store.openFileRef(refA, ref, { label: "root@prod" });
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces.at(-1),
+    ).toMatchObject({ ref, label: "ubuntu@staging" });
+  });
+
   it("keeps an SSH tab's label up its host and takes the new one on another host", () => {
     const store = useRightPanelStore.getState();
     const state = () =>

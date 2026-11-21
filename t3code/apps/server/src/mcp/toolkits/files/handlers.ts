@@ -66,10 +66,8 @@ const resolveTarget = Effect.fnUntraced(function* (params: {
       `${path} isn't an absolute path. \`t3_files_hosts\` gives each host's home.`,
     );
   }
-  if (link?.label === undefined || host === link.host) {
-    return { host, path, label: link?.label } satisfies Target;
-  }
-  // A `host` over the link's own must reach the machine the link names
+  if (link?.label === undefined) return { host, path, label: undefined } satisfies Target;
+  // The host must be the machine the link names, whether it came from the link or overrode it
   const sshHosts = yield* SshHosts.SshHosts;
   const live = yield* sshHosts.host(host).pipe(Effect.option);
   if (live._tag === "Some" && live.value.label !== link.label) {
@@ -80,7 +78,8 @@ const resolveTarget = Effect.fnUntraced(function* (params: {
   return {
     host,
     path,
-    label: live._tag === "Some" ? live.value.label : undefined,
+    // An ended host keeps the link's label only when it's the link's own host
+    label: live._tag === "Some" ? live.value.label : host === link.host ? link.label : undefined,
   } satisfies Target;
 });
 

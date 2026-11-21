@@ -1033,7 +1033,8 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               normalizeRevealLine(options?.line),
               (existing?.revealRequestId ?? 0) + 1,
               isFolder || existing?.isFolder === true,
-              options?.label ?? existing?.label,
+              // A host id's label never changes, so a link's own label can't replace one the tab has
+              existing?.label ?? options?.label,
             );
             // An open tab keeps the way back down it was walked up from
             if (existing?.folderTrail !== undefined) surface.folderTrail = existing.folderTrail;
