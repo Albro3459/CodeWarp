@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off - native realpath returns the on-disk letter case.
+import * as NodeFSP from "node:fs/promises";
+
 import type { AssetResource } from "@t3tools/contracts";
 import {
   AssetAttachmentNotFoundError,
@@ -653,14 +656,17 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
         resource: input.resource,
         expiresAt,
       });
-      const folderPath = path.dirname(finalized.claims.filePath);
-      const home = yield* fileSystem
-        .realPath(yield* HostProcess.HomeDirectory)
-        .pipe(Effect.orElseSucceed(() => "/"));
+      // Native realpath gives the on-disk letter case; Effect's keeps the typed one.
+      const nativeRealPath = (value: string) =>
+        Effect.promise(() => NodeFSP.realpath(value).catch(() => null));
+      const folderPath = yield* nativeRealPath(path.dirname(finalized.claims.filePath));
+      const home = yield* nativeRealPath(yield* HostProcess.HomeDirectory);
       // A folder claim serves its files to anyone with the URL, so never the home folder or above.
       claims =
         !finalized.claims.download &&
         /\.html?$/i.test(finalized.claims.filePath) &&
+        folderPath !== null &&
+        home !== null &&
         !isWithinRoot(path, home, folderPath)
           ? { version: 1, kind: "host-file-folder", host: "local", folderPath, expiresAt }
           : finalized.claims;
@@ -1143,6 +1149,7 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
   }
   if (!isPreviewDependencyPath(decodedPath, path)) return null;
   if (claims.kind === "host-file-folder") {
+    if (claims.host !== "local") return null;
     const folderFile = yield* resolveCanonicalFile(path.join(claims.folderPath, decodedPath)).pipe(
       Effect.tapError((cause) =>
         Effect.logError("Failed to resolve canonical asset path.", {

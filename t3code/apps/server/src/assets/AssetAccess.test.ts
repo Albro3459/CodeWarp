@@ -1342,6 +1342,14 @@ describe("AssetAccess", () => {
         path: path.join(folder, "index.html"),
       });
       expect(yield* resolveAsset(tokenOf(atHome.relativeUrl), "css/site.css")).toBeNull();
+      // On a case-insensitive disk the path as typed can differ from home's real case
+      const typedFolder = path.join(root, "SITE");
+      if (yield* fileSystem.exists(typedFolder)) {
+        const typedAtHome = yield* mint(path.join(typedFolder, "index.html")).pipe(
+          Effect.provideService(HostProcess.HomeDirectory, folder),
+        );
+        expect(yield* resolveAsset(tokenOf(typedAtHome.relativeUrl), "css/site.css")).toBeNull();
+      }
 
       const image = yield* mint(path.join(folder, "logo.png"));
       expect(image.fileRevision).toBeDefined();
