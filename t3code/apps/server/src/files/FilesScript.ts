@@ -59,8 +59,11 @@ grep)
     case $flags in *i*) set -- -i ;; *) set -- -s ;; esac
     case $flags in *w*) set -- "$@" -w ;; esac
     case $flags in *E*) ;; *) set -- "$@" -F ;; esac
+    # rg wraps each match in bytes 1 and 2, so its own engine finds the ranges
+    so=$(printf '\\001')
+    eo=$(printf '\\002')
     printf 'rg\\n'
-    rg --no-config --hidden --no-ignore -g '!.git' -g '!node_modules' -g "!*$nl*" -0 -n --no-heading --color never -M ${MAX_LINE_BYTES} --max-columns-preview "$@" -e "$query" -- . 2>/dev/null | head -n "$((max + 1))"
+    rg --no-config --hidden --no-ignore -g '!.git' -g '!node_modules' -g "!*$nl*" -0 -n --no-heading --color never -M ${MAX_LINE_BYTES} --max-columns-preview -r "$so\\\${0}$eo" "$@" -e "$query" -- . 2>/dev/null | head -n "$((max + 1))"
     printf 'end 0\\n'
     ;;
   *)
@@ -228,18 +231,50 @@ export const parseFind = Effect.fn("FilesScript.parseFind")(function* (output: U
   return { found, truncated: end.truncated };
 });
 
+export type MatchRange = { readonly start: number; readonly end: number };
+
 /** Lines are cut at 400 bytes, which can split a character, so their text decodes leniently */
 export type GrepLine = {
   readonly path: string;
   readonly lineNumber: number;
   readonly text: string;
+  /** In UTF-16 units, from rg's markers. grep's answers have none */
+  readonly ranges?: ReadonlyArray<MatchRange>;
+};
+
+const MATCH_START = 1;
+const MATCH_END = 2;
+// rg ends a line cut at the column limit with one of these
+const PREVIEW_SUFFIX = / \[\.\.\. (?:omitted end of long line|\d+ more match(?:es)?)\]$/;
+
+/** A line's text and match ranges from rg's markers. A match the cut left open runs to the end */
+const parseMarkedText = (bytes: Uint8Array) => {
+  const textBytes: Array<number> = [];
+  const byteRanges: Array<[number, number]> = [];
+  let start: number | null = null;
+  for (const byte of bytes) {
+    if (byte === MATCH_START) start = textBytes.length;
+    else if (byte === MATCH_END && start !== null) {
+      byteRanges.push([start, textBytes.length]);
+      start = null;
+    } else textBytes.push(byte);
+  }
+  const raw = Uint8Array.from(textBytes);
+  const text = lenientDecoder.decode(raw).replace(PREVIEW_SUFFIX, "");
+  if (start !== null) byteRanges.push([start, raw.byteLength]);
+  const toIndex = (byteOffset: number) =>
+    Math.min(lenientDecoder.decode(raw.subarray(0, byteOffset)).length, text.length);
+  const ranges = byteRanges
+    .map(([startByte, endByte]) => ({ start: toIndex(startByte), end: toIndex(endByte) }))
+    .filter((range) => range.end > range.start);
+  return { text, ranges };
 };
 
 const parseNumberedLine = (bytes: Uint8Array) => {
   const colon = bytes.indexOf(58);
   const lineNumber = Number(lenientDecoder.decode(bytes.subarray(0, colon)));
   if (colon <= 0 || !Number.isInteger(lineNumber) || lineNumber < 1) return null;
-  return { lineNumber, text: lenientDecoder.decode(bytes.subarray(colon + 1)) };
+  return { lineNumber, bytes: bytes.subarray(colon + 1) };
 };
 
 export const parseGrep = Effect.fn("FilesScript.parseGrep")(function* (
@@ -261,7 +296,7 @@ export const parseGrep = Effect.fn("FilesScript.parseGrep")(function* (
       const path = nul === -1 ? null : decodePath(line.subarray(0, nul));
       const numbered = nul === -1 ? null : parseNumberedLine(line.subarray(nul + 1));
       if (path === null || numbered === null || !path.startsWith("./")) continue;
-      matches.push({ path, ...numbered });
+      matches.push({ path, lineNumber: numbered.lineNumber, ...parseMarkedText(numbered.bytes) });
     }
     return { matches: matches.slice(0, max), truncated: matches.length > max };
   }
@@ -273,7 +308,11 @@ export const parseGrep = Effect.fn("FilesScript.parseGrep")(function* (
     }
     const numbered = parseNumberedLine(line);
     if (path === null || !path.startsWith("./") || numbered === null) continue;
-    matches.push({ path, ...numbered });
+    matches.push({
+      path,
+      lineNumber: numbered.lineNumber,
+      text: lenientDecoder.decode(numbered.bytes),
+    });
   }
   return { matches, truncated: end.truncated };
 });

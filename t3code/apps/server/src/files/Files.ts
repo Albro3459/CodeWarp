@@ -107,34 +107,38 @@ const scriptFailure = (path: string) => (error: FilesScript.FilesScriptError) =>
 const escapeRegExp = (value: string) => value.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
 const WORD_CHARACTER = /[\p{L}\p{N}_]/u;
 
-/** The query's matches in a line, as grep found them, from the same query and flags */
-const makeLineMatcher = (input: FilesSearchContentsInput) => {
-  let regexFallbackError: string | undefined;
-  let pattern: RegExp;
+/** Only compiles the pattern, to report one that can't parse */
+const regexSyntaxError = (query: string) => {
   try {
-    pattern = new RegExp(
-      input.useRegex ? input.query : escapeRegExp(input.query),
-      input.caseSensitive ? "g" : "gi",
-    );
+    RegExp(query);
+    return undefined;
   } catch (cause) {
-    regexFallbackError = cause instanceof Error ? cause.message : "Invalid regex";
-    pattern = new RegExp(escapeRegExp(input.query), input.caseSensitive ? "g" : "gi");
+    return cause instanceof Error ? cause.message : "Invalid regex";
   }
+};
+
+/**
+ * Ranges for the lines grep found. A user's regex never runs here: one like `(a+)+b` backtracks
+ * for hours and blocks the server. rg reports its own ranges; grep's regex hits get none
+ */
+const makeLineMatcher = (input: FilesSearchContentsInput) => {
+  const regexFallbackError = input.useRegex ? regexSyntaxError(input.query) : undefined;
+  const isRegex = input.useRegex && regexFallbackError === undefined;
+  const literal = new RegExp(escapeRegExp(input.query), input.caseSensitive ? "g" : "gi");
   const isWholeWord = (line: string, start: number, end: number) =>
     !WORD_CHARACTER.test(line.charAt(start - 1)) && !WORD_CHARACTER.test(line.charAt(end));
   const ranges = (line: string) =>
-    Array.from(line.matchAll(pattern), (match) => ({
-      start: match.index,
-      end: match.index + match[0].length,
-    })).filter(
-      (range) =>
-        range.end > range.start && (!input.wholeWord || isWholeWord(line, range.start, range.end)),
-    );
-  return {
-    regexFallbackError,
-    isRegex: input.useRegex && regexFallbackError === undefined,
-    ranges,
-  };
+    isRegex
+      ? []
+      : Array.from(line.matchAll(literal), (match) => ({
+          start: match.index,
+          end: match.index + match[0].length,
+        })).filter(
+          (range) =>
+            range.end > range.start &&
+            (!input.wholeWord || isWholeWord(line, range.start, range.end)),
+        );
+  return { regexFallbackError, isRegex, ranges };
 };
 
 const make = Effect.gen(function* () {
@@ -176,16 +180,19 @@ const make = Effect.gen(function* () {
     return null;
   });
 
-  /** Scopes a save needs past the payload's: terminal access outside the workspace rules */
+  /**
+   * Scopes a save needs past the payload's: terminal access outside the workspace rules. Checks
+   * the real path the save writes, and the path as named for Git's folders
+   */
   const writeScopes = Effect.fnUntraced(function* (
-    absolutePath: string,
+    namedPath: string,
     realPath: string,
     kind: "file" | "directory",
   ) {
     if (kind === "file" && (yield* warpSettingsFileName(realPath)) !== null) {
       return [AuthFilesystemWriteScope, AuthTerminalOperateScope, AuthSettingsWriteScope];
     }
-    return (yield* workspaceFileSystem.isWorkspaceWritable(absolutePath, kind))
+    return (yield* workspaceFileSystem.isWorkspaceWritable({ namedPath, realPath, kind }))
       ? [AuthFilesystemWriteScope]
       : [AuthFilesystemWriteScope, AuthTerminalOperateScope];
   });
@@ -289,7 +296,8 @@ const make = Effect.gen(function* () {
       version: file.version,
       byteLength: file.byteLength,
       truncated: file.truncated,
-      writable: yield* isWritable(filePath, file.realPath, "file", scopes),
+      // Saving a partial read always fails as too large
+      writable: !file.truncated && (yield* isWritable(filePath, file.realPath, "file", scopes)),
     };
   });
 
@@ -367,6 +375,17 @@ const make = Effect.gen(function* () {
     return prefix === "" || relativePath.startsWith(`${prefix}/`);
   };
 
+  /**
+   * fff caps hits across the whole workspace before they're narrowed to a subfolder, so a capped
+   * answer short of the limit may have missed some there; the script searches it instead
+   */
+  const isIndexAnswer = (
+    input: { readonly root: string; readonly limit: number },
+    indexedRoot: string,
+    found: number,
+    truncated: boolean,
+  ) => indexedRoot === input.root || found >= input.limit || !truncated;
+
   const searchNames: Files["Service"]["searchNames"] = Effect.fn("Files.searchNames")(
     function* (input) {
       yield* checkSearchRoot(input.host, input.root);
@@ -386,11 +405,15 @@ const make = Effect.gen(function* () {
         const matches = result.entries
           .filter((entry) => underRoot(input.root, indexedRoot, entry.path))
           .map((entry) => ({ path: path.join(indexedRoot, entry.path), kind: entry.kind }));
-        return {
-          matches: yield* dropInternal(matches.slice(0, input.limit)),
-          truncated: result.truncated || matches.length > input.limit,
-        };
+        if (isIndexAnswer(input, indexedRoot, matches.length, result.truncated)) {
+          return {
+            matches: yield* dropInternal(matches.slice(0, input.limit)),
+            truncated: result.truncated || matches.length > input.limit,
+          };
+        }
       }
+      // The script reads one value per line, and no name holds a newline it lists
+      if (input.query.includes("\n")) return { matches: [], truncated: false };
       const output = yield* runScript(
         FilesScript.findRequest({ root: input.root, query: input.query, max: input.limit }),
       ).pipe(Effect.flatMap(FilesScript.parseFind), Effect.mapError(scriptFailure(input.root)));
@@ -430,13 +453,15 @@ const make = Effect.gen(function* () {
         const matches = result.matches
           .filter((match) => underRoot(input.root, indexedRoot, match.path))
           .map((match) => ({ ...match, path: path.join(indexedRoot, match.path) }));
-        return {
-          matches: yield* dropInternal(matches.slice(0, input.limit)),
-          truncated: result.truncated || matches.length > input.limit,
-          ...(result.regexFallbackError === undefined
-            ? {}
-            : { regexFallbackError: result.regexFallbackError }),
-        };
+        if (isIndexAnswer(input, indexedRoot, matches.length, result.truncated)) {
+          return {
+            matches: yield* dropInternal(matches.slice(0, input.limit)),
+            truncated: result.truncated || matches.length > input.limit,
+            ...(result.regexFallbackError === undefined
+              ? {}
+              : { regexFallbackError: result.regexFallbackError }),
+          };
+        }
       }
       // grep reads one line per value, and matches never span lines
       if (input.query.includes("\n")) return { matches: [], truncated: false };
@@ -455,12 +480,12 @@ const make = Effect.gen(function* () {
         Effect.flatMap((bytes) => FilesScript.parseGrep(bytes, input.limit)),
         Effect.mapError(scriptFailure(input.root)),
       );
-      // A match past a line's cut, or one JavaScript's regex dialect misses, keeps no range
+      // A match past a line's cut keeps no range
       const matches = output.matches.map((line) => ({
         path: path.join(input.root, line.path),
         lineNumber: line.lineNumber,
         lineContent: line.text,
-        matchRanges: matcher.ranges(line.text),
+        matchRanges: line.ranges ?? matcher.ranges(line.text),
       }));
       return {
         matches: yield* dropInternal(matches),

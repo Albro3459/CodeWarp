@@ -35,6 +35,7 @@ const writeNastyTree = (root: string) => {
     "a:note.txt": "x\nneedle: after a colon\n",
     "note\nf ./forged.txt": "needle\n",
     "sub/NOTE.md": `${"long ".repeat(100)}needle\n`,
+    "sub/café.txt": "café needle\n",
     ".git/note.txt": "needle\n",
     "node_modules/note.txt": "needle\n",
   };
@@ -49,9 +50,9 @@ const writeNastyTree = (root: string) => {
 describe.each(
   SHELLS.map((shell) => ({
     ...shell,
-    skipped: shell.command === undefined ? " (skipped: not installed)" : "",
+    title: `the file script under ${shell.name}${shell.command === undefined ? " (skipped: not installed)" : ""}`,
   })),
-)("the file script under $name$skipped", ({ command }) => {
+)("$title", ({ command }) => {
   const run = (input: Uint8Array) => {
     const args = command!.endsWith("bash")
       ? ["--posix", "-c", INNER_COMMAND]
@@ -124,6 +125,7 @@ describe.each(
         { path: './it\'s "note".txt', lineNumber: 1, text: "a Needle in quotes" },
         // Lines are cut near 400 bytes
         { path: "./sub/NOTE.md", lineNumber: 1, text: "long ".repeat(82) },
+        { path: "./sub/café.txt", lineNumber: 1, text: "café needle" },
       ]);
       expect(NodeFS.existsSync(NodePath.join(root, "pwned"))).toBe(false);
 
@@ -132,6 +134,7 @@ describe.each(
         "./-note.txt",
         "./a:note.txt",
         "./sub/NOTE.md",
+        "./sub/café.txt",
       ]);
       const regex = yield* grep("^ne+dles?:", { useRegex: true });
       expect(regex.matches.map((match) => match.path)).toEqual(["./a:note.txt"]);
@@ -182,10 +185,24 @@ describe.each(
           { path: "./a:note.txt", lineNumber: 2 },
           { path: './it\'s "note".txt', lineNumber: 1 },
           { path: "./sub/NOTE.md", lineNumber: 1 },
+          { path: "./sub/café.txt", lineNumber: 1 },
         ]);
         expect((yield* request({ query: "^ne+dles?:", useRegex: true })).matches).toEqual([
-          { path: "./a:note.txt", lineNumber: 2, text: "needle: after a colon" },
+          {
+            path: "./a:note.txt",
+            lineNumber: 2,
+            text: "needle: after a colon",
+            ranges: [{ start: 0, end: 7 }],
+          },
         ]);
+        // rg's own engine marks every match, in UTF-16 units, and a cut line loses its marks
+        const byPath = new Map(all.matches.map((match) => [match.path, match]));
+        expect(byPath.get('./it\'s "note".txt')).toMatchObject({
+          text: "a Needle in quotes",
+          ranges: [{ start: 2, end: 8 }],
+        });
+        expect(byPath.get("./sub/café.txt")).toMatchObject({ ranges: [{ start: 5, end: 11 }] });
+        expect(byPath.get("./sub/NOTE.md")).toMatchObject({ text: "long ".repeat(80), ranges: [] });
         const capped = yield* request({ query: "needle", max: 2 });
         expect(capped.truncated).toBe(true);
         expect(capped.matches).toHaveLength(2);

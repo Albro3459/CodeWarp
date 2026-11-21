@@ -1,5 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
-import type { Dirent } from "node:fs";
+import type * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
 import * as Clock from "effect/Clock";
@@ -119,9 +119,7 @@ export class WorkspaceEntries extends Context.Service<
      * One folder's children anywhere on this host, symlinks followed wherever they point. Git's
      * folders are left out and ignored files are marked wherever there's a work tree
      */
-    readonly listFolder: (
-      folderPath: string,
-    ) => Effect.Effect<
+    readonly listFolder: (folderPath: string) => Effect.Effect<
       {
         readonly realPath: string;
         readonly entries: ReadonlyArray<FolderEntry>;
@@ -605,7 +603,7 @@ export const make = Effect.gen(function* () {
     const listed = yield* Effect.tryPromise({
       try: async () => {
         const realPath = await NodeFSP.realpath(folderPath);
-        const children: Array<Dirent> = [];
+        const children: Array<NodeFS.Dirent> = [];
         let truncated = false;
         for await (const child of await NodeFSP.opendir(realPath)) {
           if (children.length === FOLDER_ENTRIES_LIMIT) {
@@ -722,7 +720,8 @@ export const make = Effect.gen(function* () {
               "check-ignore",
               "-q",
               "--",
-              path.relative(candidate, folderPath),
+              // `./` keeps a name like `:x` from reading as pathspec magic.
+              `./${path.relative(candidate, folderPath)}`,
             ],
             cwd: candidate,
             allowNonZeroExit: true,

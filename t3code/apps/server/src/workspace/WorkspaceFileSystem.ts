@@ -145,13 +145,15 @@ export class WorkspaceFileSystem extends Context.Service<
       WorkspaceFileSystemError | WorkspacePaths.WorkspacePathOutsideRootError
     >;
     /**
-     * Whether `writeFile`'s rules would allow a save there: resolved inside a known workspace
-     * and outside Git's folders. A folder answers for the files directly in it
+     * Whether `writeFile`'s rules would allow a save there: the real path inside a known
+     * workspace, and neither it nor the path as named in Git's folders. A folder answers for the
+     * files directly in it
      */
-    readonly isWorkspaceWritable: (
-      absolutePath: string,
-      kind: "file" | "directory",
-    ) => Effect.Effect<boolean>;
+    readonly isWorkspaceWritable: (input: {
+      readonly namedPath: string;
+      readonly realPath: string;
+      readonly kind: "file" | "directory";
+    }) => Effect.Effect<boolean>;
     /** Saves an existing file in place and returns its new version. Takes a real path */
     readonly replaceHostFile: (
       realPath: string,
@@ -571,14 +573,13 @@ export const make = Effect.gen(function* () {
 
   const isWorkspaceWritable: WorkspaceFileSystem["Service"]["isWorkspaceWritable"] = Effect.fn(
     "WorkspaceFileSystem.isWorkspaceWritable",
-  )(function* (absolutePath, kind) {
-    const realPath = yield* Effect.promise(() => NodeFSP.realpath(absolutePath).catch(() => null));
-    if (realPath === null || !(yield* knownWorkspaces.contains(realPath))) return false;
+  )(function* ({ namedPath, realPath, kind }) {
+    if (!(yield* knownWorkspaces.contains(realPath))) return false;
     // The path as named is checked too: a `.git/config` symlink resolves away the `.git`.
     const checked =
       kind === "file"
-        ? [realPath, absolutePath]
-        : [path.join(realPath, "_"), path.join(absolutePath, "_")];
+        ? [realPath, namedPath]
+        : [path.join(realPath, "_"), path.join(namedPath, "_")];
     const inGit = yield* Effect.promise(() =>
       Promise.all(checked.map((checkedPath) => isInGitFolder(checkedPath).catch(() => true))),
     );

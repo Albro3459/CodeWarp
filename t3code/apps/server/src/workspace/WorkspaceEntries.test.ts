@@ -475,7 +475,9 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
       Effect.gen(function* () {
         const cwd = yield* makeTempDir({ git: true });
         const path = yield* Path.Path;
-        yield* writeTextFile(cwd, ".gitignore", "build/\n");
+        yield* writeTextFile(cwd, ".gitignore", "build/\n:gen/\n");
+        // Without `./`, Git would read `:gen` as pathspec magic for `gen`
+        yield* writeTextFile(cwd, ":gen/out.js");
         yield* writeTextFile(cwd, "src/index.ts");
         yield* writeTextFile(cwd, "build/out.js");
         const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
@@ -484,7 +486,11 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         yield* searchWorkspaceEntries({ cwd, query: "index", limit: 10 });
         expect(yield* workspaceEntries.indexedRootFor(cwd, "paths")).toBe(cwd);
         expect(yield* workspaceEntries.indexedRootFor(path.join(cwd, "src"), "paths")).toBe(cwd);
-        expect(yield* workspaceEntries.indexedRootFor(path.join(cwd, "build"), "paths")).toBeNull();
+        for (const ignored of ["build", ":gen"]) {
+          expect(
+            yield* workspaceEntries.indexedRootFor(path.join(cwd, ignored), "paths"),
+          ).toBeNull();
+        }
         expect(yield* workspaceEntries.indexedRootFor(cwd, "content")).toBeNull();
       }),
     );

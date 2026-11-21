@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off - checks which search tool this machine has
+import * as NodeChildProcess from "node:child_process";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   AuthFilesystemReadScope,
@@ -21,6 +24,8 @@ import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as Files from "./Files.ts";
 
 const WORKSPACE_PREFIX = "t3-files-workspace-";
+// Without rg, grep finds regex matches but can't say where they are in the line
+const hasRg = NodeChildProcess.spawnSync("rg", ["--version"]).status === 0;
 const READ: ReadonlyArray<AuthEnvironmentScope> = [AuthFilesystemReadScope];
 const WRITE: ReadonlyArray<AuthEnvironmentScope> = [
   AuthFilesystemReadScope,
@@ -57,7 +62,7 @@ const layerWarpSettingsTest = Layer.effect(
 const layerWorkspaceEntries = WorkspaceEntries.layer.pipe(Layer.provide(WorkspacePaths.layer));
 
 const layerTest = Files.layer.pipe(
-  Layer.provide(layerWorkspaceEntries),
+  Layer.provideMerge(layerWorkspaceEntries),
   Layer.provide(
     WorkspaceFileSystem.layer.pipe(
       Layer.provide(layerKnownWorkspacesTest),
@@ -190,7 +195,11 @@ it.layer(layerTest, { excludeTestServices: true })("Files", (it) => {
         const large = path.join(folder, "large.log");
         yield* write(large, "x".repeat(1024 * 1024 + 10));
         const partial = yield* files.read({ ref: local(large) }, TERMINAL);
-        expect(partial).toMatchObject({ truncated: true, byteLength: 1024 * 1024 + 10 });
+        expect(partial).toMatchObject({
+          truncated: true,
+          byteLength: 1024 * 1024 + 10,
+          writable: false,
+        });
         expect(
           yield* files
             .write({ ref: local(large), contents: "x", expectedVersion: partial.version }, TERMINAL)
@@ -302,6 +311,20 @@ it.layer(layerTest, { excludeTestServices: true })("Files", (it) => {
           },
           { _tag: "failed", path: path.join(workspace, "missing"), reason: "missing" },
         ]);
+        // The root keeps its symlinked folders, like macOS's /tmp, and builds no index
+        const [root] = (yield* files.list({ host: "local", paths: ["/"] }, WRITE)).folders;
+        expect(root).toMatchObject({
+          _tag: "listed",
+          path: "/",
+          truncated: false,
+          writable: false,
+        });
+        expect(root?._tag === "listed" && root.entries).toEqual(
+          expect.arrayContaining([
+            { name: "tmp", kind: "directory" },
+            { name: "usr", kind: "directory" },
+          ]),
+        );
         expect(
           yield* files.stat({
             host: "local",
@@ -450,11 +473,82 @@ it.layer(layerTest, { excludeTestServices: true })("Files", (it) => {
           (yield* contents({ query: "hel+o,", useRegex: true })).matches.map(
             (match) => match.matchRanges,
           ),
-        ).toEqual([[{ start: 4, end: 10 }]]);
+        ).toEqual([hasRg ? [{ start: 4, end: 10 }] : []]);
         const fallback = yield* contents({ query: "(hello", useRegex: true });
         expect(fallback.regexFallbackError).toBeDefined();
         expect(fallback.matches).toEqual([]);
+        // A newline would shift the script's values, so nothing can match it
+        expect(
+          yield* files.searchNames({ host: "local", root: folder, query: "md\nx", limit: 10 }),
+        ).toEqual({ matches: [], truncated: false });
       }),
+    );
+
+    it.effect("never runs a user's regex in JavaScript, where it can backtrack for hours", () =>
+      Effect.gen(function* () {
+        const files = yield* Files.Files;
+        const path = yield* Path.Path;
+        const folder = yield* makeFolder("t3-files-outside-");
+        // Every start in the run of `a`s fails only after trying each way to split it
+        yield* write(path.join(folder, "slow.txt"), `${"a".repeat(40)} c ab\n`);
+        const result = yield* files.searchContents({
+          host: "local",
+          root: folder,
+          query: "(a+)+b",
+          limit: 10,
+          caseSensitive: true,
+          wholeWord: false,
+          useRegex: true,
+        });
+        expect(result.matches).toEqual([
+          {
+            path: path.join(folder, "slow.txt"),
+            lineNumber: 1,
+            lineContent: `${"a".repeat(40)} c ab`,
+            matchRanges: hasRg ? [{ start: 43, end: 45 }] : [],
+          },
+        ]);
+      }),
+    );
+
+    it.effect(
+      "answers from a live index, and from the script when a subfolder's hits fall past its cap",
+      () =>
+        Effect.gen(function* () {
+          const files = yield* Files.Files;
+          const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+          const path = yield* Path.Path;
+          const workspace = yield* makeFolder(WORKSPACE_PREFIX);
+          yield* write(path.join(workspace, ".gitignore"), "ignored-note.txt\n");
+          yield* write(path.join(workspace, "ignored-note.txt"), "note");
+          for (let index = 0; index < 250; index++) {
+            yield* write(path.join(workspace, `note-${index}.txt`), "note");
+          }
+          yield* write(path.join(workspace, "deep/sub/note-a.md"), "note");
+          yield* write(path.join(workspace, "deep/sub/note-b.md"), "note");
+          yield* workspaceEntries.search({ cwd: workspace, query: "note", limit: 1 });
+
+          // Only the index leaves out what Git ignores
+          const names = yield* files.searchNames({
+            host: "local",
+            root: workspace,
+            query: "ignored-note",
+            limit: 10,
+          });
+          expect(names.matches).toEqual([]);
+
+          const sub = yield* files.searchNames({
+            host: "local",
+            root: path.join(workspace, "deep/sub"),
+            query: "note",
+            limit: 10,
+          });
+          expect(sub.matches.map((match) => path.basename(match.path)).toSorted()).toEqual([
+            "note-a.md",
+            "note-b.md",
+          ]);
+          expect(sub.truncated).toBe(false);
+        }),
     );
   });
 });
