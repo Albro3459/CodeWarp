@@ -49,61 +49,83 @@ Rust fixes go into `felkru-f2ca97a`, or into 0075 when only dev needs them, so t
 - [x] Build: `./script/wasm/bundle --no-split --channel oss --profile wasm-fast --features remote_tty`. Two errors, both fixed in the patch that owns the code by amending it and cherry-picking the later patches back on (autosquash conflicts when a later patch rewrites the same lines)
   - `has_pending_command` in 20 and again in 43, which rewrote that code
   - `ExitReason` in 50, plus the rustfmt form of the same line in 51
-- [ ] Clean wasm-fast build
-- [ ] `git range-diff c75f182..felkru-c75f182 f2ca97a..felkru-f2ca97a` for review. Any patch that changes beyond conflict resolution gets a reason
-- [ ] Cherry-pick 0075 onto `felkru-f2ca97a` as `dev-f2ca97a` and build it
+- [x] Clean wasm-fast build
+- [x] `git range-diff c75f182..felkru-c75f182 f2ca97a..felkru-f2ca97a` for review. Any patch that changes beyond conflict resolution gets a reason
+  - 12 patches changed: the fixes above, the five conflicts, and context only in 14, 19, 32 and 46
+- [x] Cherry-pick 0075 onto `felkru-f2ca97a` as `dev-f2ca97a` and build it
 
 ## 2. Test the stacks
 
 On `dev-f2ca97a`, which holds both stacks:
 
-- [ ] `cargo test -p warp --lib -- terminal::model terminal::remote_tty terminal::settings terminal::history_memory_ledger context_chips::prompt workflows`
-- [ ] `cargo test -p warp_terminal --lib -- --test-threads=1`
-- [ ] A failure counts only if it also passes on `dev-c75f182`. Rerun just the failing tests there
-- [ ] `npm test` in the panelwarp worktree
-- [ ] Bench `smoke` and `check` against the `dev-f2ca97a` bundle. The default `BENCH_SERVER` (this worktree's `panelwarp/server.js`, Albro dev plus T3's changes) is right, since the update changes no panelwarp JS
-- [ ] By hand in the bench page: `exit` closes the tab, Tab completes a command, and the settings pages show nothing new from upstream that embedded builds should hide (patch 19's flag list didn't change)
-- [ ] The `felkru-f2ca97a` bundle builds too, since that's what felkru gets
+- [x] `cargo test -p warp --lib -- terminal::model terminal::remote_tty terminal::settings terminal::history_memory_ledger context_chips::prompt workflows`: 243 pass
+- [x] `cargo test -p warp_terminal --lib -- --test-threads=1`: 556 pass
+- [x] A failure counts only if it also passes on `dev-c75f182`. Rerun just the failing tests there. None failed
+- [x] `npm test` in the panelwarp worktree: 52 pass on felkru `main`, 68 on the dev merge
+- [x] Bench `smoke` and `check` against the `dev-f2ca97a` bundle. The default `BENCH_SERVER` (this worktree's `panelwarp/server.js`, Albro dev plus T3's changes) is right, since the update changes no panelwarp JS
+  - `smoke` passes
+  - `check` gives the same result on all 15 checks as the build VS Code had (`0.1.19-fork.gbe26673`), numbers within noise: 4 pass, 11 fail on both. The failing ones test fixes that only T3's `warp/` has (the history memory ledger and its budgets, idle tab memory, nothing sent to shells on tab changes)
+- [x] By hand in the bench page: `exit` closes the tab, Tab completes a command
+  - One run in nine showed a tab full of hex-encoded in-band command output and a Tab that didn't complete, while a native test build kept the CPU busy. 0 in 6 for the old build, and it didn't come back in 8 more runs, cold and warm. Upstream changed no in-band command code in this range, so it's likely an existing timing race. The felkru PR says so
+- [x] The settings pages show nothing new from upstream that embedded builds should hide (patch 19's flag list didn't change)
+  - Upstream's settings changes in this range: the Tab key fix, the IAP staging toggle (native only, `cfg(not(target_family = "wasm"))`), and Interrupt / Steer prompting on the agent page behind the `agent_prompt_steering` cargo feature, which isn't in the default set
+- [x] The `felkru-f2ca97a` bundle builds too, since that's what felkru gets
 
 ## 3. felkru PR
 
-- [ ] In the panelwarp worktree: `UPSTREAM_COMMIT` to the full `f2ca97a` hash, then export with `vscode-panel` at `felkru-f2ca97a` and `WARP_SRC` at the clone. 73 patches
-- [ ] `git am` the exported patches onto `f2ca97a` in a scratch branch and check the tree matches `felkru-f2ca97a`
-- [ ] Nothing else in panelwarp names the commit or the patch count. The PR changes only `warp-patches/`
-- [ ] No `uncommitted.patch` in `warp-patches/` (the export writes one when the clone has uncommitted changes)
-- [ ] PR text says why 0067 is gone, where the three fixes live, links the range-diff, and tells the maintainer to rebuild their `vscode-panel` before their next build, because `build-warp.sh` and `package.sh` export over `warp-patches/`:
+- [x] In the panelwarp worktree: `UPSTREAM_COMMIT` to the full `f2ca97a` hash, then export with `vscode-panel` at `felkru-f2ca97a` and `WARP_SRC` at the clone. 73 patches. The clone has `core.abbrev 7`, so `index` lines keep felkru's hash length
+- [x] `git am` the exported patches onto `f2ca97a` in a scratch branch and check the tree matches `felkru-f2ca97a`
+- [x] Nothing else in panelwarp names the commit or the patch count. The PR changes only `warp-patches/`
+- [x] No `uncommitted.patch` in `warp-patches/` (the export writes one when the clone has uncommitted changes)
+- [x] PR text says why 0067 is gone, where the three fixes live, includes the range-diff, mentions the race above and #5, and tells the maintainer to rebuild their `vscode-panel` before their next build, because `build-warp.sh` and `package.sh` export over `warp-patches/`:
   ```sh
   git branch vscode-panel-c75f182 vscode-panel
-  git fetch origin f2ca97abb213e9484ea1c8ee3aea23929f546507
+  git fetch https://github.com/warpdotdev/warp.git f2ca97abb213e9484ea1c8ee3aea23929f546507
   git checkout -B vscode-panel f2ca97abb213e9484ea1c8ee3aea23929f546507
   git am <panelwarp>/warp-patches/0*.patch
   ```
-- [ ] Review: range-diff, exported patches, PR text
-- [ ] `git ls-remote` shows felkru `main` still at `b1823a8`
-- [ ] Commit, push `warp-f2ca97a` to `Albro3459/panelwarp`, open the PR to `felkru/panelwarp` `main`. A reviewer approves the exact push and `gh` commands first
+- [x] Review: range-diff, exported patches, PR text. Approved
+- [x] `git ls-remote` shows felkru `main` still at `b1823a8`
+- [x] Commit (`ab3afbc`), push `warp-f2ca97a` to `Albro3459/panelwarp`, open the PR to `felkru/panelwarp` `main`: [felkru/panelwarp#6](https://github.com/felkru/panelwarp/pull/6)
 
 ## 4. Albro dev and VS Code
 
 Dev doesn't wait for felkru to merge. If felkru changes the PR, pull those changes into dev later.
 
-- [ ] In the panelwarp worktree, a detached `origin/dev` runs `git merge --no-ff --no-commit warp-f2ca97a`, so no new local branch is needed. The merge may finish without conflicts and still leave the old 0075 (built on `c75f182`) beside 0001–0073, so the export always runs, with `vscode-panel` at `dev-f2ca97a`. Patch files are never edited by hand
-- [ ] Before committing: 0001–0073 are byte-identical to `warp-f2ca97a`'s, the `git am` round trip onto `f2ca97a` gives `dev-f2ca97a`'s tree, and a second export leaves `git status` clean
-- [ ] `npm test`, review
-- [ ] `git ls-remote` shows Albro `dev` still at `be26673`, then a fast-forward push of `HEAD:dev`. A reviewer approves the exact push first
-- [ ] `scripts/install-local.sh` from the panelwarp worktree at the new dev commit (it needs dev's `fork-version.sh`, so only after the merge commit), with `WARP_SRC` at the clone and `WARP_TARGET_DIR` at the clone's target. The clone has `vscode-panel` checked out at `dev-f2ca97a`: `build-warp.sh` builds the checked-out tree, `package.sh` compares the bundle with HEAD's commit time, and both export `vscode-panel`. The export must leave `git status` clean
-- [ ] `code --list-extensions --show-versions` shows `0.1.19-fork.g<new dev>`. The user reloads the VS Code window themselves
+- [x] In the panelwarp worktree, a detached `origin/dev` runs `git merge --no-ff --no-commit warp-f2ca97a`, so no new local branch is needed. The merge may finish without conflicts and still leave the old 0075 (built on `c75f182`) beside 0001–0073, so the export always runs, with `vscode-panel` at `dev-f2ca97a`. Patch files are never edited by hand
+  - It did finish without conflicts and left the old 0075 there
+- [x] Before committing: 0001–0073 match `warp-f2ca97a`'s apart from the `[PATCH n/73]` → `n/74` counter, the `git am` round trip onto `f2ca97a` gives `dev-f2ca97a`'s tree, and a second export leaves `git status` clean
+- [x] `npm test` (68 pass), review approved
+- [x] `git ls-remote` shows Albro `dev` still at `be26673`, then a fast-forward push of `HEAD:dev`: `be26673..05e2621`
+- [x] `scripts/install-local.sh` from the panelwarp worktree at the new dev commit (it needs dev's `fork-version.sh`, so only after the merge commit), with `WARP_SRC` at the clone and `WARP_TARGET_DIR` at the clone's target. The clone has `vscode-panel` checked out at `dev-f2ca97a`: `build-warp.sh` builds the checked-out tree, `package.sh` compares the bundle with HEAD's commit time, and both export `vscode-panel`. The export must leave `git status` clean
+  - `build-warp.sh` ends with `afplay`, which fails without an audio device and stops `install-local.sh` after a good build. `install-local.sh --no-build` then packaged that bundle
+- [x] `code --list-extensions --show-versions` shows `0.1.19-fork.g05e2621`, and its `bundle/wasm/warp_bg.wasm` is the `dev-f2ca97a` build. The user reloads the VS Code window themselves
 
 ## 5. t3-code-warp
 
-- [ ] Before: release-wasm bundle of `t3-0.1.11`, its size raw and after the same `wasm-opt` pass `build-warp.sh --release` uses, and bench `load` and `check`
+- [x] Before: release-wasm bundle of `t3-0.1.11`, its size raw and after the same `wasm-opt` pass `build-warp.sh --release` uses, and bench `load` and `check`. Numbers under "After"
 - [x] `git fetch --depth 1 upstream-warp f2ca97abb213e9484ea1c8ee3aea23929f546507:refs/upstream/warp/f2ca97a`. `refs/upstream/warp/base` stays at `c75f182`, since other worktrees share the refs and `git subtree` needs that commit
-- [ ] `git subtree merge --prefix=warp --squash refs/upstream/warp/f2ca97a`. In a conflicting file, start from `dev-f2ca97a`'s version and reapply T3's change to it (the diff from `dev-c75f182` to the old `warp/`), which already carries the panelwarp fixes. T3's remote_tty match keeps its `Disconnect` arm, and `ThreadClosed` gets its arm in `TerminalModel::exit`
-- [ ] `git subtree pull --prefix=panelwarp upstream-panelwarp dev` to the new dev commit. `warp-patches/` conflicts resolve by trashing the folder again
-- [ ] Check the merge kept T3's changes: `git archive` `dev-c75f182` and `dev-f2ca97a` into the scratchpad, then `git diff --no-index` each against the matching `warp/`. The two diffs should match apart from context and the `ThreadClosed` arm
-- [ ] README table: Warp at `f2ca97a` with 74 panelwarp patches, panelwarp at the new dev commit. The research notes in `docs/` that cite `c75f182` describe what was inspected then and stay as they are
-- [ ] Build wasm-fast. Run the Rust tests from step 2, `npm test` in `panelwarp/`, bench `smoke` and `check`, stage 2 `check`, and the `exit` and Tab checks
-- [ ] After: release-wasm, the same size and bench `load` numbers, recorded here
-- [ ] Review, fix what's real
+- [x] `git subtree merge --prefix=warp --squash refs/upstream/warp/f2ca97a`. In a conflicting file, start from `dev-f2ca97a`'s version and reapply T3's change to it (the diff from `dev-c75f182` to the old `warp/`), which already carries the panelwarp fixes. T3's remote_tty match keeps its `Disconnect` arm, and `ThreadClosed` gets its arm in `TerminalModel::exit`
+  - T3's diff applied onto `dev-f2ca97a` with 8 rejected hunks in 7 files, resolved by hand into a reference tree. Git's merge had 6 conflicts. It matched the reference everywhere else except 4 files that needed the same fixes as the stack or T3's adaptations, so all 10 take the reference version
+  - The first build found one more: `view.rs` imported `ExitReason` twice, T3's and upstream's new one. T3's goes
+  - The native test build found T3's `blocks_tests.rs` calling `reinit_shell()`, which takes the interrupted shell's status now. `None` keeps exit code 0 (`e10be09f`)
+- [x] `git subtree pull --prefix=panelwarp upstream-panelwarp dev` to the new dev commit. `warp-patches/` conflicts resolve by trashing the folder again
+  - Dev only changed `warp-patches/`, so the pull adds history and no content
+- [x] Check the merge kept T3's changes: `git archive` `dev-c75f182` and `dev-f2ca97a` into the scratchpad, then `git diff --no-index` each against the matching `warp/`. The two diffs should match apart from context and the `ThreadClosed` arm
+  - Same 122 files. The changed lines differ only in the adaptations: the `ThreadClosed` arm, the `model_events.rs` imports, `ShutdownForReplacement` beside `Disconnect`, the remote_tty exit test's `Code(0)`, the dropped `view.rs` import, the allowlist cfg (`test`, `test-util`, `terminal_only`) and a blank line
+- [x] README table: Warp at `f2ca97a` with 74 panelwarp patches, panelwarp at the new dev commit. The research notes in `docs/` that cite `c75f182` describe what was inspected then and stay as they are
+  - The README's Warp pull example fetches into a ref per import (`refs/upstream/warp/<short hash>`) with the full hash, like this one did
+- [x] Build wasm-fast. Run the Rust tests from step 2, `npm test` in `panelwarp/`, bench `smoke` and `check`, stage 2 `check`, and the `exit` and Tab checks
+  - `cargo test -p warp --lib -- …`: 293 pass. `cargo test -p warp_terminal --lib -- --test-threads=1`: 627 pass
+  - `npm test` in `panelwarp/`: 141 pass
+  - Bench `smoke`, `exit` closes its tab, Tab completes a path
+  - T3 ships `--features remote_tty,terminal_only` (`build-warp.sh --t3`), which the README's build line leaves out. That build passes too
+  - Stage 2 fixtures 9/9 and runtime `check` 8/8 against the `terminal_only` bundle, plus bench `smoke` through T3's host page in the sandbox. The runner's socket path is too long under the scratchpad, so it used its default temp folder
+- [x] After: release-wasm, the same size and bench `load` numbers, recorded here
+  - Release wasm with `remote_tty`, before and after: 449.2 → 433.1 MB raw with debug info (-3.6%), 54.04 → 52.98 MB after `wasm-opt` (-2.0%), 18.13 → 18.02 MB gzipped (-0.6%), 11.73 → 11.71 MB with brotli (-0.2%). T3's `terminal_only` bundle is 51.7 MB, 11.67 MB with brotli
+  - Bench `check`: 15/15 on both, numbers within noise
+  - Bench `load`, two interleaved runs of each, median ms to the first usable prompt: cold 913 and 925 before, 906 and 918 after. Warm 890 and 887 before, 884 and 886 after. Wasm compile 104 to 108 on both. No change beyond noise
+- [x] Review, fix what's real. Approved, with README notes taken
 - [ ] Commit at checkpoints: the warp merge, the panelwarp pull, README and this TODO
 
 ## 6. Ship

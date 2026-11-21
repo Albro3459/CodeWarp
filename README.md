@@ -5,8 +5,8 @@ Warp as a surface in T3 Code. This repo holds the three codebases the work chang
 | Folder | What | Imported from | Licence |
 | --- | --- | --- | --- |
 | `t3code/` | T3 Code | `pingdotgg/t3code`, tag `v0.1.11` (`59651c1`) | MIT |
-| `warp/` | Warp, the terminal app that builds to wasm | `warpdotdev/warp` at `c75f182`, with the 75 panelwarp patches applied on top as commits | AGPL-3.0, some crates MIT |
-| `panelwarp/` | PTY host, page host and VS Code extension | `Albro3459/panelwarp`, branch `dev` (`be26673`) | AGPL-3.0 |
+| `warp/` | Warp, the terminal app that builds to wasm | `warpdotdev/warp` at `f2ca97a`, with the 74 panelwarp patches and T3's changes on top | AGPL-3.0, some crates MIT |
+| `panelwarp/` | PTY host, page host and VS Code extension | `Albro3459/panelwarp`, branch `dev` (`05e2621`) | AGPL-3.0 |
 | `bench/` | Harness that measures Warp in a browser page | | |
 | `docs/` | Research and the Stage 1 and Stage 2 checkpoints | | |
 
@@ -75,11 +75,11 @@ git checkout --theirs -- t3code/apps/web/src/i18n/translations
 (cd t3code && vp run i18n:check)
 ```
 
-Warp, to a newer upstream commit:
+Warp, to a newer upstream commit. Fetching a commit takes its full hash, and each import gets a ref of its own, so a worktree still on an older import keeps the commit it needs:
 
 ```sh
-git fetch --depth 1 upstream-warp <commit>:refs/upstream/warp/base
-git subtree merge --prefix=warp --squash refs/upstream/warp/base
+git fetch --depth 1 upstream-warp <full hash>:refs/upstream/warp/<short hash>
+git subtree merge --prefix=warp --squash refs/upstream/warp/<short hash>
 ```
 
 When a Warp pull changes the pin in `warp/rust-toolchain.toml`, install that toolchain and make it the default. rustup does not download a missing toolchain on its own here, so the build fails until this is done:
