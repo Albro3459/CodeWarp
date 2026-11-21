@@ -413,6 +413,83 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
     );
   });
 
+  describe("listFolder", () => {
+    it.effect("follows symlinks out of the folder and marks what Git ignores", () =>
+      Effect.gen(function* () {
+        const platform = yield* HostProcess.Platform;
+        if (platform === "win32") return;
+        const cwd = yield* makeTempDir({ git: true });
+        const outside = yield* makeTempDir();
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* writeTextFile(cwd, ".gitignore", "dist/\n:odd\n");
+        yield* writeTextFile(cwd, "src/index.ts");
+        yield* writeTextFile(cwd, "dist/out.js");
+        yield* writeTextFile(cwd, ":odd");
+        yield* writeTextFile(outside, "notes.txt");
+        yield* writeTextFile(outside, "shared/readme.md");
+        yield* fileSystem.symlink(path.join(outside, "shared"), path.join(cwd, "shared"));
+        yield* fileSystem.symlink(path.join(outside, "notes.txt"), path.join(cwd, "notes.txt"));
+        yield* fileSystem.symlink(".git", path.join(cwd, "git-link"));
+        yield* fileSystem.symlink("..", path.join(cwd, "src/up"));
+        yield* fileSystem.symlink("missing", path.join(cwd, "dangling"));
+
+        const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+        const listed = yield* workspaceEntries.listFolder(cwd);
+        expect(listed.realPath).toBe(yield* fileSystem.realPath(cwd));
+        expect(listed.truncated).toBe(false);
+        expect(listed.entries.toSorted((a, b) => (a.name < b.name ? -1 : 1))).toEqual([
+          { name: ".gitignore", kind: "file" },
+          { name: ":odd", kind: "file", ignored: true },
+          { name: "dist", kind: "directory", ignored: true },
+          { name: "notes.txt", kind: "file" },
+          { name: "shared", kind: "directory" },
+          { name: "src", kind: "directory" },
+        ]);
+        // A link to a folder above would loop when every folder is expanded.
+        expect((yield* workspaceEntries.listFolder(path.join(cwd, "src"))).entries).toEqual([
+          { name: "index.ts", kind: "file" },
+        ]);
+        expect((yield* workspaceEntries.listFolder(path.join(cwd, "shared"))).entries).toEqual([
+          { name: "readme.md", kind: "file" },
+        ]);
+        // Outside any work tree nothing is marked.
+        expect(
+          (yield* workspaceEntries.listFolder(outside)).entries.toSorted((a, b) =>
+            a.name.localeCompare(b.name),
+          ),
+        ).toEqual([
+          { name: "notes.txt", kind: "file" },
+          { name: "shared", kind: "directory" },
+        ]);
+        const missing = yield* workspaceEntries
+          .listFolder(path.join(cwd, "missing"))
+          .pipe(Effect.flip);
+        expect(missing.pathMissing).toBe(true);
+      }),
+    );
+  });
+
+  describe("indexedRootFor", () => {
+    it.effect("answers only for a live index, and not for a folder it ignores", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir({ git: true });
+        const path = yield* Path.Path;
+        yield* writeTextFile(cwd, ".gitignore", "build/\n");
+        yield* writeTextFile(cwd, "src/index.ts");
+        yield* writeTextFile(cwd, "build/out.js");
+        const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+        expect(yield* workspaceEntries.indexedRootFor(path.join(cwd, "src"), "paths")).toBeNull();
+
+        yield* searchWorkspaceEntries({ cwd, query: "index", limit: 10 });
+        expect(yield* workspaceEntries.indexedRootFor(cwd, "paths")).toBe(cwd);
+        expect(yield* workspaceEntries.indexedRootFor(path.join(cwd, "src"), "paths")).toBe(cwd);
+        expect(yield* workspaceEntries.indexedRootFor(path.join(cwd, "build"), "paths")).toBeNull();
+        expect(yield* workspaceEntries.indexedRootFor(cwd, "content")).toBeNull();
+      }),
+    );
+  });
+
   describe("listIgnoredFiles", () => {
     it.effect("lists ignored files with sizes and skips wholly ignored folders", () =>
       Effect.gen(function* () {

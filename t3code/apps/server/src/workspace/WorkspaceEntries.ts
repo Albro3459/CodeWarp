@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import type { Dirent } from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
 import * as Clock from "effect/Clock";
@@ -114,8 +115,39 @@ export class WorkspaceEntries extends Context.Service<
       input: ProjectSearchContentsInput,
     ) => Effect.Effect<ProjectSearchContentsResult, WorkspaceEntriesError>;
     readonly refresh: (cwd: string) => Effect.Effect<void>;
+    /**
+     * One folder's children anywhere on this host, symlinks followed wherever they point. Git's
+     * folders are left out and ignored files are marked wherever there's a work tree
+     */
+    readonly listFolder: (
+      folderPath: string,
+    ) => Effect.Effect<
+      {
+        readonly realPath: string;
+        readonly entries: ReadonlyArray<FolderEntry>;
+        readonly truncated: boolean;
+      },
+      WorkspaceEntriesReadDirectoryError
+    >;
+    /**
+     * The workspace whose live search index already covers `folderPath`, or null when none has
+     * one or Git ignores the folder there. Never builds an index
+     */
+    readonly indexedRootFor: (
+      folderPath: string,
+      variant: WorkspaceSearchIndex.WorkspaceSearchIndexVariant,
+    ) => Effect.Effect<string | null>;
   }
 >()("t3/workspace/WorkspaceEntries") {}
+
+export type FolderEntry = {
+  readonly name: string;
+  readonly kind: ProjectEntry["kind"];
+  readonly ignored?: true;
+};
+
+/** Children listed from one folder before it reports `truncated`. */
+const FOLDER_ENTRIES_LIMIT = 5000;
 
 /** Ignored files offered for copying; more than this is a build folder, not config. */
 const IGNORED_FILES_LIMIT = 200;
@@ -561,6 +593,148 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  const listFolder: WorkspaceEntries["Service"]["listFolder"] = Effect.fn(
+    "WorkspaceEntries.listFolder",
+  )(function* (folderPath) {
+    const toError = (cause: unknown) =>
+      new WorkspaceEntriesReadDirectoryError({
+        partialPath: folderPath,
+        parentPath: folderPath,
+        cause,
+      });
+    const listed = yield* Effect.tryPromise({
+      try: async () => {
+        const realPath = await NodeFSP.realpath(folderPath);
+        const children: Array<Dirent> = [];
+        let truncated = false;
+        for await (const child of await NodeFSP.opendir(realPath)) {
+          if (children.length === FOLDER_ENTRIES_LIMIT) {
+            truncated = true;
+            break;
+          }
+          children.push(child);
+        }
+        const isSameOrInside = (parent: string, child: string) => {
+          const relativeChild = path.relative(parent, child);
+          return (
+            relativeChild !== ".." &&
+            !relativeChild.startsWith(`..${path.sep}`) &&
+            !path.isAbsolute(relativeChild)
+          );
+        };
+        const resolveSymlinkKind = async (
+          name: string,
+        ): Promise<ProjectEntry["kind"] | undefined> => {
+          const resolved = await NodeFSP.realpath(path.join(realPath, name)).catch(() => undefined);
+          if (resolved === undefined || resolved.split(path.sep).includes(".git")) return undefined;
+          const stat = await NodeFSP.stat(resolved).catch(() => undefined);
+          if (stat?.isFile()) return "file";
+          // A link to this folder or one above it would make "Expand all folders" loop.
+          return stat?.isDirectory() && !isSameOrInside(resolved, realPath)
+            ? "directory"
+            : undefined;
+        };
+        const kinds: Array<ProjectEntry["kind"] | undefined> = [];
+        for (let offset = 0; offset < children.length; offset += SYMLINK_RESOLVE_BATCH_SIZE) {
+          kinds.push(
+            ...(await Promise.all(
+              children
+                .slice(offset, offset + SYMLINK_RESOLVE_BATCH_SIZE)
+                .map(async (child): Promise<ProjectEntry["kind"] | undefined> => {
+                  if (child.name === ".git") return undefined;
+                  if (child.isDirectory()) return "directory";
+                  if (child.isFile()) return "file";
+                  return child.isSymbolicLink() ? resolveSymlinkKind(child.name) : undefined;
+                }),
+            )),
+          );
+        }
+        const entries = children.flatMap((child, index): Array<FolderEntry> => {
+          const kind = kinds[index];
+          return kind === undefined ? [] : [{ name: child.name, kind }];
+        });
+        return { realPath, entries, truncated };
+      },
+      catch: toError,
+    });
+    // stdin avoids argument limits; Git runs from the folder, so it finds the innermost repository.
+    const checkIgnore = (cwd: string, names: ReadonlyArray<string>) =>
+      vcsProcess
+        .run({
+          operation: "WorkspaceEntries.listFolder",
+          command: "git",
+          args: ["-c", "core.fsmonitor=false", "check-ignore", "-z", "--stdin"],
+          cwd,
+          stdin: `${names.join("\0")}\0`,
+          allowNonZeroExit: true,
+          timeoutMs: 10_000,
+          maxOutputBytes: 16 * 1024 * 1024,
+        })
+        .pipe(Effect.orElseSucceed(() => undefined));
+    const { realPath, entries, truncated } = listed;
+    // An ignored folder has no tracked descendants, so its children skip the per-name check.
+    if (
+      entries.length > IGNORE_CHECK_CHUNK_SIZE &&
+      path.dirname(realPath) !== realPath &&
+      (yield* checkIgnore(path.dirname(realPath), [`./${path.basename(realPath)}`]))?.exitCode === 0
+    ) {
+      return {
+        realPath,
+        entries: entries.map((entry) => ({ ...entry, ignored: true as const })),
+        truncated,
+      };
+    }
+    const ignored = new Set<string>();
+    for (let offset = 0; offset < entries.length; offset += IGNORE_CHECK_CHUNK_SIZE) {
+      // `./` keeps a name like `:x` from reading as pathspec magic.
+      const result = yield* checkIgnore(
+        realPath,
+        entries.slice(offset, offset + IGNORE_CHECK_CHUNK_SIZE).map((entry) => `./${entry.name}`),
+      );
+      // Not a work tree (128), or no Git: nothing is marked.
+      if (!result || (result.exitCode !== 0 && result.exitCode !== 1)) break;
+      for (const name of result.stdout.split("\0")) ignored.add(name.slice("./".length));
+    }
+    return {
+      realPath,
+      entries: entries.map((entry) =>
+        ignored.has(entry.name) ? { ...entry, ignored: true as const } : entry,
+      ),
+      truncated,
+    };
+  });
+
+  const indexedRootFor: WorkspaceEntries["Service"]["indexedRootFor"] = Effect.fn(
+    "WorkspaceEntries.indexedRootFor",
+  )(function* (folderPath, variant) {
+    for (let candidate = folderPath; ; candidate = path.dirname(candidate)) {
+      const key = WorkspaceSearchIndex.workspaceSearchIndexKey(candidate, variant);
+      if (yield* RcMap.has(workspaceSearchIndexes.rcMap, key)) {
+        if (candidate === folderPath) return candidate;
+        // The index skips ignored folders, so it would find nothing under one.
+        const result = yield* vcsProcess
+          .run({
+            operation: "WorkspaceEntries.indexedRootFor",
+            command: "git",
+            args: [
+              "-c",
+              "core.fsmonitor=false",
+              "check-ignore",
+              "-q",
+              "--",
+              path.relative(candidate, folderPath),
+            ],
+            cwd: candidate,
+            allowNonZeroExit: true,
+            timeoutMs: 10_000,
+          })
+          .pipe(Effect.orElseSucceed(() => undefined));
+        return result?.exitCode === 0 ? null : candidate;
+      }
+      if (path.dirname(candidate) === candidate) return null;
+    }
+  });
+
   const listIgnoredFiles: WorkspaceEntries["Service"]["listIgnoredFiles"] = Effect.fn(
     "WorkspaceEntries.listIgnoredFiles",
   )(function* (input) {
@@ -614,7 +788,16 @@ export const make = Effect.gen(function* () {
     };
   });
 
-  return WorkspaceEntries.of({ browse, list, listIgnoredFiles, refresh, search, searchContents });
+  return WorkspaceEntries.of({
+    browse,
+    indexedRootFor,
+    list,
+    listFolder,
+    listIgnoredFiles,
+    refresh,
+    search,
+    searchContents,
+  });
 });
 
 export const layer = Layer.effect(WorkspaceEntries, make).pipe(
