@@ -106,3 +106,16 @@ export function fileSaveFollowUp(
       };
   }
 }
+
+/**
+ * Whether leaving the page would lose edits: a save still pending, or unsaved text no save can
+ * take yet, as on an SSH host whose session ended. Both live only in memory
+ */
+export function fileEditsWouldBeLost(
+  pendingSaves: ReadonlySet<string>,
+  overlays: Iterable<{ readonly saved: boolean } | null>,
+): boolean {
+  if (pendingSaves.size > 0) return true;
+  for (const overlay of overlays) if (overlay?.saved === false) return true;
+  return false;
+}

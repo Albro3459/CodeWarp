@@ -69,6 +69,11 @@ export function getFileData(environmentId: EnvironmentId, ref: FileRef): FilesRe
   );
 }
 
+/** The overlays of every file given unsaved text, saved since or not */
+export function unsavedFileOverlays() {
+  return [...unsavedFileMounts.keys()].map((atom) => appAtomRegistry.get(atom));
+}
+
 /** Shows `contents` over the read, still based on the version shown before */
 export function setFileQueryData(environmentId: EnvironmentId, ref: FileRef, contents: string) {
   const atom = optimisticFileAtom(environmentId, ref);

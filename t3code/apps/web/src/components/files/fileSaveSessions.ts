@@ -10,6 +10,7 @@ import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useEffect } from "react";
 
+import { isElectron } from "~/env";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentSession, readEnvironmentScope, sessionHasScope } from "~/state/session";
 
@@ -22,6 +23,7 @@ import {
   replaceFileQueryData,
   setFileBaseVersion,
   setFileQueryData,
+  unsavedFileOverlays,
   writeFile,
 } from "./fileData";
 import { FileSaveCoordinator } from "./fileSaveCoordinator";
@@ -29,6 +31,7 @@ import {
   type FileEdit,
   type FileEditEvent,
   type FileSaveError,
+  fileEditsWouldBeLost,
   fileSaveError,
   fileSaveFollowUp,
   nextFileEdit,
@@ -262,6 +265,18 @@ const fileSaveSessions = createFileSaveSessions({
   confirm: ({ environmentId, ref }, contents) => confirmFileQueryData(environmentId, ref, contents),
   readUnsaved: ({ environmentId, ref }) => getUnsavedFileContents(environmentId, ref),
 });
+
+// Electron's window has no unload prompt, so a refused unload there would only block quitting
+if (typeof window !== "undefined" && typeof window.addEventListener === "function" && !isElectron) {
+  window.addEventListener("beforeunload", (event) => {
+    if (!fileEditsWouldBeLost(appAtomRegistry.get(pendingFileSavesAtom), unsavedFileOverlays())) {
+      return;
+    }
+    event.preventDefault();
+    // Older browsers show their prompt only for a returnValue
+    event.returnValue = "";
+  });
+}
 
 /** Holds the file's save session while the surface is mounted; the last surface to leave flushes. */
 export function useFileSaveSession(target: FileSaveTarget) {

@@ -2,6 +2,7 @@ import { FilesError } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  fileEditsWouldBeLost,
   type FileEdit,
   type FileEditEvent,
   fileSaveError,
@@ -174,5 +175,27 @@ describe("fileSaveError", () => {
     },
   ])("maps $error.reason", ({ cause, error }) => {
     expect(fileSaveError(cause)).toEqual(error);
+  });
+});
+
+describe("fileEditsWouldBeLost", () => {
+  const data = { contents: "x", version: "v1", byteLength: 1, truncated: false, writable: true };
+
+  it.each([
+    ["a save still pending", new Set(["file"]), []],
+    [
+      "unsaved text on an ended host, with no save pending",
+      new Set<string>(),
+      [{ saved: false, data }],
+    ],
+  ] as const)("asks before leaving with %s", (_case, pending, overlays) => {
+    expect(fileEditsWouldBeLost(pending, overlays)).toBe(true);
+  });
+
+  it.each([
+    ["nothing open", new Set<string>(), []],
+    ["only saved text waiting for its read", new Set<string>(), [{ saved: true, data }, null]],
+  ] as const)("lets the page go with %s", (_case, pending, overlays) => {
+    expect(fileEditsWouldBeLost(pending, overlays)).toBe(false);
   });
 });
