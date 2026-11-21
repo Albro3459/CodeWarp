@@ -1,0 +1,404 @@
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import {
+  type AssetResource,
+  type EnvironmentId,
+  type FileHostId,
+  type FileRef,
+  FilesError,
+  type FilesListResult,
+  type FilesReadResult,
+  type FilesSearchContentsInput,
+  T3_PROJECT_FILE_NAME,
+} from "@t3tools/contracts";
+import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { useEffect, useEffectEvent } from "react";
+
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { filesEnvironment } from "~/state/files";
+import { useFilesystemReadAccess } from "~/state/filesystem";
+import { useEnvironmentQuery } from "~/state/query";
+import { useDebouncedValue } from "~/state/queries";
+import { revisionedQuery } from "~/state/revisionedQuery";
+
+import { joinHostPath as joinFilePath } from "./filePath";
+
+/** Every file the panel shows goes through here, keyed by `FileRef`, on any host */
+
+const EMPTY_FILE_QUERY_ATOM = Atom.make(AsyncResult.initial<FilesReadResult, never>(false)).pipe(
+  Atom.withLabel("file-query:empty"),
+);
+const EMPTY_LIST_QUERY_ATOM = Atom.make(AsyncResult.initial<FilesListResult, never>(false));
+const NO_OVERLAY_ATOM = Atom.make(null);
+
+const isFilesError = Schema.is(FilesError);
+
+export const fileRefEquals = (left: FileRef, right: FileRef) =>
+  left.host === right.host && left.path === right.path;
+
+export function fileQueryAtom(environmentId: EnvironmentId, ref: FileRef) {
+  return filesEnvironment.read({ environmentId, input: { ref } });
+}
+
+export function optimisticFileAtom(environmentId: EnvironmentId, ref: FileRef) {
+  return filesEnvironment.optimisticFile(environmentId, ref);
+}
+
+// Dirty contents must survive a closed preview, including failed or unauthorized saves.
+const unsavedFileMounts = new Map<ReturnType<typeof optimisticFileAtom>, () => void>();
+
+function releaseUnsavedFile(atom: ReturnType<typeof optimisticFileAtom>): void {
+  const unmount = unsavedFileMounts.get(atom);
+  unsavedFileMounts.delete(atom);
+  unmount?.();
+}
+
+function readFileQueryData(environmentId: EnvironmentId, ref: FileRef): FilesReadResult | null {
+  const result = appAtomRegistry.get(fileQueryAtom(environmentId, ref));
+  return Option.getOrNull(AsyncResult.value(result));
+}
+
+/** What the editor shows: unsaved or just-saved text, else the last read */
+export function getFileData(environmentId: EnvironmentId, ref: FileRef): FilesReadResult | null {
+  return (
+    appAtomRegistry.get(optimisticFileAtom(environmentId, ref))?.data ??
+    readFileQueryData(environmentId, ref)
+  );
+}
+
+/** Shows `contents` over the read, still based on the version shown before */
+export function setFileQueryData(environmentId: EnvironmentId, ref: FileRef, contents: string) {
+  const atom = optimisticFileAtom(environmentId, ref);
+  if (!unsavedFileMounts.has(atom)) unsavedFileMounts.set(atom, appAtomRegistry.mount(atom));
+  const shown = getFileData(environmentId, ref);
+  appAtomRegistry.set(atom, {
+    saved: false,
+    data: {
+      contents,
+      version: shown?.version ?? "",
+      byteLength: new TextEncoder().encode(contents).byteLength,
+      truncated: false,
+      writable: shown?.writable ?? true,
+    },
+  });
+}
+
+/** Shows the file's own text at `version`, as after a conflict, with nothing left to save */
+export function replaceFileQueryData(
+  environmentId: EnvironmentId,
+  ref: FileRef,
+  contents: string,
+  version: string,
+) {
+  setFileQueryData(environmentId, ref, contents);
+  setFileBaseVersion(environmentId, ref, version);
+}
+
+export function getUnsavedFileContents(environmentId: EnvironmentId, ref: FileRef): string | null {
+  const optimistic = appAtomRegistry.get(optimisticFileAtom(environmentId, ref));
+  return optimistic && !optimistic.saved ? optimistic.data.contents : null;
+}
+
+/** Moves the shown text onto the version a save or conflict reported */
+export function setFileBaseVersion(environmentId: EnvironmentId, ref: FileRef, version: string) {
+  const atom = optimisticFileAtom(environmentId, ref);
+  const optimistic = appAtomRegistry.get(atom);
+  if (optimistic)
+    appAtomRegistry.set(atom, { ...optimistic, data: { ...optimistic.data, version } });
+}
+
+/**
+ * Marks `contents` saved once the file holds them, so the next read replaces them. False when
+ * newer unsaved text is shown
+ */
+export function confirmFileQueryData(
+  environmentId: EnvironmentId,
+  ref: FileRef,
+  contents: string,
+): boolean {
+  const atom = optimisticFileAtom(environmentId, ref);
+  const optimistic = appAtomRegistry.get(atom);
+  if (optimistic?.data.contents !== contents) return false;
+  const queryAtom = fileQueryAtom(environmentId, ref);
+  appAtomRegistry.set(atom, { ...optimistic, saved: true, confirmingQuery: queryAtom });
+  releaseUnsavedFile(atom);
+  appAtomRegistry.refresh(queryAtom);
+  return true;
+}
+
+/** Drops unsaved text */
+export function clearFileQueryData(environmentId: EnvironmentId, ref: FileRef): void {
+  const atom = optimisticFileAtom(environmentId, ref);
+  appAtomRegistry.set(atom, null);
+  releaseUnsavedFile(atom);
+}
+
+/** Starts a new read even when one is running, since it may have started before a change */
+export function refreshFile(environmentId: EnvironmentId, ref: FileRef): void {
+  const query = fileQueryAtom(environmentId, ref);
+  appAtomRegistry.refresh(query);
+  void executeAtomQuery(appAtomRegistry, query, { reportFailure: false, reportDefect: false });
+}
+
+export function writeFile(
+  environmentId: EnvironmentId,
+  ref: FileRef,
+  contents: string,
+  expectedVersion: string,
+) {
+  return runAtomCommand(
+    appAtomRegistry,
+    filesEnvironment.write,
+    { environmentId, input: { ref, contents, expectedVersion } },
+    { reportFailure: false },
+  );
+}
+
+function failureCause<A>(result: AsyncResult.AsyncResult<A, unknown>): unknown {
+  return result._tag === "Failure" ? Cause.squash(result.cause) : null;
+}
+
+function errorMessage(cause: unknown): string | null {
+  if (cause === null) return null;
+  return cause instanceof Error ? cause.message : "Couldn't read the file.";
+}
+
+export interface FileQueryState {
+  readonly data: FilesReadResult | null;
+  readonly error: string | null;
+  readonly readError: FilesError | null;
+  readonly isPending: boolean;
+  /** A folder or special file */
+  readonly isNotFile: boolean;
+  readonly isFile: boolean;
+  readonly refresh: () => void;
+}
+
+export function useFileQuery(
+  environmentId: EnvironmentId,
+  ref: FileRef | null,
+  enabled = true,
+): FileQueryState {
+  const fileAccess = useFilesystemReadAccess(environmentId);
+  const { canReadFiles } = fileAccess;
+  const atom =
+    enabled && canReadFiles && ref !== null
+      ? fileQueryAtom(environmentId, ref)
+      : EMPTY_FILE_QUERY_ATOM;
+  const result = useAtomValue(atom);
+  const refreshAtom = useAtomRefresh(atom);
+  const optimistic = useAtomValue(
+    ref === null ? NO_OVERLAY_ATOM : optimisticFileAtom(environmentId, ref),
+  );
+  const cause = failureCause(result);
+  const readError = isFilesError(cause) ? cause : null;
+  const data = canReadFiles
+    ? (optimistic?.data ?? AsyncResult.getOrElse(result, () => null))
+    : null;
+  const isNotFile = readError?.reason === "not-file";
+  return {
+    data,
+    error:
+      !enabled || fileAccess.isPending
+        ? null
+        : canReadFiles
+          ? errorMessage(cause)
+          : (fileAccess.error ?? "This connection cannot read host files."),
+    readError,
+    isPending: enabled && (fileAccess.isPending || result.waiting),
+    isNotFile,
+    // A folder error overrides cached contents retained across failed refreshes.
+    isFile: !isNotFile && (data !== null || readError?.reason === "binary"),
+    refresh: () => refreshAtom(),
+  };
+}
+
+/** Lists folders in one request; one answer per path, in order */
+export function listFolders(
+  environmentId: EnvironmentId,
+  host: FileHostId,
+  paths: ReadonlyArray<string>,
+) {
+  return executeAtomQuery(
+    appAtomRegistry,
+    filesEnvironment.list({ environmentId, input: { host, paths } }),
+    { refresh: true, reportFailure: false, reportDefect: false },
+  );
+}
+
+/** One folder's entries, for menus. `revision` re-reads it, as a workspace mutation id does */
+export function useFolderListing(
+  environmentId: EnvironmentId,
+  folder: FileRef,
+  revision: string | null,
+) {
+  const fileAccess = useFilesystemReadAccess(environmentId);
+  const atom = fileAccess.canReadFiles
+    ? filesEnvironment.list({ environmentId, input: { host: folder.host, paths: [folder.path] } })
+    : EMPTY_LIST_QUERY_ATOM;
+  const result = useAtomValue(
+    revisionedQuery(atom, fileAccess.canReadFiles ? revision : undefined),
+  );
+  const refreshAtom = useAtomRefresh(atom);
+  const listed = AsyncResult.getOrElse(result, () => null)?.folders[0] ?? null;
+  return {
+    folder: listed,
+    error: fileAccess.isPending
+      ? null
+      : fileAccess.canReadFiles
+        ? errorMessage(failureCause(result))
+        : (fileAccess.error ?? "This connection cannot read host files."),
+    isPending: fileAccess.isPending || result.waiting,
+    refresh: () => refreshAtom(),
+  };
+}
+
+const NAME_SEARCH_DEBOUNCE_MS = 120;
+
+/** Paths under `root` whose name matches `query` */
+export function useFileNameSearch(
+  environmentId: EnvironmentId,
+  root: FileRef,
+  rawQuery: string,
+  limit: number,
+) {
+  const query = rawQuery.trim().slice(0, 256);
+  const debouncedQuery = useDebouncedValue(query, NAME_SEARCH_DEBOUNCE_MS);
+  const fileAccess = useFilesystemReadAccess(environmentId);
+  const result = useEnvironmentQuery(
+    fileAccess.canReadFiles && debouncedQuery.length > 0
+      ? filesEnvironment.searchNames({
+          environmentId,
+          input: { host: root.host, root: root.path, query: debouncedQuery, limit },
+        })
+      : null,
+  );
+  return {
+    matches: result.data?.matches ?? [],
+    truncated: result.data?.truncated ?? false,
+    error: query.length === 0 ? null : result.error,
+    isPending: query !== debouncedQuery || (debouncedQuery.length > 0 && result.isPending),
+    refresh: result.refresh,
+  };
+}
+
+const CONTENT_SEARCH_DEBOUNCE_MS = 120;
+const CONTENT_SEARCH_LIMIT = 500;
+const CONTENT_SEARCH_QUERY_MAX_LENGTH = 256;
+
+/** Matching lines under `root`, with absolute paths */
+export function useFileContentSearch(
+  environmentId: EnvironmentId,
+  root: FileRef,
+  options: Pick<FilesSearchContentsInput, "query" | "caseSensitive" | "wholeWord" | "useRegex">,
+) {
+  const fileAccess = useFilesystemReadAccess(environmentId);
+  const { canReadFiles } = fileAccess;
+  const isCheckingAccess = fileAccess.isPending;
+  // Preserve query whitespace; trim only to detect blank input.
+  const { query } = options;
+  const hasQuery = query.trim().length > 0;
+  const queryTooLong = query.length > CONTENT_SEARCH_QUERY_MAX_LENGTH;
+  const debouncedQuery = useDebouncedValue(query, CONTENT_SEARCH_DEBOUNCE_MS);
+  const result = useEnvironmentQuery(
+    canReadFiles &&
+      hasQuery &&
+      !queryTooLong &&
+      debouncedQuery.trim().length > 0 &&
+      debouncedQuery.length <= CONTENT_SEARCH_QUERY_MAX_LENGTH
+      ? filesEnvironment.searchContents({
+          environmentId,
+          input: {
+            host: root.host,
+            root: root.path,
+            query: debouncedQuery,
+            limit: CONTENT_SEARCH_LIMIT,
+            caseSensitive: options.caseSensitive,
+            wholeWord: options.wholeWord,
+            useRegex: options.useRegex,
+          },
+        })
+      : null,
+  );
+  return {
+    canReadFiles,
+    isCheckingAccess,
+    matches: result.data?.matches ?? [],
+    error: isCheckingAccess
+      ? null
+      : !canReadFiles
+        ? (fileAccess.error ?? "This connection cannot search host files.")
+        : queryTooLong
+          ? `Search is limited to ${CONTENT_SEARCH_QUERY_MAX_LENGTH} characters.`
+          : result.error,
+    isPending:
+      isCheckingAccess ||
+      (canReadFiles && hasQuery && !queryTooLong && (query !== debouncedQuery || result.isPending)),
+    hasQuery,
+    truncated: result.data?.truncated ?? false,
+    invalidRegex: options.useRegex && result.data?.regexFallbackError !== undefined,
+  };
+}
+
+/** The asset for a file's bytes. `download` serves any type, for viewers that read bytes */
+export function hostFileResource(
+  ref: FileRef,
+  download = false,
+): Extract<AssetResource, { _tag: "host-file" }> {
+  return {
+    _tag: "host-file",
+    host: ref.host,
+    path: ref.path,
+    ...(download ? { disposition: "attachment" as const } : {}),
+  };
+}
+
+export function t3ProjectFileRef(workspaceRoot: string): FileRef {
+  return { host: "local", path: joinFilePath(workspaceRoot, T3_PROJECT_FILE_NAME) };
+}
+
+/** `t3.json`'s text, following unsaved edits in the panel. A missing file has none */
+export function t3ProjectFileContents(
+  result: AsyncResult.AsyncResult<FilesReadResult, unknown>,
+  optimistic: FilesReadResult | null,
+): string | null {
+  const data = optimistic ?? AsyncResult.getOrElse(result, () => null);
+  return data && !data.truncated ? data.contents : null;
+}
+
+/** `t3.json` at a workspace root */
+export function useT3ProjectFileContents(
+  environmentId: EnvironmentId,
+  workspaceRoot: string | null,
+) {
+  const fileAccess = useFilesystemReadAccess(environmentId);
+  const ref = workspaceRoot === null ? null : t3ProjectFileRef(workspaceRoot);
+  const result = useAtomValue(
+    ref !== null && fileAccess.canReadFiles
+      ? fileQueryAtom(environmentId, ref)
+      : EMPTY_FILE_QUERY_ATOM,
+  );
+  const optimistic = useAtomValue(
+    ref === null ? NO_OVERLAY_ATOM : optimisticFileAtom(environmentId, ref),
+  );
+  const contents = t3ProjectFileContents(result, optimistic?.data ?? null);
+  return {
+    contents,
+    isPending: ref !== null && contents === null && (fileAccess.isPending || result.waiting),
+  };
+}
+
+/** Re-reads on window focus, for files outside a workspace that no workspace mutation covers */
+export function useWindowFocusRefresh(enabled: boolean, refresh: () => void) {
+  const onFocus = useEffectEvent(refresh);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for the window regaining focus, when files outside a workspace may have changed
+  useEffect(() => {
+    if (!enabled) return;
+    const listener = () => onFocus();
+    window.addEventListener("focus", listener);
+    return () => window.removeEventListener("focus", listener);
+  }, [enabled]);
+}

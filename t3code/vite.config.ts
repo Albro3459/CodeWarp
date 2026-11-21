@@ -339,6 +339,16 @@ export default defineConfig({
         rules: { "t3code/no-sparkles-icon": "error" },
       },
       {
+        // Viewers that read files their own way would miss other hosts and save checks
+        files: [
+          "apps/web/src/components/files/**",
+          "apps/web/src/browser/openFileInPreview.ts",
+          "apps/web/src/components/media/MediaActions.tsx",
+        ],
+        excludeFiles: ["apps/web/src/components/files/**/*.test.{ts,tsx}"],
+        rules: { "t3code/no-direct-file-access": "error" },
+      },
+      {
         files: ["apps/web/**/*.test.{ts,tsx}"],
         rules: { "t3code/require-disposable-render": "error" },
       },

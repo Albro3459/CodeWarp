@@ -44,6 +44,13 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
     void this.persistLatest();
   }
 
+  /** Drops the draft without writing it, as when the user discards their edits */
+  reset(): void {
+    this.clearTimer();
+    this.confirmedRevision = this.latestRevision;
+    this.options.onPendingChange(false);
+  }
+
   dispose(): void {
     this.disposed = true;
     this.clearTimer();
@@ -78,7 +85,8 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
     const succeeded = result._tag === "Success";
     let confirmed = false;
     if (succeeded) {
-      this.confirmedRevision = revision;
+      // A reset while this write ran already moved past it
+      this.confirmedRevision = Math.max(this.confirmedRevision, revision);
       confirmed = this.options.onConfirmed(contents) !== false;
     }
 

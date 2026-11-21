@@ -181,17 +181,14 @@ function onMessage(event: MessageEvent) {
     }
     case "warp-open-file":
     case "warp-reveal-file": {
-      // The file surface shows nothing without a workspace, e.g. while the project loads
-      if (state.cwd === null) break;
       const target = warpFileTarget(message, state.cwd);
       if (target) state.openFile?.(target.path, target.line);
       break;
     }
     case "warp-open-settings-file": {
-      // One of the files the page reported with warp-ready, which the file surface edits through
-      // Warp's save route (warpSettingsFile.ts)
+      // One of the files the page reported with warp-ready, which saves through Warp's settings
       const { name, path } = message as { name?: unknown; path?: unknown };
-      if (state.cwd === null || typeof path !== "string") break;
+      if (typeof path !== "string") break;
       const fileName = warpSettingsFileNameOf(getWarpSettingsFiles(), path);
       if (fileName !== null && fileName === name) state.openFile?.(path, undefined);
       break;

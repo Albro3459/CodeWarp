@@ -24,18 +24,20 @@ vi.mock(import("~/state/session"), async (original) => {
     readEnvironmentScope: () => true,
   };
 });
-vi.mock(import("./projectFilesQueryState"), async (original) => ({
+// Reads would go through the connection runtime too
+vi.mock(import("./fileData"), async (original) => ({
   ...(await original()),
-  confirmProjectFileQueryData: () => true,
-  getUnsavedProjectFileQueryData: getUnsavedFile,
+  confirmFileQueryData: () => true,
+  getFileData: () => null,
+  getUnsavedFileContents: getUnsavedFile,
+  refreshFile: () => {},
 }));
 
-import { changeFileSaveSession, useFileSaveSession } from "./fileSaveSessions";
+import { changeFile, type FileSaveTarget, useFileSaveSession } from "./fileSaveSessions";
 
-const target = {
+const target: FileSaveTarget = {
   environmentId: EnvironmentId.make("file-save-sessions-browser"),
-  cwd: "/workspace",
-  relativePath: "README.md",
+  ref: { host: "local", path: "/workspace/README.md" },
 };
 const onPendingChange = vi.fn();
 
@@ -56,7 +58,7 @@ describe("file save sessions in React", () => {
     runAtomCommand.mockReset().mockImplementation(
       () =>
         new Promise((resolve) => {
-          finishWrite = () => resolve(AsyncResult.success(undefined));
+          finishWrite = () => resolve(AsyncResult.success({ version: "v2" }));
         }),
     );
     getUnsavedFile.mockReset().mockReturnValue(null);
@@ -68,8 +70,8 @@ describe("file save sessions in React", () => {
     );
     using _timers = fakeTimers();
     // An edit lands in the query cache, unconfirmed until its write settles.
-    getUnsavedFile.mockReturnValue({ contents: "draft" });
-    changeFileSaveSession(target, "draft");
+    getUnsavedFile.mockReturnValue("draft");
+    changeFile(target, "draft", "");
 
     await screen.rerender(
       <StrictMode>
@@ -83,9 +85,9 @@ describe("file save sessions in React", () => {
     expect(runAtomCommand.mock.calls.map(([, , request]) => request)).toEqual([
       {
         environmentId: target.environmentId,
-        input: { cwd: "/workspace", relativePath: "README.md", contents: "draft" },
+        input: { ref: target.ref, contents: "draft", expectedVersion: "" },
       },
     ]);
-    expect(onPendingChange).toHaveBeenLastCalledWith("README.md", false);
+    expect(onPendingChange).toHaveBeenLastCalledWith(target.ref, false);
   });
 });

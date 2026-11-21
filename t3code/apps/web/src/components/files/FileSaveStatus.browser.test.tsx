@@ -1,0 +1,141 @@
+import { useAtomValue } from "@effect/atom-react";
+
+import { fakeTimers, render } from "../../../test/render";
+import { type AuthSessionState, EnvironmentId, FilesError } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+
+const { runAtomCommand } = vi.hoisted(() => ({ runAtomCommand: vi.fn() }));
+vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
+  ...(await original()),
+  runAtomCommand: runAtomCommand as never,
+}));
+// The real session atom boots the connection runtime, whose endless discovery poll
+// would keep vi.runAllTimersAsync from ever draining once its timers are faked.
+vi.mock(import("~/state/session"), async (original) => {
+  const actual = await original();
+  const reactivity = await import("effect/reactivity");
+  const signedOut = reactivity.Atom.make(reactivity.AsyncResult.initial<AuthSessionState>());
+  return {
+    ...actual,
+    environmentSession: { ...actual.environmentSession, sessionStateAtom: () => signedOut },
+    readEnvironmentScope: () => true,
+  };
+});
+// Reads would go through the connection runtime too, so the file reads as "base" at v1
+vi.mock(import("~/state/files"), async () => {
+  const { AsyncResult: Result, Atom } = await import("effect/reactivity");
+  const read = Atom.make(
+    Result.success({
+      contents: "base",
+      version: "v1",
+      byteLength: 4,
+      truncated: false,
+      writable: true,
+    }),
+  );
+  const optimistic = Atom.family((_key: string) => Atom.make(null));
+  return {
+    filesEnvironment: {
+      read: () => read,
+      optimisticFile: (environmentId: string, ref: { host: string; path: string }) =>
+        optimistic(`${environmentId}:${ref.host}:${ref.path}`),
+      write: {},
+    },
+  } as never;
+});
+
+import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
+
+import { optimisticFileAtom } from "./fileData";
+import { changeFile, type FileSaveTarget, useFileSaveSession } from "./fileSaveSessions";
+import FileSaveStatus from "./FileSaveStatus";
+
+const conflict = () =>
+  AsyncResult.failure(
+    Cause.fail(new FilesError({ reason: "conflict", current: "theirs", version: "v2" })),
+  );
+
+// Shows the editor's text and version, as the panel does while the file is open
+function SavingEditor({ target }: { readonly target: FileSaveTarget }) {
+  useFileSaveSession(target, () => {});
+  const shown = useAtomValue(optimisticFileAtom(target.environmentId, target.ref))?.data;
+  return (
+    <>
+      <FileSaveStatus target={target} />
+      <span>{shown ? `${shown.contents}@${shown.version}` : "read"}</span>
+    </>
+  );
+}
+
+const Editor = ({ target }: { readonly target: FileSaveTarget }) => (
+  <AppAtomRegistryProvider>
+    <SavingEditor target={target} />
+  </AppAtomRegistryProvider>
+);
+
+async function editIntoConflict(path: string) {
+  const target: FileSaveTarget = {
+    environmentId: EnvironmentId.make("file-save-status-browser"),
+    ref: { host: "local", path },
+  };
+  runAtomCommand.mockReset().mockResolvedValueOnce(conflict());
+  return target;
+}
+
+const writes = () =>
+  runAtomCommand.mock.calls.map(([, , request]) => {
+    const { contents, expectedVersion } = request.input;
+    return { contents, expectedVersion };
+  });
+
+// Only the debounced saves run on fake timers: element assertions poll on real ones
+async function settleSaves(run: () => void) {
+  using _timers = fakeTimers();
+  run();
+  await vi.runAllTimersAsync();
+}
+
+const clickButton = (screen: { getByRole: typeof page.getByRole }, name: string) =>
+  settleSaves(() => (screen.getByRole("button", { name }).element() as HTMLElement).click());
+
+describe("FileSaveStatus", () => {
+  it("saves the edits over a file that changed, against the version the conflict found", async () => {
+    const target = await editIntoConflict("/repo/save-over.md");
+    await using screen = await render(<Editor target={target} />, { router: false }); // no routes involved
+    await settleSaves(() => changeFile(target, "mine", "base"));
+    await expect
+      .element(screen.getByText("Not saved: this file changed since you started editing."))
+      .toBeVisible();
+
+    runAtomCommand.mockResolvedValueOnce(AsyncResult.success({ version: "v3" }));
+    await clickButton(screen, "Save mine over it");
+
+    expect(writes()).toEqual([
+      { contents: "mine", expectedVersion: "v1" },
+      { contents: "mine", expectedVersion: "v2" },
+    ]);
+    await expect.element(screen.getByRole("status")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("mine@v3")).toBeVisible();
+
+    // The next edit chains onto the version the save reported
+    runAtomCommand.mockResolvedValueOnce(AsyncResult.success({ version: "v4" }));
+    await settleSaves(() => changeFile(target, "mine!", "mine"));
+    expect(writes().at(-1)).toEqual({ contents: "mine!", expectedVersion: "v3" });
+  });
+
+  it("drops the edits for the file's new text without writing again", async () => {
+    const target = await editIntoConflict("/repo/discard.md");
+    await using screen = await render(<Editor target={target} />, { router: false }); // no routes involved
+    await settleSaves(() => changeFile(target, "mine", "base"));
+    await expect.element(screen.getByRole("button", { name: "Discard my edits" })).toBeVisible();
+
+    await clickButton(screen, "Discard my edits");
+
+    expect(writes()).toEqual([{ contents: "mine", expectedVersion: "v1" }]);
+    await expect.element(screen.getByRole("status")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("theirs@v2")).toBeVisible();
+  });
+});

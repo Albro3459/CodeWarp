@@ -123,8 +123,8 @@ import {
 import SourceFilePreview from "./ReadOnlySourcePreview";
 import { resolveCenteredFileLineScrollTop } from "./fileLineReveal";
 import { DiffCommentAnnotation } from "../diffs/DiffCommentAnnotation";
-import { useWarpSettingsFile } from "../warp/warpSettingsFile";
-import WarpSettingsFileStatus from "../warp/WarpSettingsFileStatus";
+import FileSaveStatus from "./FileSaveStatus";
+import { joinHostPath } from "./filePath";
 import { projectFileCacheKey } from "./fileContentRevision";
 import {
   filePreviewReadErrorMessage,
@@ -135,8 +135,7 @@ import {
 } from "./filePreviewMode";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskList";
 import {
-  changeFileSaveSession,
-  type FileSaveSessions,
+  changeFile,
   useFileSaveSession,
 } from "./fileSaveSessions";
 import { revisionedQuery } from "~/state/revisionedQuery";
@@ -842,8 +841,6 @@ interface EditableFileSurfaceProps {
   wordWrap: boolean;
   onPostRender: FilePostRender;
   onPendingChange: (relativePath: string, pending: boolean) => void;
-  /** Saves the file somewhere other than the workspace */
-  saveSessions?: FileSaveSessions | undefined;
   onEditorChange: (editor: FileEditor | null) => void;
 }
 
@@ -864,7 +861,6 @@ function EditableFileSurface({
   wordWrap,
   onPostRender,
   onPendingChange,
-  saveSessions,
   onEditorChange,
 }: EditableFileSurfaceProps) {
   const messages = useMessages();
@@ -885,8 +881,8 @@ function EditableFileSurface({
   };
   const surfaceRef = useRef<HTMLDivElement>(null);
   const selectionFrameRef = useRef<number | null>(null);
-  const saveTarget = { environmentId, cwd, relativePath };
-  useFileSaveSession(saveTarget, onPendingChange, saveSessions);
+  const saveTarget = { environmentId, ref: { host: "local" as const, path: isHostPath(relativePath) ? relativePath : joinHostPath(cwd, relativePath) } };
+  useFileSaveSession(saveTarget, (_ref, pending) => onPendingChange(relativePath, pending));
   // Retain file identity for echoed editor changes; only external changes replace the editor's draft.
   const [externalFile, setExternalFile] = useState(() =>
     editableFileContents(environmentId, cwd, relativePath, contents),
@@ -918,8 +914,7 @@ function EditableFileSurface({
     setEditedContents(file.contents);
     setProjectFileQueryData(environmentId, cwd, relativePath, file.contents);
     const previous = editedContents ?? externalFile.contents;
-    if (saveSessions) saveSessions.change(saveTarget, file.contents, previous);
-    else changeFileSaveSession(saveTarget, file.contents);
+    changeFile(saveTarget, file.contents, previous);
     if (!nextLineAnnotations) return;
     const remapped = remapFileCommentAnnotations(nextLineAnnotations);
     // The editor hands back the array it was given until an edit moves an annotation.
@@ -1167,15 +1162,14 @@ function RenderedMarkdownSurface({
   | "revealRequestId"
   | "wordWrap"
   | "onPostRender"
-  | "saveSessions"
   | "onEditorChange"
 > & {
   threadRef: ScopedThreadRef;
   readOnly: boolean;
   workspaceMutationId: string | null;
 }) {
-  const saveTarget = { environmentId, cwd, relativePath };
-  useFileSaveSession(saveTarget, onPendingChange);
+  const saveTarget = { environmentId, ref: { host: "local" as const, path: isHostPath(relativePath) ? relativePath : joinHostPath(cwd, relativePath) } };
+  useFileSaveSession(saveTarget, (_ref, pending) => onPendingChange(relativePath, pending));
 
   return (
     <ScrollArea className="min-h-0 flex-1" onKeyDown={selectRenderedContentOnSelectAll}>
@@ -1195,7 +1189,7 @@ function RenderedMarkdownSurface({
                 const nextContents = setMarkdownTaskChecked(currentContents, markerOffset, checked);
                 if (nextContents === currentContents) return;
                 setProjectFileQueryData(environmentId, cwd, relativePath, nextContents);
-                changeFileSaveSession(saveTarget, nextContents);
+                changeFile(saveTarget, nextContents, currentContents);
               }
         }
       />
@@ -1285,11 +1279,6 @@ export default function FilePreviewPanel({
   const fileAccess = useFilesystemReadAccess(environmentId, m);
   const { canReadFiles } = fileAccess;
   const canWriteFiles = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
-  const warpSettingsFile = useWarpSettingsFile(
-    environmentId,
-    isHostFile && attachment === undefined ? relativePath : null,
-  );
-  const warpSettingsSaves = warpSettingsFile.saveSessions;
   const file = useProjectFileQuery(
     environmentId,
     cwd,
@@ -1640,11 +1629,8 @@ export default function FilePreviewPanel({
           <T>Read-only connection. Unsaved edits are kept until write access returns.</T>
         </div>
       ) : null}
-      {relativePath && (warpSettingsSaves || warpSettingsFile.isWaitingForWarp) ? (
-        <WarpSettingsFileStatus
-          target={{ environmentId, cwd, relativePath }}
-          isWaitingForWarp={warpSettingsFile.isWaitingForWarp}
-        />
+      {relativePath && !attachment ? (
+        <FileSaveStatus target={{ environmentId, ref: { host: "local", path: isHostPath(relativePath) ? relativePath : joinHostPath(cwd, relativePath) } }} />
       ) : null}
       {previewPath &&
       attachment === undefined &&
@@ -1827,7 +1813,7 @@ export default function FilePreviewPanel({
                 delimiter={tableDelimiter}
               />
             ) : file.data.truncated ||
-              (warpSettingsSaves === null && (isHostFile || !canWriteFiles)) ? (
+              !canWriteFiles ? (
               <SourceFilePreview
                 name={relativePath}
                 text={file.data.contents}
@@ -1850,7 +1836,6 @@ export default function FilePreviewPanel({
                   wordWrap={wordWrap}
                   onPostRender={onFilePostRender}
                   onPendingChange={onPendingChange}
-                  saveSessions={warpSettingsSaves ?? undefined}
                   onEditorChange={handleEditorChangeStable}
                 />
               </DiffWorkerPoolProvider>
