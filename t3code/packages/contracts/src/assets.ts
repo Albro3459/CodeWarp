@@ -6,6 +6,7 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
 } from "./chatAttachment.ts";
+import { FileHostId, FilePath } from "./files.ts";
 import { ProjectFaviconPath } from "./project.ts";
 import { ToolActivityNativeAppReference } from "./providerRuntime.ts";
 import { EnvironmentThemeId } from "./server.ts";
@@ -37,6 +38,13 @@ export const AssetResource = Schema.Union([
     disposition: Schema.optionalKey(Schema.Literal("attachment")),
     // Written relative to the thread's workspace, so only that host's file is meant.
     hostOnly: Schema.optionalKey(Schema.Literal(true)),
+  }),
+  // Any file on this machine or a Warp SSH host, as the file panel shows it.
+  Schema.TaggedStruct("host-file", {
+    host: FileHostId,
+    path: FilePath,
+    // Any type, as a download, for viewers that read the bytes themselves.
+    disposition: Schema.optionalKey(Schema.Literal("attachment")),
   }),
   Schema.TaggedStruct("draft-workspace-file", {
     cwd: TrimmedNonEmptyString.check(Schema.isMaxLength(ASSET_PATH_MAX_LENGTH)),
@@ -212,7 +220,9 @@ export class AssetPreviewTypeValidationError extends Schema.TaggedError<AssetPre
   },
 ) {
   override get message(): string {
-    return this.resource._tag === "media-file" || this.resource._tag === "draft-workspace-file"
+    return this.resource._tag === "media-file" ||
+      this.resource._tag === "draft-workspace-file" ||
+      this.resource._tag === "host-file"
       ? "Only images, videos, audio, HTML, and PDF files can be previewed."
       : "Only browser documents and images can be previewed.";
   }

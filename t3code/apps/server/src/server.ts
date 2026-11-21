@@ -143,6 +143,7 @@ import * as ProjectFaviconResolver from "./project/ProjectFaviconResolver.ts";
 import * as T3ProjectFileLoader from "./project/T3ProjectFileLoader.ts";
 import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
 import * as WorkspaceEntries from "./workspace/WorkspaceEntries.ts";
+import * as Files from "./files/Files.ts";
 import * as KnownWorkspaces from "./workspace/KnownWorkspaces.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
 import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
@@ -564,10 +565,18 @@ const layerWorkspaceFileSystem = WorkspaceFileSystem.layer.pipe(
   Layer.provide(layerKnownWorkspaces),
 );
 
+// Shares WarpSettings with its HTTP route by layer memoization, so both use one settings store.
+const layerFiles = Files.layer.pipe(
+  Layer.provide(layerWorkspaceEntries),
+  Layer.provide(layerWorkspaceFileSystem),
+  Layer.provide(WarpSettings.layer),
+);
+
 const layerWorkspace = Layer.mergeAll(
   WorkspacePaths.layer,
   layerWorkspaceEntries,
   layerWorkspaceFileSystem,
+  layerFiles,
 );
 
 const layerProjectFaviconResolver = ProjectFaviconResolver.layer.pipe(

@@ -1278,6 +1278,96 @@ describe("AssetAccess", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("serves host files exactly, and an HTML file's folder only below home", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fileSystem.realPath(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-asset-host-" }),
+      );
+      const outside = yield* fileSystem.realPath(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-asset-host-outside-" }),
+      );
+      const folder = path.join(root, "site");
+      yield* fileSystem.makeDirectory(path.join(folder, "css"), { recursive: true });
+      yield* fileSystem.writeFileString(path.join(folder, "index.html"), "<p>hi</p>");
+      yield* fileSystem.writeFileString(path.join(folder, "css/site.css"), "p {}");
+      yield* fileSystem.writeFileString(path.join(folder, ".env"), "SECRET=value");
+      yield* fileSystem.writeFileString(path.join(folder, "private.zip"), "zip");
+      yield* fileSystem.writeFileString(path.join(folder, "notes.txt"), "notes");
+      yield* fileSystem.writeFileString(path.join(outside, "leak.css"), "leak");
+      yield* fileSystem.writeFile(path.join(folder, "logo.png"), screenshotPng);
+      if (symlinksSupported) {
+        yield* fileSystem.symlink(path.join(outside, "leak.css"), path.join(folder, "leak.css"));
+      }
+      const tokenOf = (relativeUrl: string) => {
+        const suffix = relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
+        return suffix.slice(0, suffix.indexOf("/"));
+      };
+      const mint = (filePath: string, disposition?: "attachment") =>
+        issueAssetUrl({
+          resource: {
+            _tag: "host-file",
+            host: "local",
+            path: filePath,
+            ...(disposition ? { disposition } : {}),
+          },
+        });
+
+      const html = tokenOf((yield* mint(path.join(folder, "index.html"))).relativeUrl);
+      expect(yield* resolveAsset(html, "index.html")).toEqual({
+        kind: "file",
+        path: path.join(folder, "index.html"),
+      });
+      expect(yield* resolveAsset(html, "css/site.css")).toEqual({
+        kind: "file",
+        path: path.join(folder, "css/site.css"),
+      });
+      for (const refused of [
+        ".env",
+        "private.zip",
+        "notes.txt",
+        "../site/index.html",
+        "leak.css",
+      ]) {
+        expect(yield* resolveAsset(html, refused)).toBeNull();
+      }
+
+      // At home or above, the folder would cover every file under it
+      const atHome = yield* mint(path.join(folder, "index.html")).pipe(
+        Effect.provideService(HostProcess.HomeDirectory, folder),
+      );
+      expect(yield* resolveAsset(tokenOf(atHome.relativeUrl), "index.html")).toMatchObject({
+        kind: "file",
+        path: path.join(folder, "index.html"),
+      });
+      expect(yield* resolveAsset(tokenOf(atHome.relativeUrl), "css/site.css")).toBeNull();
+
+      const image = yield* mint(path.join(folder, "logo.png"));
+      expect(image.fileRevision).toBeDefined();
+      expect(yield* resolveAsset(tokenOf(image.relativeUrl), "logo.png")).toMatchObject({
+        kind: "file",
+        path: path.join(folder, "logo.png"),
+      });
+      expect(yield* resolveAsset(tokenOf(image.relativeUrl), "index.html")).toBeNull();
+
+      // Any type downloads, for viewers that read the bytes themselves
+      expect((yield* mint(path.join(folder, "notes.txt")).pipe(Effect.flip))._tag).toBe(
+        "AssetPreviewTypeValidationError",
+      );
+      const download = yield* mint(path.join(folder, "notes.txt"), "attachment");
+      expect(yield* resolveAsset(tokenOf(download.relativeUrl), "notes.txt")).toMatchObject({
+        kind: "file",
+        download: true,
+      });
+
+      const remote = yield* issueAssetUrl({
+        resource: { _tag: "host-file", host: "ssh-0123456789abcdef", path: "/etc/hosts" },
+      }).pipe(Effect.flip);
+      expect(remote._tag).toBe("AssetWorkspaceAssetNotFoundError");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("rejects workspace files outside the authorized root", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

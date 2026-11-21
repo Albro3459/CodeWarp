@@ -29,6 +29,8 @@ import {
   AuthTerminalReadScope,
   type AuthEnvironmentScope,
   EnvironmentAuthorizationError,
+  FileHostId,
+  isSshFileHost,
   RpcScopeAuthorization,
   WS_METHODS,
   WsRpcGroup,
@@ -174,6 +176,14 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.shellOpenInEditor]: AuthOrchestrationOperateScope,
   [WS_METHODS.filesystemBrowse]: AuthFilesystemReadScope,
   [WS_METHODS.filesystemGetMetadata]: AuthFilesystemReadScope,
+  // An SSH host also needs terminal:operate, from the payload below.
+  [WS_METHODS.filesHosts]: AuthTerminalOperateScope,
+  [WS_METHODS.filesList]: AuthFilesystemReadScope,
+  [WS_METHODS.filesStat]: AuthFilesystemReadScope,
+  [WS_METHODS.filesRead]: AuthFilesystemReadScope,
+  [WS_METHODS.filesWrite]: AuthFilesystemWriteScope,
+  [WS_METHODS.filesSearchNames]: AuthFilesystemReadScope,
+  [WS_METHODS.filesSearchContents]: AuthFilesystemReadScope,
   [WS_METHODS.agentSessionsScan]: AuthOrchestrationReadScope,
   [WS_METHODS.agentSessionsImport]: AuthOrchestrationOperateScope,
   [WS_METHODS.assetsCreateUrl]: AuthOrchestrationReadScope,
@@ -267,6 +277,24 @@ const requiredScopesForSettingsUpdate = (payload: unknown) => {
 
 const decodeProjectMutation = Schema.decodeUnknownSync(ProjectMutation);
 const decodeAssetCreateUrlInput = Schema.decodeUnknownSync(AssetCreateUrlInput);
+const decodeFilesHost = Schema.decodeUnknownSync(Schema.Struct({ host: FileHostId }));
+const decodeFilesRef = Schema.decodeUnknownSync(
+  Schema.Struct({ ref: Schema.Struct({ host: FileHostId }) }),
+);
+
+const FILES_READ_METHODS: ReadonlySet<string> = new Set([
+  WS_METHODS.filesList,
+  WS_METHODS.filesStat,
+  WS_METHODS.filesSearchNames,
+  WS_METHODS.filesSearchContents,
+]);
+
+/** Whatever reaches an SSH host can already run commands there through Warp's terminal */
+const withHostScopes = (
+  host: FileHostId,
+  scope: AuthEnvironmentScope,
+): ReadonlyArray<AuthEnvironmentScope> =>
+  isSshFileHost(host) ? [scope, AuthTerminalOperateScope] : [scope];
 
 /**
  * A queued edit that omits `attachments` keeps the queued ones, which a payload cannot show;
@@ -303,6 +331,8 @@ const requiredScopesForRpcCall = (
   }
   if (method === WS_METHODS.assetsCreateUrl) {
     const { resource } = decodeAssetCreateUrlInput(payload);
+    if (resource._tag === "host-file")
+      return withHostScopes(resource.host, AuthFilesystemReadScope);
     return [
       resource._tag === "workspace-file" ||
       resource._tag === "media-file" ||
@@ -321,6 +351,13 @@ const requiredScopesForRpcCall = (
     containsSecretReference(payload)
   ) {
     return [AuthSettingsWriteScope, AuthProvidersManageScope];
+  }
+  if (method === WS_METHODS.filesHosts) return [AuthTerminalOperateScope, AuthFilesystemReadScope];
+  if (FILES_READ_METHODS.has(method)) {
+    return withHostScopes(decodeFilesHost(payload).host, AuthFilesystemReadScope);
+  }
+  if (method === WS_METHODS.filesRead) {
+    return withHostScopes(decodeFilesRef(payload).ref.host, AuthFilesystemReadScope);
   }
   if (method === WS_METHODS.projectsMutate) {
     return requiredScopesForProjectMutation(decodeProjectMutation(payload));

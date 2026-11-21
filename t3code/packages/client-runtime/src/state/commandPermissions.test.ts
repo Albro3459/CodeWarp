@@ -10,12 +10,14 @@ import {
   AuthAccessReadScope,
   AuthAccessWriteScope,
   AuthEnvironmentMaintainScope,
+  AuthFilesystemWriteScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   AuthSourceControlWriteScope,
+  AuthTerminalOperateScope,
   ThreadId,
   EnvironmentId,
   ORCHESTRATION_V2_WS_METHODS,
@@ -348,6 +350,35 @@ it.effect(
       expect(registry.get(prepare.permissionAtom(env, input))).toBe(true);
       yield* prepare.authorize(registry, env, input);
     }),
+);
+
+it.effect("saving a file on an SSH host also needs terminal access", () =>
+  Effect.gen(function* () {
+    const registry = yield* setup;
+    const save = createCommandPermissions(runtime, WS_METHODS.filesWrite);
+    const input = (host: "local" | "ssh-0123456789abcdef") => ({
+      ref: { host, path: "/etc/hosts" },
+      contents: "",
+      expectedVersion: "v",
+    });
+    registry.set(
+      sessions(env),
+      AsyncResult.success({
+        ...grant(false),
+        scopes: [AuthFilesystemWriteScope],
+        permissions: [AuthFilesystemWriteScope],
+      }),
+    );
+    expect(registry.get(save.permissionAtom(env, input("local")))).toBe(true);
+    expect(registry.get(save.permissionAtom(env, input("ssh-0123456789abcdef")))).toBe(false);
+    expect(
+      yield* save.authorize(registry, env, input("ssh-0123456789abcdef")).pipe(Effect.flip),
+    ).toMatchObject({ requiredPermission: AuthTerminalOperateScope });
+    registry.set(sessions(env), AsyncResult.success(grant(false)));
+    expect(yield* save.authorize(registry, env, input("local")).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthFilesystemWriteScope,
+    });
+  }),
 );
 
 it.effect.each(["commit", "push", "commit_push", "create_pr", "commit_push_pr"] as const)(

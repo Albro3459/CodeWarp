@@ -147,6 +147,14 @@ const AssetClaimsSchema = Schema.Union([
     inode: Schema.String,
     expiresAt: Schema.Number,
   }),
+  // Files under the folder of an HTML file outside any workspace, for its relative CSS and images.
+  Schema.Struct({
+    version: Schema.Literal(1),
+    kind: Schema.Literal("host-file-folder"),
+    host: Schema.String,
+    folderPath: Schema.String,
+    expiresAt: Schema.Number,
+  }),
   Schema.Struct({
     version: Schema.Literal(1),
     kind: Schema.Literal("attachment"),
@@ -434,7 +442,8 @@ const finalizeAbsoluteMediaFileAsset = Effect.fn("AssetAccess.finalizeAbsoluteMe
       });
     }
     const download =
-      input.resource._tag === "media-file" && input.resource.disposition === "attachment";
+      (input.resource._tag === "media-file" || input.resource._tag === "host-file") &&
+      input.resource.disposition === "attachment";
     if (!download && hostPreviewMimeTypeFromExtension(path.extname(canonicalFile)) === null) {
       return yield* new AssetPreviewTypeValidationError({ resource: input.resource });
     }
@@ -625,6 +634,36 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
         expiresAt,
       });
       claims = finalized.claims;
+      fileName = finalized.fileName;
+      imageDimensions = finalized.imageDimensions;
+      fileRevision = finalized.fileRevision;
+      break;
+    }
+    case "host-file": {
+      // SSH hosts arrive with the SSH backend
+      if (input.resource.host !== "local") {
+        return yield* new AssetWorkspaceAssetNotFoundError({
+          resource: input.resource,
+          checkedPath: input.resource.path,
+        });
+      }
+      const finalized = yield* finalizeAbsoluteMediaFileAsset({
+        requestedPath: input.resource.path,
+        workspaceRoot: undefined,
+        resource: input.resource,
+        expiresAt,
+      });
+      const folderPath = path.dirname(finalized.claims.filePath);
+      const home = yield* fileSystem
+        .realPath(yield* HostProcess.HomeDirectory)
+        .pipe(Effect.orElseSucceed(() => "/"));
+      // A folder claim serves its files to anyone with the URL, so never the home folder or above.
+      claims =
+        !finalized.claims.download &&
+        /\.html?$/i.test(finalized.claims.filePath) &&
+        !isWithinRoot(path, home, folderPath)
+          ? { version: 1, kind: "host-file-folder", host: "local", folderPath, expiresAt }
+          : finalized.claims;
       fileName = finalized.fileName;
       imageDimensions = finalized.imageDimensions;
       fileRevision = finalized.fileRevision;
@@ -1103,6 +1142,20 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
       : null;
   }
   if (!isPreviewDependencyPath(decodedPath, path)) return null;
+  if (claims.kind === "host-file-folder") {
+    const folderFile = yield* resolveCanonicalFile(path.join(claims.folderPath, decodedPath)).pipe(
+      Effect.tapError((cause) =>
+        Effect.logError("Failed to resolve canonical asset path.", {
+          folderPath: claims.folderPath,
+          cause,
+        }),
+      ),
+      Effect.orElseSucceed(() => null),
+    );
+    return folderFile !== null && isWithinRoot(path, folderFile, claims.folderPath)
+      ? ({ kind: "file", path: folderFile } satisfies ResolvedAsset)
+      : null;
+  }
   const joinedRelativePath =
     claims.baseRelativePath === "." ? decodedPath : path.join(claims.baseRelativePath, decodedPath);
   const workspaceFile = yield* resolveCanonicalWorkspaceFileForRequest({
