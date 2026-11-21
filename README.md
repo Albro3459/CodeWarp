@@ -67,6 +67,14 @@ git fetch --depth 1 upstream-t3 refs/tags/v0.1.10:refs/upstream/t3code/v0.1.10
 git subtree merge --prefix=t3code --squash refs/upstream/t3code/v0.1.10
 ```
 
+Warp's UI strings have keys in T3's translation catalogs (`t3code/apps/web/src/i18n/translations/*.json`). When those files conflict, take upstream's copies and regenerate them, which adds the Warp keys back with English values:
+
+```sh
+git checkout --theirs -- t3code/apps/web/src/i18n/translations
+(cd t3code/apps/web && vp run i18n:generate)
+(cd t3code && vp run i18n:check)
+```
+
 Warp, to a newer upstream commit:
 
 ```sh
