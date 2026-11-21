@@ -1,8 +1,8 @@
-// Step 3 of docs/warp-surface-plan.md: a throwaway iframe of /api/warp/ dropped into the dev T3
-// page, kept apart from the surface so runs stay comparable with step 3's. Measures T3's own responsiveness (typing in the composer,
+// A throwaway iframe of /api/warp/ dropped into the dev T3 page, kept apart from the surface so
+// runs stay comparable with earlier ones. Measures T3's own responsiveness (typing in the composer,
 // switching threads) with no Warp, with an idle Warp and while Warp floods, and what a flooding
 // iframe costs while hidden the way the surface hides it, with and without the host page holding
-// its animation frames (decision 12). Usage:
+// its animation frames. Usage:
 //   node bench/embed.mjs
 // Never presses Enter in T3's composer, so no agent turn starts. It first closes the Warp surface
 // on the sidebar's first two threads, so T3 loads without Warp of its own
@@ -69,8 +69,8 @@ async function injectWarp(t3) {
   }, [os.homedir(), EMBED_URL]);
 }
 
-/** Hides the iframe as decision 2 does: keeps its size, moves it offscreen, no hit testing. With
- * `hold`, it also tells the page, which then holds Warp's animation frames (decision 12) */
+/** Hides the iframe the way the surface does: keeps its size, moves it offscreen, no hit testing.
+ * With `hold`, it also tells the page, which then holds Warp's animation frames */
 const setHidden = (t3, hidden, { hold = true } = {}) =>
   t3.page.evaluate(
     ([hidden, hold]) => {

@@ -1,5 +1,4 @@
-// Step 7 of docs/warp-surface-plan.md: Warp in T3 is only a terminal (done-when item 11). Drives
-// Warp in the dev T3 page and prints PASS or FAIL lines. Usage:
+// Warp in T3 is only a terminal. Drives Warp in the dev T3 page and prints PASS or FAIL lines. Usage:
 //   node bench/terminal.mjs [screenshot dir]
 // What only shows on Warp's canvas (the palette, the settings sidebar, the tab bar, the block menu,
 // the Warpify footer) goes to screenshots in the given folder, for a person to look at. Keep that

@@ -8,7 +8,7 @@ Warp as a surface in T3 Code. This repo holds the three codebases the work chang
 | `warp/` | Warp, the terminal app that builds to wasm | `warpdotdev/warp` at `f2ca97a`, with the 74 panelwarp patches and T3's changes on top | AGPL-3.0, some crates MIT |
 | `panelwarp/` | PTY host, page host and VS Code extension | `Albro3459/panelwarp`, branch `dev` (`05e2621`) | AGPL-3.0 |
 | `bench/` | Harness that measures Warp in a browser page | | |
-| `docs/` | Research and the Stage 1 and Stage 2 checkpoints | | |
+| `docs/` | Browser measurements, the panelwarp host contract and how T3 guards Warp's routes | | |
 
 Each folder keeps its own licence file. This project is not affiliated with Warp or T3.
 
@@ -16,7 +16,7 @@ Each folder keeps its own licence file. This project is not affiliated with Warp
 
 File paths inside `docs/` still point at the old separate checkouts.
 
-Stage 1 works locally. [Stage 2 checkpoint](docs/stage-2-checkpoint.md) records the custom-domain deployment, isolated validation and remaining operator checks.
+Warp in T3 works locally, and CodeLaunch serves the fork on a custom domain behind Cloudflare Access and T3 pairing. [docs/security.md](docs/security.md) covers how T3 keeps Warp's routes to the signed-in user.
 
 ## Remotes
 

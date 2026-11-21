@@ -316,7 +316,7 @@ export const leaseHeartbeat = Effect.fnUntraced(function* (
   );
 });
 
-// The page's lease (docs/thread-tabs-plan.md, "Lease"): its saved panes' shells stay while it's
+// The page's lease: its saved panes' shells stay while it's
 // open. Closed when a new daemon starts, so the page reconnects and sends its list there, and
 // when the browser goes silent (leaseHeartbeat)
 const leaseHandler = Effect.gen(function* () {

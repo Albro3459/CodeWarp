@@ -353,9 +353,8 @@ export const make = Effect.fn("WarpHost.make")(function* (
     }),
   ).pipe(Effect.withSpan("WarpHost.ensure"));
 
-  // The step after T3's own terminal cleanup on archive and delete, and the draft route
-  // (docs/thread-tabs-plan.md, "Archive and delete" and "Drafts"). `ensure` would start a daemon
-  // just to find nothing in it
+  // The step after T3's own terminal cleanup on archive and delete, and the draft route. `ensure`
+  // would start a daemon just to find nothing in it
   const closeThread = Effect.fn("WarpHost.closeThread")(function* (
     threadId: string,
     page?: string,

@@ -17,8 +17,7 @@
 // Lease: a page connects to ws://127.0.0.1:<ptyPort>/lease?[token=T] and sends {"panes": [...]},
 // every pane id in its saved layout, again after every save. A detached shell whose pane an open
 // lease lists has no timeout, so a page keeps the shells of its threads that have no socket. `{}`
-// is a keepalive. Each list is also sent on to the previous builds' PTY hosts (docs/thread-tabs-plan.md,
-// "Lease")
+// is a keepalive. Each list is also sent on to the previous builds' PTY hosts
 // Control: only T3's server connects to ws://127.0.0.1:<ptyPort>/control?token=T, never a page, and
 // never without the token. It sends {"closeThread": {"thread": key, "page"?: id}} and gets
 // {"closed": [pane, ...]} back once those shells have exited: every shell spawned or adopted with
@@ -26,8 +25,7 @@
 // (a discarded draft), and its page gets "thread_closed" after the shell's last output, then the
 // usual {"exited": code}. Previous builds get the same message, and their panes are in the answer.
 // A build from before `page` refuses it, so it closes nothing there. A page reattaching with `session=` to a shell that ended in the last
-// ENDED_SESSION_MS gets those last messages instead of a 404 (docs/thread-tabs-plan.md, "Archive
-// and delete")
+// ENDED_SESSION_MS gets those last messages instead of a 404
 // Adoption: shells outlive the page (daemon.js keeps this server running across VS Code window
 // reloads). When a reloaded page asks for a pane whose shell is still running and detached, it
 // gets that shell instead of a new one: {"adopt": {"session", "session_ids"}}, the shell's

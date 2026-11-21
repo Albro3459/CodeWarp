@@ -1,6 +1,6 @@
 # Warp in a browser page: first measurements
 
-Measured Nov 11, 2026 with the harness in [bench/](../bench/README.md). This is the measurement pass that [performance.md](performance.md) asked for before choosing an architecture.
+Measured Nov 11, 2026 with the harness in [bench/](../bench/README.md). It was the measurement pass taken before choosing an architecture.
 
 The page under test is the standalone host, `panelwarp/server.js` plus `panelwarp/media/host.html`, in one Chrome tab. T3 Code is not involved yet.
 
@@ -290,7 +290,7 @@ Hidden output costs CPU and battery. It does not cost responsiveness, because Wa
 
 ## What this changes in the plan
 
-The designs are in [per-thread-tabs.md](per-thread-tabs.md). The measurements add one fix in front of any prototype and change what eviction can do. Items 1, 5 and 6 are done, and item 3 has its first version. See [After the fixes](#after-the-fixes).
+The thread designs it names (D, E) came from early research notes that are no longer in the repo. The measurements add one fix in front of any prototype and change what eviction can do. Items 1, 5 and 6 are done, and item 3 has its first version. See [After the fixes](#after-the-fixes).
 
 1. **Fix the prompt refresh first.** It is a few lines in `warp/`. Without it, one runtime for all threads means every tab switch in one thread runs commands in every other thread's shells and leaks memory for each. Run `tabs`, `newtab` and `churn` again after the fix
 2. **CPU is not what limits the number of terminals.** Idle tabs are free and hidden output does not hurt typing. Keeping many threads' workspaces alive in one runtime, design D or E, is sound on that side

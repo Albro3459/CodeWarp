@@ -53,8 +53,8 @@
   <!-- T3 fills this in when it serves the page, from the environment's $SHELL -->
   <script type="application/json" id="warp-t3-config">__WARP_T3_CONFIG__</script>
   <script type="module">
-    // T3's host page for Warp, served at /api/warp/ on T3's own origin (docs/warp-surface-plan.md,
-    // decision 7). It shares localStorage with T3, so it only ever touches keys under `warp:`
+    // T3's host page for Warp, served at /api/warp/ on T3's own origin. It shares localStorage with
+    // T3, so it only ever touches keys under `warp:`
     const BUNDLE = '/api/warp/bundle';
     const STORAGE_PREFIX = 'warp:';
     const PTY_PREFIX = '#pty_url=';
@@ -146,7 +146,7 @@
     let blockFetch = null;
     // When the user clicks through threads, T3's route changes come 40-110 ms apart, too far apart
     // for Warp to keep only the last, and each new key starts a shell. So a new key waits until it
-    // has stayed the latest this long (docs/thread-tabs-plan.md, "Switching")
+    // has stayed the latest this long
     const NEW_THREAD_WAIT_MS = 300;
     // The key waiting, and its timer, which is null while T3 hides the frame
     let newThreadWait = null;
@@ -332,7 +332,7 @@
 
     // A hidden iframe still gets animation frames, and Warp builds and draws a frame in each one
     // it asks for (winit's RedrawRequested), so a shell flooding while hidden kept T3's main thread
-    // busy drawing for nobody (docs/warp-surface-plan.md, decision 12). warp.js calls
+    // busy drawing for nobody. warp.js calls
     // window.requestAnimationFrame by name, so while the parent says the frame is hidden the
     // callbacks wait here, and they all run on the first frame after it is shown again. Output is
     // still parsed while hidden
@@ -478,7 +478,7 @@
     })();
     wasmModule.catch(() => {}); // Reported by loadWarp
 
-    // Saved layout (decision 11). Warp reads its tabs once at startup, and its panes adopt their
+    // Saved layout. Warp reads its tabs once at startup, and its panes adopt their
     // running shells only under the same pane ids, so a reload keeps its shells only if it gets
     // back the layout this page last saved. Each browser tab keeps its layout under an id in
     // sessionStorage, which survives a reload and differs between tabs
@@ -596,7 +596,7 @@
       };
     }
 
-    // The lease (docs/thread-tabs-plan.md, "Lease"): while this page is open, the PTY host keeps
+    // The lease: while this page is open, the PTY host keeps
     // the shell of every pane in its saved layout, including threads with no socket. The list goes
     // again each time the lease opens, since Warp saves only when its layout changes
     let leasePanes = null;
@@ -871,7 +871,7 @@
       window.addEventListener(type, (e) => keyHolds.size && e.stopImmediatePropagation(), true);
     }
 
-    // Warp's settings (decision 10). settings.toml and keybindings.yaml on T3's server hold them,
+    // Warp's settings. settings.toml and keybindings.yaml on T3's server hold them,
     // and localStorage is this browser's working copy. The page gets them over its own socket,
     // which then carries changes both ways: Warp's writes go up, and changes from other tabs,
     // other browsers and edits to the files come down

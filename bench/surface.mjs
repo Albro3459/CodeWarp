@@ -1,4 +1,4 @@
-// Functional checks for the Warp surface in the T3 dev server (docs/warp-surface-plan.md, stage 1).
+// Functional checks for the Warp surface in the T3 dev server.
 // Each prints PASS or FAIL lines and exits non-zero if one fails. Usage:
 //   node bench/surface.mjs <check>
 // The dev server must run with T3CODE_WARP_BUNDLE_DIR and T3CODE_PANELWARP_DIR set, and the bench
@@ -742,7 +742,7 @@ const scenarios = {
     return { prompt: warp.prompt, marks, requests: requests.length, written };
   },
 
-  /** Step 4: done-when items 1 and 3 to 6, on the real surface in the dev T3 page. Needs two
+  /** W, keys, menus, hiding and surface switches on the real surface in the dev T3 page. Needs two
    * threads in the sidebar, ideally in different folders, with the first showing the launcher */
   async surface({ chrome }) {
     // With panel animations on, the panel clips Warp while it opens, closes and slides in, which
@@ -877,7 +877,7 @@ const scenarios = {
     }
   },
 
-  /** Warp tabs per thread, step 1 of docs/thread-tabs-plan.md: two threads in one folder each show
+  /** Warp tabs per thread: two threads in one folder each show
    * only their own tab and keep its shell, new panes carry their thread, and a thread in another
    * folder gets a tab there. Measures switch time between live threads, memory with 1 to 10 live
    * threads, and T3's main thread while a hidden thread floods. Needs two threads in one folder
@@ -887,7 +887,7 @@ const scenarios = {
     return threadsChecks(chrome);
   },
 
-  /** New threads wait 300 ms, from docs/thread-tabs-plan.md, "Switching": clicking through new
+  /** New threads wait 300 ms: clicking through new
    * threads starts a shell only for the last, a new thread gets its tab in its folder once the
    * wait ends, keys typed during the wait reach no shell, and a routed key still reaches T3. Needs
    * 9 threads Warp runs on in the sidebar. Every thread it visits shows Warp from then on */
@@ -895,7 +895,7 @@ const scenarios = {
     return waitsChecks(chrome);
   },
 
-  /** Step 2 of docs/thread-tabs-plan.md: reopen closed tab brings back only the shown thread's
+  /** Reopen closed tab brings back only the shown thread's
    * tabs, a shell that exits in a hidden thread closes its tab there and leaves the shown thread's
    * tabs and focus alone, and so does a split pane's. Needs 3 threads Warp runs on in the
    * sidebar */
@@ -912,7 +912,7 @@ const scenarios = {
     return bootFocusChecks(chrome);
   },
 
-  /** Step 3 of docs/thread-tabs-plan.md: the layout keeps every thread's tabs, and the page's
+  /** The layout keeps every thread's tabs, and the page's
    * lease keeps their shells. A reload brings back the shown thread right away and the others on
    * show, with the same shells, and threads not shown since keep theirs past the detach timeout. A
    * T3 restart with a thread that has no socket keeps its shell, closing the page ends them all
@@ -933,7 +933,7 @@ const scenarios = {
     return restoreChecks(chrome);
   },
 
-  /** Step 4 of docs/thread-tabs-plan.md: a seventh live thread unloads the one shown longest ago.
+  /** A seventh live thread unloads the one shown longest ago.
    * Its sockets close, nothing reconnects, and the host page sees it unloaded and still leases its
    * panes. Coming back takes over the same shell with no 1.5 s wait. Three cycles through 10
    * threads keep every thread's shell, and report wasm memory as threads unload and come back.
@@ -989,7 +989,7 @@ const scenarios = {
     return leaseClientChecks(chrome);
   },
 
-  /** Step 6 of docs/thread-tabs-plan.md, archive and delete in one page: the shown thread keeps its
+  /** Archive and delete in one page: the shown thread keeps its
    * dead tabs, starts no shell, keeps Cmd+T and drops its undo entries, and comes back after an
    * unarchive with one fresh tab. A tab split after the archive keeps only its new pane. A hidden
    * thread's set is deleted, and comes back fresh. A deleted thread's shells and blocks go. Other

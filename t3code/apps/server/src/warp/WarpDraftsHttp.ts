@@ -26,9 +26,9 @@ const decodeBody = Schema.decodeUnknownOption(
   ),
 );
 
-// POST /api/warp/drafts/<thread id>/close with {page}: a draft discarded in that browser tab
-// (docs/thread-tabs-plan.md, "Drafts"). A thread T3 knows, like a draft that was sent, is left to
-// archive and delete. 5xx tells the page to try again later
+// POST /api/warp/drafts/<thread id>/close with {page}: a draft discarded in that browser tab. A
+// thread T3 knows, like a draft that was sent, is left to archive and delete. 5xx tells the page
+// to try again later
 const closeHandler = Effect.gen(function* () {
   yield* authenticateMediaRequest(AuthTerminalOperateScope);
   const request = yield* HttpServerRequest.HttpServerRequest;
