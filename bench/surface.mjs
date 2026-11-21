@@ -1571,11 +1571,14 @@ async function sshLinksChecks(t3, warp, shot) {
     onSshHost(
       `mkdir -p ${SSH_DIR} && { chmod u+w ${SSH_DIR}/hello.txt 2>/dev/null; printf 'Hello, World\\n' > ${SSH_DIR}/hello.txt; } && chmod 664 ${SSH_DIR}/hello.txt`,
     );
+  // The Warp pane's ssh session while it's open, so a failed run still ends it
+  const session = { socket: null, typed: 0 };
   reset();
   try {
-    return await sshLinksSteps(t3, warp, shot);
+    return await sshLinksSteps(t3, warp, shot, session);
   } finally {
     try {
+      await endSshSession(t3, warp, session);
       reset();
     } finally {
       try {
@@ -1587,12 +1590,74 @@ async function sshLinksChecks(t3, warp, shot) {
   }
 }
 
+/** Runs `ssh <host>` in the focused pane and waits for the remote shell's first prompt after
+ * Warp's bootstrap, since keys typed before it never reach the remote shell. Records the pane in
+ * `session` first, so cleanup can end a session that never got ready */
+async function sshInFocusedPane(t3, warp, session) {
+  const { socket, typed } = await startInFocusedPane(t3, warp, `ssh ${SSH_HOST}`);
+  Object.assign(session, { socket, typed });
+  await waitRemoteReady(warp, session, 60000);
+}
+
+/** Waits for a Bootstrapped hook from the session's remote shell, then a prompt after it */
+async function waitRemoteReady(warp, { socket, typed }, timeout) {
+  const ready = await warp.frame.evaluate(
+    async ([i, typed, timeout]) => {
+      const started = performance.now();
+      for (;;) {
+        const hooks = window.__bench.sockets[i].hooks.filter((h) => h.t > typed && !h.inBand);
+        const bootstrapped = hooks.findIndex((h) => h.name === 'Bootstrapped');
+        if (bootstrapped >= 0 && hooks.slice(bootstrapped + 1).some((h) => h.name === 'Precmd')) return { ok: true };
+        if (performance.now() - started > timeout) return { ok: false, seen: hooks.map((h) => h.name) };
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    },
+    [socket, typed, timeout],
+  );
+  if (!ready.ok) {
+    throw new Error(`ssh ${SSH_HOST}: no remote prompt after Warp's bootstrap within ${timeout / 1000} s. Hooks since typing ssh: ${ready.seen.join(', ') || 'none'}`);
+  }
+  // Drawn, so the next keys go to the remote prompt
+  await nextFrames(warp);
+}
+
+/** Types `exit` in the session's pane and waits for the local prompt */
+async function exitSsh(t3, warp, session) {
+  const socket = await runInFocusedPane(t3, warp, 'exit');
+  if (socket !== session.socket) throw new Error(`exit ran on socket ${socket}, not the ssh session's ${session.socket}`);
+  session.socket = null;
+}
+
+/** Ends a Warp ssh session a failed run left open, so it doesn't stay connected after the page
+ * closes. Logs instead of throwing, to keep the run's own error */
+async function endSshSession(t3, warp, session) {
+  if (session.socket === null) return;
+  try {
+    // A session cut off while it bootstrapped takes no keys until it's done
+    await waitRemoteReady(warp, session, 30000).catch(() => {});
+    await t3.page.keyboard.press('Escape');
+    await warpTab(t3).click();
+    await sleep(700);
+    const box = await frameLocator(t3).boundingBox();
+    await t3.page.mouse.click(box.x + box.width / 2, box.y + box.height - 35);
+    await sleep(300);
+    await frameLocator(t3).focus();
+    // Clears a half-typed line or stops a command, so `exit` runs on its own
+    await t3.page.keyboard.press('Control+c');
+    await sleep(300);
+    await exitSsh(t3, warp, session);
+    console.log(`ssh: ended the session a failed run left open`);
+  } catch (error) {
+    console.error(`ssh: the Warp session to ${SSH_HOST} on socket ${session.socket} may still be connected: ${error.message}`);
+  }
+}
+
 /** Inside `ssh <host>`, Cmd+click opens the host's file by absolute and relative path, editable,
  * under its `user@hostname` label. An edit saves on the host, a change on the host behind an edit
  * is a conflict, the folder lists and opens its file, `..` reaches the host's `/`, and the host
  * picker lists the host. After `exit` the tab says the session ended and keeps unsaved edits, a
  * new session offers to take them, and their save there runs the conflict check */
-async function sshLinksSteps(t3, warp, shot) {
+async function sshLinksSteps(t3, warp, shot, session) {
   const { page } = t3;
   const file = `${SSH_DIR}/hello.txt`;
   const folderName = SSH_DIR.split('/').at(-1);
@@ -1654,7 +1719,7 @@ async function sshLinksSteps(t3, warp, shot) {
 
   console.log(`ssh: ${SSH_HOST}`);
   const expectedLabel = onSshHost('echo "$(id -un)@$(uname -n)"').trim();
-  await runInFocusedPane(t3, warp, `ssh ${SSH_HOST}`);
+  await sshInFocusedPane(t3, warp, session);
   await runInFocusedPane(t3, warp, `cd ${SSH_DIR}`);
   const results = { expectedLabel };
 
@@ -1749,7 +1814,7 @@ async function sshLinksSteps(t3, warp, shot) {
   });
   const refusedStatus = await saveStatus(t3);
   await backToWarp();
-  await runInFocusedPane(t3, warp, 'exit');
+  await exitSsh(t3, warp, session);
   // After the session ended, so nothing could save the edit through it
   onSshHost(`chmod 664 ${file}`);
   // Clicking back into T3's page gives its window the focus, which re-reads SSH files
@@ -1771,7 +1836,7 @@ async function sshLinksSteps(t3, warp, shot) {
   // A new session to the same user@hostname is offered, and nothing moves to it before the click
   await backToWarp();
   await openWarpTab(t3, warp);
-  await runInFocusedPane(t3, warp, `ssh ${SSH_HOST}`);
+  await sshInFocusedPane(t3, warp, session);
   await runInFocusedPane(t3, warp, `cd ${SSH_DIR}`);
   // Changed behind the kept edits, so their first save there has to be a conflict
   onSshHost(`printf 'Changed again on the host\\n' > ${file}`);
@@ -1813,7 +1878,7 @@ async function sshLinksSteps(t3, warp, shot) {
 
   // Back in the local shell, a local path resolves on this machine
   await backToWarp();
-  await runInFocusedPane(t3, warp, 'exit');
+  await exitSsh(t3, warp, session);
   const localFile = path.join(await frameCwd(warp), 'package.json');
   await printPath(t3, warp, 'package.json');
   const local = await hoverUntil(t3, warp, (answer) => !answer.remote && answer.result.some((r) => r?.absolutePath === localFile));
