@@ -132,13 +132,14 @@ import { DiffCommentAnnotation } from "../diffs/DiffCommentAnnotation";
 import { projectFileCacheKey } from "./fileContentRevision";
 import { isMarkdownPreviewFile } from "./filePreviewMode";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskList";
-import { changeFile, type FilePendingListener, useFileSaveSession } from "./fileSaveSessions";
+import { changeFile, useFileSaveSession } from "./fileSaveSessions";
 import FileSaveStatus from "./FileSaveStatus";
 import { revisionedQuery } from "~/state/revisionedQuery";
 import {
   fileQueryAtom,
   getFileData,
   hostFileResource,
+  refreshFile,
   useFileQuery,
   useWindowFocusRefresh,
 } from "./fileData";
@@ -167,7 +168,6 @@ interface FilePreviewPanelProps {
   onSearchInFolder: (folder: FileRef) => void;
   /** Retained descendant breadcrumb path after navigating up; see navigateFile. */
   folderTrail: string | undefined;
-  onPendingChange: FilePendingListener;
   selectedFilePending: boolean;
   workspaceMutationId: string | null;
 }
@@ -784,7 +784,6 @@ interface EditableFileSurfaceProps {
   revealRequestId: number;
   wordWrap: boolean;
   onPostRender: FilePostRender;
-  onPendingChange: FilePendingListener;
   onEditorChange: (editor: FileEditor | null) => void;
 }
 
@@ -804,7 +803,6 @@ function EditableFileSurface({
   revealRequestId,
   wordWrap,
   onPostRender,
-  onPendingChange,
   onEditorChange,
 }: EditableFileSurfaceProps) {
   const messages = useMessages();
@@ -826,7 +824,7 @@ function EditableFileSurface({
   const surfaceRef = useRef<HTMLDivElement>(null);
   const selectionFrameRef = useRef<number | null>(null);
   const saveTarget = { environmentId, ref: fileRef };
-  useFileSaveSession(saveTarget, onPendingChange);
+  useFileSaveSession(saveTarget);
   // Retain file identity for echoed editor changes; only external changes replace the editor's draft.
   const [externalFile, setExternalFile] = useState(() =>
     editableFileContents(environmentId, fileRef, name, contents),
@@ -1096,7 +1094,6 @@ function RenderedMarkdownSurface({
   threadRef,
   workspaceMutationId,
   readOnly,
-  onPendingChange,
 }: {
   environmentId: EnvironmentId;
   file: FileRef;
@@ -1105,10 +1102,9 @@ function RenderedMarkdownSurface({
   threadRef: ScopedThreadRef;
   readOnly: boolean;
   workspaceMutationId: string | null;
-  onPendingChange: FilePendingListener;
 }) {
   const saveTarget = { environmentId, ref: file };
-  useFileSaveSession(saveTarget, onPendingChange);
+  useFileSaveSession(saveTarget);
 
   return (
     <ScrollArea className="min-h-0 flex-1" onKeyDown={selectRenderedContentOnSelectAll}>
@@ -1173,7 +1169,6 @@ export default function FilePreviewPanel({
   onNavigateFolder,
   onSearchInFolder,
   folderTrail,
-  onPendingChange,
   selectedFilePending,
   workspaceMutationId,
 }: FilePreviewPanelProps) {
@@ -1392,12 +1387,23 @@ export default function FilePreviewPanel({
   useAtomMount(
     canReadFiles &&
       fileQuery !== null &&
-      // Skip mutation reads for media and documents; folders still detect conversion to files.
+      // A tab known to be a folder never reads; media and documents load through their assets.
+      // A link that read as a folder still re-reads, to see it become a file.
+      !knownFolder &&
       (isFolder || (!isMedia && !isPdf && !isDocument)) &&
       !selectedFilePending
       ? revisionedQuery(fileQuery, workspaceMutationId)
       : NO_FILE_REVISION_ATOM,
   );
+  // Strings, so the read runs once per file shown rather than per render's new ref
+  const outsideHost = canReadFiles && !insideWorkspace && !knownFolder ? fileRef?.host : undefined;
+  const outsidePath = outsideHost === undefined ? undefined : fileRef?.path;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a cached read of a file outside the workspace may predate a change no workspace mutation reported, as with Warp's settings
+  useEffect(() => {
+    if (outsideHost !== undefined && outsidePath !== undefined) {
+      refreshFile(environmentId, { host: outsideHost, path: outsidePath });
+    }
+  }, [environmentId, outsideHost, outsidePath]);
   // No workspace mutation covers a file outside the workspace
   useWindowFocusRefresh(
     canReadFiles &&
@@ -1703,7 +1709,6 @@ export default function FilePreviewPanel({
               contents={file.data.contents}
               workspaceMutationId={workspaceMutationId}
               readOnly={file.data.truncated || !canSave}
-              onPendingChange={onPendingChange}
             />
           ) : tableDelimiter && renderTable ? (
             <DelimitedTablePreview
@@ -1734,7 +1739,6 @@ export default function FilePreviewPanel({
                 revealRequestId={revealRequestId}
                 wordWrap={wordWrap}
                 onPostRender={onFilePostRender}
-                onPendingChange={onPendingChange}
                 onEditorChange={handleEditorChangeStable}
               />
             </DiffWorkerPoolProvider>

@@ -19,33 +19,49 @@ export function rebaseFilePath(path: string, from: string, to: string): string |
     return path.startsWith("/") ? null : (resolveFileTarget(path, to)?.path ?? null);
   }
   const relative = relativeFilePath(path, from);
-  return relative === null ? null : joinFilePath(to, relative);
+  if (relative === null) return null;
+  // A worktree inside the project: what's already in it stays
+  if (relativeFilePath(to, from) !== null && relativeFilePath(path, to) !== null) return null;
+  return joinFilePath(to, relative);
 }
 
-/** Moves local file tabs and their folder trails from the root they were opened under to `to` */
+/** Moves a local file tab and its folder trail from the root it was opened under to `to` */
+export function rebaseFileSurface(
+  surface: RightPanelSurface,
+  from: string,
+  to: string,
+): RightPanelSurface {
+  if (surface.kind !== "file" || surface.ref === undefined || surface.ref.host !== "local") {
+    return surface;
+  }
+  const path = rebaseFilePath(surface.ref.path, from, to);
+  const folderTrail =
+    surface.folderTrail === undefined ? undefined : rebaseFilePath(surface.folderTrail, from, to);
+  if (path === null && folderTrail == null) return surface;
+  const ref = { host: "local" as const, path: path ?? surface.ref.path };
+  const { folderTrail: _trail, ...rest } = surface;
+  return {
+    ...rest,
+    id: fileSurfaceId(ref),
+    ref,
+    ...(surface.folderTrail === undefined
+      ? {}
+      : { folderTrail: folderTrail ?? surface.folderTrail }),
+  };
+}
+
+/** Moves every local file tab, keeping the first of any that land on the same file */
 export function rebaseFileSurfaces(
   surfaces: readonly RightPanelSurface[],
   from: string,
   to: string,
 ): RightPanelSurface[] {
-  return surfaces.map((surface): RightPanelSurface => {
-    if (surface.kind !== "file" || surface.ref === undefined || surface.ref.host !== "local") {
-      return surface;
-    }
-    const path = rebaseFilePath(surface.ref.path, from, to);
-    const folderTrail =
-      surface.folderTrail === undefined ? undefined : rebaseFilePath(surface.folderTrail, from, to);
-    if (path === null && folderTrail == null) return surface;
-    const ref = { host: "local" as const, path: path ?? surface.ref.path };
-    const { folderTrail: _trail, ...rest } = surface;
-    return {
-      ...rest,
-      id: fileSurfaceId(ref),
-      ref,
-      ...(surface.folderTrail === undefined
-        ? {}
-        : { folderTrail: folderTrail ?? surface.folderTrail }),
-    };
+  const seen = new Set<string>();
+  return surfaces.flatMap((surface) => {
+    const moved = rebaseFileSurface(surface, from, to);
+    if (seen.has(moved.id)) return [];
+    seen.add(moved.id);
+    return [moved];
   });
 }
 

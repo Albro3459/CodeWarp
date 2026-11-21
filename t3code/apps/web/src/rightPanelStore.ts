@@ -20,6 +20,7 @@ import {
   fileSurfaceId,
   isRelativeFileSurface,
   legacyFileSurface,
+  rebaseFileSurface,
   rebaseFileSurfaces,
   RELATIVE_FILE_ROOT,
 } from "./components/files/fileSurfaces.logic";
@@ -1276,10 +1277,10 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           threadFileRoots.set(threadKey, root);
           return automaticUpdate(state, threadKey, (current) => {
             const from = current.fileRoot;
-            const rebased =
-              root === null || from === undefined || from === root
-                ? current.surfaces
-                : rebaseFileSurfaces(current.surfaces, from, root);
+            const moves = root !== null && from !== undefined && from !== root;
+            const rebased = moves
+              ? rebaseFileSurfaces(current.surfaces, from, root)
+              : current.surfaces;
             // Without a folder, paths saved relative to one can't open
             const surfaces =
               root === null
@@ -1292,15 +1293,15 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               : undefined;
             if (surfaces === current.surfaces && fileRoot === current.fileRoot) return current;
             const { fileRoot: _previous, ...rest } = current;
-            const activeIndex = current.surfaces.findIndex(
+            const active = current.surfaces.find(
               (surface) => surface.id === current.activeSurfaceId,
             );
+            const movedActiveId =
+              active && moves ? rebaseFileSurface(active, from, root).id : current.activeSurfaceId;
             const activeSurfaceId =
-              activeIndex < 0
-                ? current.activeSurfaceId
-                : (surfaces.find((surface) => surface === rebased[activeIndex])?.id ??
-                  surfaces.at(-1)?.id ??
-                  null);
+              active === undefined || surfaces.some((surface) => surface.id === movedActiveId)
+                ? movedActiveId
+                : (surfaces.at(-1)?.id ?? null);
             return {
               ...rest,
               ...(fileRoot === undefined ? {} : { fileRoot }),

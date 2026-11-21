@@ -16,6 +16,10 @@ describe("rebaseFilePath", () => {
     ["/repo-old/a.ts", "/repo", "/wt/feature", null],
     ["/etc/hosts", "/repo", "/wt/feature", null],
     ["/repo/~/a.ts", "/repo", "/wt", "/wt/~/a.ts"],
+    // A worktree inside the project: what's already in it stays
+    ["/repo/wt/a.ts", "/repo", "/repo/wt", null],
+    ["/repo/src/a.ts", "/repo", "/repo/wt", "/repo/wt/src/a.ts"],
+    ["/repo/wt/a.ts", "/repo/wt", "/repo", "/repo/a.ts"],
     // Saved before tabs held absolute paths
     ["src/a.ts", RELATIVE_FILE_ROOT, "/repo", "/repo/src/a.ts"],
     ["", RELATIVE_FILE_ROOT, "/repo", "/repo"],
@@ -68,6 +72,23 @@ describe("rebaseFileSurfaces", () => {
       surfaces[2],
       surfaces[3],
     ]);
+  });
+});
+
+describe("rebaseFileSurfaces duplicates", () => {
+  it("keeps one tab per file when a moved tab lands on one already open", () => {
+    const tab = (path: string): RightPanelSurface => ({
+      id: `file:local:${path}`,
+      kind: "file",
+      ref: { host: "local", path },
+      revealLine: null,
+      revealRequestId: 1,
+    });
+    expect(
+      rebaseFileSurfaces([tab("/wt/x"), tab("/repo/x"), tab("/wt/y")], "/wt", "/repo").map(
+        (surface) => surface.id,
+      ),
+    ).toEqual(["file:local:/repo/x", "file:local:/repo/y"]);
   });
 });
 

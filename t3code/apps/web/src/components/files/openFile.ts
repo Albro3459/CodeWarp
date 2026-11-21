@@ -1,7 +1,9 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 
-import { threadFileRoot, useRightPanelStore } from "~/rightPanelStore";
+import { selectThreadRightPanelState, threadFileRoot, useRightPanelStore } from "~/rightPanelStore";
 
+import { moveUnsavedFileEdits } from "./fileSaveSessions";
+import { rebaseFileSurface } from "./fileSurfaces.logic";
 import { resolveFileTarget } from "./openFile.logic";
 
 /**
@@ -19,4 +21,20 @@ export function openFile(threadRef: ScopedThreadRef, target: string, line?: numb
     ...(isFolder ? { isFolder } : {}),
   });
   return true;
+}
+
+/** Records the thread's folder, moving local tabs and their unsaved edits when it changes */
+export function followThreadFolder(threadRef: ScopedThreadRef, root: string | null): void {
+  const panels = useRightPanelStore.getState();
+  const { fileRoot, surfaces } = selectThreadRightPanelState(panels.byThreadKey, threadRef);
+  if (root !== null && fileRoot !== undefined && fileRoot !== root) {
+    for (const surface of surfaces) {
+      const moved = rebaseFileSurface(surface, fileRoot, root);
+      if (moved === surface || surface.kind !== "file" || moved.kind !== "file") continue;
+      if (surface.ref && moved.ref && moved.ref.path !== surface.ref.path) {
+        moveUnsavedFileEdits(threadRef.environmentId, surface.ref, moved.ref);
+      }
+    }
+  }
+  panels.reconcileFileSurfaces(threadRef, root);
 }

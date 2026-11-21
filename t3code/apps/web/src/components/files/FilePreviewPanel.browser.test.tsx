@@ -219,7 +219,6 @@ function filePreview(relativePath: string, workspaceMutationId: string | null = 
       onNavigateFolder={vi.fn()}
       onSearchInFolder={vi.fn()}
       folderTrail={undefined}
-      onPendingChange={vi.fn()}
       selectedFilePending={false}
       workspaceMutationId={workspaceMutationId}
     />

@@ -62,7 +62,6 @@ async function reloadRightPanelStore() {
 
 describe("rightPanelStore", () => {
   it("opens a hosted side chat's panel actions in its parent's panel until unhosted", () => {
-    const store = useRightPanelStore.getState();
     const unhost = hostRightPanel(refB, refA);
     openFile(refB, "src/app.ts");
     expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)?.id).toBe(
@@ -150,7 +149,6 @@ describe("rightPanelStore", () => {
   });
 
   it("does not save an incidental folder tab replacement when opening an existing file", () => {
-    const store = useRightPanelStore.getState();
     openFile(refA, "src/app.ts");
     openFile(refA, ".");
     openFile(refA, "src/app.ts");
@@ -1010,6 +1008,18 @@ describe("rightPanelStore", () => {
     const before = state();
     store.reconcileFileSurfaces(refA, "/worktrees/feature");
     expect(state()).toBe(before);
+  });
+
+  it("keeps the moved tab active when it lands on a tab already open", () => {
+    const store = useRightPanelStore.getState();
+    store.reconcileFileSurfaces(refA, "/repo/worktrees/feature");
+    store.openFileRef(refA, { host: "local", path: "/repo/x.ts" });
+    store.openFileRef(refA, { host: "local", path: "/repo/worktrees/feature/x.ts" });
+
+    store.reconcileFileSurfaces(refA, ROOT);
+    const state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(state.surfaces.map((surface) => surface.id)).toEqual(["file:local:/repo/x.ts"]);
+    expect(state.activeSurfaceId).toBe("file:local:/repo/x.ts");
   });
 
   it("keeps file tabs and attachments when the thread has no folder", () => {

@@ -39,10 +39,10 @@ export interface FileSaveTarget {
   readonly ref: FileRef;
 }
 
-export type FilePendingListener = (ref: FileRef, pending: boolean) => void;
-
 export interface FileSaveSessionDeps {
   readonly debounceMs: number;
+  /** A file has edits not yet saved, whichever surface made them */
+  readonly onPendingChange: (target: FileSaveTarget, pending: boolean) => void;
   readonly canPersist: (target: FileSaveTarget) => boolean;
   /** Calls `onWritable` each time the target environment regains write access. */
   readonly subscribeWritable: (target: FileSaveTarget, onWritable: () => void) => () => void;
@@ -57,8 +57,6 @@ export interface FileSaveSessionDeps {
 interface FileSaveSession {
   readonly target: FileSaveTarget;
   readonly coordinator: FileSaveCoordinator;
-  /** Lease count per listener; surfaces may share one listener. */
-  readonly listeners: Map<FilePendingListener, number>;
   readonly unsubscribeWritable: () => void;
   leases: number;
   /** The last release flushed, and the session stays open until that settles. */
@@ -84,15 +82,10 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
   };
 
   const create = (key: string, target: FileSaveTarget): FileSaveSession => {
-    const listeners = new Map<FilePendingListener, number>();
     const coordinator: FileSaveCoordinator = new FileSaveCoordinator({
       debounceMs: deps.debounceMs,
       canPersist: () => deps.canPersist(target),
-      // The last surface's listeners outlive it: a flush that settles after
-      // the session is released still has to clear the pending marker.
-      onPendingChange: (pending) => {
-        for (const listener of listeners.keys()) listener(target.ref, pending);
-      },
+      onPendingChange: (pending) => deps.onPendingChange(target, pending),
       persist: (contents) => deps.persist(target, contents),
       onConfirmed: (contents) => deps.confirm(target, contents),
       onSettled: () => {
@@ -111,7 +104,6 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
     const session: FileSaveSession = {
       target,
       coordinator,
-      listeners,
       unsubscribeWritable,
       leases: 0,
       flushingOnRelease: false,
@@ -119,29 +111,20 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
     return session;
   };
 
-  const acquire = (target: FileSaveTarget, onPendingChange: FilePendingListener): (() => void) => {
+  const acquire = (target: FileSaveTarget): (() => void) => {
     const key = fileSaveKey(target);
     const existing = sessions.get(key);
     const session = existing ?? create(key, target);
     sessions.set(key, session);
     session.leases += 1;
-    session.listeners.set(onPendingChange, (session.listeners.get(onPendingChange) ?? 0) + 1);
     if (!existing) recover(target, session.coordinator);
-    else if (session.coordinator.unconfirmedContents !== null) {
-      onPendingChange(target.ref, true);
-    }
 
     let released = false;
     return () => {
       if (released) return;
       released = true;
       session.leases -= 1;
-      if (session.leases > 0) {
-        const count = (session.listeners.get(onPendingChange) ?? 1) - 1;
-        if (count > 0) session.listeners.set(onPendingChange, count);
-        else session.listeners.delete(onPendingChange);
-        return;
-      }
+      if (session.leases > 0) return;
       session.flushingOnRelease = true;
       session.coordinator.flush();
     };
@@ -173,6 +156,12 @@ const edits = new Map<string, FileEdit>();
 const resolutions = new Map<string, number>();
 // The text of saves whose answer never came, one of which the file may hold
 const unanswered = new Map<string, ReadonlyArray<string>>();
+
+/** Files with edits not yet saved, by `fileSaveKey` */
+export const pendingFileSavesAtom = Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("pending-file-saves"),
+);
 
 /** Why the file's last save failed, until a later save or a way out of a conflict */
 export const fileSaveErrorAtom = Atom.family((key: string) =>
@@ -230,11 +219,12 @@ const persist = async (target: FileSaveTarget, contents: string) => {
   }
   const edit = edits.get(key);
   const version = edit?.version ?? getFileData(target.environmentId, target.ref)?.version ?? "";
-  // The file already holds its own text
+  const lost = unanswered.get(key) ?? [];
+  // The file already holds its own text, unless a save whose answer never came changed it
   const result =
-    edit?.base === contents
+    edit?.base === contents && lost.length === 0
       ? succeeded(edit.version)
-      : await putEdit(target, contents, version, unanswered.get(key) ?? []);
+      : await putEdit(target, contents, version, lost);
   if (result._tag === "Success") {
     updateEdit(key, { type: "saved", contents, version: result.value.version });
     setFileBaseVersion(target.environmentId, target.ref, result.value.version);
@@ -247,6 +237,15 @@ const persist = async (target: FileSaveTarget, contents: string) => {
 
 const fileSaveSessions = createFileSaveSessions({
   debounceMs: 500,
+  onPendingChange: (target, pending) => {
+    const key = fileSaveKey(target);
+    const current = appAtomRegistry.get(pendingFileSavesAtom);
+    if (current.has(key) === pending) return;
+    const next = new Set(current);
+    if (pending) next.add(key);
+    else next.delete(key);
+    appAtomRegistry.set(pendingFileSavesAtom, next);
+  },
   canPersist: ({ environmentId }) => readEnvironmentScope(environmentId, AuthFilesystemWriteScope),
   subscribeWritable: ({ environmentId }, onWritable) => {
     let writable = readEnvironmentScope(environmentId, AuthFilesystemWriteScope);
@@ -265,19 +264,13 @@ const fileSaveSessions = createFileSaveSessions({
 });
 
 /** Holds the file's save session while the surface is mounted; the last surface to leave flushes. */
-export function useFileSaveSession(target: FileSaveTarget, onPendingChange: FilePendingListener) {
+export function useFileSaveSession(target: FileSaveTarget) {
   const { environmentId, ref } = target;
   const { host, path } = ref;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the lease is a mount-scoped external resource; React runs every unmount cleanup before mount setups, so a surface switch flushes before the next surface recovers.
   useEffect(() => {
-    const release = fileSaveSessions.acquire(
-      { environmentId, ref: { host, path } },
-      onPendingChange,
-    );
-    // The read stays fresh for a while, and the file may have changed since, as Warp's settings do
-    refreshFile(environmentId, { host, path });
-    return release;
-  }, [environmentId, host, path, onPendingChange]);
+    return fileSaveSessions.acquire({ environmentId, ref: { host, path } });
+  }, [environmentId, host, path]);
 }
 
 /** Shows `contents` in the editor and saves them. `previous` is the text it showed before */
@@ -334,4 +327,28 @@ export function saveFileOver(
 /** Files open in a surface */
 export function openFileSaveTargets(): FileSaveTarget[] {
   return fileSaveSessions.openTargets();
+}
+
+/**
+ * Moves unsaved edits to where a moved tab now points, as on a worktree handoff, so they never
+ * land in the old place. They stay a draft on the version they started from, so the first save
+ * there runs the usual conflict check
+ */
+export function moveUnsavedFileEdits(environmentId: EnvironmentId, from: FileRef, to: FileRef) {
+  const contents = getUnsavedFileContents(environmentId, from);
+  if (contents === null) return;
+  const source = { environmentId, ref: from };
+  const sourceKey = fileSaveKey(source);
+  const edit = edits.get(sourceKey);
+  const version = edit?.version ?? getFileData(environmentId, from)?.version ?? "";
+  fileSaveSessions.reset(source);
+  edits.delete(sourceKey);
+  unanswered.delete(sourceKey);
+  clearFileQueryData(environmentId, from);
+  replaceFileQueryData(environmentId, to, contents, version);
+  edits.set(fileSaveKey({ environmentId, ref: to }), {
+    base: edit?.base ?? null,
+    version,
+    latest: contents,
+  });
 }

@@ -33,22 +33,29 @@ vi.mock(import("./fileData"), async (original) => ({
   refreshFile: () => {},
 }));
 
-import { changeFile, type FileSaveTarget, useFileSaveSession } from "./fileSaveSessions";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+
+import {
+  changeFile,
+  fileSaveKey,
+  type FileSaveTarget,
+  pendingFileSavesAtom,
+  useFileSaveSession,
+} from "./fileSaveSessions";
 
 const target: FileSaveTarget = {
   environmentId: EnvironmentId.make("file-save-sessions-browser"),
   ref: { host: "local", path: "/workspace/README.md" },
 };
-const onPendingChange = vi.fn();
 
 // The editor and rendered-markdown surfaces are different component types, so
 // switching between them unmounts one session holder and mounts another.
 function EditorSurface() {
-  useFileSaveSession({ ...target }, onPendingChange);
+  useFileSaveSession({ ...target });
   return <div>editor</div>;
 }
 function MarkdownSurface() {
-  useFileSaveSession({ ...target }, onPendingChange);
+  useFileSaveSession({ ...target });
   return <div>markdown</div>;
 }
 
@@ -88,6 +95,6 @@ describe("file save sessions in React", () => {
         input: { ref: target.ref, contents: "draft", expectedVersion: "" },
       },
     ]);
-    expect(onPendingChange).toHaveBeenLastCalledWith(target.ref, false);
+    expect(appAtomRegistry.get(pendingFileSavesAtom).has(fileSaveKey(target))).toBe(false);
   });
 });

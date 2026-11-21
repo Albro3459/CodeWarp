@@ -57,7 +57,7 @@ import { warpDisabledReason } from "./warp/warpSurface.logic";
 import { usePendingThreadRequests } from "./chat/usePendingThreadRequests";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
-import type { FileRef, UsageLimitSourceSnapshots } from "@t3tools/contracts";
+import type { UsageLimitSourceSnapshots } from "@t3tools/contracts";
 import { feedbackBannerItem } from "./chat/ComposerFeedback";
 import { freshSessionBannerItem } from "./chat/ComposerFreshSession";
 import { armFreshSession, disarmFreshSession, useFreshSessionArmed } from "./chat/freshSessionArms";
@@ -187,7 +187,8 @@ import {
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "../rightPanelStore";
-import { fileSurfaceId } from "./files/fileSurfaces.logic";
+import { fileSaveKey, pendingFileSavesAtom } from "./files/fileSaveSessions";
+import { followThreadFolder } from "./files/openFile";
 import { isPreviewSupportedInRuntime, useThreadPreviewState } from "../previewStateStore";
 import { previewRuntimeTabId } from "../browser/previewRuntimeTabId";
 import {
@@ -1202,28 +1203,22 @@ export default function ChatView(props: ChatViewProps) {
   const activeProjectKey = activeProject
     ? `${activeProject.environmentId}:${activeProject.workspaceRoot}`
     : null;
-  const [pendingFileSurfaceIdsByThread, setPendingFileSurfaceIdsByThread] = useState<
-    ReadonlyMap<string, ReadonlySet<string>>
-  >(() => new Map());
-  const pendingFileSurfaceIds = activeThreadKey
-    ? (pendingFileSurfaceIdsByThread.get(activeThreadKey) ?? EMPTY_PENDING_FILE_SURFACE_IDS)
-    : EMPTY_PENDING_FILE_SURFACE_IDS;
-  const handleFilePendingChange = (file: FileRef, pending: boolean) => {
-    if (!activeThreadKey) return;
-    const surfaceId = fileSurfaceId(file);
-    setPendingFileSurfaceIdsByThread((currentByThread) => {
-      const current = currentByThread.get(activeThreadKey) ?? EMPTY_PENDING_FILE_SURFACE_IDS;
-      if (current.has(surfaceId) === pending) return currentByThread;
-      const next = new Set(current);
-      if (pending) next.add(surfaceId);
-      else next.delete(surfaceId);
-      const nextByThread = new Map(currentByThread);
-      if (next.size === 0) nextByThread.delete(activeThreadKey);
-      else nextByThread.set(activeThreadKey, next);
-      return nextByThread;
-    });
-  };
-  const handleFilePendingChangeStable = useStableCallback(handleFilePendingChange);
+  // Save sessions are per file, so a save that settles after a thread switch still clears its tab
+  const pendingFileSaves = useAtomValue(pendingFileSavesAtom);
+  const pendingFileSurfaceIds =
+    activeThreadRef && pendingFileSaves.size > 0
+      ? new Set(
+          rightPanelState.surfaces.flatMap((surface) =>
+            surface.kind === "file" &&
+            surface.ref !== undefined &&
+            pendingFileSaves.has(
+              fileSaveKey({ environmentId: activeThreadRef.environmentId, ref: surface.ref }),
+            )
+              ? [surface.id]
+              : [],
+          ),
+        )
+      : EMPTY_PENDING_FILE_SURFACE_IDS;
   const configuredPreviewUrls = getConfiguredPreviewUrls(activeProjectScripts);
 
   const activeFileRoot = activeThread?.worktreePath ?? activeProject?.workspaceRoot ?? null;
@@ -1231,7 +1226,7 @@ export default function ChatView(props: ChatViewProps) {
   useEffect(() => {
     if (!activeThreadRef || (activeFileRoot === null && !activeEnvironmentBootstrapComplete))
       return;
-    useRightPanelStore.getState().reconcileFileSurfaces(activeThreadRef, activeFileRoot);
+    followThreadFolder(activeThreadRef, activeFileRoot);
   }, [activeEnvironmentBootstrapComplete, activeFileRoot, activeThreadRef]);
 
   const warpUnavailableReason = warpDisabledReason(
@@ -3365,7 +3360,6 @@ export default function ChatView(props: ChatViewProps) {
         workspaceRoot: activeWorkspaceRoot,
         availableEditors,
         pendingSurfaceIds: pendingFileSurfaceIds,
-        onPendingChange: handleFilePendingChangeStable,
       }}
     />
   ) : null;

@@ -3,7 +3,6 @@ import type {
   EditorId,
   EnvironmentId,
   IssueTrackerKind,
-  FileRef,
   PreviewAnnotationPayload,
   ProjectId,
   ResolvedKeybindingsConfig,
@@ -60,7 +59,6 @@ interface RightPanelFileProps {
   readonly workspaceRoot: string | undefined;
   readonly availableEditors: ReadonlyArray<EditorId>;
   readonly pendingSurfaceIds: ReadonlySet<string>;
-  readonly onPendingChange: (file: FileRef, pending: boolean) => void;
 }
 
 export function RightPanelSurfaceContent(props: {
@@ -285,13 +283,11 @@ export function RightPanelSurfaceContent(props: {
             revealRequestId={surface.revealRequestId}
             onOpenFile={(file) => useRightPanelStore.getState().openFileRef(threadRef, file)}
             onNavigateFolder={(folder, folderTrail, keepSource) =>
-              useRightPanelStore
-                .getState()
-                .navigateFile(threadRef, surface.id, folder, {
-                  isFolder: true,
-                  folderTrail,
-                  keepSource,
-                })
+              useRightPanelStore.getState().navigateFile(threadRef, surface.id, folder, {
+                isFolder: true,
+                folderTrail,
+                keepSource,
+              })
             }
             onSearchInFolder={(folder) =>
               dispatchCommandPalette({
@@ -300,7 +296,6 @@ export function RightPanelSurfaceContent(props: {
               })
             }
             folderTrail={surface.folderTrail}
-            onPendingChange={files.onPendingChange}
             selectedFilePending={files.pendingSurfaceIds.has(surface.id)}
             workspaceMutationId={props.workspaceMutationId}
           />

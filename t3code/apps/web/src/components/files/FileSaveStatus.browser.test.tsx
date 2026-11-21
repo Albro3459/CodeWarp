@@ -47,10 +47,17 @@ vi.mock(import("~/state/files"), async () => {
   } as never;
 });
 
-import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
+import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
 
 import { optimisticFileAtom } from "./fileData";
-import { changeFile, type FileSaveTarget, useFileSaveSession } from "./fileSaveSessions";
+import {
+  changeFile,
+  fileSaveKey,
+  type FileSaveTarget,
+  moveUnsavedFileEdits,
+  pendingFileSavesAtom,
+  useFileSaveSession,
+} from "./fileSaveSessions";
 import FileSaveStatus from "./FileSaveStatus";
 
 const conflict = () =>
@@ -60,7 +67,7 @@ const conflict = () =>
 
 // Shows the editor's text and version, as the panel does while the file is open
 function SavingEditor({ target }: { readonly target: FileSaveTarget }) {
-  useFileSaveSession(target, () => {});
+  useFileSaveSession(target);
   const shown = useAtomValue(optimisticFileAtom(target.environmentId, target.ref))?.data;
   return (
     <>
@@ -137,5 +144,71 @@ describe("FileSaveStatus", () => {
     expect(writes()).toEqual([{ contents: "mine", expectedVersion: "v1" }]);
     await expect.element(screen.getByRole("status")).not.toBeInTheDocument();
     await expect.element(screen.getByText("theirs@v2")).toBeVisible();
+  });
+
+  it("writes a revert to the read's text when an unanswered save may have landed", async () => {
+    const target: FileSaveTarget = {
+      environmentId: EnvironmentId.make("file-save-status-browser"),
+      ref: { host: "local", path: "/repo/lost-answer.md" },
+    };
+    runAtomCommand
+      .mockReset()
+      // The save of "edited" lands as v2, but its answer never comes back
+      .mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Socket closed"))))
+      .mockResolvedValueOnce(
+        AsyncResult.failure(
+          Cause.fail(new FilesError({ reason: "conflict", current: "edited", version: "v2" })),
+        ),
+      )
+      .mockResolvedValueOnce(AsyncResult.success({ version: "v3" }));
+    await using _screen = await render(<Editor target={target} />, { router: false }); // no routes involved
+    await settleSaves(() => changeFile(target, "edited", "base"));
+    // Back to the text the file had when read
+    await settleSaves(() => changeFile(target, "base", "edited"));
+
+    expect(writes()).toEqual([
+      { contents: "edited", expectedVersion: "v1" },
+      { contents: "base", expectedVersion: "v1" },
+      { contents: "base", expectedVersion: "v2" },
+    ]);
+  });
+
+  // ChatView shows pending files of whichever thread is open, so pending belongs to the file
+  it("clears a file's pending mark when its save settles after the editor closed", async () => {
+    const target: FileSaveTarget = {
+      environmentId: EnvironmentId.make("file-save-status-browser"),
+      ref: { host: "local", path: "/repo/closed-editor.md" },
+    };
+    const key = fileSaveKey(target);
+    runAtomCommand.mockReset().mockResolvedValueOnce(AsyncResult.success({ version: "v2" }));
+    {
+      await using _screen = await render(<Editor target={target} />, { router: false }); // no routes involved
+      changeFile(target, "edited", "base");
+      expect(appAtomRegistry.get(pendingFileSavesAtom).has(key)).toBe(true);
+    }
+    await settleSaves(() => {});
+
+    expect(writes()).toEqual([{ contents: "edited", expectedVersion: "v1" }]);
+    expect(appAtomRegistry.get(pendingFileSavesAtom).has(key)).toBe(false);
+  });
+
+  it("moves unsaved edits to a moved tab's file as a draft on the version they started from", async () => {
+    const environmentId = EnvironmentId.make("file-save-status-browser");
+    const before: FileSaveTarget = { environmentId, ref: { host: "local", path: "/repo/wt/a.md" } };
+    const after: FileSaveTarget = { environmentId, ref: { host: "local", path: "/repo/a.md" } };
+    runAtomCommand.mockReset().mockResolvedValue(conflict());
+    await using screen = await render(<Editor target={before} />, { router: false }); // no routes involved
+    {
+      using _timers = fakeTimers();
+      changeFile(before, "mine", "base");
+      moveUnsavedFileEdits(environmentId, before.ref, after.ref);
+      await screen.rerender(<Editor target={after} />);
+      await vi.runAllTimersAsync();
+    }
+
+    expect(runAtomCommand.mock.calls.map(([, , request]) => request.input)).toEqual([
+      { ref: after.ref, contents: "mine", expectedVersion: "v1" },
+    ]);
+    await expect.element(screen.getByText("Discard my edits")).toBeVisible();
   });
 });
