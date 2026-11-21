@@ -46,6 +46,10 @@ const FLOOD = path.join(REPO, 'bench/flood.py');
 const SERVER_ENTRY = path.join(REPO, 't3code/apps/server/src/bin.ts');
 // What the dev server set T3CODE_WARP_DETACH_TIMEOUT_MS to, for the lease scenario
 const DETACH_TIMEOUT_MS = Number(process.env.BENCH_DETACH_TIMEOUT_MS || 60000);
+// The links scenario's SSH part runs only with a host, so a normal run never connects anywhere
+const SSH_HOST = process.env.BENCH_SSH_HOST || null;
+const SSH_DIR = process.env.BENCH_SSH_DIR || '/tmp/t3-ssh-links';
+if (!/^\/[\w./-]+$/.test(SSH_DIR)) throw new Error(`BENCH_SSH_DIR must be a plain absolute path: ${SSH_DIR}`);
 
 const checks = [];
 function expect(name, ok, detail) {
@@ -657,6 +661,20 @@ const recordFileLinks = (warp) =>
       links.opens.push(args);
       return open(...args);
     };
+    // Paths in a Warpified SSH session's output go to the remote hooks, marked `remote`
+    const resolveRemote = window.warpPanelResolveRemotePaths;
+    window.warpPanelResolveRemotePaths = async (remote, cwd, json) => {
+      const entry = { remote: JSON.parse(remote), cwd, candidates: JSON.parse(json), t: performance.now() };
+      links.resolves.push(entry);
+      try {
+        const answer = await resolveRemote(remote, cwd, json);
+        entry.result = JSON.parse(answer);
+        return answer;
+      } catch (error) {
+        entry.error = String(error);
+        throw error;
+      }
+    };
     const reveal = window.warpPanelRevealFile;
     window.warpPanelRevealFile = (...args) => {
       links.reveals.push(args);
@@ -677,6 +695,7 @@ const fileSurfaceState = (t3) =>
       tabs: tabs.map((tab) => tab.innerText.trim()),
       active: tabs.find((tab) => tab.getAttribute('data-active-tab') === 'true')?.innerText.trim() ?? null,
       crumbs: [...document.querySelectorAll('[data-file-crumb]')].filter(visible).map((crumb) => crumb.innerText.trim()),
+      current: [...document.querySelectorAll('[data-current-file-crumb=true]')].find(visible)?.innerText.trim() ?? null,
       views: views.length,
       lines: views.reduce((n, el) => n + el.shadowRoot.querySelectorAll('[data-line]').length, 0),
       editable: views.some((el) => el.shadowRoot.querySelector('[contenteditable=true]')),
@@ -1059,8 +1078,9 @@ const scenarios = {
   /** Cmd+click on a path in Warp's output opens it in T3's file surface: a workspace file editable
    * at its line, by relative and absolute path, a file outside the workspace read-only, a folder in
    * the folder view. A path that doesn't exist never resolves, a plain click opens nothing, and
-   * "Reveal in Explorer" opens the containing folder. Runs on a thread whose workspace has a
-   * package.json, and closes the panel's other tabs */
+   * "Reveal in Explorer" opens the containing folder. With BENCH_SSH_HOST, the same in an
+   * `ssh <host>` session (sshLinksSteps). Runs on a thread whose workspace has a package.json, and
+   * closes the panel's other tabs */
   async links({ chrome }) {
     const thread = await workspaceThread();
     const t3 = await openT3(chrome, thread.route);
@@ -1453,7 +1473,7 @@ async function linksChecks(t3, { cwd }) {
 
   // Every answer lists each candidate in order: what the file system says about it
   const { resolves } = await fileLinks(warp);
-  const answered = resolves.filter((e) => e.result);
+  const answered = resolves.filter((e) => e.result && !e.remote);
   const wrong = [];
   for (const entry of answered) {
     if (entry.result.length !== entry.candidates.length) wrong.push(`${entry.result.length} answers for ${entry.candidates.length}`);
@@ -1514,6 +1534,8 @@ async function linksChecks(t3, { cwd }) {
     expect('"Reveal in Explorer" on a link opens its folder', false, `${nested} never resolved`);
   }
 
+  if (SSH_HOST) results.ssh = await sshLinksChecks(t3, warp, shot);
+
   // Warp still runs commands
   await frameLocator(t3).focus();
   await runInFocusedPane(t3, warp, `echo links-done > ${OUT_DIR}/links-done.txt`);
@@ -1523,6 +1545,280 @@ async function linksChecks(t3, { cwd }) {
   await warpTabMenu(t3, 'close-others').catch(() => {});
   console.log(`screenshots:\n${shots.join('\n')}`);
   return { cwd, results, shots, resolves: resolves.length };
+}
+
+/** Runs `command` on BENCH_SSH_HOST over a connection of its own, kept open between calls so the
+ * checks don't open a new connection each time */
+const SSH_CONTROL = ['-o', 'ControlPath=/tmp/warp-bench-ssh-%C'];
+const onSshHost = (command) =>
+  execFileSync(
+    'ssh',
+    ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'ControlMaster=auto', '-o', 'ControlPersist=120', ...SSH_CONTROL, SSH_HOST, command],
+    { encoding: 'utf8' },
+  );
+/** Whether the host's copy of `file` includes `text`, checked at most twice a second */
+const sshFileHas = async (file, text) => {
+  await sleep(500);
+  return onSshHost(`cat ${file}`).includes(text);
+};
+
+/** The links scenario's SSH part, run only when BENCH_SSH_HOST names a host. Writes only in
+ * BENCH_SSH_DIR, lists the folders above it on the way to `/`, and leaves its hello.txt holding
+ * "Hello, World" */
+async function sshLinksChecks(t3, warp, shot) {
+  const reset = () =>
+    onSshHost(`mkdir -p ${SSH_DIR} && printf 'Hello, World\\n' > ${SSH_DIR}/hello.txt && chmod 664 ${SSH_DIR}/hello.txt`);
+  reset();
+  try {
+    return await sshLinksSteps(t3, warp, shot);
+  } finally {
+    reset();
+    try {
+      execFileSync('ssh', ['-O', 'exit', ...SSH_CONTROL, SSH_HOST], { stdio: 'ignore' });
+    } catch {
+      // The connection already closed
+    }
+  }
+}
+
+/** Inside `ssh <host>`, Cmd+click opens the host's file by absolute and relative path, editable,
+ * under its `user@hostname` label. An edit saves on the host, a change on the host behind an edit
+ * is a conflict, the folder lists and opens its file, `..` reaches the host's `/`, and the host
+ * picker lists the host. After `exit` the tab says the session ended and keeps unsaved edits, a
+ * new session offers to take them, and their save there runs the conflict check */
+async function sshLinksSteps(t3, warp, shot) {
+  const { page } = t3;
+  const file = `${SSH_DIR}/hello.txt`;
+  const folderName = SSH_DIR.split('/').at(-1);
+  // What the host page tells T3 to open, with the host id and label the server gave it
+  await page.evaluate(() => {
+    if (window.__remoteOpens) return;
+    window.__remoteOpens = [];
+    window.addEventListener('message', (e) => {
+      if (e.data?.type === 'warp-open-remote-file') window.__remoteOpens.push(e.data);
+    });
+  });
+  const remoteOpens = () => page.evaluate(() => window.__remoteOpens);
+  const alertText = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll('[role=alert]')].filter((el) => el.getClientRects().length > 0).map((el) => el.textContent.trim()).join(' '),
+    );
+  // The folder tree draws its rows in a shadow root, as paths relative to its folder
+  const treeRows = () =>
+    page.evaluate(() => {
+      const panel = [...document.querySelectorAll('[data-file-browser-panel]')].find((el) => el.getClientRects().length > 0);
+      if (!panel) return null;
+      return [...panel.querySelectorAll('*')]
+        .filter((el) => el.shadowRoot)
+        .flatMap((el) => [...el.shadowRoot.querySelectorAll('[data-item-path]')].map((row) => row.getAttribute('data-item-path').replace(/\/$/, '')));
+    });
+  const tab = (name) => page.locator('[data-right-panel-tab-list] [data-active-tab]', { hasText: name }).first();
+  const clickInput = async () => {
+    await page.keyboard.press('Escape');
+    const box = await frameLocator(t3).boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height - 35);
+    await sleep(300);
+  };
+  const backToWarp = async () => {
+    await warpTab(t3).click();
+    await sleep(700);
+    await clickInput();
+    await frameLocator(t3).focus();
+  };
+  /** Prints `text`, hovers it until the host answers `abs`, Cmd+clicks it, and waits for its tab */
+  const openRemote = async (name, text, abs, tabName) => {
+    await printPath(t3, warp, text);
+    const point = await hoverUntil(t3, warp, (answer) => answer.remote && answer.result.some((r) => r?.absolutePath === abs));
+    if (!point) {
+      await shot(`ssh-${name}-hover-failed`);
+      const asked = (await fileLinks(warp)).resolves.slice(-4);
+      return {
+        point,
+        sent: [],
+        asked: asked.map(({ remote, cwd, candidates, result, error }) => ({ remote: Boolean(remote), cwd, candidates, result, error })),
+      };
+    }
+    const before = (await remoteOpens()).length;
+    await cmdClick(t3, point);
+    const took = await within(10000, async () => (await fileSurfaceState(t3)).active === tabName);
+    await shot(`ssh-${name}`);
+    return { point, took, sent: (await remoteOpens()).slice(before) };
+  };
+  const hostText = () => JSON.stringify(onSshHost(`cat ${file}`));
+
+  console.log(`ssh: ${SSH_HOST}`);
+  const expectedLabel = onSshHost('echo "$(id -un)@$(uname -n)"').trim();
+  await runInFocusedPane(t3, warp, `ssh ${SSH_HOST}`);
+  await runInFocusedPane(t3, warp, `cd ${SSH_DIR}`);
+  const results = { expectedLabel };
+
+  // By absolute path, editable, showing the host's text under a label naming the host
+  const absolute = await openRemote('absolute', file, file, 'hello.txt');
+  const shownAbs = await within(10000, async () => sameText(await editorText(t3), 'Hello, World'));
+  const { host, label } = absolute.sent[0] ?? {};
+  const absState = await fileSurfaceState(t3);
+  expect('in ssh, Cmd+click on an absolute path opens the file on the host editable, under its user@hostname label',
+    absolute.took != null && shownAbs !== null && absState.editable && absolute.sent.length === 1 && absolute.sent[0].path === file &&
+      /^ssh-/.test(host) && label === expectedLabel && absState.crumbs[0] === `${label}:/`,
+    `sent ${JSON.stringify(absolute.sent)}, expected label ${expectedLabel}, crumbs ${absState.crumbs.join(' / ')}, editable ${absState.editable}, editor ${JSON.stringify(await editorText(t3))}`);
+  results.absolute = absolute;
+
+  // By a path relative to the remote folder
+  await backToWarp();
+  const relative = await openRemote('relative', 'hello.txt', file, 'hello.txt');
+  expect('in ssh, Cmd+click on a relative path opens it against the remote folder',
+    relative.took != null && relative.sent.length === 1 && relative.sent[0].path === file && relative.sent[0].host === host,
+    `sent ${JSON.stringify(relative.sent)}${relative.asked ? `, never resolved; last asked ${JSON.stringify(relative.asked)}` : ''}`);
+
+  // An edit saves on the host
+  await typeAtEnd(t3, 'Edited from T3');
+  const saved = await within(10000, () => sshFileHas(file, 'Edited from T3'));
+  expect('an edit saves to the file on the host', saved !== null && !(await saveStatus(t3)),
+    `host has ${hostText()}, status ${JSON.stringify(await saveStatus(t3))}`);
+
+  // A change on the host behind an edit is a conflict, and "Save mine over it" wins
+  onSshHost(`printf 'Changed on the host\\n' > ${file}`);
+  await typeAtEnd(t3, ' again');
+  const conflict = await within(10000, async () => (await saveStatus(t3))?.conflict);
+  await shot('ssh-conflict');
+  const keptHost = onSshHost(`cat ${file}`) === 'Changed on the host\n';
+  expect('a save over a change on the host shows the conflict banner and writes nothing', conflict !== null && keptHost,
+    `status ${JSON.stringify(await saveStatus(t3))}, host kept its change ${keptHost}`);
+  if (conflict !== null) {
+    await clickBanner(t3, 'Save mine over it');
+    const overwritten = await within(10000, () => sshFileHas(file, 'Edited from T3 again'));
+    expect('"Save mine over it" saves the edits over the host\'s change', overwritten !== null && !(await saveStatus(t3)),
+      `host has ${hostText()}`);
+  }
+
+  // The folder lists its entries from the host, and an entry opens
+  await backToWarp();
+  const folder = await openRemote('folder', SSH_DIR, SSH_DIR, folderName);
+  const listed = await within(10000, async () => (await treeRows())?.includes('hello.txt'));
+  const folderState = await fileSurfaceState(t3);
+  expect('Cmd+click on a folder on the host lists it in the folder view',
+    folder.took != null && listed !== null && folderState.views === 0 && folder.sent[0]?.host === host,
+    `sent ${JSON.stringify(folder.sent)}, rows ${JSON.stringify(await treeRows())}, ${folderState.views} file views`);
+  if (listed !== null) {
+    await page.locator('[data-file-browser-panel]:visible [data-item-path="hello.txt"]').first().click();
+    const opened = await within(10000, async () =>
+      (await fileSurfaceState(t3)).active === 'hello.txt' && (await editorText(t3))?.includes('Edited from T3 again'));
+    expect('an entry in the folder opens the file on the host', opened !== null, `editor ${JSON.stringify(await editorText(t3))}`);
+  }
+
+  // `..` climbs to the host's `/`, which the tab names after the host
+  await tab(folderName).click();
+  await sleep(500);
+  const parent = page.locator('[aria-label="Parent folder"]:visible');
+  for (let i = 0; i < 12 && (await fileSurfaceState(t3)).current !== `${label}:/` && (await parent.count()); i++) {
+    const from = (await fileSurfaceState(t3)).current;
+    await parent.click();
+    await within(10000, async () => (await fileSurfaceState(t3)).current !== from);
+  }
+  const atRoot = await within(10000, async () => (await treeRows())?.includes(SSH_DIR.split('/')[1]));
+  const rootState = await fileSurfaceState(t3);
+  await shot('ssh-root');
+  expect('`..` reaches `/` on the host, with no `..` row there',
+    rootState.current === `${label}:/` && rootState.active === label && atRoot !== null && (await parent.count()) === 0,
+    `current crumb ${rootState.current}, tab "${rootState.active}", rows ${JSON.stringify((await treeRows())?.slice(0, 12))}`);
+
+  // The host picker lists this machine and the session
+  await page.locator('[aria-label="Choose a machine"]:visible').first().click();
+  const picked = await within(10000, async () => (await page.getByRole('menuitem', { name: label, exact: true }).count()) > 0);
+  const machines = await page.getByRole('menuitem').allInnerTexts();
+  await shot('ssh-picker');
+  await page.keyboard.press('Escape');
+  expect('the host picker lists the SSH session by its label', picked !== null && machines.some((m) => m.trim() === 'This machine'),
+    `items ${JSON.stringify(machines.map((m) => m.trim()))}`);
+
+  // An edit the host refuses stays unsaved, and after `exit` a read says the session ended while
+  // the edit stays on screen
+  await tab('hello.txt').click();
+  await sleep(500);
+  onSshHost(`chmod a-w ${file}`);
+  await typeAtEnd(t3, ' kept');
+  const refused = await within(10000, async () => {
+    const status = await saveStatus(t3);
+    return status !== null && !status.conflict;
+  });
+  const refusedStatus = await saveStatus(t3);
+  await backToWarp();
+  await runInFocusedPane(t3, warp, 'exit');
+  // After the session ended, so nothing could save the edit through it
+  onSshHost(`chmod 664 ${file}`);
+  // Clicking back into T3's page gives its window the focus, which re-reads SSH files
+  await tab('hello.txt').click();
+  const endedText = `The SSH session to ${label} ended`;
+  let readVia = 'focus';
+  let ended = await within(10000, async () => (await alertText()).includes(endedText));
+  if (ended === null) {
+    readVia = 'refresh button';
+    await page.locator('[aria-label="Refresh workspace files"]:visible').first().click().catch(() => {});
+    ended = await within(10000, async () => (await alertText()).includes(endedText));
+  }
+  const keptEdits = (await editorText(t3))?.includes('again kept');
+  await shot('ssh-ended');
+  expect('after exit, a read says the SSH session ended and unsaved edits stay',
+    refused !== null && ended !== null && keptEdits && !onSshHost(`cat ${file}`).includes('kept'),
+    `refused ${JSON.stringify(refusedStatus)}, read by ${readVia}, alert ${JSON.stringify(await alertText())}, editor ${JSON.stringify(await editorText(t3))}, host has ${hostText()}`);
+
+  // A new session to the same user@hostname is offered, and nothing moves to it before the click
+  await backToWarp();
+  await openWarpTab(t3, warp);
+  await runInFocusedPane(t3, warp, `ssh ${SSH_HOST}`);
+  await runInFocusedPane(t3, warp, `cd ${SSH_DIR}`);
+  // Changed behind the kept edits, so their first save there has to be a conflict
+  onSshHost(`printf 'Changed again on the host\\n' > ${file}`);
+  const reopen = page.locator('[role=alert] button', { hasText: 'Open in the current session' });
+  let offered = null;
+  for (let attempt = 0; attempt < 2 && offered === null; attempt++) {
+    if (attempt > 0) await backToWarp();
+    await tab('hello.txt').click();
+    offered = await within(10000, () => reopen.isVisible());
+  }
+  await shot('ssh-offered');
+  const heldBack = onSshHost(`cat ${file}`) === 'Changed again on the host\n';
+  expect('a new ssh session offers "Open in the current session", and nothing saves before the click',
+    offered !== null && heldBack,
+    `offered ${offered !== null}, alert ${JSON.stringify(await alertText())}, host has ${hostText()}`);
+
+  // The edits move as a draft on their old version, so the save runs the conflict check there
+  if (offered !== null) {
+    await reopen.click();
+    let typed = false;
+    let reconflict = await within(5000, async () => (await saveStatus(t3))?.conflict);
+    if (reconflict === null && (await editorText(t3)) !== null) {
+      typed = true;
+      await typeAtEnd(t3, ' here');
+      reconflict = await within(10000, async () => (await saveStatus(t3))?.conflict);
+    }
+    await shot('ssh-reopen-conflict');
+    const stillHost = onSshHost(`cat ${file}`) === 'Changed again on the host\n';
+    expect('saving through the current session runs the conflict check',
+      reconflict !== null && stillHost && !(await alertText()).includes(endedText),
+      `${typed ? 'typed to save' : 'saved on its own'}, status ${JSON.stringify(await saveStatus(t3))}, alert ${JSON.stringify(await alertText())}, host has ${hostText()}`);
+    if (reconflict !== null) {
+      await clickBanner(t3, 'Save mine over it');
+      const savedOver = await within(10000, () => sshFileHas(file, 'again kept'));
+      expect('"Save mine over it" saves the kept edits through the current session', savedOver !== null && !(await saveStatus(t3)),
+        `host has ${hostText()}, status ${JSON.stringify(await saveStatus(t3))}`);
+    }
+  }
+
+  // Back in the local shell, a local path resolves on this machine
+  await backToWarp();
+  await runInFocusedPane(t3, warp, 'exit');
+  const localFile = path.join(await frameCwd(warp), 'package.json');
+  await printPath(t3, warp, 'package.json');
+  const local = await hoverUntil(t3, warp, (answer) => !answer.remote && answer.result.some((r) => r?.absolutePath === localFile));
+  expect('after exit, a local path resolves on this machine again', local !== null, localFile);
+  await clickInput();
+  // The tab the new session ran in
+  await assertWarpFocused(t3);
+  await page.keyboard.press('Meta+w');
+  await sleep(700);
+
+  return results;
 }
 
 /** Records, in Warp's frame, each call to the host's settings file openers */
