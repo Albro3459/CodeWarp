@@ -6,8 +6,10 @@ import {
 } from "@t3tools/contracts";
 import { type AtomCommandResult, executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
+import { msg } from "gt-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 
+import { m } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { usePrimaryEnvironmentId } from "~/state/environments";
 import {
@@ -121,7 +123,7 @@ const putFile = async (
     });
     return warpSettingsSaveResult(response.status, await response.text());
   } catch {
-    return saveFailed({ reason: "unanswered", message: "Couldn't reach the server." });
+    return saveFailed({ reason: "unanswered", message: m(msg("Couldn't reach the server.")) });
   }
 };
 
@@ -171,7 +173,7 @@ const sessions = createFileSaveSessions({
     const name = warpSettingsFileNameOf(getWarpSettingsFiles(), target.relativePath);
     const result =
       name === null
-        ? saveFailed({ reason: "failed", message: "Reload Warp to save this file." })
+        ? saveFailed({ reason: "failed", message: m(msg("Reload Warp to save this file.")) })
         : await putEdit(
             key,
             {
