@@ -1566,17 +1566,23 @@ const sshFileHas = async (file, text) => {
  * BENCH_SSH_DIR, lists the folders above it on the way to `/`, and leaves its hello.txt holding
  * "Hello, World" */
 async function sshLinksChecks(t3, warp, shot) {
+  // A run cut off after its `chmod a-w` leaves hello.txt read-only, so make it writable first
   const reset = () =>
-    onSshHost(`mkdir -p ${SSH_DIR} && printf 'Hello, World\\n' > ${SSH_DIR}/hello.txt && chmod 664 ${SSH_DIR}/hello.txt`);
+    onSshHost(
+      `mkdir -p ${SSH_DIR} && { chmod u+w ${SSH_DIR}/hello.txt 2>/dev/null; printf 'Hello, World\\n' > ${SSH_DIR}/hello.txt; } && chmod 664 ${SSH_DIR}/hello.txt`,
+    );
   reset();
   try {
     return await sshLinksSteps(t3, warp, shot);
   } finally {
-    reset();
     try {
-      execFileSync('ssh', ['-O', 'exit', ...SSH_CONTROL, SSH_HOST], { stdio: 'ignore' });
-    } catch {
-      // The connection already closed
+      reset();
+    } finally {
+      try {
+        execFileSync('ssh', ['-O', 'exit', ...SSH_CONTROL, SSH_HOST], { stdio: 'ignore' });
+      } catch {
+        // The connection already closed
+      }
     }
   }
 }
