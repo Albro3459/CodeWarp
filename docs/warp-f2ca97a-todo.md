@@ -6,15 +6,15 @@ Warp moves from `c75f182` (Oct 5) to `f2ca97a` (`f2ca97abb213e9484ea1c8ee3aea239
 
 What we get:
 
-- Less generated code: one spawn path for all entity types (#16789, -4.7% IR), menus compiled once (#16850, -3.1%), faster trait checks on `ServerApi` (#16787). Measured upstream on native builds only, so bench measures the wasm before and after
-- The Tab key behavior fix (#16529), which panelwarp carried as patch 0067
+- Less generated code: one spawn path for all entity types (warpdotdev/warp#16789, -4.7% IR), menus compiled once (warpdotdev/warp#16850, -3.1%), faster trait checks on `ServerApi` (warpdotdev/warp#16787). Measured upstream on native builds only, so bench measures the wasm before and after
+- The Tab key behavior fix (warpdotdev/warp#16529), which panelwarp carried as patch 0067
 - Everything else is AI, cloud agent, billing and CI work, plus security bumps (rustls, rustls-webpki, aws-smithy-json, zip, busboy, shell-quote) for crates and tools the wasm build doesn't use
 
 What breaks:
 
-- `ExitReason::ShellProcessExited` became `ShellProcessExited { status: ObservedExitStatus }` (#16148). The remote_tty event loop maps `HostControl::Exited(code)` to `ObservedExitStatus::Code(code)`. `TerminalModel::exit` now matches every `ExitReason`, so T3's `ThreadClosed` needs an arm there (`ObservedExitStatus::Unavailable`, like the other non-exit reasons)
-- `EventLoopMessage::ShutdownForReplacement` is new (#16539). Upstream's remote_tty ignores it, and ours does the same
-- `Input::has_pending_command` became `pending_command: Option<PendingCommand>` with a `has_pending_command()` method (#16808). The queued-command patches set `Some(PendingCommand::InputBuffer)`, which runs the buffer like before
+- `ExitReason::ShellProcessExited` became `ShellProcessExited { status: ObservedExitStatus }` (warpdotdev/warp#16148). The remote_tty event loop maps `HostControl::Exited(code)` to `ObservedExitStatus::Code(code)`. `TerminalModel::exit` now matches every `ExitReason`, so T3's `ThreadClosed` needs an arm there (`ObservedExitStatus::Unavailable`, like the other non-exit reasons)
+- `EventLoopMessage::ShutdownForReplacement` is new (warpdotdev/warp#16539). Upstream's remote_tty ignores it, and ours does the same
+- `Input::has_pending_command` became `pending_command: Option<PendingCommand>` with a `has_pending_command()` method (warpdotdev/warp#16808). The queued-command patches set `Some(PendingCommand::InputBuffer)`, which runs the buffer like before
 - `exit` now hands off to `finalize_exit` and holds back while a shell replacement is pending. That only happens in shared cloud agent sessions, so typing `exit` should still close the tab. Checked by hand below
 
 ## Working copies
@@ -44,7 +44,7 @@ Rust fixes go into `felkru-f2ca97a`, or into 0075 when only dev needs them, so t
 
 - [x] Clone Warp, rebuild both stacks from the patch files on `c75f182` and check their trees
 - [x] `git rebase --onto f2ca97a c75f182` a copy of `felkru-c75f182` into `felkru-f2ca97a`
-  - 0067 came out empty, since upstream has the same change as #16529, and rebase dropped it. 73 patches
+  - 0067 came out empty, since upstream has the same change as warpdotdev/warp#16529, and rebase dropped it. 73 patches
   - Conflicts in 5 patches: the remote_tty send loop and `encode` match (26, 28, 64) take each patch's code plus the `ShutdownForReplacement` arm, `settings/mod.rs` (51) keeps both modules in order, and `cli_agent_sessions` (58) keeps upstream's `NeedsInput` guard around the patch's status check
 - [x] Build: `./script/wasm/bundle --no-split --channel oss --profile wasm-fast --features remote_tty`. Two errors, both fixed in the patch that owns the code by amending it and cherry-picking the later patches back on (autosquash conflicts when a later patch rewrites the same lines)
   - `has_pending_command` in 20 and again in 43, which rewrote that code
@@ -126,14 +126,15 @@ Dev doesn't wait for felkru to merge. If felkru changes the PR, pull those chang
   - Bench `check`: 15/15 on both, numbers within noise
   - Bench `load`, two interleaved runs of each, median ms to the first usable prompt: cold 913 and 925 before, 906 and 918 after. Warm 890 and 887 before, 884 and 886 after. Wasm compile 104 to 108 on both. No change beyond noise
 - [x] Review, fix what's real. Approved, with README notes taken
-- [ ] Commit at checkpoints: the warp merge, the panelwarp pull, README and this TODO
+- [x] Commit at checkpoints: the warp merge, the panelwarp pull, README and this TODO
 
 ## 6. Ship
 
-- [ ] A reviewer approves the push and `gh pr create` commands and the PR text
-- [ ] Push `warp-upstream-update`, open the PR against `t3-0.1.11`
-- [ ] Link the felkru and t3-code-warp PRs to the thread
+- [x] A reviewer approves the push and `gh pr create` commands and the PR text
+  - #15 moved to `fc67eeb0` while this ran. Its new commits touch only `WarpHost`, the bench and docs and merge with this cleanly, so the branch stays on `218fd0eb`. The PR says so
+- [x] Push `warp-upstream-update`, open the PR against `t3-0.1.11`: #17
+- [x] Link the felkru and t3-code-warp PRs to the thread
 - [ ] The Warp clone, its target and the panelwarp worktree stay until the PRs merge
-- [ ] Tell the user: `vscode-panel` in `~/GitHub/warp` is still on `c75f182`. A `build-warp.sh` or `package.sh` run from new dev against that clone exports the old stack over `warp-patches/`
+- [x] Tell the user: `vscode-panel` in `~/GitHub/warp` is still on `c75f182`. A `build-warp.sh` or `package.sh` run from new dev against that clone exports the old stack over `warp-patches/`
 
 Done when the felkru PR is open, Albro dev has the new pin, VS Code runs the new fork build, and the t3-code-warp PR is open on top of #15.
