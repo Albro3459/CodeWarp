@@ -1,5 +1,12 @@
 import { DEFAULT_THEMES, preloadHighlighter } from "@pierre/diffs";
-import { EnvironmentId, type FilesReadResult, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  type FileHost,
+  type FileRef,
+  FilesError,
+  type FilesReadResult,
+  ThreadId,
+} from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { StrictMode, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -16,6 +23,9 @@ import {
 const state = vi.hoisted(() => ({
   file: null as FilesReadResult | null,
   optimistic: null as FilesReadResult | null,
+  readError: null as import("@t3tools/contracts").FilesError | null,
+  hosts: [] as FileHost[],
+  moveEdits: vi.fn(),
   writeFile: vi.fn(),
   assetUrl: { _tag: "Loading" } as import("~/assets/assetUrls").AssetUrlState,
   mintUrl: vi.fn<() => Promise<string | null>>(),
@@ -134,6 +144,20 @@ vi.mock(import("./FileBrowserPanel"), () => ({
     </div>
   ),
 }));
+vi.mock(import("./fileHosts"), async (original) => ({
+  ...(await original()),
+  useFileHosts: () => ({
+    canOperateTerminal: true,
+    hosts: state.hosts,
+    isPending: false,
+    error: null,
+    refresh: vi.fn(),
+  }),
+}));
+vi.mock(import("./fileSaveSessions"), async (original) => ({
+  ...(await original()),
+  moveUnsavedFileEdits: state.moveEdits,
+}));
 vi.mock(import("../DiffWorkerPoolProvider"), () => ({
   DiffWorkerPoolProvider: ({ children }: { children?: ReactNode }) => <>{children}</>,
 }));
@@ -141,11 +165,11 @@ vi.mock(import("./fileData"), async (original) => ({
   ...(await original()),
   useFileQuery: () => ({
     data: state.file,
-    error: null,
+    error: state.readError?.message ?? null,
     isPending: false,
-    readError: null,
+    readError: state.readError,
     isNotFile: false,
-    isFile: true,
+    isFile: state.file !== null,
     refresh: vi.fn(),
   }),
   getFileData: () => state.optimistic ?? state.file,
@@ -174,6 +198,9 @@ function setup() {
   localStorage.setItem(keys[1]!, "true");
   state.file = null;
   state.optimistic = null;
+  state.readError = null;
+  state.hosts = [];
+  state.moveEdits.mockReset();
   state.assetUrl = { _tag: "Loading" };
   state.openedBrowserUrls = [];
   let mints = 0;
@@ -201,12 +228,21 @@ function markdownPreview(truncated: boolean, contents = "- [ ] Keep the rest of 
   return filePreview("tasks.md");
 }
 
-function filePreview(relativePath: string, workspaceMutationId: string | null = null) {
+function filePreview(
+  relativePath: string,
+  workspaceMutationId: string | null = null,
+  ssh?: {
+    readonly file: FileRef;
+    readonly label: string;
+    readonly onReopenOnHost: (file: FileRef, label: string) => void;
+  },
+) {
   return (
     <FilePreviewPanel
       environmentId={environmentId}
       workspaceRoot="/workspace"
-      file={{ host: "local", path: `/workspace/${relativePath}` }}
+      file={ssh?.file ?? { host: "local", path: `/workspace/${relativePath}` }}
+      hostLabel={ssh?.label}
       isFolder={false}
       threadRef={threadRef}
       composerDraftTarget={threadRef}
@@ -218,9 +254,12 @@ function filePreview(relativePath: string, workspaceMutationId: string | null = 
       onOpenFile={vi.fn()}
       onNavigateFolder={vi.fn()}
       onSearchInFolder={vi.fn()}
+      onOpenHostFolder={vi.fn()}
+      onReopenOnHost={ssh?.onReopenOnHost ?? vi.fn()}
       folderTrail={undefined}
       selectedFilePending={false}
       workspaceMutationId={workspaceMutationId}
+      settledRunId={null}
     />
   );
 }
@@ -411,6 +450,62 @@ describe("rendered Markdown task saves", () => {
         expectedVersion: "v1",
       },
     });
+  });
+});
+
+describe("ended SSH sessions", () => {
+  const ended: FileRef = { host: "ssh-0000000000000001", path: "/etc/nginx/nginx.conf" };
+  const live: FileHost = {
+    id: "ssh-0000000000000002",
+    label: "ubuntu@test-host",
+    home: "/home/ubuntu",
+  };
+
+  it("keeps unsaved edits in view and moves them only when asked", async () => {
+    using _settings = setup();
+    state.file = {
+      contents: "mine",
+      version: "v1",
+      byteLength: 4,
+      truncated: false,
+      writable: true,
+    };
+    state.readError = new FilesError({ reason: "host-ended" });
+    state.hosts = [{ ...live, id: "ssh-0000000000000003", label: "pi@raspberrypi" }, live];
+    const onReopenOnHost = vi.fn();
+    await using screen = await render(
+      filePreview("nginx.conf", null, { file: ended, label: "ubuntu@test-host", onReopenOnHost }),
+    );
+
+    await expect
+      .element(screen.getByText("The SSH session to ubuntu@test-host ended."))
+      .toBeVisible();
+    expect(state.moveEdits).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Open in the current session" }));
+
+    const moved = { host: live.id, path: ended.path };
+    expect(state.moveEdits).toHaveBeenCalledExactlyOnceWith(environmentId, ended, moved);
+    expect(onReopenOnHost).toHaveBeenCalledExactlyOnceWith(moved, "ubuntu@test-host");
+  });
+
+  it("offers nothing when no live session reaches the same machine", async () => {
+    using _settings = setup();
+    state.readError = new FilesError({ reason: "host-ended" });
+    state.hosts = [{ ...live, label: "pi@raspberrypi" }];
+    await using screen = await render(
+      filePreview("nginx.conf", null, {
+        file: ended,
+        label: "ubuntu@test-host",
+        onReopenOnHost: vi.fn(),
+      }),
+    );
+
+    await expect
+      .element(screen.getByText("The SSH session to ubuntu@test-host ended."))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Open in the current session" }))
+      .not.toBeInTheDocument();
   });
 });
 

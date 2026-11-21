@@ -70,6 +70,7 @@ export type RightPanelSurface =
       kind: "file";
       attachment: ChatFileAttachment;
       ref?: undefined;
+      label?: undefined;
       folderTrail?: undefined;
       revealLine: null;
       revealRequestId: number;
@@ -202,6 +203,8 @@ interface RightPanelStoreState {
       readonly isFolder: boolean;
       readonly folderTrail?: string;
       readonly keepSource?: boolean;
+      /** The SSH host's label, when moving to another host. One on the same host keeps the tab's */
+      readonly label?: string;
     },
   ) => void;
   openAttachment: (ref: ScopedThreadRef, attachment: ChatFileAttachment) => void;
@@ -1061,11 +1064,14 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               options.folderTrail === undefined || options.folderTrail === file.path
                 ? {}
                 : { folderTrail: options.folderTrail };
+            const source = current.surfaces[index]!;
+            const label =
+              options.label ??
+              (source.kind === "file" && source.ref?.host === file.host ? source.label : undefined);
             const target: RightPanelSurface = {
-              ...fileSurface(file, null, 1, options.isFolder),
+              ...fileSurface(file, null, 1, options.isFolder, label),
               ...trail,
             };
-            const source = current.surfaces[index]!;
             const existing = current.surfaces.some(
               (surface, i) => i !== index && surface.id === target.id,
             );

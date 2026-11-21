@@ -5,7 +5,7 @@ import type {
   ContextMenuItem as TreeContextMenuItem,
   ContextMenuOpenContext as TreeContextMenuOpenContext,
 } from "@pierre/trees";
-import type { EnvironmentId, FileRef, ProjectEntry } from "@t3tools/contracts";
+import type { EnvironmentId, FileHost, FileRef, ProjectEntry } from "@t3tools/contracts";
 import { FileTree, useFileTree, useFileTreeSearch, useFileTreeSelector } from "@pierre/trees/react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
@@ -30,6 +30,8 @@ import { T3_PIERRE_ICONS } from "~/pierre-icons";
 import { PIERRE_TREE_UNSAFE_CSS, pierreTreeStyle } from "~/pierre-tree-theme";
 
 import { useFileNameSearch, useWindowFocusRefresh } from "./fileData";
+import { FileHostEnded } from "./FileHostEnded";
+import { bumpFileHostRevision } from "./fileHosts";
 import { fileMentionPath, joinFilePath, relativeFilePath } from "./filePath";
 import { createFileTreeDragMentionController } from "./fileTreeDragMention";
 import {
@@ -59,7 +61,12 @@ interface FileBrowserPanelProps {
   onNavigateUp?: () => void;
   onSearchInFolder?: (folder: FileRef) => void;
   onRefreshSelectedFile?: () => void;
+  /** Re-reads the tree. Over SSH it follows window focus and turns too, so no focus refresh here */
   workspaceMutationId: string | null;
+  /** The SSH host's `user@hostname` */
+  hostLabel?: string | undefined;
+  /** Offered once the SSH session ends, when the tree is the tab's contents */
+  onReopenOnHost?: ((host: FileHost) => void) | undefined;
   answersPanelFind?: boolean;
 }
 
@@ -165,6 +172,8 @@ export default function FileBrowserPanel({
   onSearchInFolder,
   onRefreshSelectedFile,
   workspaceMutationId,
+  hostLabel,
+  onReopenOnHost,
   answersPanelFind = false,
 }: FileBrowserPanelProps) {
   const gt = useGT();
@@ -186,6 +195,7 @@ export default function FileBrowserPanel({
     error,
     isPending,
     loadingDirectories,
+    hostEnded,
   } = useDirectoryEntries(environmentId, root);
   const [query, setQuery] = useState("");
   const [expandAll, setExpandAll] = useState(false);
@@ -445,6 +455,12 @@ export default function FileBrowserPanel({
     search.setValue(value);
   };
   const handleRefresh = () => {
+    // Re-reads the tree, the open file and every other view of the host through their revision
+    if (root.host !== "local") {
+      bumpFileHostRevision(environmentId, root.host);
+      if (query.trim()) pathSearch.refresh();
+      return;
+    }
     refresh();
     if (query.trim()) pathSearch.refresh();
     onRefreshSelectedFile?.();
@@ -462,7 +478,7 @@ export default function FileBrowserPanel({
     root.host === "local" &&
     workspaceRoot !== null &&
     relativeFilePath(root.path, workspaceRoot) !== null;
-  useWindowFocusRefresh(!insideWorkspace, refreshListing);
+  useWindowFocusRefresh(!insideWorkspace && root.host === "local", refreshListing);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies tree path changes to the imperative Pierre tree model as a reset or batch update
   useEffect(() => {
@@ -631,7 +647,15 @@ export default function FileBrowserPanel({
           </Tooltip>
         ) : null}
       </div>
-      {error || pathSearch.error ? (
+      {hostEnded ? (
+        <FileHostEnded
+          environmentId={environmentId}
+          file={root}
+          label={hostLabel}
+          layout="pane"
+          onReopen={onReopenOnHost}
+        />
+      ) : error || pathSearch.error ? (
         <button
           type="button"
           onClick={handleRefresh}

@@ -9,7 +9,9 @@ import {
   AuthPreviewOperateScope,
   type EditorId,
   type EnvironmentId,
+  type FileHost,
   type FileRef,
+  fileRefLabel,
   type ProjectId,
   type ResolvedKeybindingsConfig,
   type ScopedThreadRef,
@@ -132,7 +134,10 @@ import { DiffCommentAnnotation } from "../diffs/DiffCommentAnnotation";
 import { projectFileCacheKey } from "./fileContentRevision";
 import { isMarkdownPreviewFile } from "./filePreviewMode";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskList";
-import { changeFile, useFileSaveSession } from "./fileSaveSessions";
+import { changeFile, moveUnsavedFileEdits, useFileSaveSession } from "./fileSaveSessions";
+import { FileHostEnded } from "./FileHostEnded";
+import { FileHostPicker } from "./FileHostPicker";
+import { useFileHostLabel, useFileRefreshRevision } from "./fileHosts";
 import FileSaveStatus from "./FileSaveStatus";
 import { revisionedQuery } from "~/state/revisionedQuery";
 import {
@@ -153,6 +158,8 @@ interface FilePreviewPanelProps {
   projectId?: ProjectId | undefined;
   /** Null for an attachment */
   file: FileRef | null;
+  /** The SSH host's `user@hostname` the tab kept */
+  hostLabel: string | undefined;
   /** Known to be a folder before its read settles */
   isFolder: boolean;
   attachment?: ChatFileAttachment;
@@ -166,10 +173,16 @@ interface FilePreviewPanelProps {
   onOpenFile: (file: FileRef) => void;
   onNavigateFolder: (folder: FileRef, folderTrail: string, keepSource: boolean) => void;
   onSearchInFolder: (folder: FileRef) => void;
+  /** Opens a folder from the host picker */
+  onOpenHostFolder: (folder: FileRef, label?: string) => void;
+  /** Moves the tab to the same path on a live session, after its own ended */
+  onReopenOnHost: (file: FileRef, label: string) => void;
   /** Retained descendant breadcrumb path after navigating up; see navigateFile. */
   folderTrail: string | undefined;
   selectedFilePending: boolean;
   workspaceMutationId: string | null;
+  /** The thread's last finished turn, which re-reads SSH files */
+  settledRunId: string | null;
 }
 
 const MermaidFilePreview = lazy(() =>
@@ -186,10 +199,22 @@ type FilePostRender = <LAnnotation>(
   phase: PostRenderPhase,
 ) => void;
 
+// Copying an SSH file's path names its host, and nothing resolves it against this machine's folders
+function fileMediaReference(
+  file: FileRef,
+  workspaceRoot: string | null,
+  hostLabel: string | undefined,
+): NonNullable<MediaActionSource["reference"]> {
+  return file.host === "local"
+    ? mediaFileReference(file.path, workspaceRoot ?? undefined)
+    : { kind: "file", path: fileRefLabel(file, hostLabel) };
+}
+
 function WorkspaceImagePreview(props: {
   readonly environmentId: EnvironmentId;
   readonly file: FileRef;
   readonly workspaceRoot: string | null;
+  readonly hostLabel: string | undefined;
   readonly alt: string;
   readonly workspaceMutationId: string | null;
 }) {
@@ -204,7 +229,7 @@ function WorkspaceImagePreview(props: {
     kind: "image",
     name: props.alt,
     src: imageUrl,
-    reference: mediaFileReference(props.file.path, props.workspaceRoot ?? undefined),
+    reference: fileMediaReference(props.file, props.workspaceRoot, props.hostLabel),
     asset: { environmentId: props.environmentId, resource },
   };
 
@@ -339,6 +364,7 @@ function WorkspaceVideoPreview(props: {
   readonly environmentId: EnvironmentId;
   readonly file: FileRef;
   readonly workspaceRoot: string | null;
+  readonly hostLabel: string | undefined;
   readonly name: string;
   readonly workspaceMutationId: string | null;
 }) {
@@ -376,7 +402,7 @@ function WorkspaceVideoPreview(props: {
           kind: "video",
           name: props.name,
           src: latestUrl,
-          reference: mediaFileReference(props.file.path, props.workspaceRoot ?? undefined),
+          reference: fileMediaReference(props.file, props.workspaceRoot, props.hostLabel),
           asset: { environmentId: props.environmentId, resource },
         }}
       />
@@ -1090,6 +1116,7 @@ function RenderedMarkdownSurface({
   environmentId,
   file,
   workspaceRoot,
+  hostLabel,
   contents,
   threadRef,
   workspaceMutationId,
@@ -1098,6 +1125,7 @@ function RenderedMarkdownSurface({
   environmentId: EnvironmentId;
   file: FileRef;
   workspaceRoot: string | null;
+  hostLabel: string | undefined;
   contents: string;
   threadRef: ScopedThreadRef;
   readOnly: boolean;
@@ -1110,8 +1138,11 @@ function RenderedMarkdownSurface({
     <ScrollArea className="min-h-0 flex-1" onKeyDown={selectRenderedContentOnSelectAll}>
       <FileMarkdownPreview
         text={contents}
-        cwd={workspaceRoot ?? parentFilePath(file.path) ?? file.path}
+        cwd={
+          (file.host === "local" ? workspaceRoot : null) ?? parentFilePath(file.path) ?? file.path
+        }
         relativePath={file.path}
+        fileHost={file.host === "local" ? undefined : { host: file.host, label: hostLabel }}
         threadRef={threadRef}
         workspaceMutationId={workspaceMutationId}
         onTaskListChange={
@@ -1168,14 +1199,27 @@ export default function FilePreviewPanel({
   onOpenFile,
   onNavigateFolder,
   onSearchInFolder,
+  onOpenHostFolder,
+  onReopenOnHost,
   folderTrail,
   selectedFilePending,
-  workspaceMutationId,
+  workspaceMutationId: threadWorkspaceMutationId,
+  settledRunId,
+  hostLabel: tabHostLabel,
 }: FilePreviewPanelProps) {
   const gt = useGT();
   const m = useMessages();
   const fileRef = attachment === undefined ? requestedFile : null;
   const isLocal = fileRef?.host === "local";
+  const isSsh = fileRef !== null && !isLocal;
+  const hostLabel = useFileHostLabel(environmentId, fileRef?.host ?? null, tabHostLabel);
+  // Everything below re-reads under this: workspace mutations here, focus and turns over SSH
+  const workspaceMutationId = useFileRefreshRevision(
+    environmentId,
+    fileRef?.host ?? null,
+    threadWorkspaceMutationId,
+    settledRunId,
+  );
   // Chat mentions, comments and previews name a local file relative to the workspace inside it
   const displayPath = fileRef
     ? fileMentionPath(fileRef.path, isLocal ? workspaceRoot : null)
@@ -1224,6 +1268,15 @@ export default function FilePreviewPanel({
       file.isNotFile ||
       (folderTrail !== undefined && file.data === null && file.error === null));
   const breadcrumbTrail = fileRef ? retainedBreadcrumbTrail(folderTrail, fileRef.path) : null;
+  const hostEnded = isSsh && file.readError?.reason === "host-ended";
+  // Unsaved edits go along as a draft on the version they started from, so the first save there
+  // runs the usual conflict check
+  const reopenOnHost = (host: FileHost) => {
+    if (fileRef === null) return;
+    const moved = { host: host.id, path: fileRef.path };
+    moveUnsavedFileEdits(environmentId, fileRef, moved);
+    onReopenOnHost(moved, host.label);
+  };
   // A chat-linked folder reads as a file until its read settles, and revealing a
   // folder selects it in its parent instead of opening it, so reveal waits.
   const revealsInFileManager =
@@ -1409,6 +1462,7 @@ export default function FilePreviewPanel({
     canReadFiles &&
       fileQuery !== null &&
       !insideWorkspace &&
+      !isSsh &&
       !isFolder &&
       !isMedia &&
       !isPdf &&
@@ -1496,6 +1550,7 @@ export default function FilePreviewPanel({
               <FileBreadcrumbs
                 environmentId={environmentId}
                 host={fileRef.host}
+                hostLabel={hostLabel}
                 onNavigateFolder={navigateToFolder}
                 onOpenFile={onOpenFile}
                 path={fileRef.path}
@@ -1504,6 +1559,12 @@ export default function FilePreviewPanel({
               />
             </div>
           </ScrollArea>
+          <FileHostPicker
+            environmentId={environmentId}
+            host={fileRef.host}
+            workspaceRoot={workspaceRoot}
+            onOpenFolder={onOpenHostFolder}
+          />
           {isLocal &&
           (environmentId === primaryEnvironmentId ||
             environmentId === hostEnvironmentId ||
@@ -1573,6 +1634,15 @@ export default function FilePreviewPanel({
           <T>Read-only connection. Unsaved edits are kept until write access returns.</T>
         </div>
       ) : null}
+      {hostEnded && file.data !== null ? (
+        <FileHostEnded
+          environmentId={environmentId}
+          file={fileRef}
+          label={hostLabel}
+          layout="strip"
+          onReopen={reopenOnHost}
+        />
+      ) : null}
       {fileRef !== null && !isFolder ? (
         <FileSaveStatus target={{ environmentId, ref: fileRef }} />
       ) : null}
@@ -1626,6 +1696,7 @@ export default function FilePreviewPanel({
               environmentId={environmentId}
               file={fileRef}
               workspaceRoot={workspaceRoot}
+              hostLabel={hostLabel}
               name={previewPath}
               workspaceMutationId={workspaceMutationId}
             />
@@ -1643,6 +1714,7 @@ export default function FilePreviewPanel({
               environmentId={environmentId}
               file={fileRef}
               workspaceRoot={workspaceRoot}
+              hostLabel={hostLabel}
               alt={previewPath}
               workspaceMutationId={workspaceMutationId}
             />
@@ -1676,6 +1748,14 @@ export default function FilePreviewPanel({
               workspaceMutationId={workspaceMutationId}
               refreshRevision={fileRefreshRevision}
             />
+          ) : hostEnded && file.data === null ? (
+            <FileHostEnded
+              environmentId={environmentId}
+              file={fileRef}
+              label={hostLabel}
+              layout="pane"
+              onReopen={reopenOnHost}
+            />
           ) : file.error && file.data === null ? (
             <div
               role="alert"
@@ -1686,7 +1766,7 @@ export default function FilePreviewPanel({
                 <p className="text-muted-foreground">
                   <T>Attempted path</T>
                   <code className="block break-all font-mono text-foreground select-all">
-                    {fileRef.path}
+                    {fileRefLabel(fileRef, hostLabel)}
                   </code>
                 </p>
               </div>
@@ -1705,6 +1785,7 @@ export default function FilePreviewPanel({
               environmentId={environmentId}
               file={fileRef}
               workspaceRoot={workspaceRoot}
+              hostLabel={hostLabel}
               threadRef={threadRef}
               contents={file.data.contents}
               workspaceMutationId={workspaceMutationId}
@@ -1772,7 +1853,11 @@ export default function FilePreviewPanel({
                   : { onNavigateUp: () => navigateToFolder(explorerParent) })}
                 onSearchInFolder={onSearchInFolder}
                 answersPanelFind={!previewPath}
-                workspaceMutationId={insideWorkspace || isFolder ? workspaceMutationId : null}
+                workspaceMutationId={
+                  insideWorkspace || isFolder || isSsh ? workspaceMutationId : null
+                }
+                hostLabel={hostLabel}
+                {...(isFolder ? { onReopenOnHost: reopenOnHost } : {})}
                 {...(previewPath && !isMedia && !isPdf
                   ? {
                       onRefreshSelectedFile: () => {

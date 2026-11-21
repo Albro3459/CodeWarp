@@ -1,6 +1,11 @@
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { Spinner } from "~/components/ui/spinner";
-import type { EnvironmentId, FileHostId, FileRef } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type FileHostId,
+  type FileRef,
+  fileRefLabel,
+} from "@t3tools/contracts";
 import { ArrowLeftIcon, ChevronRightIcon } from "lucide-react";
 import { T, useGT, Var } from "gt-react";
 import { useState } from "react";
@@ -34,6 +39,8 @@ import {
 interface FileBreadcrumbsProps {
   readonly environmentId: EnvironmentId;
   readonly host: FileHostId;
+  /** The SSH host's `user@hostname`, shown at `/` and in each crumb's tooltip */
+  readonly hostLabel: string | undefined;
   readonly onNavigateFolder: (path: string) => void;
   readonly onOpenFile: (file: FileRef) => void;
   /** The file or folder shown */
@@ -255,6 +262,7 @@ function FolderContentsMenu(props: FileBreadcrumbsProps & { readonly crumb: File
 
 function FolderBreadcrumb(props: {
   readonly crumb: FileBreadcrumb;
+  readonly pathLabel: string;
   /** Whether this crumb is below the current folder. */
   readonly descendant: boolean;
   readonly onNavigate: (path: string) => void;
@@ -275,13 +283,14 @@ function FolderBreadcrumb(props: {
       >
         <span className="block truncate">{props.crumb.label}</span>
       </TooltipTrigger>
-      <TooltipPopup side="top">{props.crumb.path}</TooltipPopup>
+      <TooltipPopup side="top">{props.pathLabel}</TooltipPopup>
     </Tooltip>
   );
 }
 
 export function FileBreadcrumbs(props: FileBreadcrumbsProps) {
-  const breadcrumbs = fileBreadcrumbs(props.trail);
+  const breadcrumbs = fileBreadcrumbs(props.trail, props.hostLabel);
+  const pathLabel = (path: string) => fileRefLabel({ host: props.host, path }, props.hostLabel);
   const currentIndex = breadcrumbs.findIndex((crumb) => crumb.path === props.path);
   const gt = useGT();
 
@@ -299,11 +308,12 @@ export function FileBreadcrumbs(props: FileBreadcrumbsProps) {
             >
               {current ? (
                 <span aria-current="page">
-                  <BreadcrumbLabel current label={crumb.label} pathLabel={crumb.path} />
+                  <BreadcrumbLabel current label={crumb.label} pathLabel={pathLabel(crumb.path)} />
                 </span>
               ) : (
                 <FolderBreadcrumb
                   crumb={crumb}
+                  pathLabel={pathLabel(crumb.path)}
                   descendant={index > currentIndex}
                   onNavigate={props.onNavigateFolder}
                 />

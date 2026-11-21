@@ -1,4 +1,4 @@
-import type { FileEntry } from "@t3tools/contracts";
+import { type FileEntry, type FileRef, fileRefLabel } from "@t3tools/contracts";
 
 /** POSIX paths of `FileRef`s: absolute, normalized, no trailing slash except on `/` */
 
@@ -42,9 +42,11 @@ export interface FileBreadcrumb {
   path: string;
 }
 
-/** Every folder from `/` down to `path` */
-export function fileBreadcrumbs(path: string): FileBreadcrumb[] {
-  const crumbs: FileBreadcrumb[] = [{ label: "/", path: "/" }];
+/** Every folder from `/` down to `path`. `/` on an SSH host shows `user@hostname:/` */
+export function fileBreadcrumbs(path: string, hostLabel?: string): FileBreadcrumb[] {
+  const crumbs: FileBreadcrumb[] = [
+    { label: hostLabel === undefined ? "/" : `${hostLabel}:/`, path: "/" },
+  ];
   let current = "/";
   for (const part of path.split("/")) {
     if (part === "") continue;
@@ -85,4 +87,15 @@ export function sortFileEntries<T extends Pick<FileEntry, "name" | "kind">>(
 export function fileMentionPath(path: string, workspaceRoot: string | null): string {
   const relative = workspaceRoot === null ? null : relativeFilePath(path, workspaceRoot);
   return relative || path;
+}
+
+/** What "Copy path" copies: a mention path on this machine, `user@hostname:/path` over SSH */
+export function fileCopyPath(
+  ref: FileRef,
+  hostLabel: string | undefined,
+  workspaceRoot: string | null,
+): string {
+  return ref.host === "local"
+    ? fileMentionPath(ref.path, workspaceRoot)
+    : fileRefLabel(ref, hostLabel);
 }

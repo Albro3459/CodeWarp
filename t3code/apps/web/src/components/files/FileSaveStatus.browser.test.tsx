@@ -192,23 +192,37 @@ describe("FileSaveStatus", () => {
     expect(appAtomRegistry.get(pendingFileSavesAtom).has(key)).toBe(false);
   });
 
-  it("moves unsaved edits to a moved tab's file as a draft on the version they started from", async () => {
-    const environmentId = EnvironmentId.make("file-save-status-browser");
-    const before: FileSaveTarget = { environmentId, ref: { host: "local", path: "/repo/wt/a.md" } };
-    const after: FileSaveTarget = { environmentId, ref: { host: "local", path: "/repo/a.md" } };
-    runAtomCommand.mockReset().mockResolvedValue(conflict());
-    await using screen = await render(<Editor target={before} />, { router: false }); // no routes involved
-    {
-      using _timers = fakeTimers();
-      changeFile(before, "mine", "base");
-      moveUnsavedFileEdits(environmentId, before.ref, after.ref);
-      await screen.rerender(<Editor target={after} />);
-      await vi.runAllTimersAsync();
-    }
+  it.each([
+    [
+      "a worktree handoff",
+      { host: "local", path: "/repo/wt/a.md" },
+      { host: "local", path: "/repo/a.md" },
+    ],
+    [
+      "an ended SSH session",
+      { host: "ssh-0000000000000001", path: "/etc/nginx/nginx.conf" },
+      { host: "ssh-0000000000000002", path: "/etc/nginx/nginx.conf" },
+    ],
+  ] as const)(
+    "moves unsaved edits after %s as a draft on the version they started from",
+    async (_move, from, to) => {
+      const environmentId = EnvironmentId.make("file-save-status-browser");
+      const before: FileSaveTarget = { environmentId, ref: from };
+      const after: FileSaveTarget = { environmentId, ref: to };
+      runAtomCommand.mockReset().mockResolvedValue(conflict());
+      await using screen = await render(<Editor target={before} />, { router: false }); // no routes involved
+      {
+        using _timers = fakeTimers();
+        changeFile(before, "mine", "base");
+        moveUnsavedFileEdits(environmentId, before.ref, after.ref);
+        await screen.rerender(<Editor target={after} />);
+        await vi.runAllTimersAsync();
+      }
 
-    expect(runAtomCommand.mock.calls.map(([, , request]) => request.input)).toEqual([
-      { ref: after.ref, contents: "mine", expectedVersion: "v1" },
-    ]);
-    await expect.element(screen.getByText("Discard my edits")).toBeVisible();
-  });
+      expect(runAtomCommand.mock.calls.map(([, , request]) => request.input)).toEqual([
+        { ref: after.ref, contents: "mine", expectedVersion: "v1" },
+      ]);
+      await expect.element(screen.getByText("Discard my edits")).toBeVisible();
+    },
+  );
 });

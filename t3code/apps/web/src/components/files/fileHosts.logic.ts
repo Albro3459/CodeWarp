@@ -1,0 +1,37 @@
+import type { FileHost, FileHostId, FileRef } from "@t3tools/contracts";
+
+/** What re-reads an SSH file or folder, since no workspace mutation covers another machine */
+export interface SshRefreshTriggers {
+  readonly focusCount: number;
+  /** Bumped by the refresh button and by an agent's write to the host */
+  readonly hostRevision: number;
+  /** The thread's last finished turn */
+  readonly settledRunId: string | null;
+}
+
+/** The revision an open file or folder re-reads under */
+export function fileRefreshRevision(
+  host: FileHostId,
+  workspaceMutationId: string | null,
+  ssh: SshRefreshTriggers,
+): string | null {
+  return host === "local"
+    ? workspaceMutationId
+    : JSON.stringify([ssh.focusCount, ssh.hostRevision, ssh.settledRunId]);
+}
+
+export const sshSessionEndedMessage = (label: string | undefined) =>
+  `The SSH session to ${label ?? "this host"} ended.`;
+
+/**
+ * A live session to the machine an ended one reached, matched by `user@hostname`. Two machines
+ * can share a label, so the first save still runs the conflict check there
+ */
+export function liveHostWithLabel(
+  hosts: ReadonlyArray<FileHost>,
+  ref: FileRef,
+  label: string | undefined,
+): FileHost | null {
+  if (label === undefined || ref.host === "local") return null;
+  return hosts.find((host) => host.id !== ref.host && host.label === label) ?? null;
+}

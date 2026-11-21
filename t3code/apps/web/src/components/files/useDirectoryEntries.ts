@@ -1,8 +1,16 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import type { EnvironmentId, FileRef, FilesListFolder, ProjectEntry } from "@t3tools/contracts";
+import { msg } from "gt-react";
+import {
+  type EnvironmentId,
+  type FileRef,
+  FilesError,
+  type FilesErrorReason,
+  type FilesListFolder,
+  type ProjectEntry,
+} from "@t3tools/contracts";
 import { useAtomMount, useAtomSubscribe } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
-import { msg } from "gt-react";
+import * as Schema from "effect/Schema";
 import { useEffect, useRef, useState } from "react";
 
 import { environmentCatalog } from "~/connection/catalog";
@@ -11,10 +19,13 @@ import { m } from "~/i18n/messages";
 import { listFolders } from "./fileData";
 import { joinFilePath } from "./filePath";
 
+const isFilesError = Schema.is(FilesError);
+
 // The server's cap on folders per request
 const LIST_BATCH_LIMIT = 64;
 
-type FolderAnswer = { readonly folder: FilesListFolder } | { readonly error: string };
+type FolderError = { readonly message: string; readonly reason: FilesErrorReason | null };
+type FolderAnswer = { readonly folder: FilesListFolder } | { readonly error: FolderError };
 
 /**
  * Folders under `root` by path relative to it, "" for the root. Folders asked for in the same
@@ -22,7 +33,7 @@ type FolderAnswer = { readonly folder: FilesListFolder } | { readonly error: str
  */
 export function useDirectoryEntries(environmentId: EnvironmentId, root: FileRef) {
   const [directories, setDirectories] = useState(new Map<string, readonly ProjectEntry[]>());
-  const [errors, setErrors] = useState(new Map<string, string>());
+  const [errors, setErrors] = useState(new Map<string, FolderError>());
   const [pending, setPending] = useState(1);
   const [loadingDirectories, setLoadingDirectories] = useState<ReadonlySet<string>>(
     () => new Set([""]),
@@ -53,7 +64,12 @@ export function useDirectoryEntries(environmentId: EnvironmentId, root: FileRef)
             return;
           }
           const cause = result._tag === "Success" ? null : Cause.squash(result.cause);
-          answer({ error: thrownErrorMessage(cause, m) ?? m(msg("Unable to load folder.")) });
+          answer({
+            error: {
+              message: thrownErrorMessage(cause, m) ?? m(msg("Unable to load folder.")),
+              reason: isFilesError(cause) ? cause.reason : null,
+            },
+          });
         });
       });
     }
@@ -65,23 +81,24 @@ export function useDirectoryEntries(environmentId: EnvironmentId, root: FileRef)
       queued.current.set(directoryPath, resolve);
     });
 
-  const fail = (directoryPath: string, message: string) => {
+  const fail = (directoryPath: string, error: FolderError) => {
     loaded.current.delete(directoryPath);
-    setErrors((previous) => new Map(previous).set(directoryPath, message));
+    setErrors((previous) => new Map(previous).set(directoryPath, error));
   };
 
   const apply = (directoryPath: string, answer: FolderAnswer) => {
     if ("error" in answer) return fail(directoryPath, answer.error);
     const { folder } = answer;
     if (folder._tag === "failed") {
-      return fail(
-        directoryPath,
-        folder.reason === "missing"
-          ? "This folder doesn't exist."
-          : folder.reason === "denied"
-            ? "Permission denied."
-            : "Unable to load folder.",
-      );
+      return fail(directoryPath, {
+        message:
+          folder.reason === "missing"
+            ? "This folder doesn't exist."
+            : folder.reason === "denied"
+              ? "Permission denied."
+              : "Unable to load folder.",
+        reason: folder.reason,
+      });
     }
     const prefix = directoryPath === "" ? "" : `${directoryPath}/`;
     const children = folder.entries.map((entry): ProjectEntry => ({
@@ -215,6 +232,7 @@ export function useDirectoryEntries(environmentId: EnvironmentId, root: FileRef)
     isPending: pending > 0,
     loadingDirectories,
     ready: directories.has(""),
-    error: [...errors].find(([path]) => reachableDirectories.has(path))?.[1] ?? null,
+    error: [...errors].find(([path]) => reachableDirectories.has(path))?.[1].message ?? null,
+    hostEnded: [...errors.values()].some((error) => error.reason === "host-ended"),
   };
 }

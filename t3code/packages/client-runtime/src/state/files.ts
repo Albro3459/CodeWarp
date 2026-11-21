@@ -54,6 +54,11 @@ export function createFilesEnvironmentAtoms<R, E>(
   });
   return {
     read,
+    hosts: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:files:hosts",
+      tag: WS_METHODS.filesHosts,
+      staleTimeMs: 5_000,
+    }),
     optimisticFile: (environmentId: EnvironmentId, ref: FileRef) =>
       optimisticFileFamily(fileRefKey(environmentId, ref)),
     list: createEnvironmentRpcQueryAtomFamily(runtime, {

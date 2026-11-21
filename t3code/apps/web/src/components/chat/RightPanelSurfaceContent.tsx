@@ -73,6 +73,8 @@ export function RightPanelSurfaceContent(props: {
   readonly keybindings: ResolvedKeybindingsConfig;
   readonly configuredPreviewUrls: ReadonlyArray<string>;
   readonly workspaceMutationId: string | null;
+  /** The thread's last finished turn, which re-reads SSH files */
+  readonly settledRunId: string | null;
   readonly getShortcutContext: () => ShortcutMatchContext;
   readonly onSendAnnotation: (
     annotation: PreviewAnnotationPayload,
@@ -277,11 +279,34 @@ export function RightPanelSurfaceContent(props: {
             availableEditors={files.availableEditors}
             openInShortcutEnabled={visible}
             file={surface.ref ?? null}
+            hostLabel={surface.label}
             isFolder={surface.ref !== undefined && surface.isFolder === true}
             {...(attachment ? { attachment } : {})}
             revealLine={surface.revealLine}
             revealRequestId={surface.revealRequestId}
-            onOpenFile={(file) => useRightPanelStore.getState().openFileRef(threadRef, file)}
+            onOpenFile={(file) =>
+              useRightPanelStore
+                .getState()
+                .openFileRef(
+                  threadRef,
+                  file,
+                  surface.label !== undefined && file.host === surface.ref?.host
+                    ? { label: surface.label }
+                    : undefined,
+                )
+            }
+            onOpenHostFolder={(folder, label) =>
+              useRightPanelStore.getState().openFileRef(threadRef, folder, {
+                isFolder: true,
+                ...(label === undefined ? {} : { label }),
+              })
+            }
+            onReopenOnHost={(file, label) =>
+              useRightPanelStore.getState().navigateFile(threadRef, surface.id, file, {
+                isFolder: surface.ref !== undefined && surface.isFolder === true,
+                label,
+              })
+            }
             onNavigateFolder={(folder, folderTrail, keepSource) =>
               useRightPanelStore.getState().navigateFile(threadRef, surface.id, folder, {
                 isFolder: true,
@@ -298,6 +323,7 @@ export function RightPanelSurfaceContent(props: {
             folderTrail={surface.folderTrail}
             selectedFilePending={files.pendingSurfaceIds.has(surface.id)}
             workspaceMutationId={props.workspaceMutationId}
+            settledRunId={props.settledRunId}
           />
         </Suspense>
       );

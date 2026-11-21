@@ -862,6 +862,50 @@ describe("rightPanelStore", () => {
     });
   });
 
+  it("keeps an SSH tab's label up its host and takes the new one on another host", () => {
+    const store = useRightPanelStore.getState();
+    const state = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    const ended = { host: "ssh-0000000000000001", path: "/etc/nginx" } as const;
+    store.openFileRef(refA, ended, { isFolder: true, label: "ubuntu@test-host" });
+
+    store.navigateFile(
+      refA,
+      "file:ssh-0000000000000001:/etc/nginx",
+      { ...ended, path: "/etc" },
+      {
+        isFolder: true,
+      },
+    );
+    expect(state().surfaces.at(-1)).toMatchObject({
+      id: "file:ssh-0000000000000001:/etc",
+      label: "ubuntu@test-host",
+    });
+
+    const live = { host: "ssh-0000000000000002", path: "/etc" } as const;
+    store.navigateFile(refA, "file:ssh-0000000000000001:/etc", live, {
+      isFolder: true,
+      label: "ubuntu@test-host",
+    });
+    expect(state().surfaces.at(-1)).toMatchObject({ ref: live, label: "ubuntu@test-host" });
+    store.navigateFile(
+      refA,
+      "file:ssh-0000000000000002:/etc",
+      { host: "local", path: "/etc" },
+      {
+        isFolder: true,
+      },
+    );
+    expect(state().surfaces.at(-1)).toEqual({
+      id: "file:local:/etc",
+      kind: "file",
+      ref: { host: "local", path: "/etc" },
+      isFolder: true,
+      revealLine: null,
+      revealRequestId: 1,
+    });
+  });
+
   it("switches to a tab that already shows the folder instead of replacing it", () => {
     const store = useRightPanelStore.getState();
     openFile(refA, "apps/");

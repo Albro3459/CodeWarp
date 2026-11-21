@@ -4,7 +4,7 @@ import { m } from "~/i18n/messages";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import type { ThreadPreviewState } from "../../previewStateStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { type ScopedThreadRef, type RunId } from "@t3tools/contracts";
+import { type FileRef, type ScopedThreadRef, type RunId } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useEffect } from "react";
 import {
@@ -19,7 +19,7 @@ import {
   threadFileRoot,
   useRightPanelStore,
 } from "../../rightPanelStore";
-import { fileMentionPath } from "../files/filePath";
+import { fileCopyPath } from "../files/filePath";
 import { requestWorkspaceContentFocus, requestWorkspaceFocus } from "../../lib/workspaceFocus";
 import { setActivePreviewTab } from "../../previewStateStore";
 import { isBrowserSettingsReadError } from "../../browser/openFileInPreview";
@@ -276,7 +276,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       useRightPanelStore.getState().moveSurface(activeThreadRef, surfaceId, toIndex);
   };
   const moveRightPanelSurfaceStable = useStableCallback(moveRightPanelSurface);
-  const copyRightPanelFilePath = (path: string) => {
+  const copyRightPanelFilePath = (file: FileRef, hostLabel: string | undefined) => {
     if (typeof window === "undefined" || !navigator.clipboard?.writeText) {
       toastManager.add(
         stackedThreadToast({
@@ -288,8 +288,9 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       return;
     }
 
-    const clipboardPath = fileMentionPath(
-      path,
+    const clipboardPath = fileCopyPath(
+      file,
+      hostLabel,
       activeThreadRef ? threadFileRoot(activeThreadRef) : null,
     );
     void navigator.clipboard.writeText(clipboardPath).then(undefined, (error) => {

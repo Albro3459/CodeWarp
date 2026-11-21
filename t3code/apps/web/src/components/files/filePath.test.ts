@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   fileBreadcrumbs,
+  fileCopyPath,
   fileMentionPath,
   normalizeFilePath,
   parentFilePath,
@@ -59,6 +60,13 @@ describe("fileBreadcrumbs", () => {
     ]);
     expect(fileBreadcrumbs("/")).toEqual([{ label: "/", path: "/" }]);
   });
+
+  it("names an SSH host at its root", () => {
+    expect(fileBreadcrumbs("/etc", "ubuntu@test-host")).toEqual([
+      { label: "ubuntu@test-host:/", path: "/" },
+      { label: "etc", path: "/etc" },
+    ]);
+  });
 });
 
 describe("retainedBreadcrumbTrail", () => {
@@ -107,5 +115,26 @@ describe("fileMentionPath", () => {
     ["/repo/a.ts", null, "/repo/a.ts"],
   ])("%j in %j is %j", (path, workspaceRoot, mention) => {
     expect(fileMentionPath(path, workspaceRoot)).toBe(mention);
+  });
+});
+
+describe("fileCopyPath", () => {
+  it.each([
+    [{ host: "local", path: "/repo/src/a.ts" }, undefined, "/repo", "src/a.ts"],
+    [{ host: "local", path: "/etc/hosts" }, undefined, "/repo", "/etc/hosts"],
+    [
+      { host: "ssh-3f9a2c41d0e87b55", path: "/etc/nginx" },
+      "ubuntu@test-host",
+      "/etc",
+      "ubuntu@test-host:/etc/nginx",
+    ],
+    [
+      { host: "ssh-3f9a2c41d0e87b55", path: "/etc/nginx" },
+      undefined,
+      null,
+      "ssh-3f9a2c41d0e87b55:/etc/nginx",
+    ],
+  ] as const)("%j labeled %j in %j copies %j", (ref, label, workspaceRoot, copied) => {
+    expect(fileCopyPath(ref, label, workspaceRoot)).toBe(copied);
   });
 });
