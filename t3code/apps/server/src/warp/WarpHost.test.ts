@@ -141,11 +141,18 @@ it.layer(
         pagePath,
         '<script type="application/json" id="warp-t3-config">__WARP_T3_CONFIG__</script>',
       );
-      const page = (shell: string) =>
+      const binDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-warp-host-bin-" });
+      for (const name of ["bash", "fish", "nu"]) {
+        yield* fs.writeFileString(path.join(binDir, name), "#!/bin/sh\n");
+        yield* fs.chmod(path.join(binDir, name), 0o755);
+      }
+      const page = (shell: string, terminalShell?: string) =>
         makeHost({
           T3CODE_WARP_BUNDLE_DIR: bundleDir,
           T3CODE_PANELWARP_DIR: panelwarpDir,
           SHELL: shell,
+          PATH: binDir,
+          ...(terminalShell === undefined ? {} : { T3CODE_TERMINAL_SHELL: terminalShell }),
         }).pipe(Effect.flatMap((host) => host.hostPage));
 
       expect(yield* page("/opt/homebrew/bin/fish")).toBe(
@@ -155,6 +162,21 @@ it.layer(
       expect(yield* page("/tmp/</script><b>/bash")).toContain(
         '{"shell":"bash","shellPath":"/tmp/\\u003c/script>\\u003cb>/bash",',
       );
+
+      // T3's terminal shell setting, when Warp supports it and it resolves
+      expect(yield* page("/bin/zsh", path.join(binDir, "bash"))).toContain(
+        `{"shell":"bash","shellPath":"${binDir}/bash",`,
+      );
+      expect(yield* page("/bin/zsh", "fish")).toContain(
+        `{"shell":"fish","shellPath":"${binDir}/fish",`,
+      );
+      expect(yield* page("/bin/bash", path.join(binDir, "nu"))).toContain(
+        '{"shell":"bash","shellPath":"/bin/bash",',
+      );
+      expect(yield* page("/bin/bash", path.join(binDir, "missing", "fish"))).toContain(
+        '{"shell":"bash","shellPath":"/bin/bash",',
+      );
+      expect(yield* page("/bin/bash", "  ")).toContain('{"shell":"bash","shellPath":"/bin/bash",');
 
       // Each build of warp.js or the wasm gets a new version
       const wasmDir = path.join(bundleDir, "assets", "client", "wasm");

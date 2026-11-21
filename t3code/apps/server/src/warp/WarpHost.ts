@@ -12,6 +12,8 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Mime from "effect/http/Mime";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 
 import type { PaneTransfer } from "./WarpLayout.ts";
 
@@ -148,20 +150,26 @@ const sendControl = (url: URL, message: string) =>
     return Effect.sync(() => socket.terminate());
   });
 
+// Mirrors panelwarp's `shellLaunch`: Warp supports zsh, bash and fish
+const warpShell = (shellPath: string | undefined) => {
+  const name = (shellPath ?? "").replace(/^.*\//, "").replace(/^-/, "");
+  return shellPath && (name === "zsh" || name === "bash" || name === "fish")
+    ? { shell: name, shellPath }
+    : undefined;
+};
+
 /**
- * The shell mirrors panelwarp's `shellLaunch`: Warp supports zsh, bash and fish. The settings
- * files' paths go with the page's requests to open them in T3's file editor.
+ * T3's terminal shell setting wins when Warp supports it, then `$SHELL`. The settings files'
+ * paths go with the page's requests to open them in T3's file editor.
  */
 const hostPageConfig = (
+  terminalShell: string | undefined,
   shell: string | undefined,
   settingsFiles: Record<SettingsFileName, string>,
   bundleVersion: string | undefined,
 ) => {
-  const name = (shell ?? "").replace(/^.*\//, "").replace(/^-/, "");
   const config = {
-    ...(shell && (name === "zsh" || name === "bash" || name === "fish")
-      ? { shell: name, shellPath: shell }
-      : { shell: "zsh", shellPath: "/bin/zsh" }),
+    ...(warpShell(terminalShell) ?? warpShell(shell) ?? { shell: "zsh", shellPath: "/bin/zsh" }),
     settingsFiles,
     bundleVersion,
   };
@@ -181,6 +189,10 @@ export const make = Effect.fn("WarpHost.make")(function* (
   const rawBundleDir = yield* Config.String("T3CODE_WARP_BUNDLE_DIR").pipe(Config.option);
   const rawPanelwarpDir = yield* Config.String("T3CODE_PANELWARP_DIR").pipe(Config.option);
   const shell = yield* Config.String("SHELL").pipe(Config.option);
+  const terminalShell = yield* Config.String("T3CODE_TERMINAL_SHELL").pipe(Config.option);
+  const envPath = yield* Config.String("PATH").pipe(Config.option);
+  const platform = yield* HostProcess.Platform;
+  const resolveExecutable = yield* SpawnExecutableResolution;
   const detachTimeoutMs = yield* Config.Int("T3CODE_WARP_DETACH_TIMEOUT_MS").pipe(Config.option);
   const settingsFiles = {
     "settings.toml": settingsFilePath(path, stateDir, "settings.toml"),
@@ -229,7 +241,12 @@ export const make = Effect.fn("WarpHost.make")(function* (
     const html = yield* fileSystem
       .readFileString(path.join(panelwarpDir, "media", "t3-host.html"))
       .pipe(Effect.mapError(() => new WarpNotConfiguredError()));
+    // Resolved like T3's own terminals, to an absolute path for the PTY host
+    const configuredShell = Option.getOrUndefined(terminalShell)?.trim();
     const config = hostPageConfig(
+      configuredShell
+        ? resolveExecutable(configuredShell, platform, { PATH: Option.getOrUndefined(envPath) })
+        : undefined,
       Option.getOrUndefined(shell),
       settingsFiles,
       yield* bundleVersion(bundleDir),
