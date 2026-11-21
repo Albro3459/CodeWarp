@@ -307,6 +307,11 @@ fn exit_without_thread_closed_is_a_plain_exit() {
 
         let reasons = exit_reasons(&events);
         assert_eq!(reasons.len(), 1);
-        assert!(matches!(reasons[0], ExitReason::ShellProcessExited));
+        assert!(matches!(
+            reasons[0],
+            ExitReason::ShellProcessExited {
+                status: ObservedExitStatus::Code(0)
+            }
+        ));
     });
 }

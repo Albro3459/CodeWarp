@@ -485,10 +485,26 @@ fn terminal_only_hides_cli_agent_footer_and_keeps_warpify_footer() {
 }
 
 #[test]
+fn test_rich_input_submit_strategy_for_muse_uses_bracketed_paste() {
+    assert_eq!(
+        rich_input_submit_strategy(CLIAgent::Muse),
+        RichInputSubmitStrategy::BracketedPaste
+    );
+}
+
+#[test]
 fn test_rich_input_submit_strategy_for_oh_my_pi() {
     assert_eq!(
         rich_input_submit_strategy(CLIAgent::OhMyPi),
         RichInputSubmitStrategy::BracketedPaste
+    );
+}
+
+#[test]
+fn test_rich_input_submit_strategy_for_antigravity() {
+    assert_eq!(
+        rich_input_submit_strategy(CLIAgent::Antigravity),
+        RichInputSubmitStrategy::DelayedEnter
     );
 }
 

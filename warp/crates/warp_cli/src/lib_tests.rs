@@ -4,7 +4,7 @@ use clap::Parser;
 
 use super::*;
 use crate::agent::{
-    AgentCommand, Harness, OutputFormat, RepositoryForge, RepositoryHeadRef,
+    AgentCommand, Harness, HarnessTransport, OutputFormat, RepositoryForge, RepositoryHeadRef,
     RepositoryPreparationOverride,
 };
 use crate::artifact::ArtifactCommand;
@@ -24,6 +24,217 @@ fn identifies_worker_subcommands() {
     #[cfg(unix)]
     assert!(is_worker_invocation(&terminal_server_subcommand()));
     assert!(!is_worker_invocation("--prompt"));
+}
+
+#[test]
+fn parses_computer_use_mcp_worker() {
+    use crate::computer_use_mcp::ComputerUseModelFamily;
+
+    assert!(is_worker_invocation("computer-use-mcp"));
+    let args = Args::try_parse_from([
+        "warp",
+        "computer-use-mcp",
+        "--model-family",
+        "openai",
+        "--settle-ms",
+        "250",
+    ])
+    .unwrap();
+    let Some(Command::Worker(WorkerCommand::ComputerUseMcp(args))) = args.command() else {
+        panic!(
+            "expected the computer-use-mcp worker, got {:?}",
+            args.command()
+        );
+    };
+    assert_eq!(args.model_family, ComputerUseModelFamily::OpenAi);
+    assert_eq!(args.settle_ms, 250);
+    assert_eq!(args.max_long_edge_px, None);
+}
+
+#[test]
+fn execution_config_launch_requires_task_id() {
+    let missing_task =
+        Args::try_parse_from(["warp", "agent", "run", "--execution-id", "execution"]);
+    assert!(missing_task.is_err());
+}
+
+#[test]
+fn execution_config_launch_accepts_legacy_settings() {
+    Args::try_parse_from([
+        "warp",
+        "agent",
+        "run",
+        "--task-id",
+        "task",
+        "--execution-id",
+        "execution",
+        "--model",
+        "legacy-model",
+        "--environment",
+        "legacy-environment",
+        "--share",
+        "team:edit",
+        "--no-snapshot",
+        "--skill",
+        "legacy-skill",
+        "--mcp",
+        r#"{"legacy":{"command":"legacy-mcp"}}"#,
+        "--computer-use",
+        "--idle-on-complete",
+        "10m",
+        "--idle-on-fail",
+        "5m",
+        "--conversation",
+        "legacy-conversation",
+        "--profile",
+        "legacy-profile",
+        "--harness",
+        "claude",
+        "--bedrock-inference-role",
+        "legacy-role",
+        "--bedrock-role-region",
+        "us-west-2",
+        "--skip-initial-turn",
+        "--remove-repository-origins",
+    ])
+    .expect("legacy settings must remain compatible with execution bootstrap");
+}
+
+#[test]
+fn execution_config_launch_accepts_operational_timeouts_without_restricting_legacy() {
+    Args::try_parse_from([
+        "warp",
+        "agent",
+        "run",
+        "--task-id",
+        "task",
+        "--execution-id",
+        "execution",
+        "--snapshot-upload-timeout",
+        "2m",
+        "--snapshot-script-timeout",
+        "30s",
+    ])
+    .unwrap();
+    Args::try_parse_from([
+        "warp",
+        "agent",
+        "run",
+        "--task-id",
+        "task",
+        "--model",
+        "auto",
+        "--no-snapshot",
+    ])
+    .unwrap();
+    Args::try_parse_from([
+        "warp", "agent", "run", "--prompt", "hello", "--model", "auto",
+    ])
+    .unwrap();
+}
+
+#[test]
+#[serial_test::serial]
+fn execution_config_env_selects_bootstrap_with_legacy_settings() {
+    let previous = set_env_var("WARP_EXECUTION_ID", "execution-from-env");
+    let parsed = Args::try_parse_from([
+        "warp",
+        "agent",
+        "run",
+        "--task-id",
+        "task",
+        "--model",
+        "legacy-model",
+        "--share",
+        "team:edit",
+        "--computer-use",
+        "--idle-on-complete",
+        "10m",
+    ])
+    .unwrap();
+    let Some(Command::CommandLine(command)) = parsed.command() else {
+        panic!("expected a CLI command");
+    };
+    let CliCommand::Agent(AgentCommand::Run(args)) = command.as_ref() else {
+        panic!("expected agent run");
+    };
+    let execution_id = args.execution_id.clone();
+    restore_env_var("WARP_EXECUTION_ID", previous);
+
+    assert_eq!(execution_id.as_deref(), Some("execution-from-env"));
+}
+
+#[test]
+#[serial_test::serial]
+fn execution_config_flag_takes_precedence_over_environment() {
+    let previous = set_env_var("WARP_EXECUTION_ID", "execution-from-env");
+    let parsed = Args::try_parse_from([
+        "warp",
+        "agent",
+        "run",
+        "--task-id",
+        "task",
+        "--execution-id",
+        "explicit-execution",
+    ])
+    .unwrap();
+    let Some(Command::CommandLine(command)) = parsed.command() else {
+        panic!("expected a CLI command");
+    };
+    let CliCommand::Agent(AgentCommand::Run(args)) = command.as_ref() else {
+        panic!("expected agent run");
+    };
+    let execution_id = args.execution_id.clone();
+    restore_env_var("WARP_EXECUTION_ID", previous);
+
+    assert_eq!(execution_id.as_deref(), Some("explicit-execution"));
+}
+
+#[test]
+#[serial_test::serial]
+fn execution_config_env_requires_task_id() {
+    let previous = set_env_var("WARP_EXECUTION_ID", "parent-execution");
+    let parsed = Args::try_parse_from(["warp", "agent", "run"]);
+    restore_env_var("WARP_EXECUTION_ID", previous);
+    let error = parsed.expect_err("an environment-supplied execution ID requires a task ID");
+    assert!(error.to_string().contains("--task-id"));
+}
+
+#[test]
+#[serial_test::serial]
+fn local_run_accepts_inherited_execution_config_env() {
+    let previous = set_env_var("WARP_EXECUTION_ID", "parent-execution");
+    let parsed = Args::try_parse_from(["warp", "agent", "run", "--prompt", "hello"]);
+    restore_env_var("WARP_EXECUTION_ID", previous);
+    let parsed = parsed.unwrap();
+    let Some(Command::CommandLine(command)) = parsed.command() else {
+        panic!("expected a CLI command");
+    };
+    let CliCommand::Agent(AgentCommand::Run(args)) = command.as_ref() else {
+        panic!("expected agent run");
+    };
+    assert_eq!(args.task_id, None);
+    assert_eq!(args.execution_id.as_deref(), Some("parent-execution"));
+}
+
+#[test]
+#[serial_test::serial]
+fn execution_config_launch_ignores_legacy_failure_retention_env() {
+    let previous = set_env_var("OZ_IDLE_ON_FAIL", "20m");
+    let parsed = Args::try_parse_from([
+        "warp",
+        "agent",
+        "run",
+        "--task-id",
+        "task",
+        "--execution-id",
+        "execution",
+    ]);
+    restore_env_var("OZ_IDLE_ON_FAIL", previous);
+    assert!(
+        parsed.is_ok(),
+        "legacy worker environment must not block the new launch"
+    );
 }
 
 #[test]
@@ -139,6 +350,53 @@ fn agent_run_rejects_malformed_sparse_repository_substitution_payloads() {
         ])
         .expect_err("invalid repository preparation payload must fail parsing");
     }
+}
+
+#[test]
+fn agent_run_parses_harness_transport() {
+    let parse = |extra: &[&str]| {
+        let args = Args::try_parse_from(
+            [
+                "warp",
+                "agent",
+                "run",
+                "--prompt",
+                "hi",
+                "--harness",
+                "claude",
+            ]
+            .into_iter()
+            .chain(extra.iter().copied()),
+        )
+        .unwrap();
+        let Some(Command::CommandLine(boxed_cmd)) = args.command else {
+            panic!("Expected `warp agent run` command");
+        };
+        let CliCommand::Agent(AgentCommand::Run(run_args)) = *boxed_cmd else {
+            panic!("Expected `warp agent run` command");
+        };
+        run_args
+    };
+
+    let default = parse(&[]);
+    assert_eq!(default.harness_transport, None);
+
+    let acp = parse(&["--harness-transport", "acp"]);
+    assert_eq!(acp.harness_transport, Some(HarnessTransport::Acp));
+
+    let pty = parse(&["--harness-transport", "pty"]);
+    assert_eq!(pty.harness_transport, Some(HarnessTransport::Pty));
+
+    Args::try_parse_from([
+        "warp",
+        "agent",
+        "run",
+        "--prompt",
+        "hi",
+        "--harness-transport",
+        "telepathy",
+    ])
+    .expect_err("unknown transports must fail parsing");
 }
 
 #[test]
@@ -403,6 +661,41 @@ fn issue_token_args(args: Args) -> crate::federate::IssueTokenArgs {
         panic!("Expected `warp federate issue-token` command");
     };
     args
+}
+
+#[test]
+#[serial_test::serial]
+fn federate_gcp_token_resolves_run_identity_per_invocation() {
+    let previous = std::env::var_os(OZ_RUN_ID_ENV);
+    restore_env_var(OZ_RUN_ID_ENV, None);
+    let argv = [
+        "warp",
+        "federate",
+        "issue-gcp-token",
+        "--audience",
+        "example.com",
+        "--token-type",
+        "jwt",
+    ];
+    let standby = Args::try_parse_from(argv);
+    set_env_var(OZ_RUN_ID_ENV, "run-from-env");
+    let inherited = Args::try_parse_from(argv);
+    let explicit = Args::try_parse_from(argv.into_iter().chain(["--run-id", "run-from-flag"]));
+    restore_env_var(OZ_RUN_ID_ENV, previous);
+
+    for (parsed, expected) in [
+        (standby, None),
+        (inherited, Some("run-from-env")),
+        (explicit, Some("run-from-flag")),
+    ] {
+        let Some(Command::CommandLine(command)) = parsed.unwrap().command else {
+            panic!("expected a CLI command");
+        };
+        let CliCommand::Federate(FederateCommand::IssueGcpToken(args)) = *command else {
+            panic!("expected a GCP token command");
+        };
+        assert_eq!(args.run_id.as_deref(), expected);
+    }
 }
 
 #[test]
@@ -1210,7 +1503,7 @@ fn agent_run_accepts_idle_on_fail_flag() {
     };
 
     assert_eq!(
-        run_args.idle_on_fail,
+        run_args.effective_idle_on_fail(),
         Some(humantime::Duration::from(std::time::Duration::from_secs(
             15 * 60
         )))
@@ -1265,7 +1558,7 @@ fn agent_run_reads_idle_on_fail_from_env() {
     };
 
     assert_eq!(
-        run_args.idle_on_fail,
+        run_args.effective_idle_on_fail(),
         Some(humantime::Duration::from(std::time::Duration::from_secs(
             20 * 60
         )))
@@ -1298,7 +1591,7 @@ fn agent_run_idle_on_fail_flag_overrides_env() {
     };
 
     assert_eq!(
-        run_args.idle_on_fail,
+        run_args.effective_idle_on_fail(),
         Some(humantime::Duration::from(std::time::Duration::from_secs(
             3 * 60
         )))
@@ -1323,7 +1616,7 @@ fn agent_run_leaves_idle_on_fail_unset_without_flag_or_env() {
         panic!("Expected `warp agent run` command");
     };
 
-    assert!(run_args.idle_on_fail.is_none());
+    assert!(run_args.effective_idle_on_fail().is_none());
 }
 
 #[test]
@@ -1349,7 +1642,7 @@ fn agent_run_idle_on_fail_is_independent_of_idle_on_complete() {
         panic!("Expected `warp agent run` command");
     };
 
-    assert!(run_args.idle_on_fail.is_some());
+    assert!(run_args.effective_idle_on_fail().is_some());
     assert!(run_args.idle_on_complete.is_none());
 }
 
@@ -3124,6 +3417,10 @@ fn agent_run_cloud_defaults_harness_to_oz() {
 #[test]
 fn harness_parse_orchestration_harness_accepts_aliases() {
     assert_eq!(
+        Harness::parse_orchestration_harness("pi"),
+        Some(Harness::Pi)
+    );
+    assert_eq!(
         Harness::parse_orchestration_harness("claude-code"),
         Some(Harness::Claude)
     );
@@ -3136,6 +3433,7 @@ fn harness_parse_orchestration_harness_accepts_aliases() {
 #[test]
 fn harness_parse_local_child_harness_rejects_oz() {
     assert_eq!(Harness::parse_local_child_harness("oz"), None);
+    assert_eq!(Harness::parse_local_child_harness("pi"), None);
     assert_eq!(
         Harness::parse_local_child_harness("opencode"),
         Some(Harness::OpenCode)
@@ -3207,6 +3505,101 @@ fn agent_run_cloud_claude_auth_secret_without_harness_parses() {
 
     assert_eq!(run_args.harness, Harness::Oz);
     assert_eq!(run_args.claude_auth_secret.as_deref(), Some("my-key"));
+}
+
+#[test]
+fn agent_run_cloud_standby_parses_standby_id() {
+    let args = Args::try_parse_from([
+        "warp",
+        "agent",
+        "run-cloud-standby",
+        "--standby-id",
+        "550e8400-e29b-41d4-a716-446655440000",
+    ])
+    .unwrap();
+
+    let Some(Command::CommandLine(boxed_cmd)) = args.command else {
+        panic!("Expected `warp agent run-cloud-standby` command");
+    };
+    let CliCommand::Agent(AgentCommand::RunCloudStandby(standby_args)) = boxed_cmd.as_ref() else {
+        panic!("Expected `warp agent run-cloud-standby` command");
+    };
+
+    assert_eq!(
+        standby_args.standby_id,
+        "550e8400-e29b-41d4-a716-446655440000"
+    );
+}
+
+#[test]
+fn agent_run_cloud_standby_requires_standby_id() {
+    assert!(Args::try_parse_from(["warp", "agent", "run-cloud-standby"]).is_err());
+}
+
+#[test]
+#[serial_test::serial]
+fn agent_run_cloud_standby_control_url_uses_env_and_flag_precedence() {
+    let previous = set_env_var(
+        PREWARMED_SANDBOX_CONTROL_URL_OVERRIDE_ENV,
+        "https://platform.warp.dev",
+    );
+    for (extra_args, expected) in [
+        (vec![], "https://platform.warp.dev"),
+        (
+            vec!["--prewarmed-sandbox-control-url", "http://localhost:8082"],
+            "http://localhost:8082",
+        ),
+    ] {
+        let args = Args::try_parse_from(
+            [
+                "warp",
+                "agent",
+                "run-cloud-standby",
+                "--standby-id",
+                "sandbox",
+            ]
+            .into_iter()
+            .chain(extra_args),
+        )
+        .unwrap();
+        let Some(Command::CommandLine(command)) = args.command else {
+            panic!("expected a CLI command");
+        };
+        let CliCommand::Agent(AgentCommand::RunCloudStandby(standby_args)) = command.as_ref()
+        else {
+            panic!("expected run-cloud-standby");
+        };
+        assert_eq!(
+            standby_args.prewarmed_sandbox_control_url.as_deref(),
+            Some(expected)
+        );
+    }
+    restore_env_var(PREWARMED_SANDBOX_CONTROL_URL_OVERRIDE_ENV, previous);
+}
+
+/// The Namespace worker launches the standby with `--server-root-url`, which the subcommand
+/// does not declare because it is a global flag.
+#[test]
+fn agent_run_cloud_standby_accepts_global_server_root_url() {
+    let args = Args::try_parse_from([
+        "warp",
+        "agent",
+        "run-cloud-standby",
+        "--standby-id",
+        "550e8400-e29b-41d4-a716-446655440000",
+        "--server-root-url",
+        "https://app.warp.dev",
+    ])
+    .unwrap();
+
+    assert_eq!(args.server_root_url(), Some("https://app.warp.dev"));
+    let Some(Command::CommandLine(boxed_cmd)) = args.command else {
+        panic!("Expected `warp agent run-cloud-standby` command");
+    };
+    assert!(matches!(
+        boxed_cmd.as_ref(),
+        CliCommand::Agent(AgentCommand::RunCloudStandby(_))
+    ));
 }
 
 #[test]
@@ -3385,6 +3778,58 @@ fn run_message_delivered_alias_parses() {
     };
 
     assert_eq!(delivered_args.message_id, "message-456");
+}
+
+#[test]
+fn wait_for_events_parses_target_runs() {
+    let args = Args::try_parse_from([
+        "warp",
+        "harness-support",
+        "--run-id",
+        "parent-run",
+        "wait-for-events",
+        "--run-ids",
+        "child-one",
+        "child-two",
+    ])
+    .unwrap();
+
+    let Some(Command::CommandLine(command)) = args.command else {
+        panic!("Expected CLI command");
+    };
+    let CliCommand::HarnessSupport(args) = command.as_ref() else {
+        panic!("Expected harness-support command");
+    };
+    let HarnessSupportCommand::WaitForEvents(wait) = &args.command else {
+        panic!("Expected wait-for-events command");
+    };
+    assert_eq!(args.run_id, "parent-run");
+    assert_eq!(wait.run_ids, ["child-one", "child-two"]);
+}
+
+#[test]
+fn wait_for_events_requires_target_runs() {
+    assert!(
+        Args::try_parse_from([
+            "warp",
+            "harness-support",
+            "--run-id",
+            "parent-run",
+            "wait-for-events",
+        ])
+        .is_err()
+    );
+    assert!(
+        Args::try_parse_from([
+            "warp",
+            "harness-support",
+            "--run-id",
+            "parent-run",
+            "wait-for-events",
+            "--run-ids",
+        ])
+        .is_err()
+    );
 }
 
 #[test]
