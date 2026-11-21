@@ -200,7 +200,7 @@ function setup() {
   state.optimistic = null;
   state.readError = null;
   state.hosts = [];
-  state.moveEdits.mockReset();
+  state.moveEdits.mockReset().mockReturnValue(true);
   state.assetUrl = { _tag: "Loading" };
   state.openedBrowserUrls = [];
   let mints = 0;
@@ -486,6 +486,29 @@ describe("ended SSH sessions", () => {
     const moved = { host: live.id, path: ended.path };
     expect(state.moveEdits).toHaveBeenCalledExactlyOnceWith(environmentId, ended, moved);
     expect(onReopenOnHost).toHaveBeenCalledExactlyOnceWith(moved, "ubuntu@test-host");
+  });
+
+  it("stays on the ended tab when the live session has unsaved edits of its own", async () => {
+    using _settings = setup();
+    state.file = {
+      contents: "mine",
+      version: "v1",
+      byteLength: 4,
+      truncated: false,
+      writable: true,
+    };
+    state.readError = new FilesError({ reason: "host-ended" });
+    state.hosts = [live];
+    state.moveEdits.mockReturnValue(false);
+    const onReopenOnHost = vi.fn();
+    await using screen = await render(
+      filePreview("nginx.conf", null, { file: ended, label: "ubuntu@test-host", onReopenOnHost }),
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Open in the current session" }));
+
+    expect(state.moveEdits).toHaveBeenCalledOnce();
+    expect(onReopenOnHost).not.toHaveBeenCalled();
   });
 
   it("offers nothing when no live session reaches the same machine", async () => {

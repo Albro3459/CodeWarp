@@ -415,7 +415,9 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
     resource,
     workspaceMutationId !== undefined &&
       props.kind !== "video" &&
-      (resource._tag === "media-file" || resource._tag === "workspace-file")
+      (resource._tag === "media-file" ||
+        resource._tag === "workspace-file" ||
+        resource._tag === "host-file")
       ? workspaceMutationId
       : undefined,
   );

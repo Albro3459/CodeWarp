@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AuthTerminalOperateScope, type EnvironmentId, type FileHostId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { useState } from "react";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -13,10 +13,28 @@ import { fileRefreshRevision } from "./fileHosts.logic";
 
 const ZERO_ATOM = Atom.make(0);
 
+// Focus coming back from Warp's or a preview's iframe never left T3, so it re-reads nothing
 const windowFocusCountAtom = Atom.make((get) => {
-  const onFocus = () => get.setSelf(Option.getOrElse(get.self<number>(), () => 0) + 1);
+  let blurredIntoFrame = false;
+  const onBlur = () => {
+    // The frame becomes the active element only after the window's blur
+    setTimeout(() => {
+      blurredIntoFrame = document.activeElement instanceof HTMLIFrameElement;
+    });
+  };
+  const onFocus = () => {
+    if (blurredIntoFrame) {
+      blurredIntoFrame = false;
+      return;
+    }
+    get.setSelf(Option.getOrElse(get.self<number>(), () => 0) + 1);
+  };
+  window.addEventListener("blur", onBlur);
   window.addEventListener("focus", onFocus);
-  get.addFinalizer(() => window.removeEventListener("focus", onFocus));
+  get.addFinalizer(() => {
+    window.removeEventListener("blur", onBlur);
+    window.removeEventListener("focus", onFocus);
+  });
   return 0;
 }).pipe(Atom.keepAlive, Atom.withLabel("file-hosts:window-focus-count"));
 
@@ -33,15 +51,15 @@ export function bumpFileHostRevision(environmentId: EnvironmentId, host: FileHos
 }
 
 /**
- * The revision a file or folder re-reads under: workspace mutations on this machine, and over SSH
- * window focus, `bumpFileHostRevision` and the end of the thread's turn
+ * The revisions a file or folder re-reads under: workspace mutations on this machine, and over SSH
+ * `bumpFileHostRevision`, the end of the thread's turn and, for text and listings, window focus
  */
 export function useFileRefreshRevision(
   environmentId: EnvironmentId,
   host: FileHostId | null,
   workspaceMutationId: string | null,
   settledRunId: string | null,
-): string | null {
+): { readonly read: string | null; readonly assets: string | null } {
   const isSsh = host !== null && host !== "local";
   const focusCount = useAtomValue(isSsh ? windowFocusCountAtom : ZERO_ATOM);
   const hostRevision = useAtomValue(isSsh ? hostRevisionAtom(environmentId, host) : ZERO_ATOM);
@@ -51,7 +69,7 @@ export function useFileRefreshRevision(
     setLastSettledRunId(settledRunId);
   }
   return host === null
-    ? workspaceMutationId
+    ? { read: workspaceMutationId, assets: workspaceMutationId }
     : fileRefreshRevision(host, workspaceMutationId, {
         focusCount,
         hostRevision,
@@ -74,16 +92,27 @@ export function useFileHosts(environmentId: EnvironmentId, enabled = true) {
   };
 }
 
-/** `user@hostname` for an SSH host: the tab's own, else the live session's */
+/** `user@hostname` for an SSH host: the live session's, else the one the tab kept */
 export function useFileHostLabel(
   environmentId: EnvironmentId,
   host: FileHostId | null,
   label: string | undefined,
 ): string | undefined {
-  const { hosts } = useFileHosts(
-    environmentId,
-    host !== null && host !== "local" && label === undefined,
-  );
+  const { hosts } = useFileHosts(environmentId, host !== null && host !== "local");
   if (host === null || host === "local") return undefined;
-  return label ?? hosts.find((entry) => entry.id === host)?.label;
+  return hosts.find((entry) => entry.id === host)?.label ?? label;
+}
+
+/** The live session's label from the last host list read, without asking the server */
+export function cachedFileHostLabel(
+  environmentId: EnvironmentId,
+  host: FileHostId,
+): string | undefined {
+  const atom = filesEnvironment.hosts({ environmentId, input: {} });
+  const key = Atom.isSerializable(atom) ? atom[Atom.SerializableTypeId].key : atom;
+  // Reading an atom with no node would start a request
+  if (!appAtomRegistry.getNodes().has(key)) return undefined;
+  return Option.getOrUndefined(AsyncResult.value(appAtomRegistry.get(atom)))?.hosts.find(
+    (entry) => entry.id === host,
+  )?.label;
 }

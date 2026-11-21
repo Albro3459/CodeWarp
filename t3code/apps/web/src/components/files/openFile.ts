@@ -2,6 +2,7 @@ import type { FileRef, ScopedThreadRef } from "@t3tools/contracts";
 
 import { selectThreadRightPanelState, threadFileRoot, useRightPanelStore } from "~/rightPanelStore";
 
+import { cachedFileHostLabel } from "./fileHosts";
 import { moveUnsavedFileEdits } from "./fileSaveSessions";
 import { rebaseFileSurface } from "./fileSurfaces.logic";
 import { resolveFileTarget, sshTargetLabel } from "./openFile.logic";
@@ -24,7 +25,12 @@ export function openFile(
   const root = threadFileRoot(threadRef);
   const ref = typeof target === "string" ? resolveFileTarget(target, root) : target.ref;
   if (ref === null) return false;
-  const label = typeof target === "string" ? sshTargetLabel(target) : target.label;
+  // A link's label may predate the session; a live one names the machine as it is now
+  const label =
+    ref.host === "local"
+      ? undefined
+      : (cachedFileHostLabel(threadRef.environmentId, ref.host) ??
+        (typeof target === "string" ? sshTargetLabel(target) : target.label));
   const isFolder =
     typeof target === "string"
       ? target === "." || target.endsWith("/") || (ref.host === "local" && ref.path === root)

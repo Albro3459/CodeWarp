@@ -7,24 +7,30 @@ describe("fileRefreshRevision", () => {
   const triggers = { focusCount: 0, hostRevision: 0, settledRunId: "run-1" };
 
   it("follows workspace mutations on this machine", () => {
-    expect(fileRefreshRevision("local", "mutation-1", triggers)).toBe("mutation-1");
-    expect(fileRefreshRevision("local", "mutation-2", { ...triggers, focusCount: 3 })).toBe(
-      "mutation-2",
-    );
+    expect(fileRefreshRevision("local", "mutation-1", triggers)).toEqual({
+      read: "mutation-1",
+      assets: "mutation-1",
+    });
+    expect(fileRefreshRevision("local", "mutation-2", { ...triggers, focusCount: 3 })).toEqual({
+      read: "mutation-2",
+      assets: "mutation-2",
+    });
   });
 
-  it("follows focus, the host's revision and finished turns over SSH, never workspace mutations", () => {
+  it("re-reads SSH text on focus, the host's revision and finished turns, never workspace mutations", () => {
     const host = "ssh-0000000000000001";
     const base = fileRefreshRevision(host, "mutation-1", triggers);
-    expect(fileRefreshRevision(host, "mutation-2", triggers)).toBe(base);
-    expect(
-      new Set([
-        base,
-        fileRefreshRevision(host, "mutation-1", { ...triggers, focusCount: 1 }),
-        fileRefreshRevision(host, "mutation-1", { ...triggers, hostRevision: 1 }),
-        fileRefreshRevision(host, "mutation-1", { ...triggers, settledRunId: "run-2" }),
-      ]).size,
-    ).toBe(4);
+    expect(fileRefreshRevision(host, "mutation-2", triggers)).toEqual(base);
+    const changed = [{ focusCount: 1 }, { hostRevision: 1 }, { settledRunId: "run-2" }].map(
+      (change) => fileRefreshRevision(host, "mutation-1", { ...triggers, ...change }),
+    );
+    expect(new Set([base, ...changed].map((revision) => revision.read)).size).toBe(4);
+    // Focus alone never reloads an SSH viewer's bytes
+    expect(changed.map((revision) => revision.assets === base.assets)).toEqual([
+      true,
+      false,
+      false,
+    ]);
   });
 });
 

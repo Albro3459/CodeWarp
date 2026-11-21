@@ -116,6 +116,8 @@ interface ContentSearchTarget {
   readonly threadRef: ScopedThreadRef;
   readonly root: FileRef;
   readonly label: string;
+  /** Opened from a folder's menu rather than for the project */
+  readonly isFolder?: true;
 }
 
 function OpenContentSearchDialog(props: {
@@ -283,7 +285,9 @@ function OpenContentSearchDialog(props: {
               ? search.error
               : search.hasQuery && !search.isPending && !search.error
                 ? gt("No results found.")
-                : gt("Type to search across your project.")}
+                : target.isFolder
+                  ? gt("Type to search in {folder}.", { folder: target.label })
+                  : gt("Type to search across your project.")}
         </div>
       ) : (
         <ScrollArea className="min-h-0 flex-1" scrollFade>
@@ -353,7 +357,7 @@ export function ProjectContentSearchDialog(props: ProjectContentSearchDialogProp
   const project = useActiveProjectTarget();
   const folder = useCommandPaletteStore((state) => state.contentSearchFolder);
   const target: ContentSearchTarget | null = folder
-    ? { ...folder, root: folder.folder, label: fileBasename(folder.folder.path) }
+    ? { ...folder, root: folder.folder, label: fileBasename(folder.folder.path), isFolder: true }
     : project
       ? {
           environmentId: project.environmentId,

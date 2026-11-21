@@ -17,7 +17,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
-import { AuthFilesystemWriteScope } from "@t3tools/contracts";
+import { AuthFilesystemWriteScope, AuthTerminalOperateScope } from "@t3tools/contracts";
 import {
   isWorkspaceAudioPreviewPath,
   isWorkspaceImagePreviewPath,
@@ -1213,13 +1213,15 @@ export default function FilePreviewPanel({
   const isLocal = fileRef?.host === "local";
   const isSsh = fileRef !== null && !isLocal;
   const hostLabel = useFileHostLabel(environmentId, fileRef?.host ?? null, tabHostLabel);
-  // Everything below re-reads under this: workspace mutations here, focus and turns over SSH
-  const workspaceMutationId = useFileRefreshRevision(
+  const refreshRevision = useFileRefreshRevision(
     environmentId,
     fileRef?.host ?? null,
     threadWorkspaceMutationId,
     settledRunId,
   );
+  // Text reads and listings re-read under `readRevision`; viewers that load bytes under this
+  const workspaceMutationId = refreshRevision.assets;
+  const readRevision = refreshRevision.read;
   // Chat mentions, comments and previews name a local file relative to the workspace inside it
   const displayPath = fileRef
     ? fileMentionPath(fileRef.path, isLocal ? workspaceRoot : null)
@@ -1259,6 +1261,7 @@ export default function FilePreviewPanel({
   const fileAccess = useFilesystemReadAccess(environmentId);
   const { canReadFiles } = fileAccess;
   const canWriteFiles = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
+  const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const file = useFileQuery(environmentId, fileRef, fileRef !== null && !knownFolder);
   const [fileRefreshRevision, setFileRefreshRevision] = useState(0);
   // A trail implies a folder before reads settle, preventing file-preview flashes while navigating up.
@@ -1269,12 +1272,23 @@ export default function FilePreviewPanel({
       (folderTrail !== undefined && file.data === null && file.error === null));
   const breadcrumbTrail = fileRef ? retainedBreadcrumbTrail(folderTrail, fileRef.path) : null;
   const hostEnded = isSsh && file.readError?.reason === "host-ended";
+  // Viewers that load bytes keep their own failure, so the ended session shows above them
+  const hostEndedPane = hostEnded && file.data === null && !isMedia && !isPdf && !isDocument;
   // Unsaved edits go along as a draft on the version they started from, so the first save there
   // runs the usual conflict check
   const reopenOnHost = (host: FileHost) => {
     if (fileRef === null) return;
     const moved = { host: host.id, path: fileRef.path };
-    moveUnsavedFileEdits(environmentId, fileRef, moved);
+    if (!moveUnsavedFileEdits(environmentId, fileRef, moved)) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "warning",
+          title: "Edits not moved",
+          description: `${fileRefLabel(moved, host.label)} has unsaved edits of its own. Save or discard them first.`,
+        }),
+      );
+      return;
+    }
     onReopenOnHost(moved, host.label);
   };
   // A chat-linked folder reads as a file until its read settles, and revealing a
@@ -1445,7 +1459,7 @@ export default function FilePreviewPanel({
       !knownFolder &&
       (isFolder || (!isMedia && !isPdf && !isDocument)) &&
       !selectedFilePending
-      ? revisionedQuery(fileQuery, workspaceMutationId)
+      ? revisionedQuery(fileQuery, readRevision)
       : NO_FILE_REVISION_ATOM,
   );
   // Strings, so the read runs once per file shown rather than per render's new ref
@@ -1555,7 +1569,7 @@ export default function FilePreviewPanel({
                 onOpenFile={onOpenFile}
                 path={fileRef.path}
                 trail={breadcrumbTrail}
-                workspaceMutationId={workspaceMutationId}
+                workspaceMutationId={readRevision}
               />
             </div>
           </ScrollArea>
@@ -1633,8 +1647,18 @@ export default function FilePreviewPanel({
         <div className="shrink-0 border-b px-3 py-1.5 text-2xs text-muted-foreground">
           <T>Read-only connection. Unsaved edits are kept until write access returns.</T>
         </div>
+      ) : previewPath &&
+        canWriteFiles &&
+        file.data?.writable === false &&
+        !file.data.truncated &&
+        !hostEnded ? (
+        <div className="shrink-0 border-b px-3 py-1.5 text-2xs text-muted-foreground">
+          {canOperateTerminal || insideWorkspace
+            ? "Read-only: you can't save this file."
+            : "Read-only: saving outside a project needs terminal access on this connection."}
+        </div>
       ) : null}
-      {hostEnded && file.data !== null ? (
+      {hostEnded && !hostEndedPane ? (
         <FileHostEnded
           environmentId={environmentId}
           file={fileRef}
@@ -1748,7 +1772,7 @@ export default function FilePreviewPanel({
               workspaceMutationId={workspaceMutationId}
               refreshRevision={fileRefreshRevision}
             />
-          ) : hostEnded && file.data === null ? (
+          ) : hostEndedPane ? (
             <FileHostEnded
               environmentId={environmentId}
               file={fileRef}
@@ -1853,9 +1877,7 @@ export default function FilePreviewPanel({
                   : { onNavigateUp: () => navigateToFolder(explorerParent) })}
                 onSearchInFolder={onSearchInFolder}
                 answersPanelFind={!previewPath}
-                workspaceMutationId={
-                  insideWorkspace || isFolder || isSsh ? workspaceMutationId : null
-                }
+                workspaceMutationId={insideWorkspace || isFolder || isSsh ? readRevision : null}
                 hostLabel={hostLabel}
                 {...(isFolder ? { onReopenOnHost: reopenOnHost } : {})}
                 {...(previewPath && !isMedia && !isPdf

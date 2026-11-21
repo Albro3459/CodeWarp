@@ -9,15 +9,21 @@ export interface SshRefreshTriggers {
   readonly settledRunId: string | null;
 }
 
-/** The revision an open file or folder re-reads under */
+/**
+ * The revisions an open file or folder re-reads under. Over SSH, focus re-reads text and listings,
+ * which change nothing at the same version. Viewers that load bytes (HTML, images, video) reload
+ * only on the host's revision or a finished turn, and otherwise on their own file revision
+ */
 export function fileRefreshRevision(
   host: FileHostId,
   workspaceMutationId: string | null,
   ssh: SshRefreshTriggers,
-): string | null {
-  return host === "local"
-    ? workspaceMutationId
-    : JSON.stringify([ssh.focusCount, ssh.hostRevision, ssh.settledRunId]);
+): { readonly read: string | null; readonly assets: string | null } {
+  if (host === "local") return { read: workspaceMutationId, assets: workspaceMutationId };
+  return {
+    read: JSON.stringify([ssh.focusCount, ssh.hostRevision, ssh.settledRunId]),
+    assets: JSON.stringify([ssh.hostRevision, ssh.settledRunId]),
+  };
 }
 
 export const sshSessionEndedMessage = (label: string | undefined) =>
