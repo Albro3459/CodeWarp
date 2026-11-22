@@ -61,6 +61,84 @@ async function reloadRightPanelStore() {
 }
 
 describe("rightPanelStore", () => {
+  it.each(["upstream", "FileRef"])(
+    "rehydrates version 15 %s tabs alongside issues",
+    async (shape) => {
+      useRightPanelStore
+        .getState()
+        .openIssue(refB, {
+          projectId: "project-a",
+          tracker: "github",
+          scope: "owner/repo",
+          key: "42",
+        });
+      const issue = selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refB)!;
+      const file =
+        shape === "upstream"
+          ? {
+              id: "file:src/app.ts",
+              kind: "file",
+              relativePath: "src/app.ts",
+              revealLine: 4,
+              revealRequestId: 2,
+            }
+          : {
+              id: fileId("src/app.ts"),
+              kind: "file",
+              ref: local("src/app.ts"),
+              revealLine: 4,
+              revealRequestId: 2,
+            };
+      const folder =
+        shape === "upstream"
+          ? { id: "files", kind: "files" }
+          : {
+              id: fileId(""),
+              kind: "file",
+              ref: local(""),
+              isFolder: true,
+              revealLine: null,
+              revealRequestId: 0,
+            };
+      const { storage, name } = useRightPanelStore.persist.getOptions();
+      await storage!.setItem(name!, {
+        state: {
+          byThreadKey: {
+            [threadKey(refA)]: {
+              isOpen: true,
+              activeSurfaceId: file.id,
+              surfaces: [folder, file, issue],
+              ...(shape === "FileRef" ? { fileRoot: ROOT } : {}),
+            },
+          },
+        },
+        version: 15,
+      });
+      await useRightPanelStore.persist.rehydrate();
+      useRightPanelStore.getState().reconcileFileSurfaces(refA, ROOT);
+      const state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+      expect(state.surfaces).toEqual([
+        {
+          id: fileId(""),
+          kind: "file",
+          ref: local(""),
+          isFolder: true,
+          revealLine: null,
+          revealRequestId: 0,
+        },
+        {
+          id: fileId("src/app.ts"),
+          kind: "file",
+          ref: local("src/app.ts"),
+          revealLine: 4,
+          revealRequestId: 2,
+        },
+        issue,
+      ]);
+      expect(state.activeSurfaceId).toBe(fileId("src/app.ts"));
+    },
+  );
+
   it("opens a hosted side chat's panel actions in its parent's panel until unhosted", () => {
     const unhost = hostRightPanel(refB, refA);
     openFile(refB, "src/app.ts");
