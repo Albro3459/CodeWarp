@@ -74,7 +74,11 @@ vi.mock("~/state/entities", () => ({
 vi.mock("~/state/filesystem", () => ({
   useFilesystemReadAccess: () => ({ canReadFiles: true, isPending: false, error: null }),
 }));
-vi.mock("~/hooks/useThreadRouteTarget", () => ({ useThreadRouteRef: () => state.threadRef }));
+vi.mock("~/hooks/useThreadRouteTarget", () => ({
+  useThreadRouteRef: () => state.threadRef,
+  // Toasts, which file opens reach, read the route too
+  useThreadRouteTarget: () => null,
+}));
 vi.mock("~/hooks/useSettings", () => ({
   useClientSettings: (select: (settings: ClientSettings) => unknown) =>
     select({ ...DEFAULT_CLIENT_SETTINGS, diffFilesCollapsed: state.diffFilesCollapsed }),
@@ -274,7 +278,7 @@ it("opens a repository-relative file from a nested project without a remote", as
   await userEvent.click(screen.getByText(path, { exact: true }));
   expect(
     selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, context.threadRef),
-  ).toMatchObject({ activeSurfaceId: "file:back\\slash.txt" });
+  ).toMatchObject({ activeSurfaceId: "file:local:/project/back\\slash.txt" });
 });
 
 it.each([false, true])(
@@ -412,6 +416,6 @@ it("opens a file from a tool call's diff by the path its agent recorded", async 
   await vi.waitFor(() =>
     expect(
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, context.threadRef),
-    ).toMatchObject({ activeSurfaceId: "file:src/a.ts" }),
+    ).toMatchObject({ activeSurfaceId: "file:local:/repo/apps/web/src/a.ts" }),
   );
 });
