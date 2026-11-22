@@ -1860,13 +1860,13 @@ export function summarizeT3ToolCalls(
       label = done
         ? resolve(
             msg(
-              "{count, plural, one {Searched file over SSH {count} time} other {Searched files over SSH {count} times}}",
+              "{count, plural, one {Searched files over SSH {count} time} other {Searched files over SSH {count} times}}",
               { count },
             ),
           )
         : resolve(
             msg(
-              "{count, plural, one {Tried to search file over SSH {count} time} other {Tried to search files over SSH {count} times}}",
+              "{count, plural, one {Tried to search files over SSH {count} time} other {Tried to search files over SSH {count} times}}",
               { count },
             ),
           );

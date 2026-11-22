@@ -142,7 +142,7 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
   if (path === null) {
     return AsyncResult.failure(
       Cause.fail(
-        new BrowserPreviewUnavailableError({ message: "The file's path isn't absolute." }),
+        new BrowserPreviewUnavailableError({ message: m(msg("The file's path isn't absolute.")) }),
       ),
     );
   }

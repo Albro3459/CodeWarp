@@ -1,4 +1,4 @@
-import { T } from "gt-react";
+import { T, useMessages } from "gt-react";
 import type { EnvironmentId, FileHost, FileRef } from "@t3tools/contracts";
 
 import { Button } from "~/components/ui/button";
@@ -20,6 +20,7 @@ export function FileHostEnded(props: {
   readonly layout: "pane" | "strip";
   readonly onReopen?: ((host: FileHost) => void) | undefined;
 }) {
+  const m = useMessages();
   const { hosts, refresh } = useFileHosts(props.environmentId, props.onReopen !== undefined);
   // A new session in Warp shows up once T3 has focus again
   useWindowFocusRefresh(props.onReopen !== undefined, refresh);
@@ -34,7 +35,7 @@ export function FileHostEnded(props: {
       )}
     >
       <span className={props.layout === "strip" ? "min-w-0 flex-1" : "text-muted-foreground"}>
-        {sshSessionEndedMessage(props.label)}
+        {sshSessionEndedMessage(props.label, m)}
       </span>
       {live && props.onReopen ? (
         <Button

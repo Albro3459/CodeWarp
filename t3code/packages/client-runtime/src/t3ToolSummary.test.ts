@@ -7,6 +7,25 @@ function completed(input: unknown, output?: unknown): T3ToolSummaryCall {
 }
 
 describe("summarizeT3ToolCalls", () => {
+  it("counts SSH searches independently of how many files they match", () => {
+    const search = completed(
+      { root: "/repo", query: "needle" },
+      {
+        matches: [{ path: "/repo/a.ts" }, { path: "/repo/b.ts" }],
+      },
+    );
+    expect(summarizeT3ToolCalls("files-search", [search]).label).toBe(
+      "Searched files over SSH 1 time",
+    );
+    expect(summarizeT3ToolCalls("files-search", [search, search]).label).toBe(
+      "Searched files over SSH 2 times",
+    );
+    expect(summarizeT3ToolCalls("files-search", [{ ...search, outcome: "failed" }])).toEqual({
+      label: "Tried to search files over SSH 1 time",
+      failedCount: 1,
+    });
+  });
+
   it("reads provider result envelopes without treating JSON in the message as result data", () => {
     const result = { messageId: "message-1", threadId: "actual-thread" };
     const json = JSON.stringify(result);
