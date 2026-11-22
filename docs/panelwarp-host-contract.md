@@ -124,6 +124,8 @@ Warp decodes these as `HostControl` in `/Users/abrodsky/GitHub/warp/app/src/term
 
 Adoption needs `shellRecorder.js`, which keeps the shell's output up to the end of its bootstrap plus everything since the latest prompt. `/Users/abrodsky/GitHub/panelwarp/shellRecorder.js:1`
 
+The recorder leaves Warp's own commands at the prompt out of the replay, starting at the shell's `InputBuffer` hook. bash before 4.0 (macOS's `/bin/bash`) never sends it, so there the recorder starts at the page's next write (`ShellRecorder.input`). Accepted limit: with the user's own prompt (PS1) on, that point isn't tied to the end of the prompt, so a page that takes over a bash 3.2 shell around one of Warp's commands can show the prompt twice, or not at all, until the next command.
+
 ## 3. host.html
 
 File: `/Users/abrodsky/GitHub/panelwarp/media/host.html`. It does not call `acquireVsCodeApi`. It decides it is "embedded" when `window.parent !== window` (`/Users/abrodsky/GitHub/panelwarp/media/host.html:174`) and then talks to `window.parent` with `postMessage(msg, '*')`. Incoming messages are accepted only when `e.source === window.parent`. There is no origin check on incoming messages.
