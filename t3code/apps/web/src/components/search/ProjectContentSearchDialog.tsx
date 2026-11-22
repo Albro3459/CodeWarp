@@ -7,7 +7,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT } from "gt-react";
 import { useState, type ReactNode } from "react";
 
 import { useCommandPaletteStore } from "~/commandPaletteStore";
@@ -126,7 +126,6 @@ function OpenContentSearchDialog(props: {
 }) {
   const { target } = props;
   const gt = useGT();
-  const messages = useMessages();
   const { resolvedTheme } = useTheme();
   const renderedAppearance = useRenderedAppearance();
   const [query, setQuery] = useState("");

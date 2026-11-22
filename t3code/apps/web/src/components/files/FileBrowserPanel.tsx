@@ -686,7 +686,7 @@ export default function FileBrowserPanel({
         <button
           type="button"
           onClick={onNavigateUp}
-          aria-label="Parent folder"
+          aria-label={gt("Parent folder")}
           className="flex h-6 shrink-0 cursor-pointer items-center gap-1.5 px-3 text-left font-mono text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
           <CornerLeftUpIcon className="size-3.5" />

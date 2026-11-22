@@ -1,3 +1,4 @@
+import { T, useGT } from "gt-react";
 import type { EnvironmentId, FileHostId, FileRef } from "@t3tools/contracts";
 import { inferHomeFromCwd } from "@t3tools/shared/fileLinks";
 import { ServerIcon } from "lucide-react";
@@ -16,6 +17,7 @@ export function FileHostPicker(props: {
   readonly workspaceRoot: string | null;
   readonly onOpenFolder: (folder: FileRef, label?: string) => void;
 }) {
+  const gt = useGT();
   const [open, setOpen] = useState(false);
   const { canOperateTerminal, hosts, isPending, error } = useFileHosts(props.environmentId, open);
   if (!canOperateTerminal) return null;
@@ -33,8 +35,7 @@ export function FileHostPicker(props: {
             className="shrink-0"
             variant="ghost"
             size="icon-sm"
-            aria-label="Choose a machine"
-            title="Choose a machine"
+            aria-label={gt("Choose a machine")}
           />
         }
       >
@@ -45,7 +46,7 @@ export function FileHostPicker(props: {
           aria-current={props.host === "local" ? "true" : undefined}
           onClick={() => props.onOpenFolder({ host: "local", path: localHome })}
         >
-          This machine
+          <T>This machine</T>
         </MenuItem>
         {hosts.length > 0 || isPending || error ? <MenuSeparator /> : null}
         {hosts.map((host) => (
@@ -60,7 +61,7 @@ export function FileHostPicker(props: {
         {isPending && hosts.length === 0 ? (
           <MenuItem disabled>
             <Spinner />
-            Finding SSH sessions…
+            <T>Finding SSH sessions…</T>
           </MenuItem>
         ) : error && hosts.length === 0 ? (
           <MenuItem disabled>{error}</MenuItem>

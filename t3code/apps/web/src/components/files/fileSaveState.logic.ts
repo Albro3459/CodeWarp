@@ -1,3 +1,5 @@
+import { msg } from "gt-react";
+import { m } from "~/i18n/messages";
 import { EnvironmentAuthorizationError, FilesError } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
@@ -66,11 +68,11 @@ export function fileSaveError(cause: unknown): FileSaveError {
     }
   }
   if (isAuthorizationError(cause)) {
-    return { reason: "failed", message: "This connection can't save this file." };
+    return { reason: "failed", message: m(msg("This connection can't save this file.")) };
   }
   return {
     reason: "unanswered",
-    message: cause instanceof Error ? cause.message : "Couldn't reach the server.",
+    message: cause instanceof Error ? cause.message : m(msg("Couldn't reach the server.")),
   };
 }
 

@@ -1,3 +1,5 @@
+import { msg } from "gt-react";
+import { m } from "~/i18n/messages";
 import type { FileRef, ScopedThreadRef } from "@t3tools/contracts";
 
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
@@ -69,9 +71,12 @@ export function followThreadFolder(threadRef: ScopedThreadRef, root: string | nu
     toastManager.add(
       stackedThreadToast({
         type: "warning",
-        title: "Edits kept on the old path",
-        description:
-          "The thread's new folder already has unsaved edits to the same files, so their tabs stay on the old path with yours.",
+        title: m(msg("Edits kept on the old path")),
+        description: m(
+          msg(
+            "The thread's new folder already has unsaved edits to the same files, so their tabs stay on the old path with yours.",
+          ),
+        ),
       }),
     );
   }

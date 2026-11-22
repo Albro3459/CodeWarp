@@ -1,6 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { DownloadIcon, CopyIcon, CheckIcon, Code2Icon, EyeIcon, Table2Icon } from "lucide-react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { Spinner } from "~/components/ui/spinner";
@@ -1295,8 +1295,10 @@ export default function FilePreviewPanel({
       toastManager.add(
         stackedThreadToast({
           type: "warning",
-          title: "Edits not moved",
-          description: `${fileRefLabel(moved, host.label)} has unsaved edits of its own. Save or discard them first.`,
+          title: gt("Edits not moved"),
+          description: gt("{file} has unsaved edits of its own. Save or discard them first.", {
+            file: fileRefLabel(moved, host.label),
+          }),
         }),
       );
       return;
@@ -1666,8 +1668,8 @@ export default function FilePreviewPanel({
         !hostEnded ? (
         <div className="shrink-0 border-b px-3 py-1.5 text-2xs text-muted-foreground">
           {canOperateTerminal || insideWorkspace
-            ? "Read-only: you can't save this file."
-            : "Read-only: saving outside a project needs terminal access on this connection."}
+            ? gt("Read-only: you can't save this file.")
+            : gt("Read-only: saving outside a project needs terminal access on this connection.")}
         </div>
       ) : null}
       {hostEnded && !hostEndedPane ? (

@@ -1,3 +1,4 @@
+import { T } from "gt-react";
 import type { EnvironmentId, FileHost, FileRef } from "@t3tools/contracts";
 
 import { Button } from "~/components/ui/button";
@@ -41,7 +42,7 @@ export function FileHostEnded(props: {
           size={props.layout === "strip" ? "micro" : "sm"}
           onClick={() => props.onReopen?.(live)}
         >
-          Open in the current session
+          <T>Open in the current session</T>
         </Button>
       ) : null}
     </div>

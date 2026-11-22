@@ -93,10 +93,10 @@ export function useDirectoryEntries(environmentId: EnvironmentId, root: FileRef)
       return fail(directoryPath, {
         message:
           folder.reason === "missing"
-            ? "This folder doesn't exist."
+            ? m(msg("This folder doesn't exist."))
             : folder.reason === "denied"
-              ? "Permission denied."
-              : "Unable to load folder.",
+              ? m(msg("Permission denied."))
+              : m(msg("Unable to load folder.")),
         reason: folder.reason,
       });
     }

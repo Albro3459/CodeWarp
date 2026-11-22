@@ -1302,11 +1302,10 @@ const CHAT_MARKDOWN_COMPONENTS = {
     }
     const sshFile = href ? parseSshFileLink(href) : null;
     if (href && sshFile) {
-      return (
+      const link = (
         <a
           {...props}
           href={href}
-          title={sshFileLinkHover(href, environmentId)}
           onClick={(event) => {
             event.preventDefault();
             if (threadRef) openFile(threadRef, href);
@@ -1314,6 +1313,12 @@ const CHAT_MARKDOWN_COMPONENTS = {
         >
           {children}
         </a>
+      );
+      return (
+        <Tooltip>
+          <TooltipTrigger render={link} />
+          <TooltipPopup>{sshFileLinkHover(href, environmentId)}</TooltipPopup>
+        </Tooltip>
       );
     }
     const normalizedHref = href ? normalizeMarkdownLinkHrefKey(href) : "";

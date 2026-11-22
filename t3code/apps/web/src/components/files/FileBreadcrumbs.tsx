@@ -90,7 +90,6 @@ function BreadcrumbMenuContent(props: {
     { host: props.host, path: props.directoryPath },
     props.workspaceMutationId,
   );
-  const gt = useGT();
   const { resolvedTheme } = useTheme();
   const folder = listing.folder?._tag === "listed" ? listing.folder : null;
   const entriesTruncated = folder?.truncated ?? false;
@@ -136,12 +135,18 @@ function BreadcrumbMenuContent(props: {
         ) : listing.error && listing.folder === null ? (
           <MenuItem closeOnClick={false} onClick={listing.refresh}>
             <RefreshIcon refreshing={listing.isPending} />
-            <span className="min-w-0 flex-1 truncate"><T>Retry loading folder</T></span>
+            <span className="min-w-0 flex-1 truncate">
+              <T>Retry loading folder</T>
+            </span>
           </MenuItem>
         ) : !directoryAvailable ? (
-          <MenuItem disabled><T>This folder is no longer available.</T></MenuItem>
+          <MenuItem disabled>
+            <T>This folder is no longer available.</T>
+          </MenuItem>
         ) : children.length === 0 ? (
-          <MenuItem disabled><T>This folder is empty.</T></MenuItem>
+          <MenuItem disabled>
+            <T>This folder is empty.</T>
+          </MenuItem>
         ) : (
           <MenuRadioGroup
             value={props.currentFilePath}
@@ -207,7 +212,9 @@ function BreadcrumbMenuContent(props: {
       {entriesTruncated ? (
         <>
           <MenuSeparator />
-          <MenuItem disabled><T>Some entries are not shown.</T></MenuItem>
+          <MenuItem disabled>
+            <T>Some entries are not shown.</T>
+          </MenuItem>
         </>
       ) : null}
     </MenuPopup>

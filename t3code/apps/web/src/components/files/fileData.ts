@@ -1,3 +1,6 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { msg } from "gt-react";
+import { m } from "~/i18n/messages";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
   type AssetResource,
@@ -168,7 +171,7 @@ function failureCause<A>(result: AsyncResult.AsyncResult<A, unknown>): unknown {
 
 function errorMessage(cause: unknown): string | null {
   if (cause === null) return null;
-  return cause instanceof Error ? cause.message : "Couldn't read the file.";
+  return thrownErrorMessage(cause, m) ?? m(msg("Couldn't read the file."));
 }
 
 export interface FileQueryState {
@@ -211,7 +214,7 @@ export function useFileQuery(
         ? null
         : canReadFiles
           ? errorMessage(cause)
-          : (fileAccess.error ?? "This connection cannot read host files."),
+          : (fileAccess.error ?? m(msg("This connection cannot read host files."))),
     readError,
     isPending: enabled && (fileAccess.isPending || result.waiting),
     isNotFile,
@@ -255,7 +258,7 @@ export function useFolderListing(
       ? null
       : fileAccess.canReadFiles
         ? errorMessage(failureCause(result))
-        : (fileAccess.error ?? "This connection cannot read host files."),
+        : (fileAccess.error ?? m(msg("This connection cannot read host files."))),
     isPending: fileAccess.isPending || result.waiting,
     refresh: () => refreshAtom(),
   };
@@ -335,9 +338,13 @@ export function useFileContentSearch(
     error: isCheckingAccess
       ? null
       : !canReadFiles
-        ? (fileAccess.error ?? "This connection cannot search host files.")
+        ? (fileAccess.error ?? m(msg("This connection cannot search host files.")))
         : queryTooLong
-          ? `Search is limited to ${CONTENT_SEARCH_QUERY_MAX_LENGTH} characters.`
+          ? m(
+              msg("Search is limited to {count} characters.", {
+                count: CONTENT_SEARCH_QUERY_MAX_LENGTH,
+              }),
+            )
           : result.error,
     isPending:
       isCheckingAccess ||
