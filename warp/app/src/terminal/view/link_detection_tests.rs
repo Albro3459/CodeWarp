@@ -253,7 +253,7 @@ fn sessions_on_another_host_than_the_first_session() {
 
 #[test]
 fn remote_file_hosts_only_for_ssh_wrapper_sessions_started_here() {
-    let socket = |id: u64| std::path::PathBuf::from(format!("/Users/me/.ssh/{id}"));
+    let socket = |id: u64| std::path::PathBuf::from(format!("/home/me/.ssh/{id}"));
     let mut sessions = Sessions::new_for_test();
     let mut register = |id: u64, hostname: &str, spawning_session_id: Option<u64>| {
         let info = SessionInfo {
@@ -309,7 +309,7 @@ fn remote_file_hosts_only_for_ssh_wrapper_sessions_started_here() {
     };
 
     let server = Some(RemoteFileHost {
-        socket_path: "/Users/me/.ssh/10".to_owned(),
+        socket_path: "/home/me/.ssh/10".to_owned(),
         user: "me".to_owned(),
         hostname: "server".to_owned(),
         home: Some("/home/server".to_owned()),

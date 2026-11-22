@@ -11,7 +11,7 @@ describe("resolveFileTarget", () => {
     ["/etc/hosts", "/repo", { host: "local", path: "/etc/hosts" }],
     ["/etc/hosts", null, { host: "local", path: "/etc/hosts" }],
     ["/tmp/../var/", null, { host: "local", path: "/var" }],
-    ["~/.zshrc", "/Users/me/repo", { host: "local", path: "/Users/me/.zshrc" }],
+    ["~/.zshrc", "/home/me/repo", { host: "local", path: "/home/me/.zshrc" }],
     ["~", "/home/me/repo", { host: "local", path: "/home/me" }],
     // A folder literally named ~ inside the workspace is not the home folder
     ["~notes/a.md", "/repo", { host: "local", path: "/repo/~notes/a.md" }],

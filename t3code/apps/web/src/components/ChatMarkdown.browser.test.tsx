@@ -28,7 +28,11 @@ const { workspaceSearch, filesystemMetadata } = vi.hoisted(() => ({
   filesystemMetadata: vi.fn(),
 }));
 const openFile = vi.hoisted(() => vi.fn());
-vi.mock(import("./files/openFile"), () => ({ openFile }));
+vi.mock(import("./files/openFile"), async (original) => {
+  const actual = await original();
+  openFile.mockImplementation(actual.openFile);
+  return { ...actual, openFile };
+});
 const parsedSources = vi.hoisted(() => [] as string[]);
 vi.mock(import("mdast-util-from-markdown"), async (original) => {
   const actual = await original();
@@ -517,7 +521,7 @@ describe("ChatMarkdown workspace file opens", () => {
       resolvePending = resolve;
     });
     workspaceSearch.mockReturnValueOnce(pending);
-    openFile.mockReset();
+    openFile.mockClear();
     await using screen = await renderText(
       "[Notes](physics/notes/a.md) and [Other](/elsewhere/b.md:9)",
       {
@@ -561,7 +565,9 @@ describe("ChatMarkdown workspace file opens", () => {
       await act(async () => screen.container.querySelector("a")!.click());
       expect(workspaceSearch).toHaveBeenCalledOnce();
 
-      useRightPanelStore.getState().openFileRef(host, { host: "local", path: "/repo/picker-note.txt" });
+      useRightPanelStore
+        .getState()
+        .openFileRef(host, { host: "local", path: "/repo/picker-note.txt" });
       await act(async () => resolvePending(result));
 
       expect(
@@ -609,11 +615,11 @@ describe("ChatMarkdown workspace file opens", () => {
     } else {
       expect(selectActiveRightPanelSurface(byThreadKey, host)).toMatchObject({
         kind: "file",
-        relativePath: "notes/cited-note.txt",
+        ref: { host: "local", path: "/repo/notes/cited-note.txt" },
       });
       expect(selectActiveRightPanelSurface(byThreadKey, other)).toMatchObject({
         kind: "file",
-        relativePath: "/elsewhere/other.md",
+        ref: { host: "local", path: "/elsewhere/other.md" },
       });
     }
   });
@@ -621,7 +627,7 @@ describe("ChatMarkdown workspace file opens", () => {
   // A markdown file outside any project renders with its own folder as cwd
   it("opens a relative link by its absolute path, without needing the thread's folder", async () => {
     setup();
-    openFile.mockReset();
+    openFile.mockClear();
     await using screen = await renderText("[Next](./next.md)", { cwd: "/tmp/notes", threadRef });
     await act(async () => screen.container.querySelector("a")!.click());
 
@@ -630,7 +636,7 @@ describe("ChatMarkdown workspace file opens", () => {
 
   it("keeps a t3-ssh link through the URL transform and opens it in the panel", async () => {
     setup();
-    openFile.mockReset();
+    openFile.mockClear();
     const link = "t3-ssh://ubuntu@test-host/etc/nginx/nginx.conf?host=ssh-3f9a2c41d0e87b55";
     await using screen = await renderText(`See [nginx.conf](${link})`, { cwd: "/repo", threadRef });
     const anchor = screen.container.querySelector("a")!;
@@ -660,7 +666,7 @@ describe("ChatMarkdown skill chips", () => {
         },
       ],
     });
-    openFile.mockReset();
+    openFile.mockClear();
 
     await userEvent.click(screen.getByRole("button", { name: "Skill Review. Show details" }));
     await expect.element(page.getByText("Reviews the current branch.")).toBeVisible();
@@ -1087,18 +1093,18 @@ describe("ChatMarkdown editor deep links", () => {
   it("keeps local editor file links", async () => {
     setup();
     await using screen = await renderText(
-      "[file.md line 3](cursor://file/Users/me/repo/file.md:3) and [same](vscode://file/Users/me/repo/file.md:3:7)",
+      "[file.md line 3](cursor://file/home/me/repo/file.md:3) and [same](vscode://file/home/me/repo/file.md:3:7)",
     );
     expect(hrefs(screen.container)).toEqual([
-      "cursor://file/Users/me/repo/file.md:3",
-      "vscode://file/Users/me/repo/file.md:3:7",
+      "cursor://file/home/me/repo/file.md:3",
+      "vscode://file/home/me/repo/file.md:3:7",
     ]);
   });
 
   it("still drops other editor links and unknown schemes", async () => {
     setup();
     await using screen = await renderText(
-      "[prompt](cursor://anysphere.cursor-deeplink/prompt?text=hi) [user](cursor://me@file/Users/me/file.md) [unknown](foo://file/Users/me/file.md)",
+      "[prompt](cursor://anysphere.cursor-deeplink/prompt?text=hi) [user](cursor://me@file/home/me/file.md) [unknown](foo://file/home/me/file.md)",
     );
     expect(screen.container.innerHTML).not.toContain("://");
     expect(hrefs(screen.container).filter(Boolean)).toEqual([]);

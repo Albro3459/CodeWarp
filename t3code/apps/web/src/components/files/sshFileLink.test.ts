@@ -8,12 +8,12 @@ describe("parseSshFileLink", () => {
   const host = "ssh-3f9a2c41d0e87b55";
 
   it("reads the file and label a link names, normalizing its path", () => {
-    expect(
-      parseSshFileLink(`t3-ssh://ubuntu@test-host/etc/./nginx/../hosts?host=${host}`),
-    ).toEqual({
-      ref: { host, path: "/etc/hosts" },
-      label: "ubuntu@test-host",
-    });
+    expect(parseSshFileLink(`t3-ssh://ubuntu@test-host/etc/./nginx/../hosts?host=${host}`)).toEqual(
+      {
+        ref: { host, path: "/etc/hosts" },
+        label: "ubuntu@test-host",
+      },
+    );
   });
 
   it.each([
@@ -27,9 +27,7 @@ describe("parseSshFileLink", () => {
 
   it("shows a link as user@hostname:/path", () => {
     expect(
-      sshFileLinkDisplay(
-        "t3-ssh://ubuntu@test-host/etc/my%20site.conf?host=ssh-3f9a2c41d0e87b55",
-      ),
+      sshFileLinkDisplay("t3-ssh://ubuntu@test-host/etc/my%20site.conf?host=ssh-3f9a2c41d0e87b55"),
     ).toBe("ubuntu@test-host:/etc/my site.conf");
     expect(sshFileLinkDisplay("src/app.ts")).toBe("src/app.ts");
   });

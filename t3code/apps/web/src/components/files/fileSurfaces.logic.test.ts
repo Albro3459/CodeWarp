@@ -23,7 +23,7 @@ describe("rebaseFilePath", () => {
     // Saved before tabs held absolute paths
     ["src/a.ts", RELATIVE_FILE_ROOT, "/repo", "/repo/src/a.ts"],
     ["", RELATIVE_FILE_ROOT, "/repo", "/repo"],
-    ["~/.zshrc", RELATIVE_FILE_ROOT, "/Users/me/repo", "/Users/me/.zshrc"],
+    ["~/.zshrc", RELATIVE_FILE_ROOT, "/home/me/repo", "/home/me/.zshrc"],
     ["/etc/hosts", RELATIVE_FILE_ROOT, "/repo", null],
   ])("%j from %j to %j is %j", (path, from, to, rebased) => {
     expect(rebaseFilePath(path, from, to)).toBe(rebased);

@@ -190,7 +190,7 @@ describe("warpRemoteFileTarget", () => {
     { ...open({}), type: "warp-open-file" },
     open({ host: "local" }),
     open({ host: "ssh-nothex" }),
-    open({ host: "/Users/me/.ssh/1" }),
+    open({ host: "/home/me/.ssh/1" }),
     open({ label: "" }),
     open({ label: 7 }),
     open({ label: "u".repeat(513) }),

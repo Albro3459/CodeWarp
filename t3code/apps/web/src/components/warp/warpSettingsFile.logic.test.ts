@@ -19,15 +19,15 @@ describe("parseWarpSettingsFiles", () => {
 
 describe("warpSettingsFileNameOf", () => {
   const files = {
-    "settings.toml": "/Users/me/.t3/userdata/warp/settings/settings.toml",
-    "keybindings.yaml": "/Users/me/.t3/userdata/warp/settings/keybindings.yaml",
+    "settings.toml": "/home/me/.t3/userdata/warp/settings/settings.toml",
+    "keybindings.yaml": "/home/me/.t3/userdata/warp/settings/keybindings.yaml",
   };
   it.each([
     { path: files["settings.toml"], name: "settings.toml" },
     { path: files["keybindings.yaml"], name: "keybindings.yaml" },
-    { path: "/Users/me/.t3/dev/warp/settings/settings.toml", name: null },
-    { path: "/Users/me/.t3/userdata/warp/settings/../settings/settings.toml", name: null },
-    { path: "/Users/me/.t3/userdata/warp/settings/entries.json", name: null },
+    { path: "/home/me/.t3/dev/warp/settings/settings.toml", name: null },
+    { path: "/home/me/.t3/userdata/warp/settings/../settings/settings.toml", name: null },
+    { path: "/home/me/.t3/userdata/warp/settings/entries.json", name: null },
   ])("$path is $name", ({ path, name }) => {
     expect(warpSettingsFileNameOf(files, path)).toBe(name);
   });

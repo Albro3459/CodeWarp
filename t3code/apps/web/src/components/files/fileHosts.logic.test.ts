@@ -56,11 +56,7 @@ describe("liveHostWithLabel", () => {
   it.each([
     ["no label", [host("ssh-0000000000000003", "ubuntu@test-host")], undefined],
     ["only another label", [host("ssh-0000000000000003", "pi@raspberrypi")], "ubuntu@test-host"],
-    [
-      "only the ended host",
-      [host("ssh-0000000000000001", "ubuntu@test-host")],
-      "ubuntu@test-host",
-    ],
+    ["only the ended host", [host("ssh-0000000000000001", "ubuntu@test-host")], "ubuntu@test-host"],
   ])("offers nothing with %s", (_case, hosts, label) => {
     expect(liveHostWithLabel(hosts, ended, label)).toBeNull();
   });

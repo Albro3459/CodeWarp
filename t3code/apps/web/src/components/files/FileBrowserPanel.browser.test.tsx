@@ -372,7 +372,7 @@ describe("FileBrowserPanel", () => {
     );
     // The tree mounts empty and measures itself before the first listing arrives, as it does for real.
     async function renderRevealedPanel(cwd: string) {
-      writeExpandedDirectories(`env-files:${cwd}`, ["d01/", "d01/sub/"]);
+      writeExpandedDirectories(`env-files:local:${cwd}`, ["d01/", "d01/sub/"]);
       directory.ready = false;
       await using stack = new AsyncDisposableStack();
       const screen = stack.use(await render(renderPanel(cwd), { container: sizedContainer() }));
