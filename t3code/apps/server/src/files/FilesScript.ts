@@ -67,6 +67,20 @@ hello)
   else echo none; fi
   echo end
   ;;
+preview-folder)
+  IFS= read -r p
+  IFS= read -r h
+  r=$(cd "$p" 2>/dev/null && pwd -P) || fail missing
+  h=$(cd "$h" 2>/dev/null && pwd -P) || fail missing
+  # Identity also catches symlinks and letter-case aliases on case-insensitive disks
+  while :; do
+    if [ "$r" -ef "$h" ]; then printf 'exact\\nend\\n'; exit 0; fi
+    [ "$h" = / ] && break
+    h=\${h%/*}
+    [ -n "$h" ] || h=/
+  done
+  printf 'folder\\n%s\\nend\\n' "$r"
+  ;;
 stat)
   IFS= read -r count
   i=0
@@ -325,6 +339,9 @@ const scriptInput = (
 
 export const helloRequest = () => scriptInput("hello", []);
 
+export const previewFolderRequest = (folder: string, home: string) =>
+  scriptInput("preview-folder", [folder, home]);
+
 export const statRequest = (paths: ReadonlyArray<string>) =>
   scriptInput("stat", [String(paths.length), ...paths]);
 
@@ -519,6 +536,23 @@ export const parseHello = Effect.fn("FilesScript.parseHello")(function* (output:
     timeout: timeout === "1",
     mtime: mtime === "stat-c" || mtime === "stat-f" || mtime === "date-r" ? mtime : "none",
   } satisfies HostHello;
+});
+
+export const parsePreviewFolder = Effect.fn("FilesScript.parsePreviewFolder")(function* (
+  output: Uint8Array,
+) {
+  const lines = answerLines(output)?.map((line) => lenientDecoder.decode(line));
+  if (lines === undefined || lines === null) return yield* failedAnswer();
+  yield* failIfError(lines[0] ?? "");
+  if (lines.length === 2 && lines[0] === "exact" && lines[1] === "end") return null;
+  if (
+    lines.length === 3 &&
+    lines[0] === "folder" &&
+    lines[1]?.startsWith("/") &&
+    lines[2] === "end"
+  )
+    return lines[1];
+  return yield* failedAnswer();
 });
 
 export const parseStat = Effect.fn("FilesScript.parseStat")(function* (

@@ -60,6 +60,37 @@ describe.each(
     return new Uint8Array(NodeChildProcess.spawnSync(command!, args, { input }).stdout);
   };
 
+  it.effect.skipIf(command === undefined)(
+    "limits preview folders by identity against home and its ancestors",
+    () =>
+      Effect.gen(function* () {
+        const root = NodeFS.realpathSync(makeFolder());
+        const home = NodePath.join(root, "Home");
+        const site = NodePath.join(home, "site");
+        NodeFS.mkdirSync(site, { recursive: true });
+        const alias = NodePath.join(home, "www");
+        const ancestorAlias = NodePath.join(home, "parent");
+        NodeFS.symlinkSync(home, alias);
+        NodeFS.symlinkSync(root, ancestorAlias);
+        const previewFolder = (folder: string, hostHome = home) =>
+          FilesScript.parsePreviewFolder(run(FilesScript.previewFolderRequest(folder, hostHome)));
+        for (const folder of [home, root, "/", alias, ancestorAlias]) {
+          expect(yield* previewFolder(folder)).toBeNull();
+        }
+        expect(yield* previewFolder(site)).toBe(site);
+        const siteAlias = NodePath.join(home, "linked-site");
+        NodeFS.symlinkSync(site, siteAlias);
+        expect(yield* previewFolder(siteAlias)).toBe(site);
+        const otherCase = NodePath.join(root, "HOME");
+        if (NodeFS.existsSync(otherCase)) {
+          expect(yield* previewFolder(otherCase)).toBeNull();
+          expect(yield* previewFolder(home, otherCase)).toBeNull();
+        }
+        const missing = yield* previewFolder(NodePath.join(root, "missing")).pipe(Effect.flip);
+        expect(missing.code).toBe("missing");
+      }),
+  );
+
   it.effect.skipIf(command === undefined)("finds names without running or forging them", () =>
     Effect.gen(function* () {
       const root = makeFolder();

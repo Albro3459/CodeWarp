@@ -28,6 +28,7 @@ import { vi } from "vite-plus/test";
 
 import * as AssetSigner from "./AssetSigner.ts";
 import * as SshHosts from "../files/SshHosts.ts";
+import * as FilesScript from "../files/FilesScript.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import { makeFakeWslHost } from "../testUtils/fakeWsl.ts";
@@ -108,24 +109,46 @@ const oversizedScreenshotItem = {
 const LIVE_SSH_HOST = "ssh-00000000000000aa";
 
 // One live SSH host whose home is /home/me; any other id's session ended
+const remoteHost = {
+  id: LIVE_SSH_HOST as SshHosts.SshHostId,
+  label: "me@box",
+  home: "/home/me",
+  tools: {
+    user: "me",
+    hostname: "box",
+    home: "/home/me",
+    os: "Linux",
+    rg: false,
+    timeout: true,
+    mtime: "stat-c" as const,
+  },
+};
 const layerSshHostsTest = Layer.mock(SshHosts.SshHosts)({
   host: (id) =>
     id === LIVE_SSH_HOST
-      ? Effect.succeed({
-          id,
-          label: "me@box",
-          home: "/home/me",
-          tools: {
-            user: "me",
-            hostname: "box",
-            home: "/home/me",
-            os: "Linux",
-            rg: false,
-            timeout: true,
-            mtime: "stat-c",
-          },
-        })
+      ? Effect.succeed(remoteHost)
       : Effect.fail(new FilesError({ reason: "host-ended" })),
+  run: (_id, request, _timeout, parse) => {
+    const input = request(remoteHost);
+    if (
+      Buffer.from(input).equals(
+        Buffer.from(FilesScript.previewFolderRequest("/missing", remoteHost.home)),
+      )
+    ) {
+      return parse(new TextEncoder().encode("t3-files-script-1f0c9e2a\nerror missing\n"));
+    }
+    const exact = ["/home/me", "/home", "/", "/home/me/www", "/home/me/parent", "/HOME/ME"].some(
+      (folder) =>
+        Buffer.from(input).equals(
+          Buffer.from(FilesScript.previewFolderRequest(folder, remoteHost.home)),
+        ),
+    );
+    return parse(
+      new TextEncoder().encode(
+        `t3-files-script-1f0c9e2a\n${exact ? "exact" : "folder\n/home/me/site"}\nend\n`,
+      ),
+    );
+  },
 });
 
 const layerTest = Layer.mergeAll(
@@ -1435,10 +1458,23 @@ describe("AssetAccess", () => {
         within: "/home/me/site",
         renderIntent: "file-preview",
       });
+      const linkedSite = tokenOf((yield* mintSsh("/home/me/linked-site/index.html")).relativeUrl);
+      expect(yield* resolveAsset(linkedSite, "css/site.css")).toMatchObject({
+        path: "/home/me/site/css/site.css",
+        within: "/home/me/site",
+      });
       for (const refused of [".env", "notes.txt", "../site/index.html", "a/../../x.css"]) {
         expect(yield* resolveAsset(remoteSite, refused)).toBeNull();
       }
-      for (const atOrAbove of ["/home/me/index.html", "/home/index.html", "/index.html"]) {
+      for (const atOrAbove of [
+        "/home/me/index.html",
+        "/home/index.html",
+        "/index.html",
+        "/home/me/www/index.html",
+        "/home/me/parent/index.html",
+        "/HOME/ME/index.html",
+        "/missing/index.html",
+      ]) {
         const exact = tokenOf((yield* mintSsh(atOrAbove)).relativeUrl);
         expect(yield* resolveAsset(exact, "index.html")).toMatchObject({ kind: "ssh-file" });
         expect(yield* resolveAsset(exact, "site.css")).toBeNull();

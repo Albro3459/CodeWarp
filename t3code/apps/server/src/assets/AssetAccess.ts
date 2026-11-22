@@ -46,6 +46,7 @@ import { MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH, toolOutputImages } from "@t3tools/
 import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
+import * as Duration from "effect/Duration";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -56,6 +57,7 @@ import * as Stream from "effect/Stream";
 import { base64UrlDecodeUtf8, base64UrlEncode } from "../auth/utils.ts";
 import * as AssetSigner from "./AssetSigner.ts";
 import * as SshHosts from "../files/SshHosts.ts";
+import * as FilesScript from "../files/FilesScript.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import { parseAttachmentFileExtension, resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -675,20 +677,28 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
           return yield* new AssetPreviewTypeValidationError({ resource: input.resource });
         }
         const resource = input.resource;
-        const sshHost = yield* (yield* SshHosts.SshHosts)
+        const sshHosts = yield* SshHosts.SshHosts;
+        yield* sshHosts
           .host(host)
           .pipe(
             Effect.mapError(
               () => new AssetWorkspaceAssetNotFoundError({ resource, checkedPath: hostPath }),
             ),
           );
-        const folderPath = posix.dirname(hostPath);
-        // A folder claim serves its files to anyone with the URL, so never the home folder or above.
-        const isHomeOrAbove =
-          sshHost.home === folderPath ||
-          sshHost.home.startsWith(folderPath === "/" ? "/" : `${folderPath}/`);
+        const folderPath =
+          !download && /\.html?$/i.test(hostPath)
+            ? yield* sshHosts
+                .run(
+                  host,
+                  (target) =>
+                    FilesScript.previewFolderRequest(posix.dirname(hostPath), target.home),
+                  Duration.seconds(10),
+                  FilesScript.parsePreviewFolder,
+                )
+                .pipe(Effect.orElseSucceed(() => null))
+            : null;
         claims =
-          !download && /\.html?$/i.test(hostPath) && !isHomeOrAbove
+          folderPath !== null
             ? { version: 1, kind: "host-file-folder", host, folderPath, expiresAt }
             : {
                 version: 1,
