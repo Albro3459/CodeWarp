@@ -70,6 +70,8 @@ hello)
 preview-folder)
   IFS= read -r p
   IFS= read -r h
+  # Without -ef every check below reads as false and the folder would always be claimed
+  [ / -ef / ] 2>/dev/null || fail missing
   r=$(cd "$p" 2>/dev/null && pwd -P) || fail missing
   h=$(cd "$h" 2>/dev/null && pwd -P) || fail missing
   # Identity also catches symlinks and letter-case aliases on case-insensitive disks
@@ -146,6 +148,8 @@ bytes)
     [ -L "$p" ] && fail denied
     d=$(cd "\${p%/*}/" 2>/dev/null && pwd -P) || fail missing
     r=$(cd "$within" 2>/dev/null && pwd -P) || fail missing
+    # The claim holds the folder's real path, so a folder swapped for a symlink since is refused
+    [ "$r" = "$within" ] || fail denied
     case $d/ in "\${r%/}"/*) ;; *) fail denied ;; esac
     relative=\${d#"\${r%/}"}
     case $relative/ in */.*) fail denied ;; esac

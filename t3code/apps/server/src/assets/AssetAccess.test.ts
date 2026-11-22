@@ -107,6 +107,8 @@ const oversizedScreenshotItem = {
 };
 
 const LIVE_SSH_HOST = "ssh-00000000000000aa";
+// A host whose hello reported no usable home
+const HOMELESS_SSH_HOST = "ssh-00000000000000bb";
 
 // One live SSH host whose home is /home/me; any other id's session ended
 const remoteHost = {
@@ -127,7 +129,9 @@ const layerSshHostsTest = Layer.mock(SshHosts.SshHosts)({
   host: (id) =>
     id === LIVE_SSH_HOST
       ? Effect.succeed(remoteHost)
-      : Effect.fail(new FilesError({ reason: "host-ended" })),
+      : id === HOMELESS_SSH_HOST
+        ? Effect.succeed({ ...remoteHost, id: HOMELESS_SSH_HOST as SshHosts.SshHostId, home: "/" })
+        : Effect.fail(new FilesError({ reason: "host-ended" })),
   run: (_id, request, _timeout, parse) => {
     const input = request(remoteHost);
     if (
@@ -1433,11 +1437,11 @@ describe("AssetAccess", () => {
       expect(ended._tag).toBe("AssetWorkspaceAssetNotFoundError");
 
       // SSH files stream through their session; the same folder rule holds against the remote home
-      const mintSsh = (filePath: string, disposition?: "attachment") =>
+      const mintSsh = (filePath: string, disposition?: "attachment", host = LIVE_SSH_HOST) =>
         issueAssetUrl({
           resource: {
             _tag: "host-file",
-            host: LIVE_SSH_HOST,
+            host,
             path: filePath,
             ...(disposition ? { disposition } : {}),
           },
@@ -1474,11 +1478,18 @@ describe("AssetAccess", () => {
         "/home/me/parent/index.html",
         "/HOME/ME/index.html",
         "/missing/index.html",
+        // The script reads a value per line, so the folder's second line would stand in for home
+        "/home/me\n/tmp/index.html",
       ]) {
         const exact = tokenOf((yield* mintSsh(atOrAbove)).relativeUrl);
         expect(yield* resolveAsset(exact, "index.html")).toMatchObject({ kind: "ssh-file" });
         expect(yield* resolveAsset(exact, "site.css")).toBeNull();
       }
+      const homeless = tokenOf(
+        (yield* mintSsh("/home/me/site/index.html", undefined, HOMELESS_SSH_HOST)).relativeUrl,
+      );
+      expect(yield* resolveAsset(homeless, "index.html")).toMatchObject({ kind: "ssh-file" });
+      expect(yield* resolveAsset(homeless, "css/site.css")).toBeNull();
       expect((yield* mintSsh("/srv/notes.txt").pipe(Effect.flip))._tag).toBe(
         "AssetPreviewTypeValidationError",
       );

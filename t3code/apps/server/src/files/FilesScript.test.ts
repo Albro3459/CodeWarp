@@ -508,6 +508,14 @@ describe.each(
       NodeFS.writeFileSync(NodePath.join(site, ".private", "secret.css"), "private");
       NodeFS.symlinkSync(NodePath.join(site, ".private"), NodePath.join(site, "public"));
       expect(yield* inSite("public/secret.css")).toBe("denied");
+      // A claimed folder swapped for a symlink after minting no longer serves anything
+      const moved = NodePath.join(folder, "site-before");
+      NodeFS.renameSync(site, moved);
+      NodeFS.symlinkSync(folder, site);
+      expect(yield* inSite("outside/x.css")).toBe("denied");
+      NodeFS.unlinkSync(site);
+      NodeFS.renameSync(moved, site);
+      expect(yield* inSite("css/a.css")).toMatchObject({ count: 4, body: "p {}" });
 
       const found = yield* FilesScript.parseFind(
         run(FilesScript.findRequest({ root, query: "note", max: 50, timeoutSeconds: 5 })),

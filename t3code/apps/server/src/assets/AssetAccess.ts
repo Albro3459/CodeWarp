@@ -678,15 +678,16 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
         }
         const resource = input.resource;
         const sshHosts = yield* SshHosts.SshHosts;
-        yield* sshHosts
+        const live = yield* sshHosts
           .host(host)
           .pipe(
             Effect.mapError(
               () => new AssetWorkspaceAssetNotFoundError({ resource, checkedPath: hostPath }),
             ),
           );
+        // The script reads a value per line, and a home of `/` may stand for one the host didn't report
         const folderPath =
-          !download && /\.html?$/i.test(hostPath)
+          !download && /\.html?$/i.test(hostPath) && !hostPath.includes("\n") && live.home !== "/"
             ? yield* sshHosts
                 .run(
                   host,
