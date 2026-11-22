@@ -133,6 +133,8 @@ bytes)
     d=$(cd "\${p%/*}/" 2>/dev/null && pwd -P) || fail missing
     r=$(cd "$within" 2>/dev/null && pwd -P) || fail missing
     case $d/ in "\${r%/}"/*) ;; *) fail denied ;; esac
+    relative=\${d#"\${r%/}"}
+    case $relative/ in */.*) fail denied ;; esac
   fi
   s=$(size_of "$p")
   [ -n "$s" ] || fail denied

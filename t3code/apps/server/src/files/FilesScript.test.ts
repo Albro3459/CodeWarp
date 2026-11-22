@@ -473,6 +473,10 @@ describe.each(
       expect(yield* inSite("styles/a.css")).toMatchObject({ count: 4, body: "p {}" });
       expect(yield* inSite("out/x.css")).toBe("denied");
       expect(yield* inSite("link.css")).toBe("denied");
+      NodeFS.mkdirSync(NodePath.join(site, ".private"));
+      NodeFS.writeFileSync(NodePath.join(site, ".private", "secret.css"), "private");
+      NodeFS.symlinkSync(NodePath.join(site, ".private"), NodePath.join(site, "public"));
+      expect(yield* inSite("public/secret.css")).toBe("denied");
 
       const found = yield* FilesScript.parseFind(
         run(FilesScript.findRequest({ root, query: "note", max: 50, timeoutSeconds: 5 })),

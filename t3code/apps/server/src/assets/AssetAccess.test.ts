@@ -1325,6 +1325,12 @@ describe("AssetAccess", () => {
       yield* fileSystem.writeFile(path.join(folder, "logo.png"), screenshotPng);
       if (symlinksSupported) {
         yield* fileSystem.symlink(path.join(outside, "leak.css"), path.join(folder, "leak.css"));
+        yield* fileSystem.writeFileString(path.join(folder, ".internal.css"), "private");
+        yield* fileSystem.symlink(
+          path.join(folder, ".internal.css"),
+          path.join(folder, "internal.css"),
+        );
+        yield* fileSystem.symlink(path.join(folder, "notes.txt"), path.join(folder, "notes.css"));
       }
       const tokenOf = (relativeUrl: string) => {
         const suffix = relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
@@ -1344,10 +1350,12 @@ describe("AssetAccess", () => {
       expect(yield* resolveAsset(html, "index.html")).toEqual({
         kind: "file",
         path: path.join(folder, "index.html"),
+        renderIntent: "file-preview",
       });
       expect(yield* resolveAsset(html, "css/site.css")).toEqual({
         kind: "file",
         path: path.join(folder, "css/site.css"),
+        renderIntent: "file-preview",
       });
       for (const refused of [
         ".env",
@@ -1355,6 +1363,7 @@ describe("AssetAccess", () => {
         "notes.txt",
         "../site/index.html",
         "leak.css",
+        ...(symlinksSupported ? ["internal.css", "notes.css"] : []),
       ]) {
         expect(yield* resolveAsset(html, refused)).toBeNull();
       }
@@ -1424,6 +1433,7 @@ describe("AssetAccess", () => {
         host: LIVE_SSH_HOST,
         path: "/home/me/site/css/site.css",
         within: "/home/me/site",
+        renderIntent: "file-preview",
       });
       for (const refused of [".env", "notes.txt", "../site/index.html", "a/../../x.css"]) {
         expect(yield* resolveAsset(remoteSite, refused)).toBeNull();

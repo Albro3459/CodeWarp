@@ -367,13 +367,9 @@ export const writesEnvironment = <P, A, E, R>(
   const fullAccessRefusal = options?.refusal?.fullAccess ?? fullAccessRequired;
   const check = orchestratingCaller.pipe(
     Effect.tap((caller) =>
-      options?.linkedCallers === "allowed"
-        ? Effect.void
-        : assertNotLinked(caller, action),
+      options?.linkedCallers === "allowed" ? Effect.void : assertNotLinked(caller, action),
     ),
-    Effect.tap((caller) =>
-      assertFullAccessNamingLink(caller, fullAccessRefusal, action),
-    ),
+    Effect.tap((caller) => assertFullAccessNamingLink(caller, fullAccessRefusal, action)),
   );
   return declare(
     (params: P) => check.pipe(Effect.flatMap(() => handle(params, check))),

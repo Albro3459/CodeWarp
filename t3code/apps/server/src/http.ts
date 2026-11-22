@@ -5,7 +5,11 @@ import {
   EnvironmentHttpApi,
 } from "@t3tools/contracts";
 import { isDevProxiedPath } from "@t3tools/shared/devProxy";
-import { injectMcpAppCookieBootstrap, injectMcpAppThemeBootstrap } from "@t3tools/shared/mcpApp";
+import {
+  injectMcpAppCookieBootstrap,
+  injectMcpAppThemeBootstrap,
+  MCP_APP_MAX_HTML_BYTES,
+} from "@t3tools/shared/mcpApp";
 import { FILE_PREVIEW_SCROLL_SCRIPT } from "@t3tools/shared/htmlRender";
 import { decodeOtlpTraceRecords } from "@t3tools/shared/observability";
 import * as ByteSize from "effect/ByteSize";
@@ -310,7 +314,11 @@ export const sshAssetResponse = Effect.fn("sshAssetResponse")(function* (
   // Anything on the host can change the file, so every use asks again
   headers["Cache-Control"] = "private, no-cache";
   headers["Accept-Ranges"] = "bytes";
-  const rangeHeader = method === "GET" ? requestHeaders.range : undefined;
+  const htmlPreview =
+    asset.renderIntent === "file-preview" &&
+    !asset.download &&
+    headers["Content-Type"] === "text/html; charset=utf-8";
+  const rangeHeader = method === "GET" && !htmlPreview ? requestHeaders.range : undefined;
   // If-Range requires a matching validator. A full response is safe when we cannot validate it.
   const range =
     rangeHeader && requestHeaders["if-range"] === undefined
@@ -347,7 +355,11 @@ export const sshAssetResponse = Effect.fn("sshAssetResponse")(function* (
     Mime.getType(asset.path),
     () => "application/octet-stream",
   );
-  headers["Content-Length"] = String(read.count);
+  const script =
+    htmlPreview && read.count <= MCP_APP_MAX_HTML_BYTES + 128 * 1024
+      ? new TextEncoder().encode(FILE_PREVIEW_SCROLL_SCRIPT)
+      : null;
+  headers["Content-Length"] = String(read.count + (script?.byteLength ?? 0));
   const status = range === null ? 200 : 206;
   if (range !== null) {
     headers["Content-Range"] = `bytes ${read.start}-${read.start + read.count - 1}/${read.size}`;
@@ -356,7 +368,10 @@ export const sshAssetResponse = Effect.fn("sshAssetResponse")(function* (
     return HttpServerResponse.empty({ status, headers });
   }
   // A body that ends short fails, so the response is destroyed rather than looking complete
-  return HttpServerResponse.stream(read.body, { status, headers });
+  return HttpServerResponse.stream(
+    script === null ? read.body : Stream.concat(read.body, Stream.succeed(script)),
+    { status, headers },
+  );
 });
 
 export const layerHttpCompression = HttpRouter.middleware(HttpMiddleware.compression(), {

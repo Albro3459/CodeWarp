@@ -248,6 +248,7 @@ export type ResolvedAsset =
     }
   | {
       readonly kind: "ssh-file";
+      readonly renderIntent?: "file-preview";
       readonly host: SshHosts.SshHostId;
       readonly path: string;
       /** A folder claim's folder, which the file must really be under */
@@ -1221,6 +1222,7 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
         host: claims.host,
         path: posix.join(claims.folderPath, decodedPath),
         within: claims.folderPath,
+        renderIntent: "file-preview",
       } satisfies ResolvedAsset;
     }
     const folderFile = yield* resolveCanonicalFile(path.join(claims.folderPath, decodedPath)).pipe(
@@ -1232,8 +1234,10 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
       ),
       Effect.orElseSucceed(() => null),
     );
-    return folderFile !== null && isWithinRoot(path, folderFile, claims.folderPath)
-      ? ({ kind: "file", path: folderFile } satisfies ResolvedAsset)
+    return folderFile !== null &&
+      isWithinRoot(path, folderFile, claims.folderPath) &&
+      isPreviewDependencyPath(path.relative(claims.folderPath, folderFile), path)
+      ? ({ kind: "file", path: folderFile, renderIntent: "file-preview" } satisfies ResolvedAsset)
       : null;
   }
   const joinedRelativePath =

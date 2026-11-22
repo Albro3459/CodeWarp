@@ -1,3 +1,5 @@
+import * as Stream from "effect/Stream";
+import { Files } from "./files/Files.ts";
 import { expect, it } from "@effect/vitest";
 import { describe, vi } from "vite-plus/test";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
@@ -101,6 +103,48 @@ describe("MCP app asset responses", () => {
 });
 
 describe("workspace page preview responses", () => {
+  it.effect("SSH HTML previews retain scroll restoration for GET and HEAD", () =>
+    Effect.gen(function* () {
+      const html = "<html><body>☃</body></html>";
+      const bytes = new TextEncoder().encode(html);
+      for (const method of ["GET", "HEAD"] as const) {
+        const response = HttpServerResponse.toWeb(
+          yield* ServerHttp.sshAssetResponse(
+            {
+              kind: "ssh-file",
+              host: "ssh-test",
+              path: "/site/index.html",
+              renderIntent: "file-preview",
+            },
+            { range: "bytes=0-1" },
+            method,
+          ).pipe(
+            Effect.provide(
+              Layer.mock(Files)({
+                readBytes: () =>
+                  Effect.succeed({
+                    _tag: "bytes" as const,
+                    size: bytes.byteLength,
+                    start: 0,
+                    count: bytes.byteLength,
+                    version: "v1",
+                    body: Stream.succeed(bytes),
+                  }),
+              }),
+            ),
+          ),
+        );
+        expect(response.status).toBe(200);
+        expect(response.headers.get("content-length")).toBe(
+          String(new TextEncoder().encode(html + FILE_PREVIEW_SCROLL_SCRIPT).byteLength),
+        );
+        expect(yield* Effect.promise(() => response.text())).toBe(
+          method === "HEAD" ? "" : html + FILE_PREVIEW_SCROLL_SCRIPT,
+        );
+      }
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("append the scroll script only to inline HTML previews", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
