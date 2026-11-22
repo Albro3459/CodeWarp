@@ -64,14 +64,12 @@ describe("rightPanelStore", () => {
   it.each(["upstream", "FileRef"])(
     "rehydrates version 15 %s tabs alongside issues",
     async (shape) => {
-      useRightPanelStore
-        .getState()
-        .openIssue(refB, {
-          projectId: "project-a",
-          tracker: "github",
-          scope: "owner/repo",
-          key: "42",
-        });
+      useRightPanelStore.getState().openIssue(refB, {
+        projectId: "project-a",
+        tracker: "github",
+        scope: "owner/repo",
+        key: "42",
+      });
       const issue = selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refB)!;
       const file =
         shape === "upstream"
