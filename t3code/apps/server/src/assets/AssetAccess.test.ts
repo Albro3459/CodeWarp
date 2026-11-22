@@ -1437,7 +1437,11 @@ describe("AssetAccess", () => {
       expect(ended._tag).toBe("AssetWorkspaceAssetNotFoundError");
 
       // SSH files stream through their session; the same folder rule holds against the remote home
-      const mintSsh = (filePath: string, disposition?: "attachment", host = LIVE_SSH_HOST) =>
+      const mintSsh = (
+        filePath: string,
+        disposition?: "attachment",
+        host: typeof LIVE_SSH_HOST | typeof HOMELESS_SSH_HOST = LIVE_SSH_HOST,
+      ) =>
         issueAssetUrl({
           resource: {
             _tag: "host-file",
