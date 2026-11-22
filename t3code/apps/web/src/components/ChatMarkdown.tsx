@@ -1014,6 +1014,7 @@ function useChatMarkdownState({
                   )
               : undefined
         }
+        nativeDragEnabled={!fileHost}
         resolveDragPath={async () =>
           resolvePathLinkTarget((await resolveHostPath()).absolutePath, cwd ?? "")
         }
