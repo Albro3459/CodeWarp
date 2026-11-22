@@ -670,7 +670,7 @@ export default function FileBrowserPanel({
           <T>More matches available. Refine your search.</T>
         </div>
       ) : null}
-      {(!ready || pathSearch.isPending) && (
+      {!hostEnded && (!ready || pathSearch.isPending) && (
         <div
           role="status"
           className={
