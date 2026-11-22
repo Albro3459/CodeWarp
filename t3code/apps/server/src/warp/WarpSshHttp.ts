@@ -16,7 +16,7 @@ const MAX_CANDIDATES = 512;
 const MAX_PATH_LENGTH = 4096;
 // Room for a full list of the longest paths and their JSON escaping
 const MAX_BODY_BYTES = 5 * 1024 * 1024;
-const NO_STORE = { "cache-control": "no-store" };
+const RESPONSE_HEADERS = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
 
 const RemotePath = Schema.String.check(
   Schema.isMaxLength(MAX_PATH_LENGTH),
@@ -66,13 +66,15 @@ const resolvePathsHandler = Effect.gen(function* () {
   const input = yield* decodeRequest(body.success).pipe(Effect.option);
   if (input._tag === "None") return HttpServerResponse.text("Bad Request", { status: 400 });
   return yield* (yield* Files.Files).resolveSshPaths(input.value).pipe(
-    Effect.map((resolved) => HttpServerResponse.jsonUnsafe(resolved, { headers: NO_STORE })),
+    Effect.map((resolved) =>
+      HttpServerResponse.jsonUnsafe(resolved, { headers: RESPONSE_HEADERS }),
+    ),
     Effect.catchTags({
       FilesError: (error) =>
         Effect.succeed(
           HttpServerResponse.jsonUnsafe(
             { reason: error.reason },
-            { status: STATUS_BY_REASON[error.reason] ?? 502, headers: NO_STORE },
+            { status: STATUS_BY_REASON[error.reason] ?? 502, headers: RESPONSE_HEADERS },
           ),
         ),
     }),
