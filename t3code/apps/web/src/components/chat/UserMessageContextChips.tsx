@@ -78,8 +78,9 @@ function UserMessageMentionChip(props: {
 }) {
   const gt = useGT();
   const ctx = use(TimelineRowCtx);
-  const nativeDrag = useNativeFileDrag(ctx.activeThreadEnvironmentId, () =>
-    resolvePathLinkTarget(props.record.path, ctx.workspaceRoot ?? ""),
+  const nativeDrag = useNativeFileDrag(
+    isSshFileLink(props.record.path) ? null : ctx.activeThreadEnvironmentId,
+    () => resolvePathLinkTarget(props.record.path, ctx.workspaceRoot ?? ""),
   );
   return (
     <Tooltip>
