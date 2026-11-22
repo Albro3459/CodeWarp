@@ -50,6 +50,11 @@ const DETACH_TIMEOUT_MS = Number(process.env.BENCH_DETACH_TIMEOUT_MS || 60000);
 const SSH_HOST = process.env.BENCH_SSH_HOST || null;
 const SSH_DIR = process.env.BENCH_SSH_DIR || '/tmp/t3-ssh-links';
 if (!/^\/[\w./-]+$/.test(SSH_DIR)) throw new Error(`BENCH_SSH_DIR must be a plain absolute path: ${SSH_DIR}`);
+// An ssh config file that names BENCH_SSH_HOST, such as one for a throwaway sshd on loopback
+const SSH_CONFIG = process.env.BENCH_SSH_CONFIG || null;
+if (SSH_CONFIG && !/^\/[\w./-]+$/.test(SSH_CONFIG)) throw new Error(`BENCH_SSH_CONFIG must be a plain absolute path: ${SSH_CONFIG}`);
+/** ssh's arguments for BENCH_SSH_HOST, before any command */
+const SSH_TARGET = SSH_CONFIG ? ['-F', SSH_CONFIG, SSH_HOST] : [SSH_HOST];
 
 const checks = [];
 function expect(name, ok, detail) {
@@ -1565,7 +1570,7 @@ const SSH_CONTROL = ['-o', 'ControlPath=/tmp/warp-bench-ssh-%C'];
 const onSshHost = (command) =>
   execFileSync(
     'ssh',
-    ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'ControlMaster=auto', '-o', 'ControlPersist=120', ...SSH_CONTROL, SSH_HOST, command],
+    ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'ControlMaster=auto', '-o', 'ControlPersist=120', ...SSH_CONTROL, ...SSH_TARGET, command],
     { encoding: 'utf8' },
   );
 /** Whether the host's copy of `file` includes `text`, checked at most twice a second */
@@ -1599,7 +1604,7 @@ async function sshLinksChecks(t3, warp, shot) {
       expect('hello.txt is left holding "Hello, World"', left === 'Hello, World\n', JSON.stringify(left));
     } finally {
       try {
-        execFileSync('ssh', ['-O', 'exit', ...SSH_CONTROL, SSH_HOST], { stdio: 'ignore' });
+        execFileSync('ssh', ['-O', 'exit', ...SSH_CONTROL, ...SSH_TARGET], { stdio: 'ignore' });
       } catch {
         // The connection already closed
       }
@@ -1611,7 +1616,7 @@ async function sshLinksChecks(t3, warp, shot) {
  * Warp's bootstrap, since keys typed before it never reach the remote shell. Records the pane in
  * `session` first, so cleanup can end a session that never got ready */
 async function sshInFocusedPane(t3, warp, session) {
-  const { socket, typed } = await startInFocusedPane(t3, warp, `ssh ${SSH_HOST}`);
+  const { socket, typed } = await startInFocusedPane(t3, warp, `ssh ${SSH_TARGET.join(' ')}`);
   Object.assign(session, { socket, typed });
   await waitRemoteReady(warp, session, 60000);
 }

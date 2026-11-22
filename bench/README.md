@@ -45,6 +45,7 @@ Raw results are written as JSON outside the repo, to `$BENCH_OUT_DIR` or the sys
 | `BENCH_DETACH_TIMEOUT_MS` | `60000`. What the dev server's `T3CODE_WARP_DETACH_TIMEOUT_MS` is set to, for `surface.mjs lease` |
 | `BENCH_SSH_HOST` | unset. An SSH host for `surface.mjs links` to also check links in a Warpified `ssh <host>` session. Unset, the scenario never connects anywhere |
 | `BENCH_SSH_DIR` | `/tmp/t3-ssh-links`. The only folder on `BENCH_SSH_HOST` the scenario writes in or reads files from. It leaves `hello.txt` there holding `Hello, World` |
+| `BENCH_SSH_CONFIG` | unset. An ssh config file, passed as `-F`, that defines `BENCH_SSH_HOST`. Use it for a throwaway `sshd` on loopback, with its own keys and `known_hosts`, so the scenario never reads your `~/.ssh/config` or connects to a real host |
 
 ## Scenarios
 
