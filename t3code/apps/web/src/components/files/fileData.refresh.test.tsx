@@ -13,6 +13,20 @@ import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+const language = vi.hoisted(() => ({ locale: "en" }));
+vi.mock("gt-react", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("gt-react")>();
+  return {
+    ...actual,
+    useMessages: () => (message: string) => {
+      const source = actual.decodeOptions(message)?.$_source ?? message;
+      return language.locale === "de" && source === "This environment is not connected."
+        ? "Diese Umgebung ist nicht verbunden."
+        : actual.gtFallback(source);
+    },
+  };
+});
+
 const authorizationMocks = vi.hoisted(() => ({
   sessionAtom: null as Atom.Atom<
     AsyncResult.AsyncResult<Pick<AuthSessionState, "authenticated" | "scopes">, Error>
@@ -125,6 +139,7 @@ async function flushEffects(): Promise<void> {
 
 describe("file query refresh", () => {
   beforeEach(() => {
+    language.locale = "en";
     authorizationMocks.sessionAtom = Atom.make(
       AsyncResult.success({ authenticated: true, scopes: [AuthFilesystemReadScope] }),
     );
@@ -153,6 +168,28 @@ describe("file query refresh", () => {
       expect(entries.folder).toBeNull();
       expect(entries.error).toBe("This connection cannot read host files.");
       expect(entries.isPending).toBe(false);
+    } finally {
+      registry.dispose();
+      atomHooks.registry = null;
+    }
+  });
+
+  it("updates disconnected file and folder errors when the language changes", () => {
+    authorizationMocks.sessionAtom = Atom.make(AsyncResult.initial());
+    authorizationMocks.phase = "offline";
+    const registry = AtomRegistry.make();
+    atomHooks.registry = registry;
+    filesMocks.optimisticFile.mockReturnValue(Atom.make(null));
+    try {
+      expect(useFileQuery(environmentId, ref).error).toBe("This environment is not connected.");
+      expect(useFolderListing(environmentId, { host: "local", path: "/repo" }, null).error).toBe(
+        "This environment is not connected.",
+      );
+      language.locale = "de";
+      expect(useFileQuery(environmentId, ref).error).toBe("Diese Umgebung ist nicht verbunden.");
+      expect(useFolderListing(environmentId, { host: "local", path: "/repo" }, null).error).toBe(
+        "Diese Umgebung ist nicht verbunden.",
+      );
     } finally {
       registry.dispose();
       atomHooks.registry = null;

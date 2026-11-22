@@ -1,6 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
+import { msg, useMessages } from "gt-react";
+import type { MessageResolver } from "~/i18n/messages";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
   type AssetResource,
@@ -169,7 +169,7 @@ function failureCause<A>(result: AsyncResult.AsyncResult<A, unknown>): unknown {
   return result._tag === "Failure" ? Cause.squash(result.cause) : null;
 }
 
-function errorMessage(cause: unknown): string | null {
+function errorMessage(cause: unknown, m: MessageResolver): string | null {
   if (cause === null) return null;
   return thrownErrorMessage(cause, m) ?? m(msg("Couldn't read the file."));
 }
@@ -190,7 +190,8 @@ export function useFileQuery(
   ref: FileRef | null,
   enabled = true,
 ): FileQueryState {
-  const fileAccess = useFilesystemReadAccess(environmentId);
+  const m = useMessages();
+  const fileAccess = useFilesystemReadAccess(environmentId, m);
   const { canReadFiles } = fileAccess;
   const atom =
     enabled && canReadFiles && ref !== null
@@ -213,7 +214,7 @@ export function useFileQuery(
       !enabled || fileAccess.isPending
         ? null
         : canReadFiles
-          ? errorMessage(cause)
+          ? errorMessage(cause, m)
           : (fileAccess.error ?? m(msg("This connection cannot read host files."))),
     readError,
     isPending: enabled && (fileAccess.isPending || result.waiting),
@@ -243,7 +244,8 @@ export function useFolderListing(
   folder: FileRef,
   revision: string | null,
 ) {
-  const fileAccess = useFilesystemReadAccess(environmentId);
+  const m = useMessages();
+  const fileAccess = useFilesystemReadAccess(environmentId, m);
   const atom = fileAccess.canReadFiles
     ? filesEnvironment.list({ environmentId, input: { host: folder.host, paths: [folder.path] } })
     : EMPTY_LIST_QUERY_ATOM;
@@ -257,7 +259,7 @@ export function useFolderListing(
     error: fileAccess.isPending
       ? null
       : fileAccess.canReadFiles
-        ? errorMessage(failureCause(result))
+        ? errorMessage(failureCause(result), m)
         : (fileAccess.error ?? m(msg("This connection cannot read host files."))),
     isPending: fileAccess.isPending || result.waiting,
     refresh: () => refreshAtom(),
@@ -275,7 +277,8 @@ export function useFileNameSearch(
 ) {
   const query = rawQuery.trim().slice(0, 256);
   const debouncedQuery = useDebouncedValue(query, NAME_SEARCH_DEBOUNCE_MS);
-  const fileAccess = useFilesystemReadAccess(environmentId);
+  const m = useMessages();
+  const fileAccess = useFilesystemReadAccess(environmentId, m);
   const result = useEnvironmentQuery(
     fileAccess.canReadFiles && debouncedQuery.length > 0
       ? filesEnvironment.searchNames({
@@ -283,6 +286,7 @@ export function useFileNameSearch(
           input: { host: root.host, root: root.path, query: debouncedQuery, limit },
         })
       : null,
+    m,
   );
   return {
     matches: result.data?.matches ?? [],
@@ -303,7 +307,8 @@ export function useFileContentSearch(
   root: FileRef,
   options: Pick<FilesSearchContentsInput, "query" | "caseSensitive" | "wholeWord" | "useRegex">,
 ) {
-  const fileAccess = useFilesystemReadAccess(environmentId);
+  const m = useMessages();
+  const fileAccess = useFilesystemReadAccess(environmentId, m);
   const { canReadFiles } = fileAccess;
   const isCheckingAccess = fileAccess.isPending;
   // Preserve query whitespace; trim only to detect blank input.
@@ -330,6 +335,7 @@ export function useFileContentSearch(
           },
         })
       : null,
+    m,
   );
   return {
     canReadFiles,
@@ -386,7 +392,8 @@ export function useT3ProjectFileContents(
   environmentId: EnvironmentId,
   workspaceRoot: string | null,
 ) {
-  const fileAccess = useFilesystemReadAccess(environmentId);
+  const m = useMessages();
+  const fileAccess = useFilesystemReadAccess(environmentId, m);
   const ref = workspaceRoot === null ? null : t3ProjectFileRef(workspaceRoot);
   const result = useAtomValue(
     ref !== null && fileAccess.canReadFiles

@@ -1270,7 +1270,7 @@ export default function FilePreviewPanel({
       officePreviewKind({ name: path }) !== null ||
       isWorkspaceFontPreviewPath(path));
   const isHtml = path !== null && !isPdf && isBrowserPreviewFile(path);
-  const fileAccess = useFilesystemReadAccess(environmentId);
+  const fileAccess = useFilesystemReadAccess(environmentId, m);
   const { canReadFiles } = fileAccess;
   const canWriteFiles = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
