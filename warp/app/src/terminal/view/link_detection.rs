@@ -26,8 +26,14 @@ cfg_if::cfg_if! {
 
 #[cfg(all(feature = "file_links", any(test, not(feature = "local_fs"))))]
 use {
+    crate::terminal::model::block::Block,
     crate::terminal::model::session::{IsSSHWrapperSession, Session, Sessions},
-    std::{collections::HashSet, sync::Arc},
+    crate::terminal::ssh::util::SshWarpifyCommand,
+    itertools::Itertools,
+    std::{
+        collections::{HashSet, VecDeque},
+        sync::Arc,
+    },
 };
 
 cfg_if::cfg_if! {
@@ -632,7 +638,8 @@ impl super::TerminalView {
     /// The directory relative paths at `position` are relative to, and their machine. Every
     /// session counts as remote over the remote PTY, so this compares hostnames instead. Blocks
     /// from a session Warp's SSH wrapper started on this machine link through its SSH connection,
-    /// and blocks from other remote sessions, like containers, get no file links.
+    /// and blocks from other remote sessions, like containers, get no file links. In the
+    /// terminal-only build, blocks running SSH commands also get no file links.
     #[cfg(not(feature = "local_fs"))]
     fn file_link_scope(
         &self,
@@ -645,6 +652,10 @@ impl super::TerminalView {
             WithinModel::AltScreen(_) => Some(block_list.active_block()),
             WithinModel::BlockList(inner) => block_list.block_at(inner.block_index),
         }?;
+        let terminal_only = cfg!(feature = "terminal_only");
+        if !Self::block_allows_file_links(block, terminal_only) {
+            return None;
+        }
         let sessions = self.sessions.as_ref(ctx);
         let block_session = block.session_id().and_then(|id| sessions.get(id));
         // A restored block keeps its host, but its session may never be registered again
@@ -659,18 +670,272 @@ impl super::TerminalView {
             .session_id()
             .and_then(|id| sessions.get(id))
             .or_else(|| block_session.clone());
-        let remote = match (hostname, active_session) {
-            (Some(hostname), Some(active_session))
-                if Self::is_on_other_host(&hostname, active_session.clone(), sessions) =>
-            {
-                Some(Self::remote_file_host(&hostname, block_session?, sessions)?)
-            }
-            _ => None,
-        };
+        let remote = Self::file_link_remote_host(
+            hostname.as_deref(),
+            block_session,
+            active_session,
+            sessions,
+            terminal_only,
+        )?;
         Some(FileLinkScope {
             cwd: block.pwd()?.to_owned(),
             remote,
         })
+    }
+
+    /// Returns `Some(None)` for local files, `Some(Some(host))` for files over SSH,
+    /// or `None` when file links are unavailable
+    #[cfg(any(test, not(feature = "local_fs")))]
+    pub(super) fn file_link_remote_host(
+        hostname: Option<&str>,
+        block_session: Option<Arc<Session>>,
+        active_session: Option<Arc<Session>>,
+        sessions: &Sessions,
+        terminal_only: bool,
+    ) -> Option<Option<RemoteFileHost>> {
+        let Some(hostname) = hostname else {
+            return Some(None);
+        };
+        // SSH to the same hostname still needs the wrapper's socket
+        let is_ssh = terminal_only && Self::has_ssh_wrapper(block_session.clone(), sessions);
+        if is_ssh
+            || active_session
+                .is_some_and(|session| Self::is_on_other_host(hostname, session, sessions))
+        {
+            return Some(Some(Self::remote_file_host(
+                hostname,
+                block_session?,
+                sessions,
+                terminal_only,
+            )?));
+        }
+        Some(None)
+    }
+
+    #[cfg(any(test, not(feature = "local_fs")))]
+    fn block_allows_file_links(block: &Block, terminal_only: bool) -> bool {
+        !terminal_only || !Self::is_ssh_file_link_command(&block.command_to_string())
+    }
+
+    /// Best effort check for SSH command blocks, which can contain remote paths.
+    /// Warp cannot resolve shell aliases or functions here
+    #[cfg(any(test, not(feature = "local_fs")))]
+    pub(super) fn is_ssh_file_link_command(command: &str) -> bool {
+        #[derive(Clone, Copy)]
+        enum Quote {
+            Single,
+            Double,
+            AnsiC,
+            Backtick,
+        }
+
+        let mut start = 0;
+        let mut quote = None;
+        let mut nested = Vec::new();
+        let mut quote_before_backtick = None;
+        let mut at_word_start = true;
+        let mut chars = command.char_indices().peekable();
+        while let Some((offset, ch)) = chars.next() {
+            match (quote, ch) {
+                (Some(Quote::Backtick), '`') => quote = quote_before_backtick.take(),
+                (Some(Quote::Single | Quote::AnsiC), '\'') | (Some(Quote::Double), '"') => {
+                    quote = None;
+                }
+                (Some(Quote::Single), _) => {}
+                (_, '\\') => {
+                    if chars.next().is_some_and(|(_, next)| next != '\n') {
+                        at_word_start = false;
+                    }
+                }
+                (None | Some(Quote::Double), '`') => {
+                    quote_before_backtick = quote.replace(Quote::Backtick);
+                    at_word_start = false;
+                }
+                (None | Some(Quote::Double), '$') => {
+                    at_word_start = false;
+                    match chars.peek().map(|&(_, next)| next) {
+                        Some('(') => {
+                            chars.next();
+                            nested.push((')', quote.take()));
+                            at_word_start = true;
+                        }
+                        Some('{') => {
+                            chars.next();
+                            nested.push(('}', quote.take()));
+                        }
+                        Some('\'') if quote.is_none() => {
+                            chars.next();
+                            quote = Some(Quote::AnsiC);
+                        }
+                        _ => {}
+                    }
+                }
+                (Some(_), _) => {}
+                (None, '\'' | '"') => {
+                    quote = Some(if ch == '\'' { Quote::Single } else { Quote::Double });
+                    at_word_start = false;
+                }
+                (None, close) if nested.last().is_some_and(|&(end, _)| end == close) => {
+                    quote = nested.pop().and_then(|(_, outer_quote)| outer_quote);
+                    at_word_start = false;
+                }
+                (None, _) if matches!(nested.last(), Some(('}', _))) => {}
+                (None, '#') if at_word_start => {
+                    while chars.next_if(|(_, next)| *next != '\n').is_some() {}
+                }
+                (None, '(') => {
+                    nested.push((')', None));
+                    at_word_start = true;
+                }
+                (None, '<') if chars.peek().is_some_and(|(_, next)| *next == '<') => {
+                    // A here-document can contain arbitrary shell text
+                    return Self::is_ssh_simple_command(&command[start..offset]);
+                }
+                (None, '<' | '>') => {
+                    chars.next_if(|(_, next)| matches!(next, '&' | '|'));
+                    at_word_start = true;
+                }
+                (None, '&') if chars.peek().is_some_and(|(_, next)| *next == '>') => {
+                    at_word_start = false;
+                }
+                (None, '&' | '|' | ';' | '\n') if nested.is_empty() => {
+                    if Self::is_ssh_simple_command(&command[start..offset]) {
+                        return true;
+                    }
+                    if matches!(ch, '&' | '|') {
+                        chars.next_if(|(_, next)| *next == ch || (ch == '|' && *next == '&'));
+                    }
+                    start = chars.peek().map_or(command.len(), |(index, _)| *index);
+                    at_word_start = true;
+                }
+                (None, _) => at_word_start = ch.is_whitespace(),
+            }
+        }
+        Self::is_ssh_simple_command(&command[start..])
+    }
+
+    #[cfg(any(test, not(feature = "local_fs")))]
+    fn is_ssh_simple_command(command: &str) -> bool {
+        let mut lexer = shlex::Shlex::new(command);
+        let mut words: VecDeque<_> = lexer.by_ref().collect();
+        if lexer.had_error {
+            return false;
+        }
+        while let Some(word) = words.pop_front() {
+            if word.split_once('=').is_some_and(|(name, _)| {
+                name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                    && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            }) {
+                continue;
+            }
+            let program = word.rsplit('/').next().unwrap_or(&word);
+            let (short_values, long_values): (&str, &[&str]) = match program {
+                "sudo" => (
+                    "ughpCDrtURT",
+                    &[
+                        "user",
+                        "group",
+                        "host",
+                        "prompt",
+                        "close-from",
+                        "chdir",
+                        "role",
+                        "type",
+                        "other-user",
+                        "chroot",
+                        "command-timeout",
+                    ],
+                ),
+                "doas" => ("u", &[]),
+                "env" => ("auCPS", &["argv0", "unset", "chdir", "split-string"]),
+                "command" | "nohup" => ("", &[]),
+                "exec" => ("a", &[]),
+                "time" => ("fo", &["format", "output"]),
+                "nice" => ("n", &["adjustment"]),
+                "timeout" => ("sk", &["signal", "kill-after"]),
+                "stdbuf" => ("ioe", &["input", "output", "error"]),
+                "sshpass" => ("dfpP", &[]),
+                "gcloud" | "eb" | "doctl" => {
+                    let command = std::iter::once(program.into())
+                        .chain(words.iter().map(|word| shell_words::quote(word)))
+                        .join(" ");
+                    return SshWarpifyCommand::matches(&command).is_some();
+                }
+                _ => return Self::is_ssh_program(program),
+            };
+            while words.front().is_some_and(|word| word.starts_with('-')) {
+                let option = words.pop_front().unwrap();
+                if option == "--" {
+                    break;
+                }
+                let (takes_value, split_string, attached) = if let Some(option) =
+                    option.strip_prefix("--")
+                {
+                    let (name, attached) = option
+                        .split_once('=')
+                        .map_or((option, None), |(name, value)| (name, Some(value)));
+                    if matches!(name, "help" | "version")
+                        || (program == "sudo"
+                            && matches!(name, "list" | "edit" | "validate" | "remove-timestamp"))
+                    {
+                        return false;
+                    }
+                    (
+                        long_values.contains(&name),
+                        program == "env" && name == "split-string",
+                        attached,
+                    )
+                } else {
+                    let flags = &option[1..];
+                    let mut value_flag = None;
+                    for (index, flag) in flags.char_indices() {
+                        if (program == "command" && matches!(flag, 'v' | 'V'))
+                            || (program == "sudo" && matches!(flag, 'e' | 'l' | 'v' | 'V' | 'K'))
+                            || (program == "doas" && flag == 'C')
+                        {
+                            return false;
+                        }
+                        if short_values.contains(flag) {
+                            let attached = &flags[index + flag.len_utf8()..];
+                            value_flag = Some((flag, (!attached.is_empty()).then_some(attached)));
+                            break;
+                        }
+                    }
+                    value_flag.map_or((false, false, None), |(flag, attached)| {
+                        (true, program == "env" && flag == 'S', attached)
+                    })
+                };
+                if takes_value {
+                    let value = attached.map(String::from).or_else(|| words.pop_front());
+                    if split_string {
+                        let Some(split) = value.as_deref().and_then(shlex::split) else {
+                            return false;
+                        };
+                        for word in split.into_iter().rev() {
+                            words.push_front(word);
+                        }
+                    }
+                }
+            }
+            if program == "timeout" {
+                words.pop_front();
+            }
+        }
+        false
+    }
+
+    #[cfg(any(test, not(feature = "local_fs")))]
+    fn has_ssh_wrapper(mut session: Option<Arc<Session>>, sessions: &Sessions) -> bool {
+        let mut seen = HashSet::new();
+        while let Some(current) = session.filter(|session| seen.insert(session.id())) {
+            if current.is_ssh_wrapper_session() {
+                return true;
+            }
+            session = current
+                .spawning_session_id()
+                .and_then(|id| sessions.get(id));
+        }
+        false
     }
 
     /// The SSH connection a block on `hostname` can reach its files through: the first session
@@ -683,6 +948,7 @@ impl super::TerminalView {
         hostname: &str,
         session: Arc<Session>,
         sessions: &Sessions,
+        terminal_only: bool,
     ) -> Option<RemoteFileHost> {
         let home = session.home_dir().map(String::from);
         let mut session = session;
@@ -698,6 +964,7 @@ impl super::TerminalView {
             {
                 let parent = parent?;
                 if *external_control_master
+                    || (terminal_only && Self::has_ssh_wrapper(Some(parent.clone()), sessions))
                     || Self::is_on_other_host(parent.hostname(), parent.clone(), sessions)
                 {
                     return None;

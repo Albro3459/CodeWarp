@@ -3288,6 +3288,7 @@ impl ansi::Handler for TerminalModel {
                 self.pending_shell_launch_data.take(),
                 self.pending_ssh_wrapper_session.take(),
                 self.block_list().active_block().session_id(),
+                cfg!(feature = "terminal_only"),
             );
             self.pending_session_info = Some(pending_session_info.clone());
 

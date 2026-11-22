@@ -4,10 +4,14 @@ use warp_util::path::CleanPathResult;
 
 use super::super::TerminalView;
 use super::{GridHighlightedLink, path_without_trailing_sentence_punctuation};
+use crate::terminal::model::ansi::{InitShellValue, SSHValue};
 use crate::terminal::model::grid::grid_handler::PossiblePath;
 use crate::terminal::model::index::Point;
 use crate::terminal::model::session::{IsSSHWrapperSession, SessionInfo, Sessions};
-use crate::terminal::model::terminal_model::WithinModel;
+use crate::terminal::model::terminal_model::{
+    SubshellInitializationInfo, TerminalModel, WithinModel,
+};
+use crate::terminal::shell::ShellType;
 use crate::util::file_link::RemoteFileHost;
 
 #[test]
@@ -305,7 +309,7 @@ fn remote_file_hosts_only_for_ssh_wrapper_sessions_started_here() {
     };
     register_subshell(11, "server", 10);
     let remote_file_host = |hostname: &str, id: u64| {
-        TerminalView::remote_file_host(hostname, sessions.get(id.into()).unwrap(), &sessions)
+        TerminalView::remote_file_host(hostname, sessions.get(id.into()).unwrap(), &sessions, false)
     };
 
     let server = Some(RemoteFileHost {
@@ -329,4 +333,256 @@ fn remote_file_hosts_only_for_ssh_wrapper_sessions_started_here() {
     assert_eq!(remote_file_host("container", 3), None);
     assert_eq!(remote_file_host("server", 4), None);
     assert_eq!(remote_file_host("laptop", 2), None);
+}
+
+#[test]
+fn ssh_file_links_use_the_wrapper_parent_when_the_block_has_no_session() {
+    let mut sessions = Sessions::new_for_test();
+    sessions.register_session_for_test(
+        SessionInfo::new_for_test()
+            .with_id(1u64)
+            .with_hostname("laptop".to_owned()),
+    );
+    let session_info = SessionInfo::create_pending(
+        ShellType::Bash,
+        InitShellValue {
+            session_id: 2u64.into(),
+            hostname: "server".to_owned(),
+            user: "me".to_owned(),
+            ..Default::default()
+        },
+        None,
+        None,
+        Some(SSHValue {
+            socket_path: "/home/me/.ssh/1".into(),
+            session_id: Some(1),
+            remote_session_id: Some(2),
+            ..Default::default()
+        }),
+        None,
+        true,
+    )
+    .with_home_dir("/home/me".to_owned());
+    sessions.register_session_for_test(session_info);
+    let session = sessions.get(2u64.into()).unwrap();
+
+    assert!(TerminalView::is_on_other_host(
+        "server",
+        session.clone(),
+        &sessions
+    ));
+    assert_eq!(
+        TerminalView::remote_file_host("server", session, &sessions, true),
+        Some(RemoteFileHost {
+            socket_path: "/home/me/.ssh/1".to_owned(),
+            user: "me".to_owned(),
+            hostname: "server".to_owned(),
+            home: Some("/home/me".to_owned()),
+        })
+    );
+}
+
+#[test]
+fn local_subshell_ignores_a_stale_ssh_hook_in_terminal_only() {
+    let create_subshell = |terminal_only| {
+        SessionInfo::create_pending(
+            ShellType::Bash,
+            InitShellValue {
+                session_id: 2u64.into(),
+                hostname: "laptop".to_owned(),
+                is_subshell: true,
+                ..Default::default()
+            },
+            Some(SubshellInitializationInfo {
+                spawning_command: "bash".to_owned(),
+                was_triggered_by_rc_file_snippet: false,
+                env_var_collection_name: None,
+                ssh_connection_info: None,
+            }),
+            None,
+            Some(SSHValue {
+                session_id: Some(3),
+                remote_session_id: Some(4),
+                ..Default::default()
+            }),
+            Some(1u64.into()),
+            terminal_only,
+        )
+    };
+
+    let session = create_subshell(true);
+    assert_eq!(session.is_ssh_wrapper_session, IsSSHWrapperSession::No);
+    assert_eq!(session.spawning_session_id, Some(1u64.into()));
+    assert!(matches!(
+        create_subshell(false).is_ssh_wrapper_session,
+        IsSSHWrapperSession::Yes { .. }
+    ));
+}
+
+#[test]
+fn same_hostname_ssh_file_links_use_the_wrapper_socket() {
+    let mut sessions = Sessions::new_for_test();
+    sessions.register_session_for_test(
+        SessionInfo::new_for_test()
+            .with_id(1u64)
+            .with_hostname("server".to_owned()),
+    );
+    for (id, parent, external_control_master) in [
+        (2u64, 1u64, false),
+        (3, 99, false),
+        (5, 1, true),
+        (7, 2, false),
+    ] {
+        sessions.register_session_for_test(SessionInfo {
+            spawning_session_id: Some(parent.into()),
+            is_ssh_wrapper_session: IsSSHWrapperSession::Yes {
+                socket_path: format!("/home/me/.ssh/{id}").into(),
+                external_control_master,
+            },
+            ..SessionInfo::new_for_test()
+                .with_id(id)
+                .with_hostname("server".to_owned())
+                .with_user("me".to_owned())
+                .with_home_dir("/home/me".to_owned())
+        });
+    }
+    for (id, parent) in [(4u64, 2u64), (6, 5), (8, 1), (9, 4)] {
+        sessions.register_session_for_test(SessionInfo {
+            spawning_session_id: Some(parent.into()),
+            ..SessionInfo::new_for_test()
+                .with_id(id)
+                .with_hostname("server".to_owned())
+                .with_home_dir("/root".to_owned())
+        });
+    }
+    let remote_host = |hostname, id: u64, terminal_only| {
+        TerminalView::file_link_remote_host(
+            Some(hostname),
+            sessions.get(id.into()),
+            sessions.get(1u64.into()),
+            &sessions,
+            terminal_only,
+        )
+    };
+
+    let server = RemoteFileHost {
+        socket_path: "/home/me/.ssh/2".to_owned(),
+        user: "me".to_owned(),
+        hostname: "server".to_owned(),
+        home: Some("/home/me".to_owned()),
+    };
+    assert_eq!(remote_host("server", 1, true), Some(None));
+    assert_eq!(remote_host("server", 2, true), Some(Some(server.clone())));
+    for id in [4, 9] {
+        assert_eq!(
+            remote_host("server", id, true),
+            Some(Some(RemoteFileHost {
+                home: Some("/root".to_owned()),
+                ..server.clone()
+            }))
+        );
+    }
+    for id in [3, 5, 6, 7] {
+        assert_eq!(remote_host("server", id, true), None, "{id}");
+    }
+    assert_eq!(remote_host("server", 8, true), Some(None));
+    assert_eq!(remote_host("server", 4, false), Some(None));
+    assert_eq!(remote_host("another-host", 2, true), None);
+}
+
+#[test]
+fn terminal_only_skips_file_link_scope_for_ssh_blocks() {
+    let mut model = TerminalModel::mock(None, None);
+    model.simulate_long_running_block("cd /tmp && ssh server 'echo /etc/hosts'", "/etc/hosts");
+    let block = model.block_list().active_block();
+    assert!(!TerminalView::block_allows_file_links(block, true));
+    assert!(TerminalView::block_allows_file_links(block, false));
+}
+
+#[test]
+fn direct_ssh_command_output_has_no_file_links() {
+    for command in [
+        "ssh server",
+        "mosh server",
+        "autossh server",
+        "et server",
+        "sudo ssh server",
+        "sudo -u user ssh server",
+        "sudo -nu user -g group -h host -p 'password: ' -C 3 -D /tmp -r role -t type -U other ssh server",
+        "sudo -T 30 ssh server",
+        "/usr/bin/sudo --user=user /usr/bin/ssh server",
+        "doas -u user ssh server",
+        "env FOO=1 ssh server",
+        "env -i -u NAME -C /tmp ssh server",
+        "env -P /usr/bin ssh server",
+        "env --argv0 name ssh server",
+        "env -S '-i ssh' server",
+        "FOO='two words' exec ssh server",
+        "exec -a name ssh server",
+        "time ssh server",
+        "time -f '%e' -o /tmp/time ssh server",
+        "nohup -- ssh server",
+        "nice -n 10 ssh server",
+        "timeout 30 ssh server",
+        "timeout -s TERM -k 5s 30s ssh server",
+        "stdbuf -o L ssh server",
+        r"\ssh server",
+        "command ssh server",
+        "sshpass -p x ssh server",
+        "sshpass -pX ssh server",
+        "cd x && ssh server",
+        "false||ssh server",
+        "true; ssh server",
+        "echo x|ssh server",
+        "/usr/bin/gcloud compute ssh server",
+        "eb ssh server",
+        "doctl compute ssh server",
+        "/usr/bin/ssh server 'find . -type f'",
+        r#"echo "${value:-"literal; output"}" && ssh server"#,
+        r"echo $'literal\'; output' && ssh server",
+    ] {
+        assert!(TerminalView::is_ssh_file_link_command(command), "{command}");
+    }
+    for command in [
+        "",
+        "ssh-keygen",
+        "sshd",
+        "echo ssh",
+        "echo 'true; ssh server'",
+        r#"echo "$(echo "; ssh server")""#,
+        r#"echo "`echo "; ssh server"`""#,
+        r"echo \; ssh server",
+        "echo true # && ssh server",
+        "echo true >| ssh",
+        "cat <<EOF\ntrue; ssh server\nEOF",
+        "command -v ssh server",
+        "sudo -l ssh server",
+        "sudo -u ssh echo server",
+        "env -S 'echo ssh' ssh",
+        "timeout -s ssh 30 echo server",
+        "gcloud 'compute ssh' server",
+        "sshpass -p 'x ssh y' echo ssh",
+        "exec -a ssh echo server",
+        "time -f ssh echo server",
+    ] {
+        assert!(
+            !TerminalView::is_ssh_file_link_command(command),
+            "{command}"
+        );
+    }
+}
+
+#[test]
+fn terminal_only_keeps_file_links_when_nested_quotes_contain_ssh_text() {
+    for command in [
+        r#"printf '%s\n' "${value:-"x; ssh server; y"}" /etc/hosts"#,
+        r"printf '%s\n' $'x\'; ssh server; y' /etc/hosts",
+    ] {
+        let mut model = TerminalModel::mock(None, None);
+        model.simulate_long_running_block(command, "/etc/hosts");
+        assert!(
+            TerminalView::block_allows_file_links(model.block_list().active_block(), true),
+            "{command}"
+        );
+    }
 }
