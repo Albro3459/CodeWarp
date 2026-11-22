@@ -187,6 +187,9 @@ import {
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "../rightPanelStore";
+import { fileSaveKey, pendingFileSavesAtom } from "./files/fileSaveSessions";
+import { useAgentFileWriteRefresh } from "./files/fileHosts";
+import { followThreadFolder } from "./files/openFile";
 import { isPreviewSupportedInRuntime, useThreadPreviewState } from "../previewStateStore";
 import { previewRuntimeTabId } from "../browser/previewRuntimeTabId";
 import {
@@ -1201,35 +1204,31 @@ export default function ChatView(props: ChatViewProps) {
   const activeProjectKey = activeProject
     ? `${activeProject.environmentId}:${activeProject.workspaceRoot}`
     : null;
-  const [pendingFileSurfaceIdsByProject, setPendingFileSurfaceIdsByProject] = useState<
-    ReadonlyMap<string, ReadonlySet<string>>
-  >(() => new Map());
-  const pendingFileSurfaceIds = activeProjectKey
-    ? (pendingFileSurfaceIdsByProject.get(activeProjectKey) ?? EMPTY_PENDING_FILE_SURFACE_IDS)
-    : EMPTY_PENDING_FILE_SURFACE_IDS;
-  const handleFilePendingChange = (relativePath: string, pending: boolean) => {
-    if (!activeProjectKey) return;
-    setPendingFileSurfaceIdsByProject((currentByProject) => {
-      const current = currentByProject.get(activeProjectKey) ?? EMPTY_PENDING_FILE_SURFACE_IDS;
-      const surfaceId = `file:${relativePath}`;
-      if (current.has(surfaceId) === pending) return currentByProject;
-      const next = new Set(current);
-      if (pending) next.add(surfaceId);
-      else next.delete(surfaceId);
-      const nextByProject = new Map(currentByProject);
-      if (next.size === 0) nextByProject.delete(activeProjectKey);
-      else nextByProject.set(activeProjectKey, next);
-      return nextByProject;
-    });
-  };
-  const handleFilePendingChangeStable = useStableCallback(handleFilePendingChange);
+  // Save sessions are per file, so a save that settles after a thread switch still clears its tab
+  const pendingFileSaves = useAtomValue(pendingFileSavesAtom);
+  const pendingFileSurfaceIds =
+    activeThreadRef && pendingFileSaves.size > 0
+      ? new Set(
+          rightPanelState.surfaces.flatMap((surface) =>
+            surface.kind === "file" &&
+            surface.ref !== undefined &&
+            pendingFileSaves.has(
+              fileSaveKey({ environmentId: activeThreadRef.environmentId, ref: surface.ref }),
+            )
+              ? [surface.id]
+              : [],
+          ),
+        )
+      : EMPTY_PENDING_FILE_SURFACE_IDS;
   const configuredPreviewUrls = getConfiguredPreviewUrls(activeProjectScripts);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops file surfaces from the right panel store once bootstrap shows the thread has no workspace
+  const activeFileRoot = activeThread?.worktreePath ?? activeProject?.workspaceRoot ?? null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records the thread's folder in the right panel store, which moves local file tabs when it changes
   useEffect(() => {
-    if (!activeThreadRef || !activeEnvironmentBootstrapComplete) return;
-    useRightPanelStore.getState().reconcileFileSurfaces(activeThreadRef, activeProject !== null);
-  }, [activeEnvironmentBootstrapComplete, activeProject, activeThreadRef]);
+    if (!activeThreadRef || (activeFileRoot === null && !activeEnvironmentBootstrapComplete))
+      return;
+    followThreadFolder(activeThreadRef, activeFileRoot);
+  }, [activeEnvironmentBootstrapComplete, activeFileRoot, activeThreadRef]);
 
   const warpUnavailableReason = warpDisabledReason(
     {
@@ -1693,6 +1692,7 @@ export default function ChatView(props: ChatViewProps) {
     !serverThreadHistory.hasMoreHistory &&
     findRevertCheckpoint(serverProjection?.checkpoints ?? [], 0) !== undefined;
 
+  useAgentFileWriteRefresh(environmentId, serverVisibleTurnItems);
   const workspaceMutationId = deriveWorkspaceMutationId(
     serverVisibleTurnItems,
     turnDiffSummaries.at(-1)?.completedAt ?? null,
@@ -2451,14 +2451,12 @@ export default function ChatView(props: ChatViewProps) {
     onOpenToolDiffStable,
     onOpenTurnDiffStable,
     openChangesFromThreadPanelStable,
-    openFileSurfaceStable,
     toggleRightPanelMaximizedStable,
     toggleRightPanelStable,
     toggleThreadPanelStable,
     shortcuts: rightPanelShortcuts,
   } = useRightPanelActions({
     activeThreadRef,
-    activeProject,
     activeRightPanelSurface,
     activePreviewState,
     deviceState,
@@ -2477,8 +2475,6 @@ export default function ChatView(props: ChatViewProps) {
     rightPanelMaximized,
     supportsPullRequests,
     pullRequestsSurfaceAvailable: linkedItemsSurfaceAvailable,
-    gitCwd,
-    activeProjectCwd,
     onDiffPanelOpen,
     closeRightPanelSurface,
     warpDisabledReason: warpUnavailableReason,
@@ -3329,6 +3325,7 @@ export default function ChatView(props: ChatViewProps) {
       keybindings={keybindings}
       configuredPreviewUrls={configuredPreviewUrls}
       workspaceMutationId={workspaceMutationId}
+      settledRunId={latestRunSettled ? (activeLatestRun?.runId ?? null) : null}
       getShortcutContext={getShortcutContextStable}
       onSendAnnotation={sendPreviewAnnotationStable}
       onCloseSurface={closeRightPanelSurface}
@@ -3363,12 +3360,9 @@ export default function ChatView(props: ChatViewProps) {
       issuesSupported={serverConfig?.environment.capabilities.issues === true}
       files={{
         projectId: activeProject?.id,
-        projectName: activeProject?.title ?? null,
         workspaceRoot: activeWorkspaceRoot,
         availableEditors,
         pendingSurfaceIds: pendingFileSurfaceIds,
-        onOpenFile: openFileSurfaceStable,
-        onPendingChange: handleFilePendingChangeStable,
       }}
     />
   ) : null;

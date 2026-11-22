@@ -16,15 +16,17 @@ import {
   threadPullRequestKeysEqual,
   visibleThreadPullRequests,
 } from "@t3tools/client-runtime/thread-pull-requests";
-import type {
-  ContextMenuItem,
-  EnvironmentId,
-  IssueTrackerKind,
-  PreviewSessionSnapshot,
-  ProjectId,
-  PullRequestState,
-  ResolvedKeybindingsConfig,
-  ThreadId,
+import {
+  type ContextMenuItem,
+  type EnvironmentId,
+  type IssueTrackerKind,
+  type FileRef,
+  fileRefLabel,
+  type PreviewSessionSnapshot,
+  type ProjectId,
+  type PullRequestState,
+  type ResolvedKeybindingsConfig,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
 import {
@@ -141,7 +143,8 @@ export interface RightPanelTabsProps {
   onCloseSurfacesToRight: (surface: RightPanelSurface) => void;
   onCloseAllSurfaces: () => void;
   onMoveSurface?: (surfaceId: string, toIndex: number) => void;
-  onCopyFilePath: (relativePath: string) => void;
+  /** With the SSH host's label for a file there */
+  onCopyFilePath: (file: FileRef, hostLabel: string | undefined) => void;
   onAddBrowser: () => void;
   /** Keep separate from the DOM click handler so a MouseEvent cannot become a profile id. */
   onAddBrowserInProfile: (profileId: string) => void;
@@ -625,12 +628,12 @@ function surfaceTitle(
   switch (surface.kind) {
     case "diff":
       return resolve(msg("Diff"));
-    case "files":
-      return resolve(msg("Files"));
     case "file":
-      return surface.relativePath.slice(
-        Math.max(surface.relativePath.lastIndexOf("/"), surface.relativePath.lastIndexOf("\\")) + 1,
-      );
+      return surface.attachment
+        ? surface.attachment.name
+        : surface.ref.path === "/"
+          ? (surface.label ?? "/")
+          : surface.ref.path.slice(surface.ref.path.lastIndexOf("/") + 1);
     case "terminal":
       return (
         terminalLabelsById.get(surface.activeTerminalId) ??
@@ -715,13 +718,11 @@ function SurfaceIcon({
       return <PreviewFavicon capturedUrl={previewCapturedUrl} url={previewUrl} />;
     case "diff":
       return <FileDiff className="size-3 shrink-0" />;
-    case "files":
-      return <Files className="size-3 shrink-0" />;
     case "file":
       return (
         <PierreEntryIcon
-          pathValue={surface.relativePath}
-          kind="file"
+          pathValue={surface.attachment ? surface.attachment.name : surface.ref.path}
+          kind={!surface.attachment && surface.isFolder ? "directory" : "file"}
           theme={theme}
           className="size-3"
         />
@@ -1104,6 +1105,8 @@ function RightPanelTab(
                 environmentId={props.environmentId}
                 title={title}
               />
+            ) : surface.kind === "file" && surface.ref && surface.ref.host !== "local" ? (
+              fileRefLabel(surface.ref, surface.label)
             ) : (
               title
             )}
@@ -1377,7 +1380,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
         break;
       case "copy-path":
         if (surface.kind === "file" && surface.attachment === undefined) {
-          props.onCopyFilePath(surface.relativePath);
+          props.onCopyFilePath(surface.ref, surface.label);
         }
         break;
       case "toggle-mute": {

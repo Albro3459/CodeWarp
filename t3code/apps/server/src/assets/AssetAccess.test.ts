@@ -7,6 +7,7 @@ import {
   AssetAccessError,
   AssetCreateUrlInput,
   AssetPreviewTypeValidationError,
+  FilesError,
   SOURCE_CONTROL_MEDIA_ASSET,
   ThreadId,
   TurnItemId,
@@ -26,6 +27,8 @@ import { HttpClientRequest, HttpClientResponse, HttpServerResponse } from "effec
 import { vi } from "vite-plus/test";
 
 import * as AssetSigner from "./AssetSigner.ts";
+import * as SshHosts from "../files/SshHosts.ts";
+import * as FilesScript from "../files/FilesScript.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import { makeFakeWslHost } from "../testUtils/fakeWsl.ts";
@@ -103,8 +106,58 @@ const oversizedScreenshotItem = {
   },
 };
 
+const LIVE_SSH_HOST = "ssh-00000000000000aa";
+// A host whose hello reported no usable home
+const HOMELESS_SSH_HOST = "ssh-00000000000000bb";
+
+// One live SSH host whose home is /home/me; any other id's session ended
+const remoteHost = {
+  id: LIVE_SSH_HOST as SshHosts.SshHostId,
+  label: "me@box",
+  home: "/home/me",
+  tools: {
+    user: "me",
+    hostname: "box",
+    home: "/home/me",
+    os: "Linux",
+    rg: false,
+    timeout: true,
+    mtime: "stat-c" as const,
+  },
+};
+const layerSshHostsTest = Layer.mock(SshHosts.SshHosts)({
+  host: (id) =>
+    id === LIVE_SSH_HOST
+      ? Effect.succeed(remoteHost)
+      : id === HOMELESS_SSH_HOST
+        ? Effect.succeed({ ...remoteHost, id: HOMELESS_SSH_HOST as SshHosts.SshHostId, home: "/" })
+        : Effect.fail(new FilesError({ reason: "host-ended" })),
+  run: (_id, request, _timeout, parse) => {
+    const input = request(remoteHost);
+    if (
+      Buffer.from(input).equals(
+        Buffer.from(FilesScript.previewFolderRequest("/missing", remoteHost.home)),
+      )
+    ) {
+      return parse(new TextEncoder().encode("t3-files-script-1f0c9e2a\nerror missing\n"));
+    }
+    const exact = ["/home/me", "/home", "/", "/home/me/www", "/home/me/parent", "/HOME/ME"].some(
+      (folder) =>
+        Buffer.from(input).equals(
+          Buffer.from(FilesScript.previewFolderRequest(folder, remoteHost.home)),
+        ),
+    );
+    return parse(
+      new TextEncoder().encode(
+        `t3-files-script-1f0c9e2a\n${exact ? "exact" : "folder\n/home/me/site"}\nend\n`,
+      ),
+    );
+  },
+});
+
 const layerTest = Layer.mergeAll(
   NodeHttpPlatform.layer,
+  layerSshHostsTest,
   Layer.mock(Orchestrator.OrchestratorV2)({
     getTurnItem: ({ itemId }) =>
       Effect.succeed(
@@ -1275,6 +1328,184 @@ describe("AssetAccess", () => {
           expect(yield* resolveAsset(suffix.slice(0, suffix.indexOf("/")), siblingName)).toBeNull();
         }
       }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("serves host files exactly, and an HTML file's folder only below home", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fileSystem.realPath(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-asset-host-" }),
+      );
+      const outside = yield* fileSystem.realPath(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-asset-host-outside-" }),
+      );
+      const folder = path.join(root, "site");
+      yield* fileSystem.makeDirectory(path.join(folder, "css"), { recursive: true });
+      yield* fileSystem.writeFileString(path.join(folder, "index.html"), "<p>hi</p>");
+      yield* fileSystem.writeFileString(path.join(folder, "css/site.css"), "p {}");
+      yield* fileSystem.writeFileString(path.join(folder, ".env"), "SECRET=value");
+      yield* fileSystem.writeFileString(path.join(folder, "private.zip"), "zip");
+      yield* fileSystem.writeFileString(path.join(folder, "notes.txt"), "notes");
+      yield* fileSystem.writeFileString(path.join(outside, "leak.css"), "leak");
+      yield* fileSystem.writeFile(path.join(folder, "logo.png"), screenshotPng);
+      if (symlinksSupported) {
+        yield* fileSystem.symlink(path.join(outside, "leak.css"), path.join(folder, "leak.css"));
+        yield* fileSystem.writeFileString(path.join(folder, ".internal.css"), "private");
+        yield* fileSystem.symlink(
+          path.join(folder, ".internal.css"),
+          path.join(folder, "internal.css"),
+        );
+        yield* fileSystem.symlink(path.join(folder, "notes.txt"), path.join(folder, "notes.css"));
+      }
+      const tokenOf = (relativeUrl: string) => {
+        const suffix = relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
+        return suffix.slice(0, suffix.indexOf("/"));
+      };
+      const mint = (filePath: string, disposition?: "attachment") =>
+        issueAssetUrl({
+          resource: {
+            _tag: "host-file",
+            host: "local",
+            path: filePath,
+            ...(disposition ? { disposition } : {}),
+          },
+        });
+
+      const html = tokenOf((yield* mint(path.join(folder, "index.html"))).relativeUrl);
+      expect(yield* resolveAsset(html, "index.html")).toEqual({
+        kind: "file",
+        path: path.join(folder, "index.html"),
+        renderIntent: "file-preview",
+      });
+      expect(yield* resolveAsset(html, "css/site.css")).toEqual({
+        kind: "file",
+        path: path.join(folder, "css/site.css"),
+        renderIntent: "file-preview",
+      });
+      for (const refused of [
+        ".env",
+        "private.zip",
+        "notes.txt",
+        "../site/index.html",
+        "leak.css",
+        ...(symlinksSupported ? ["internal.css", "notes.css"] : []),
+      ]) {
+        expect(yield* resolveAsset(html, refused)).toBeNull();
+      }
+
+      // At home or above, the folder would cover every file under it
+      const atHome = yield* mint(path.join(folder, "index.html")).pipe(
+        Effect.provideService(HostProcess.HomeDirectory, folder),
+      );
+      expect(yield* resolveAsset(tokenOf(atHome.relativeUrl), "index.html")).toMatchObject({
+        kind: "file",
+        path: path.join(folder, "index.html"),
+      });
+      expect(yield* resolveAsset(tokenOf(atHome.relativeUrl), "css/site.css")).toBeNull();
+      // On a case-insensitive disk the path as typed can differ from home's real case
+      const typedFolder = path.join(root, "SITE");
+      if (yield* fileSystem.exists(typedFolder)) {
+        const typedAtHome = yield* mint(path.join(typedFolder, "index.html")).pipe(
+          Effect.provideService(HostProcess.HomeDirectory, folder),
+        );
+        expect(yield* resolveAsset(tokenOf(typedAtHome.relativeUrl), "css/site.css")).toBeNull();
+      }
+
+      const image = yield* mint(path.join(folder, "logo.png"));
+      expect(image.fileRevision).toBeDefined();
+      expect(yield* resolveAsset(tokenOf(image.relativeUrl), "logo.png")).toMatchObject({
+        kind: "file",
+        path: path.join(folder, "logo.png"),
+      });
+      expect(yield* resolveAsset(tokenOf(image.relativeUrl), "index.html")).toBeNull();
+
+      // Any type downloads, for viewers that read the bytes themselves
+      expect((yield* mint(path.join(folder, "notes.txt")).pipe(Effect.flip))._tag).toBe(
+        "AssetPreviewTypeValidationError",
+      );
+      const download = yield* mint(path.join(folder, "notes.txt"), "attachment");
+      expect(yield* resolveAsset(tokenOf(download.relativeUrl), "notes.txt")).toMatchObject({
+        kind: "file",
+        download: true,
+      });
+
+      const ended = yield* issueAssetUrl({
+        resource: { _tag: "host-file", host: "ssh-0123456789abcdef", path: "/etc/a.png" },
+      }).pipe(Effect.flip);
+      expect(ended._tag).toBe("AssetWorkspaceAssetNotFoundError");
+
+      // SSH files stream through their session; the same folder rule holds against the remote home
+      const mintSsh = (
+        filePath: string,
+        disposition?: "attachment",
+        host: typeof LIVE_SSH_HOST | typeof HOMELESS_SSH_HOST = LIVE_SSH_HOST,
+      ) =>
+        issueAssetUrl({
+          resource: {
+            _tag: "host-file",
+            host,
+            path: filePath,
+            ...(disposition ? { disposition } : {}),
+          },
+        });
+      const remoteImage = tokenOf((yield* mintSsh("/srv/a b/logo.png")).relativeUrl);
+      expect(yield* resolveAsset(remoteImage, "logo.png")).toEqual({
+        kind: "ssh-file",
+        host: LIVE_SSH_HOST,
+        path: "/srv/a b/logo.png",
+        mimeType: "image/png",
+      });
+      expect(yield* resolveAsset(remoteImage, "other.png")).toBeNull();
+      const remoteSite = tokenOf((yield* mintSsh("/home/me/site/index.html")).relativeUrl);
+      expect(yield* resolveAsset(remoteSite, "css/site.css")).toEqual({
+        kind: "ssh-file",
+        host: LIVE_SSH_HOST,
+        path: "/home/me/site/css/site.css",
+        within: "/home/me/site",
+        renderIntent: "file-preview",
+      });
+      const linkedSite = tokenOf((yield* mintSsh("/home/me/linked-site/index.html")).relativeUrl);
+      expect(yield* resolveAsset(linkedSite, "css/site.css")).toMatchObject({
+        path: "/home/me/site/css/site.css",
+        within: "/home/me/site",
+      });
+      for (const refused of [".env", "notes.txt", "../site/index.html", "a/../../x.css"]) {
+        expect(yield* resolveAsset(remoteSite, refused)).toBeNull();
+      }
+      for (const atOrAbove of [
+        "/home/me/index.html",
+        "/home/index.html",
+        "/index.html",
+        "/home/me/www/index.html",
+        "/home/me/parent/index.html",
+        "/HOME/ME/index.html",
+        "/missing/index.html",
+        // The script reads a value per line, so the folder's second line would stand in for home
+        "/home/me\n/tmp/index.html",
+      ]) {
+        const exact = tokenOf((yield* mintSsh(atOrAbove)).relativeUrl);
+        expect(yield* resolveAsset(exact, "index.html")).toMatchObject({ kind: "ssh-file" });
+        expect(yield* resolveAsset(exact, "site.css")).toBeNull();
+      }
+      const homeless = tokenOf(
+        (yield* mintSsh("/home/me/site/index.html", undefined, HOMELESS_SSH_HOST)).relativeUrl,
+      );
+      expect(yield* resolveAsset(homeless, "index.html")).toMatchObject({ kind: "ssh-file" });
+      expect(yield* resolveAsset(homeless, "css/site.css")).toBeNull();
+      expect((yield* mintSsh("/srv/notes.txt").pipe(Effect.flip))._tag).toBe(
+        "AssetPreviewTypeValidationError",
+      );
+      const remoteDownload = tokenOf((yield* mintSsh("/srv/notes.txt", "attachment")).relativeUrl);
+      expect(yield* resolveAsset(remoteDownload, "notes.txt")).toEqual({
+        kind: "ssh-file",
+        host: LIVE_SSH_HOST,
+        path: "/srv/notes.txt",
+        mimeType: "application/octet-stream",
+        download: true,
+        fileName: "notes.txt",
+      });
     }).pipe(Effect.provide(layerTest)),
   );
 

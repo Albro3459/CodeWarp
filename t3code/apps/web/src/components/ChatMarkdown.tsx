@@ -19,6 +19,8 @@ import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
+  type FileHostId,
+  fileRefLabel,
   SOURCE_CONTROL_MEDIA_ASSET,
 } from "@t3tools/contracts";
 import {
@@ -243,6 +245,11 @@ import {
   nodeToPlainText,
 } from "./chat/MarkdownCodeBlock.logic";
 import { reportMarkdownActionFailure } from "./chat/markdownActionFailure";
+import { normalizeFilePath } from "~/components/files/filePath";
+import { isSshFileLink } from "@t3tools/shared/sshFileLink";
+import { sshFileLinkHover } from "~/components/files/fileHosts";
+import { parseSshFileLink } from "~/components/files/sshFileLink";
+import { openFile } from "~/components/files/openFile";
 
 const isAssetNotFoundError = Schema.is(AssetWorkspaceAssetNotFoundError);
 
@@ -266,6 +273,11 @@ interface ChatMarkdownProps {
   onUseArtifactTemplate?: ((template: CodexArtifactTemplate) => void) | undefined;
   onRunShellCommand?: ((command: string) => void) | undefined;
   imageBaseDir?: string | undefined;
+  /**
+   * The SSH host a file's markdown is on, so its links and images open there. Paths resolve
+   * against `cwd` on that host, and nothing on this machine runs for them
+   */
+  fileHost?: { readonly host: FileHostId; readonly label: string | undefined } | undefined;
   workspaceMutationId?: string | null | undefined;
   onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
   /** Keep one list per configuration (a module constant): it keys the shared parse cache. */
@@ -443,6 +455,7 @@ function markdownUrlTransform(href: string) {
   if (parseThreadLinkHref(href)) return href;
   if (isWindowsDrivePathHref(href)) return href;
   if (isLocalEditorFileHref(href)) return href;
+  if (isSshFileLink(href)) return href;
   return rewriteMarkdownFileUriHref(href) ?? defaultUrlTransform(href);
 }
 
@@ -539,6 +552,7 @@ function useChatMarkdownState({
   onUseArtifactTemplate,
   onRunShellCommand,
   imageBaseDir,
+  fileHost,
   workspaceMutationId,
   onImageExpand,
   renderContextReference,
@@ -621,9 +635,7 @@ function useChatMarkdownState({
       httpBaseUrl:
         environmentId === null ? undefined : readPreparedConnection(environmentId)?.httpBaseUrl,
       createAssetUrl,
-      onOpenFile: threadRef
-        ? (path) => useRightPanelStore.getState().openFile(threadRef, path)
-        : undefined,
+      onOpenFile: threadRef ? (path) => openFile(threadRef, path) : undefined,
     }).then(
       (preview) => {
         if (preview && mediaRequestId.current === requestId) {
@@ -814,7 +826,6 @@ function useChatMarkdownState({
     return openFileInPreview({
       threadRef,
       filePath: path,
-      workspaceRoot: cwd,
       httpBaseUrl: preparedConnection.httpBaseUrl,
       createAssetUrl,
       openPreview,
@@ -895,8 +906,22 @@ function useChatMarkdownState({
   };
   const openFileInPanel = (fileLinkMeta: MarkdownFileLinkMeta, panelPath: string) => {
     if (!threadRef) return;
+    if (fileHost) {
+      const path = normalizeFilePath(cwd ? resolveWorkspaceFilePath(panelPath, cwd) : panelPath);
+      if (path !== null) {
+        openFile(
+          threadRef,
+          {
+            ref: { host: fileHost.host, path },
+            ...(fileHost.label === undefined ? {} : { label: fileHost.label }),
+          },
+          fileLinkMeta.line,
+        );
+      }
+      return;
+    }
     const openAt = (path: string) =>
-      useRightPanelStore.getState().openFile(threadRef, path, fileLinkMeta.line);
+      openFile(threadRef, cwd ? resolveWorkspaceFilePath(path, cwd) : path, fileLinkMeta.line);
     if (
       fileLinkMeta.workspaceLookupPath === null ||
       !cwd ||
@@ -932,6 +957,7 @@ function useChatMarkdownState({
       });
     const isAppBundle = isMacOS && fileLinkMeta.filePath.endsWith(".app");
     const canOpenApp =
+      !fileHost &&
       environmentId !== null &&
       isAppBundle &&
       isClientHost &&
@@ -945,6 +971,8 @@ function useChatMarkdownState({
     const panelPath =
       fileLinkMeta.workspaceRelativePath ??
       (!canPreviewMedia && isHostPath(fileLinkMeta.filePath) ? fileLinkMeta.filePath : null);
+    // A link in an SSH file names a path on that host, where this machine's apps can't reach
+    const canUseLocalActions = canUseShellActions && !fileHost;
 
     return (
       <MarkdownFileLink
@@ -979,34 +1007,49 @@ function useChatMarkdownState({
                   environmentId,
                   input: { cwd: (await resolveHostPath()).absolutePath, editor: "file-manager" },
                 })
-            : canUseShellActions
+            : canUseLocalActions
               ? async () =>
                   openInPreferredEditor(
                     markdownFileEditorTarget(fileLinkMeta, await resolveHostPath()),
                   )
               : undefined
         }
+        nativeDragEnabled={!fileHost}
         resolveDragPath={async () =>
           resolvePathLinkTarget((await resolveHostPath()).absolutePath, cwd ?? "")
         }
         resolveCopyPaths={async () =>
-          markdownFileCopyPaths(fileLinkMeta, await resolveHostPath(), cwd)
+          fileHost
+            ? {
+                fullPath: fileRefLabel(
+                  {
+                    host: fileHost.host,
+                    path: cwd
+                      ? resolveWorkspaceFilePath(fileLinkMeta.filePath, cwd)
+                      : fileLinkMeta.filePath,
+                  },
+                  fileHost.label,
+                ),
+                relativePath: fileLinkMeta.filePath,
+              }
+            : markdownFileCopyPaths(fileLinkMeta, await resolveHostPath(), cwd)
         }
         onOpenInPanel={(path) => openFileInPanel(fileLinkMeta, path)}
         onOpenMedia={
-          threadRef && canPreviewMedia
+          threadRef && canPreviewMedia && !fileHost
             ? () => openMarkdownMedia(mediaPath, fileLinkMeta.filePath)
             : undefined
         }
         openInEditorMenuLabel={canOpenApp ? gt("Open app") : preferredEditorMenuLabel}
         onReveal={
-          canUseShellActions && revealInFileManagerLabel !== undefined
+          canUseLocalActions && revealInFileManagerLabel !== undefined
             ? async () => revealFileInFileManager((await resolveHostPath()).absolutePath)
             : undefined
         }
         revealLabel={revealInFileManagerLabel}
         onOpenInBrowser={
           threadRef &&
+          !fileHost &&
           canOperatePreview &&
           isPreviewAvailableFor(threadRef.environmentId) &&
           isBrowserPreviewFile(fileLinkMeta.filePath)
@@ -1025,6 +1068,7 @@ function useChatMarkdownState({
     environmentId,
     expandMedia,
     fileLinkChip,
+    fileHost,
     sourceControlMedia,
     sourceControlMediaRepository,
     renderContextReference,
@@ -1255,6 +1299,27 @@ const CHAT_MARKDOWN_COMPONENTS = {
         renderContextReference({ ...contextReference, label, leading, trailing })
       ) : (
         <span>{label}</span>
+      );
+    }
+    const sshFile = href ? parseSshFileLink(href) : null;
+    if (href && sshFile) {
+      const link = (
+        <a
+          {...props}
+          href={href}
+          onClick={(event) => {
+            event.preventDefault();
+            if (threadRef) openFile(threadRef, href);
+          }}
+        >
+          {children}
+        </a>
+      );
+      return (
+        <Tooltip>
+          <TooltipTrigger render={link} />
+          <TooltipPopup>{sshFileLinkHover(href, environmentId)}</TooltipPopup>
+        </Tooltip>
       );
     }
     const normalizedHref = href ? normalizeMarkdownLinkHrefKey(href) : "";
@@ -1576,6 +1641,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       workspaceMutationId,
       renderContextReference,
       fileLinkChip,
+      fileHost,
       resolvedTheme,
     } = use(ChatMarkdownRendererContext);
     const imageExpand = use(MarkdownLinkContext) ? undefined : expandMedia;
@@ -1597,6 +1663,37 @@ const CHAT_MARKDOWN_COMPONENTS = {
     const copyMarkdown = markdownImageCopy(altText, srcString, authoredTitle);
     const { className, style: _style, width, height, ...imageProps } = props;
     const authoredSizeStyle = authoredImageSizeStyle(width, height);
+    const sshMedia = parseSshFileLink(srcString);
+    if (sshMedia && threadRef) {
+      const resource = {
+        _tag: "host-file" as const,
+        host: sshMedia.ref.host,
+        path: sshMedia.ref.path,
+      };
+      const sshKind = mediaKindFromPath(sshMedia.ref.path);
+      return sshKind === "audio" ? (
+        <InlineAudioPreview
+          key={srcString}
+          name={sshMedia.ref.path.slice(sshMedia.ref.path.lastIndexOf("/") + 1) || altText}
+          copyMarkdown={copyMarkdown}
+          environmentId={threadRef.environmentId}
+          resource={resource}
+          onOpen={() => openFile(threadRef, srcString)}
+        />
+      ) : (
+        <ChatMarkdownAssetImage
+          environmentId={threadRef.environmentId}
+          resource={resource}
+          alt={altText}
+          kind={sshKind ?? "image"}
+          copyMarkdown={copyMarkdown}
+          standalone={standalone}
+          style={authoredSizeStyle}
+          workspaceMutationId={workspaceMutationId}
+          onImageExpand={imageExpand}
+        />
+      );
+    }
     const imageSource = classifyMarkdownImageSource(classifiedSrc, imageBaseDir ?? cwd);
     const mediaKind = mediaKindFromPath(classifiedSrc);
     if (mediaKind === "audio") {
@@ -1616,12 +1713,30 @@ const CHAT_MARKDOWN_COMPONENTS = {
           {...(filePath && threadRef
             ? {
                 environmentId: threadRef.environmentId,
-                resource: {
-                  _tag: "media-file" as const,
-                  threadId: threadRef.threadId,
-                  path: filePath,
-                },
-                onOpen: () => useRightPanelStore.getState().openFile(threadRef, filePath),
+                resource: fileHost
+                  ? {
+                      _tag: "host-file" as const,
+                      host: fileHost.host,
+                      path: normalizeFilePath(filePath) ?? filePath,
+                    }
+                  : {
+                      _tag: "media-file" as const,
+                      threadId: threadRef.threadId,
+                      path: filePath,
+                    },
+                onOpen: () =>
+                  openFile(
+                    threadRef,
+                    fileHost
+                      ? {
+                          ref: {
+                            host: fileHost.host,
+                            path: normalizeFilePath(filePath) ?? filePath,
+                          },
+                          ...(fileHost.label === undefined ? {} : { label: fileHost.label }),
+                        }
+                      : filePath,
+                  ),
               }
             : imageSource._tag === "Direct"
               ? { src: resolveProtocolRelativeMediaUrl(imageSource.uri) }
@@ -1732,12 +1847,20 @@ const CHAT_MARKDOWN_COMPONENTS = {
       return (
         <ChatMarkdownAssetImage
           environmentId={threadRef.environmentId}
-          resource={{
-            _tag: "media-file",
-            threadId: threadRef.threadId,
-            path: imageSource.path,
-            ...(imageSource.relative ? { hostOnly: true as const } : {}),
-          }}
+          resource={
+            fileHost
+              ? {
+                  _tag: "host-file",
+                  host: fileHost.host,
+                  path: normalizeFilePath(imageSource.path) ?? imageSource.path,
+                }
+              : {
+                  _tag: "media-file",
+                  threadId: threadRef.threadId,
+                  path: imageSource.path,
+                  ...(imageSource.relative ? { hostOnly: true as const } : {}),
+                }
+          }
           alt={altText}
           kind={kind}
           copyMarkdown={copyMarkdown}

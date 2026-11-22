@@ -2,15 +2,30 @@ import {
   AuthFilesystemReadScope,
   EnvironmentId,
   type AuthSessionState,
-  type ProjectFileFailure,
-  ProjectReadFileError,
-  type ProjectReadFileResult,
+  type FileRef,
+  FilesError,
+  type FilesErrorReason,
+  type FilesReadResult,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+const language = vi.hoisted(() => ({ locale: "en" }));
+vi.mock("gt-react", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("gt-react")>();
+  return {
+    ...actual,
+    useMessages: () => (message: string) => {
+      const source = actual.decodeOptions(message)?.$_source ?? message;
+      return language.locale === "de" && source === "This environment is not connected."
+        ? "Diese Umgebung ist nicht verbunden."
+        : actual.gtFallback(source);
+    },
+  };
+});
 
 const authorizationMocks = vi.hoisted(() => ({
   sessionAtom: null as Atom.Atom<
@@ -30,10 +45,10 @@ vi.mock("~/state/presentation", () => ({
   }),
 }));
 
-const projectMocks = vi.hoisted(() => ({
-  listEntries: vi.fn(),
+const filesMocks = vi.hoisted(() => ({
+  list: vi.fn(),
   optimisticFile: vi.fn(),
-  readFile: vi.fn(),
+  read: vi.fn(),
 }));
 
 const atomHooks = vi.hoisted(() => ({
@@ -90,18 +105,19 @@ vi.mock("react", async (importOriginal) => {
   };
 });
 
-vi.mock("~/state/projects", () => ({
-  projectEnvironment: projectMocks,
+vi.mock("~/state/files", () => ({
+  filesEnvironment: filesMocks,
 }));
 
 vi.mock("~/state/queries", () => ({
-  useProjectPathSearch: vi.fn(),
+  useDebouncedValue: <A,>(value: A) => value,
 }));
 
 import { useWorkspaceMutationRefresh } from "~/hooks/useWorkspaceMutationRefresh";
-import { useProjectEntriesQuery, useProjectFileQuery } from "./projectFilesQueryState";
+import { useFileQuery, useFolderListing } from "./fileData";
 
 const environmentId = EnvironmentId.make("environment-1");
+const ref: FileRef = { host: "local", path: "/repo/src/preview.ts" };
 
 function deferred<A>() {
   let resolve!: (value: A) => void;
@@ -111,13 +127,8 @@ function deferred<A>() {
   return { promise, resolve };
 }
 
-function file(contents: string): ProjectReadFileResult {
-  return {
-    relativePath: "src/preview.ts",
-    contents,
-    byteLength: contents.length,
-    truncated: false,
-  };
+function file(contents: string): FilesReadResult {
+  return { contents, version: "v1", byteLength: contents.length, truncated: false, writable: true };
 }
 
 async function flushEffects(): Promise<void> {
@@ -126,15 +137,16 @@ async function flushEffects(): Promise<void> {
   await Promise.resolve();
 }
 
-describe("project query refresh", () => {
+describe("file query refresh", () => {
   beforeEach(() => {
+    language.locale = "en";
     authorizationMocks.sessionAtom = Atom.make(
       AsyncResult.success({ authenticated: true, scopes: [AuthFilesystemReadScope] }),
     );
     authorizationMocks.phase = "connected";
-    projectMocks.listEntries.mockReset();
-    projectMocks.optimisticFile.mockReset();
-    projectMocks.readFile.mockReset();
+    filesMocks.list.mockReset();
+    filesMocks.optimisticFile.mockReset();
+    filesMocks.read.mockReset();
     reactHooks.reset();
   });
 
@@ -144,18 +156,40 @@ describe("project query refresh", () => {
     );
     const registry = AtomRegistry.make();
     atomHooks.registry = registry;
-    projectMocks.optimisticFile.mockReturnValue(Atom.make({ data: file("cached contents") }));
+    filesMocks.optimisticFile.mockReturnValue(Atom.make({ data: file("cached contents") }));
     try {
-      const query = useProjectFileQuery(environmentId, "/repo", "src/preview.ts");
-      expect(projectMocks.readFile).not.toHaveBeenCalled();
+      const query = useFileQuery(environmentId, ref);
+      expect(filesMocks.read).not.toHaveBeenCalled();
       expect(query.data).toBeNull();
       expect(query.error).toBe("This connection cannot read host files.");
       expect(query.isPending).toBe(false);
-      const entries = useProjectEntriesQuery(environmentId, "/repo");
-      expect(projectMocks.listEntries).not.toHaveBeenCalled();
-      expect(entries.data).toBeNull();
+      const entries = useFolderListing(environmentId, { host: "local", path: "/repo" }, null);
+      expect(filesMocks.list).not.toHaveBeenCalled();
+      expect(entries.folder).toBeNull();
       expect(entries.error).toBe("This connection cannot read host files.");
       expect(entries.isPending).toBe(false);
+    } finally {
+      registry.dispose();
+      atomHooks.registry = null;
+    }
+  });
+
+  it("updates disconnected file and folder errors when the language changes", () => {
+    authorizationMocks.sessionAtom = Atom.make(AsyncResult.initial());
+    authorizationMocks.phase = "offline";
+    const registry = AtomRegistry.make();
+    atomHooks.registry = registry;
+    filesMocks.optimisticFile.mockReturnValue(Atom.make(null));
+    try {
+      expect(useFileQuery(environmentId, ref).error).toBe("This environment is not connected.");
+      expect(useFolderListing(environmentId, { host: "local", path: "/repo" }, null).error).toBe(
+        "This environment is not connected.",
+      );
+      language.locale = "de";
+      expect(useFileQuery(environmentId, ref).error).toBe("Diese Umgebung ist nicht verbunden.");
+      expect(useFolderListing(environmentId, { host: "local", path: "/repo" }, null).error).toBe(
+        "Diese Umgebung ist nicht verbunden.",
+      );
     } finally {
       registry.dispose();
       atomHooks.registry = null;
@@ -166,13 +200,13 @@ describe("project query refresh", () => {
     let fetches = 0;
     const listing = Atom.make(() => {
       fetches += 1;
-      return AsyncResult.success({ entries: [], truncated: false });
+      return AsyncResult.success({ folders: [] });
     }).pipe(Atom.keepAlive);
-    projectMocks.listEntries.mockReturnValue(listing);
+    filesMocks.list.mockReturnValue(listing);
     const registry = AtomRegistry.make();
     atomHooks.registry = registry;
     const read = (mutationId: string | null) =>
-      useProjectEntriesQuery(environmentId, "/repo", "src", mutationId);
+      useFolderListing(environmentId, { host: "local", path: "/repo/src" }, mutationId);
 
     try {
       read("mutation-1");
@@ -192,30 +226,30 @@ describe("project query refresh", () => {
   });
 
   it("replaces an in-flight initial read when a workspace mutation arrives", async () => {
-    const requests: Array<ReturnType<typeof deferred<ProjectReadFileResult>>> = [];
+    const requests: Array<ReturnType<typeof deferred<FilesReadResult>>> = [];
     const readAtom = Atom.make(
       Effect.promise(() => {
-        const request = deferred<ProjectReadFileResult>();
+        const request = deferred<FilesReadResult>();
         requests.push(request);
         return request.promise;
       }),
     ).pipe(Atom.swr({ staleTime: 30_000, revalidateOnMount: true }));
     const registry = AtomRegistry.make();
     const unmount = registry.mount(readAtom);
-    projectMocks.readFile.mockReturnValue(readAtom);
-    projectMocks.optimisticFile.mockReturnValue(Atom.make(null));
+    filesMocks.read.mockReturnValue(readAtom);
+    filesMocks.optimisticFile.mockReturnValue(Atom.make(null));
     atomHooks.registry = registry;
     let renderedContents: string | null = null;
 
     const render = (mutationId: string | null) => {
       reactHooks.beginRender();
-      const query = useProjectFileQuery(environmentId, "/repo", "src/preview.ts");
+      const query = useFileQuery(environmentId, ref);
       expect(query.readError).toBeNull();
       renderedContents = query.data?.contents ?? null;
       useWorkspaceMutationRefresh({
         mutationId,
         refresh: query.refresh,
-        resourceKey: "file:environment-1:/repo:src/preview.ts",
+        resourceKey: "file:environment-1:local:/repo/src/preview.ts",
       });
     };
 
@@ -247,36 +281,33 @@ describe("project query refresh", () => {
   it("confirms files from reads and preserves that identity until a definitive folder result", () => {
     const contents = file("# readme");
     const success = AsyncResult.success(contents);
-    const failure = (kind: ProjectFileFailure, cached = false) =>
-      AsyncResult.failure(
-        Cause.fail(
-          new ProjectReadFileError({ cwd: "/repo", relativePath: "src/preview.ts", failure: kind }),
-        ),
-        { previousSuccess: cached ? Option.some(success) : Option.none() },
-      );
+    const failure = (reason: FilesErrorReason, cached = false) =>
+      AsyncResult.failure(Cause.fail(new FilesError({ reason, path: ref.path })), {
+        previousSuccess: cached ? Option.some(success) : Option.none(),
+      });
     const states = [
       ["initial read", AsyncResult.initial(true), false, false, null],
-      ["unknown path", failure("operation_failed"), false, false, null],
-      ["binary file", failure("binary_file"), true, false, null],
+      ["unknown path", failure("failed"), false, false, null],
+      ["binary file", failure("binary"), true, false, null],
       ["read success", success, true, false, contents],
       ["pending refresh", AsyncResult.waiting(success), true, false, contents],
-      ["transient refresh failure", failure("operation_failed", true), true, false, contents],
-      ["became a folder", failure("path_not_file", true), false, true, contents],
+      ["transient refresh failure", failure("failed", true), true, false, contents],
+      ["became a folder", failure("not-file", true), false, true, contents],
     ] as const;
-    const readAtom = Atom.make<
-      AsyncResult.AsyncResult<ProjectReadFileResult, ProjectReadFileError>
-    >(AsyncResult.initial(true));
+    const readAtom = Atom.make<AsyncResult.AsyncResult<FilesReadResult, FilesError>>(
+      AsyncResult.initial(true),
+    );
     const registry = AtomRegistry.make();
     const unmount = registry.mount(readAtom);
-    projectMocks.readFile.mockReturnValue(readAtom);
-    projectMocks.optimisticFile.mockReturnValue(Atom.make(null));
+    filesMocks.read.mockReturnValue(readAtom);
+    filesMocks.optimisticFile.mockReturnValue(Atom.make(null));
     atomHooks.registry = registry;
 
     try {
       for (const [label, result, isFile, isNotFile, data] of states) {
         registry.set(readAtom, result);
         reactHooks.beginRender();
-        const query = useProjectFileQuery(environmentId, "/repo", "src/preview.ts");
+        const query = useFileQuery(environmentId, ref);
         expect(query.isFile, label).toBe(isFile);
         expect(query.isNotFile, label).toBe(isNotFile);
         expect(query.data, label).toBe(data);

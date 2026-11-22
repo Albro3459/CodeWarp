@@ -31,6 +31,19 @@ describe("review comment context parsing", () => {
       `\`\`\`\`ts\n${contents}\n\`\`\`\``,
     );
   });
+  it("names a file on an SSH host by its t3-ssh link and fences it by its own extension", () => {
+    const link = "t3-ssh://ubuntu@test-host/etc/nginx/nginx.conf?host=ssh-3f9a2c41d0e87b55";
+    const comment = buildFileReviewComment({
+      id: "comment-ssh",
+      filePath: link,
+      startLine: 2,
+      endLine: 2,
+      text: "Raise this",
+      contents: "events {\n  worker_connections 768;\n}",
+    });
+    expect(comment.filePath).toBe(link);
+    expect(comment.fenceLanguage).toBe("conf");
+  });
   it("formats mixed diff-side selections with the mobile review-comment contract", () => {
     const [fileDiff] = parsePatchFiles(
       [

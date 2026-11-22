@@ -1,0 +1,84 @@
+import { msg } from "gt-react";
+import { m } from "~/i18n/messages";
+import type { FileRef, ScopedThreadRef } from "@t3tools/contracts";
+
+import { stackedThreadToast, toastManager } from "~/components/ui/toast";
+import { selectThreadRightPanelState, threadFileRoot, useRightPanelStore } from "~/rightPanelStore";
+
+import { cachedFileHostLabel } from "./fileHosts";
+import { moveUnsavedFileEdits } from "./fileSaveSessions";
+import { rebaseFileSurface } from "./fileSurfaces.logic";
+import { resolveFileTarget } from "./openFile.logic";
+import { parseSshFileLink } from "./sshFileLink";
+
+/** A file a caller already resolved, like a Warp link on an SSH host, with the host's label */
+export interface ResolvedFileTarget {
+  readonly ref: FileRef;
+  readonly label?: string;
+}
+
+/**
+ * Opens a path in the thread's panel: relative to the thread's folder, absolute, `~/`, or a
+ * `t3-ssh://` URL. The only place a path becomes a `FileRef`. False when it names no file
+ */
+export function openFile(
+  threadRef: ScopedThreadRef,
+  target: string | ResolvedFileTarget,
+  line?: number,
+): boolean {
+  const root = threadFileRoot(threadRef);
+  const ref = typeof target === "string" ? resolveFileTarget(target, root) : target.ref;
+  if (ref === null) return false;
+  // A link's label may predate the session; a live one names the machine as it is now
+  const label =
+    ref.host === "local"
+      ? undefined
+      : (cachedFileHostLabel(threadRef.environmentId, ref.host) ??
+        (typeof target === "string" ? parseSshFileLink(target)?.label : target.label));
+  const isFolder =
+    typeof target === "string"
+      ? target === "." || target.endsWith("/") || (ref.host === "local" && ref.path === root)
+      : false;
+  useRightPanelStore.getState().openFileRef(threadRef, ref, {
+    ...(line === undefined ? {} : { line }),
+    ...(isFolder ? { isFolder } : {}),
+    ...(label === undefined ? {} : { label }),
+  });
+  return true;
+}
+
+/** Records the thread's folder, moving local tabs and their unsaved edits when it changes */
+export function followThreadFolder(threadRef: ScopedThreadRef, root: string | null): void {
+  const panels = useRightPanelStore.getState();
+  const { fileRoot, surfaces } = selectThreadRightPanelState(panels.byThreadKey, threadRef);
+  // A tab whose edits can't move stays on the old path, so they keep a tab and the unsaved guard
+  const keep = new Set<string>();
+  if (root !== null && fileRoot !== undefined && fileRoot !== root) {
+    for (const surface of surfaces) {
+      const moved = rebaseFileSurface(surface, fileRoot, root);
+      if (moved === surface || surface.kind !== "file" || moved.kind !== "file") continue;
+      if (
+        surface.ref &&
+        moved.ref &&
+        moved.ref.path !== surface.ref.path &&
+        !moveUnsavedFileEdits(threadRef.environmentId, surface.ref, moved.ref)
+      ) {
+        keep.add(surface.id);
+      }
+    }
+  }
+  if (keep.size > 0) {
+    toastManager.add(
+      stackedThreadToast({
+        type: "warning",
+        title: m(msg("Edits kept on the old path")),
+        description: m(
+          msg(
+            "The thread's new folder already has unsaved edits to the same files, so their tabs stay on the old path with yours.",
+          ),
+        ),
+      }),
+    );
+  }
+  panels.reconcileFileSurfaces(threadRef, root, keep);
+}

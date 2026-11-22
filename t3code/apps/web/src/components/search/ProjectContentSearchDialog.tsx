@@ -1,14 +1,20 @@
 import { Spinner } from "~/components/ui/spinner";
-import { AuthFilesystemReadScope, type ProjectContentMatch } from "@t3tools/contracts";
+import {
+  AuthFilesystemReadScope,
+  type EnvironmentId,
+  type FileRef,
+  type FilesContentMatch,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT } from "gt-react";
 import { useState, type ReactNode } from "react";
 
-import { useActiveProjectTarget, type ActiveProjectTarget } from "~/hooks/useActiveProjectTarget";
+import { useCommandPaletteStore } from "~/commandPaletteStore";
+import { useActiveProjectTarget } from "~/hooks/useActiveProjectTarget";
+import { useRightPanelStore } from "~/rightPanelStore";
 import { useRenderedAppearance, useTheme } from "~/hooks/useTheme";
 import { cn } from "~/lib/utils";
-import { useRightPanelStore } from "~/rightPanelStore";
-import { useProjectContentSearch } from "~/state/queries";
 import { readEnvironmentScope } from "~/state/session";
 
 import { PierreEntryIcon } from "../chat/PierreEntryIcon";
@@ -17,6 +23,8 @@ import { ScrollArea } from "../ui/scroll-area";
 import { Toggle } from "../ui/toggle";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { HighlightedSearchLine } from "./HighlightedSearchLine";
+import { useFileContentSearch } from "../files/fileData";
+import { fileBasename, relativeFilePath } from "../files/filePath";
 
 interface ProjectContentSearchDialogProps {
   readonly onOpenChange: (open: boolean) => void;
@@ -27,7 +35,7 @@ const VISIBLE_MATCH_WINDOW = 100;
 
 interface MatchGroup {
   readonly path: string;
-  readonly matches: ReadonlyArray<ProjectContentMatch & { readonly resultIndex: number }>;
+  readonly matches: ReadonlyArray<FilesContentMatch & { readonly resultIndex: number }>;
 }
 
 function splitPath(path: string): { readonly name: string; readonly directory: string } {
@@ -37,8 +45,8 @@ function splitPath(path: string): { readonly name: string; readonly directory: s
     : { name: path.slice(separator + 1), directory: path.slice(0, separator) };
 }
 
-function groupMatches(matches: ReadonlyArray<ProjectContentMatch>): MatchGroup[] {
-  const groups = new Map<string, Array<ProjectContentMatch & { readonly resultIndex: number }>>();
+function groupMatches(matches: ReadonlyArray<FilesContentMatch>): MatchGroup[] {
+  const groups = new Map<string, Array<FilesContentMatch & { readonly resultIndex: number }>>();
   matches.forEach((match, resultIndex) => {
     const group = groups.get(match.path);
     const indexedMatch = { ...match, resultIndex };
@@ -103,13 +111,21 @@ const scrollSelectedRowIntoView = (row: HTMLElement | null) => {
   row?.scrollIntoView({ block: "nearest" });
 };
 
+interface ContentSearchTarget {
+  readonly environmentId: EnvironmentId;
+  readonly threadRef: ScopedThreadRef;
+  readonly root: FileRef;
+  readonly label: string;
+  /** Opened from a folder's menu rather than for the project */
+  readonly isFolder?: true;
+}
+
 function OpenContentSearchDialog(props: {
   readonly onOpenChange: (open: boolean) => void;
-  readonly target: ActiveProjectTarget;
+  readonly target: ContentSearchTarget;
 }) {
   const { target } = props;
   const gt = useGT();
-  const messages = useMessages();
   const { resolvedTheme } = useTheme();
   const renderedAppearance = useRenderedAppearance();
   const [query, setQuery] = useState("");
@@ -120,17 +136,12 @@ function OpenContentSearchDialog(props: {
 
   const [visibleCount, setVisibleCount] = useState(VISIBLE_MATCH_WINDOW);
 
-  const search = useProjectContentSearch(
-    {
-      environmentId: target.environmentId,
-      cwd: target.cwd,
-      query,
-      caseSensitive,
-      wholeWord,
-      useRegex,
-    },
-    messages,
-  );
+  const search = useFileContentSearch(target.environmentId, target.root, {
+    query,
+    caseSensitive,
+    wholeWord,
+    useRegex,
+  });
   const canOpenMatches = search.canReadFiles && !search.isPending && search.error === null;
   const matches = search.matches;
   const [resultsFor, setResultsFor] = useState(matches);
@@ -156,12 +167,18 @@ function OpenContentSearchDialog(props: {
     return () => observer.disconnect();
   };
 
-  const openMatch = (match: ProjectContentMatch) => {
+  const openMatch = (match: FilesContentMatch) => {
     if (!canOpenMatches || !readEnvironmentScope(target.environmentId, AuthFilesystemReadScope)) {
       return;
     }
     props.onOpenChange(false);
-    useRightPanelStore.getState().openFile(target.threadRef, match.path, match.lineNumber);
+    useRightPanelStore
+      .getState()
+      .openFileRef(
+        target.threadRef,
+        { host: target.root.host, path: match.path },
+        { line: match.lineNumber },
+      );
   };
   const fileCount = new Set(matches.map((match) => match.path)).size;
   const showSearchStatus =
@@ -170,7 +187,7 @@ function OpenContentSearchDialog(props: {
 
   return (
     <CommandPaletteContent
-      aria-label={gt("Search file contents in {project}", { project: target.projectName })}
+      aria-label={gt("Search file contents in {project}", { project: target.label })}
       escapeLabel={gt("Back")}
       footerActionLabel={gt("Open file")}
       inputAccessory={
@@ -205,7 +222,7 @@ function OpenContentSearchDialog(props: {
       inputProps={{
         className: "pe-30",
         disabled: !search.canReadFiles,
-        placeholder: gt("Search in {project}", { project: target.projectName }),
+        placeholder: gt("Search in {project}", { project: target.label }),
         onKeyDown: (event) => {
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key === "ArrowDown" && matches.length > 0) {
@@ -267,13 +284,15 @@ function OpenContentSearchDialog(props: {
               ? search.error
               : search.hasQuery && !search.isPending && !search.error
                 ? gt("No results found.")
-                : gt("Type to search across your project.")}
+                : target.isFolder
+                  ? gt("Type to search in {folder}.", { folder: target.label })
+                  : gt("Type to search across your project.")}
         </div>
       ) : (
         <ScrollArea className="min-h-0 flex-1" scrollFade>
           <div className="py-2">
             {groups.map((group) => {
-              const path = splitPath(group.path);
+              const path = splitPath(relativeFilePath(group.path, target.root.path) || group.path);
               return (
                 <section className="pb-2" key={group.path}>
                   <div className="sticky top-0 z-10 flex h-8 items-center gap-2 bg-popover/95 px-3 text-xs backdrop-blur-sm">
@@ -334,11 +353,22 @@ function OpenContentSearchDialog(props: {
 }
 
 export function ProjectContentSearchDialog(props: ProjectContentSearchDialogProps) {
-  const target = useActiveProjectTarget();
+  const project = useActiveProjectTarget();
+  const folder = useCommandPaletteStore((state) => state.contentSearchFolder);
+  const target: ContentSearchTarget | null = folder
+    ? { ...folder, root: folder.folder, label: fileBasename(folder.folder.path), isFolder: true }
+    : project
+      ? {
+          environmentId: project.environmentId,
+          threadRef: project.threadRef,
+          root: { host: "local", path: project.cwd },
+          label: project.projectName,
+        }
+      : null;
 
   return target ? (
     <OpenContentSearchDialog
-      key={`${target.environmentId}:${target.cwd}`}
+      key={`${target.environmentId}:${target.root.host}:${target.root.path}`}
       onOpenChange={props.onOpenChange}
       target={target}
     />

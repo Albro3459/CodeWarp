@@ -9,7 +9,6 @@ import { act, render } from "../../test/render";
 const state = vi.hoisted(() => ({
   keybindings: [] as ResolvedKeybindingsConfig,
   params: {} as Record<string, string>,
-  workspaceAvailable: true,
   navigate: vi.fn(),
   openPreview: vi.fn(),
   setShortcuts: vi.fn(async () => undefined),
@@ -66,8 +65,6 @@ vi.mock(import("../state/shell"), async (original) => {
 vi.mock(import("../state/entities"), async (original) => ({
   ...(await original()),
   readThreadShell: (() => ({ projectId: "project-1", worktreePath: null })) as never,
-  readProject: (() =>
-    state.workspaceAvailable ? { workspaceRoot: "/work/project" } : null) as never,
 }));
 vi.mock(import("./ui/toast"), async (original) => {
   const actual = await original();
@@ -95,12 +92,13 @@ function setup() {
   Object.assign(state, {
     keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
     params: {},
-    workspaceAvailable: true,
   });
   state.navigate.mockResolvedValue(undefined);
   state.openPreview.mockReset();
   useClosedViewStore.setState({ entries: [] });
   useRightPanelStore.setState({ byThreadKey: {}, userActionRevisionByThreadKey: {} });
+  // The thread's folder isn't known until its view reports it
+  useRightPanelStore.getState().reconcileFileSurfaces(ref, null);
   useTerminalUiStateStore.setState({
     terminalUiStateByThreadKey: {},
     suppressedTerminalIdsByThreadKey: {},
@@ -150,9 +148,18 @@ function press(target: Element = document.body) {
 describe("root reopen shortcut", () => {
   it("serializes deliberate presses while a browser restore waits for RPC", async () => {
     setup();
-    useClosedViewStore
-      .getState()
-      .remember({ kind: "panel-tab", threadRef: ref, surface: { kind: "files", id: "files" } });
+    useClosedViewStore.getState().remember({
+      kind: "panel-tab",
+      threadRef: ref,
+      surface: {
+        kind: "file",
+        id: "file:local:/work/project",
+        ref: { host: "local", path: "/work/project" },
+        isFolder: true,
+        revealLine: null,
+        revealRequestId: 0,
+      },
+    });
     useClosedViewStore.getState().remember({ kind: "browser", threadRef: ref, snapshot });
     let finish!: (value: ReturnType<typeof AsyncResult.success>) => void;
     state.openPreview.mockReturnValue(
@@ -206,7 +213,7 @@ describe("root reopen shortcut", () => {
     expect(useClosedViewStore.getState().entries).toEqual([]);
   });
 
-  it.each(["files", "file", "browser"] as const)(
+  it.each(["folder", "file", "browser"] as const)(
     "keeps a failed %s restore retryable without blocking older history",
     async (kind) => {
       setup();
@@ -222,19 +229,17 @@ describe("root reopen shortcut", () => {
           : {
               kind: "panel-tab",
               threadRef: ref,
-              surface:
-                kind === "files"
-                  ? { kind: "files", id: "files" }
-                  : {
-                      kind: "file",
-                      id: "file:src/app.ts",
-                      relativePath: "src/app.ts",
-                      revealLine: null,
-                      revealRequestId: 0,
-                    },
+              // Closed before tabs held absolute paths, so it opens under the thread's folder
+              surface: {
+                kind: "file",
+                id: kind === "folder" ? "file:local:" : "file:local:src/app.ts",
+                ref: { host: "local", path: kind === "folder" ? "" : "src/app.ts" },
+                ...(kind === "folder" ? { isFolder: true as const } : {}),
+                revealLine: null,
+                revealRequestId: 0,
+              },
             },
       );
-      state.workspaceAvailable = false;
       state.openPreview.mockResolvedValue(AsyncResult.failure(Cause.fail(new Error("offline"))));
       await using _view = await renderShortcut();
       await act(() => {
@@ -252,7 +257,7 @@ describe("root reopen shortcut", () => {
         selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).activeSurfaceId,
       ).toBe("diff");
       expect(useClosedViewStore.getState().entries.map((entry) => entry.id)).toEqual([failed]);
-      state.workspaceAvailable = true;
+      useRightPanelStore.getState().reconcileFileSurfaces(ref, "/work/project");
       state.openPreview.mockResolvedValue(AsyncResult.success({ ...snapshot, tabId: "new-tab" }));
       await act(() => {
         press();
@@ -260,7 +265,11 @@ describe("root reopen shortcut", () => {
       expect(
         selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).activeSurfaceId,
       ).toBe(
-        kind === "browser" ? "browser:new-tab" : kind === "file" ? "file:src/app.ts" : "files",
+        kind === "browser"
+          ? "browser:new-tab"
+          : kind === "file"
+            ? "file:local:/work/project/src/app.ts"
+            : "file:local:/work/project",
       );
       expect(useClosedViewStore.getState().entries).toEqual([]);
     },

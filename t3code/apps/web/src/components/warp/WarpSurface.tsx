@@ -4,7 +4,6 @@ import { TerminalSquare } from "lucide-react";
 import { use, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 
 import { observeResize } from "../../lib/observeResize";
-import { useRightPanelStore } from "../../rightPanelStore";
 import { BackgroundThreadContext } from "../chat/backgroundThread";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import {
@@ -19,6 +18,7 @@ import {
   type WarpFrameStatus,
 } from "./warpFrameHost";
 import { warpRoutedShortcuts } from "./warpSurface.logic";
+import { openFile } from "../files/openFile";
 
 const STATUS_MESSAGES: Partial<Record<WarpFrameStatus, string>> = {
   "not-configured": msg("This server has no Warp bundle configured."),
@@ -156,9 +156,7 @@ export default function WarpSurface(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- file links clicked in the shared iframe open in this thread's file surface
   useEffect(() => {
     if (disabledReason !== null) return;
-    return setWarpFileOpener((path, line) =>
-      useRightPanelStore.getState().openFile(threadRef, path, line),
-    );
+    return setWarpFileOpener((target, line) => openFile(threadRef, target, line));
   }, [threadRef, disabledReason]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells Warp's page which chords to send back to T3

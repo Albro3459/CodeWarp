@@ -93,6 +93,22 @@ import {
   FilesystemBrowseError,
 } from "./filesystem.ts";
 import {
+  FilesError,
+  FilesHostsResult,
+  FilesListInput,
+  FilesListResult,
+  FilesReadInput,
+  FilesReadResult,
+  FilesSearchContentsInput,
+  FilesSearchContentsResult,
+  FilesSearchNamesInput,
+  FilesSearchNamesResult,
+  FilesStatInput,
+  FilesStatResult,
+  FilesWriteInput,
+  FilesWriteResult,
+} from "./files.ts";
+import {
   AgentSessionImportInput,
   AgentSessionImportProjectChangedError,
   AgentSessionImportProjectNotFoundError,
@@ -456,6 +472,13 @@ export const WS_METHODS = {
 
   filesystemBrowse: "filesystem.browse",
   filesystemGetMetadata: "filesystem.getMetadata",
+  filesHosts: "files.hosts",
+  filesList: "files.list",
+  filesStat: "files.stat",
+  filesRead: "files.read",
+  filesWrite: "files.write",
+  filesSearchNames: "files.searchNames",
+  filesSearchContents: "files.searchContents",
   agentSessionsScan: "agentSessions.scan",
   agentSessionsImport: "agentSessions.import",
   assetsCreateUrl: "assets.createUrl",
@@ -1593,6 +1616,50 @@ const WsFilesystemBrowseRpc = Rpc.make(WS_METHODS.filesystemBrowse, {
   error: Schema.Union([FilesystemBrowseError, EnvironmentAuthorizationError]),
 });
 
+const FilesRpcError = Schema.Union([FilesError, EnvironmentAuthorizationError]);
+
+const WsFilesHostsRpc = Rpc.make(WS_METHODS.filesHosts, {
+  payload: Schema.Struct({}),
+  success: FilesHostsResult,
+  error: FilesRpcError,
+});
+
+const WsFilesListRpc = Rpc.make(WS_METHODS.filesList, {
+  payload: FilesListInput,
+  success: FilesListResult,
+  error: FilesRpcError,
+});
+
+const WsFilesStatRpc = Rpc.make(WS_METHODS.filesStat, {
+  payload: FilesStatInput,
+  success: FilesStatResult,
+  error: FilesRpcError,
+});
+
+const WsFilesReadRpc = Rpc.make(WS_METHODS.filesRead, {
+  payload: FilesReadInput,
+  success: FilesReadResult,
+  error: FilesRpcError,
+});
+
+const WsFilesWriteRpc = Rpc.make(WS_METHODS.filesWrite, {
+  payload: FilesWriteInput,
+  success: FilesWriteResult,
+  error: FilesRpcError,
+});
+
+const WsFilesSearchNamesRpc = Rpc.make(WS_METHODS.filesSearchNames, {
+  payload: FilesSearchNamesInput,
+  success: FilesSearchNamesResult,
+  error: FilesRpcError,
+});
+
+const WsFilesSearchContentsRpc = Rpc.make(WS_METHODS.filesSearchContents, {
+  payload: FilesSearchContentsInput,
+  success: FilesSearchContentsResult,
+  error: FilesRpcError,
+});
+
 const WsAgentSessionsScanRpc = Rpc.make(WS_METHODS.agentSessionsScan, {
   payload: AgentSessionScanInput,
   success: AgentSessionScanResult,
@@ -2403,6 +2470,13 @@ export const WsRpcGroup = RpcGroup.make(
   WsShellOpenInEditorRpc,
   WsFilesystemBrowseRpc,
   WsFilesystemGetMetadataRpc,
+  WsFilesHostsRpc,
+  WsFilesListRpc,
+  WsFilesStatRpc,
+  WsFilesReadRpc,
+  WsFilesWriteRpc,
+  WsFilesSearchNamesRpc,
+  WsFilesSearchContentsRpc,
   WsAgentSessionsScanRpc,
   WsAgentSessionsImportRpc,
   WsAssetsCreateUrlRpc,

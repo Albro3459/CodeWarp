@@ -22,6 +22,8 @@ import * as WarpBlocks from "./WarpBlocks.ts";
 import * as WarpBlocksHttp from "./WarpBlocksHttp.ts";
 import * as WarpDraftsHttp from "./WarpDraftsHttp.ts";
 import * as WarpFiles from "./WarpFiles.ts";
+import * as Files from "../files/Files.ts";
+import * as WarpSshHttp from "./WarpSshHttp.ts";
 import * as WarpFilesHttp from "./WarpFilesHttp.ts";
 import * as WarpHost from "./WarpHost.ts";
 import * as WarpHttp from "./WarpHttp.ts";
@@ -41,6 +43,7 @@ const WEBSOCKET = {
 };
 
 const ROUTES: ReadonlyArray<readonly [string, string, RequestInit]> = [
+  ["SSH resolve paths", "/api/warp/ssh/resolve-paths", { method: "POST", body: "{}" }],
   ["host page", "/api/warp/", {}],
   ["bundle", "/api/warp/bundle/assets/client/wasm/warp.js", {}],
   ["layout list", "/api/warp/layout/", {}],
@@ -98,6 +101,7 @@ const webHandler = Effect.gen(function* () {
           WarpBlocksHttp.layer,
           WarpDraftsHttp.layer,
           WarpFilesHttp.layer,
+          WarpSshHttp.layer,
           WarpSettingsHttp.layer,
         ).pipe(
           Layer.provideMerge(
@@ -106,6 +110,7 @@ const webHandler = Effect.gen(function* () {
               Layer.succeed(WarpLayout.WarpLayout, {} as WarpLayout.WarpLayout["Service"]),
               Layer.succeed(WarpBlocks.WarpBlocks, {} as WarpBlocks.WarpBlocks["Service"]),
               Layer.succeed(WarpFiles.WarpFiles, {} as WarpFiles.WarpFiles["Service"]),
+              Layer.succeed(Files.Files, {} as Files.Files["Service"]),
               Layer.succeed(WarpSettings.WarpSettings, {} as WarpSettings.WarpSettings["Service"]),
               Layer.succeed(
                 ProjectionStore.ProjectionStoreV2,

@@ -16,11 +16,11 @@ import {
 import { useAssetUrlRefresh, useAssetUrlState } from "../../assets/assetUrls";
 import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
-import { useRightPanelStore } from "../../rightPanelStore";
 import { MediaActions, type MediaActionSource } from "../media/MediaActions";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { markdownImageGallery, markdownImageItems } from "./markdownImageGallery";
+import { openFile } from "../files/openFile";
 
 const CHAT_MARKDOWN_MEDIA_MAX_WIDTH_CLASS_NAME = "max-w-[min(100%,30rem)]";
 const CHAT_MARKDOWN_MEDIA_BOUNDS_CLASS_NAME = cn(
@@ -342,6 +342,7 @@ type ChatMarkdownAssetResource = Extract<
       | "attachment"
       | "workspace-file"
       | "media-file"
+      | "host-file"
       | typeof SOURCE_CONTROL_MEDIA_ASSET
       | "tool-output-image";
   }
@@ -378,10 +379,7 @@ export function assetMediaActionsSource(input: {
     ...(reference ? { reference } : {}),
     ...(relativePath && (resource._tag === "media-file" || resource._tag === "workspace-file")
       ? {
-          onOpenFile: () =>
-            useRightPanelStore
-              .getState()
-              .openFile({ environmentId, threadId: resource.threadId }, relativePath),
+          onOpenFile: () => openFile({ environmentId, threadId: resource.threadId }, relativePath),
         }
       : {}),
   };
@@ -417,7 +415,9 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
     resource,
     workspaceMutationId !== undefined &&
       props.kind !== "video" &&
-      (resource._tag === "media-file" || resource._tag === "workspace-file")
+      (resource._tag === "media-file" ||
+        resource._tag === "workspace-file" ||
+        resource._tag === "host-file")
       ? workspaceMutationId
       : undefined,
   );

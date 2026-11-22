@@ -6,8 +6,9 @@ use super::super::TerminalView;
 use super::{GridHighlightedLink, path_without_trailing_sentence_punctuation};
 use crate::terminal::model::grid::grid_handler::PossiblePath;
 use crate::terminal::model::index::Point;
-use crate::terminal::model::session::{SessionInfo, Sessions};
+use crate::terminal::model::session::{IsSSHWrapperSession, SessionInfo, Sessions};
 use crate::terminal::model::terminal_model::WithinModel;
+use crate::util::file_link::RemoteFileHost;
 
 #[test]
 fn strips_only_sentence_periods() {
@@ -248,4 +249,84 @@ fn sessions_on_another_host_than_the_first_session() {
     // A session that names itself as its spawner, or a spawner that isn't registered, ends the walk
     assert!(!is_on_other_host("server", 5));
     assert!(!is_on_other_host("server", 6));
+}
+
+#[test]
+fn remote_file_hosts_only_for_ssh_wrapper_sessions_started_here() {
+    let socket = |id: u64| std::path::PathBuf::from(format!("/home/me/.ssh/{id}"));
+    let mut sessions = Sessions::new_for_test();
+    let mut register = |id: u64, hostname: &str, spawning_session_id: Option<u64>| {
+        let info = SessionInfo {
+            spawning_session_id: spawning_session_id.map(Into::into),
+            ..SessionInfo::new_for_test()
+                .with_id(id)
+                .with_hostname(hostname.to_owned())
+                .with_user("me".to_owned())
+                .with_home_dir(format!("/home/{hostname}"))
+        };
+        sessions.register_session_for_test(info);
+    };
+    // A local shell, a local subshell, a docker exec shell and a plain remote shell
+    register(1, "laptop", None);
+    register(2, "laptop", Some(1));
+    register(3, "container", Some(1));
+    register(4, "server", Some(1));
+    let mut register_ssh = |id: u64, hostname: &str, parent: u64, external_control_master| {
+        let info = SessionInfo {
+            spawning_session_id: Some(parent.into()),
+            is_ssh_wrapper_session: IsSSHWrapperSession::Yes {
+                socket_path: socket(id),
+                external_control_master,
+            },
+            ..SessionInfo::new_for_test()
+                .with_id(id)
+                .with_hostname(hostname.to_owned())
+                .with_user("me".to_owned())
+                .with_home_dir(format!("/home/{hostname}"))
+        };
+        sessions.register_session_for_test(info);
+    };
+    // ssh from the local subshell, then a subshell on the server
+    register_ssh(10, "server", 2, false);
+    // ssh into a second server from the first one, whose socket is on the first server
+    register_ssh(20, "inner", 10, false);
+    // ssh attached to the user's own ControlMaster
+    register_ssh(30, "other", 1, true);
+    let mut register_subshell = |id: u64, hostname: &str, parent: u64| {
+        let info = SessionInfo {
+            spawning_session_id: Some(parent.into()),
+            ..SessionInfo::new_for_test()
+                .with_id(id)
+                .with_hostname(hostname.to_owned())
+                .with_user("root".to_owned())
+                .with_home_dir("/root".to_owned())
+        };
+        sessions.register_session_for_test(info);
+    };
+    register_subshell(11, "server", 10);
+    let remote_file_host = |hostname: &str, id: u64| {
+        TerminalView::remote_file_host(hostname, sessions.get(id.into()).unwrap(), &sessions)
+    };
+
+    let server = Some(RemoteFileHost {
+        socket_path: "/home/me/.ssh/10".to_owned(),
+        user: "me".to_owned(),
+        hostname: "server".to_owned(),
+        home: Some("/home/server".to_owned()),
+    });
+    assert_eq!(remote_file_host("server", 10), server);
+    // A subshell that switched user still goes through the SSH user's connection, and its `~` is
+    // its own home
+    assert_eq!(
+        remote_file_host("Server", 11),
+        Some(RemoteFileHost {
+            home: Some("/root".to_owned()),
+            ..server.clone().unwrap()
+        })
+    );
+    assert_eq!(remote_file_host("inner", 20), None);
+    assert_eq!(remote_file_host("other", 30), None);
+    assert_eq!(remote_file_host("container", 3), None);
+    assert_eq!(remote_file_host("server", 4), None);
+    assert_eq!(remote_file_host("laptop", 2), None);
 }

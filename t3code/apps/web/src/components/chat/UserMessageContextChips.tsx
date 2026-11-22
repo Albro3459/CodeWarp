@@ -7,7 +7,6 @@ import { isSvgAttachment } from "@t3tools/shared/image";
 import { useRenderedAppearance } from "../../hooks/useTheme";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { ReadOnlySourcePreview } from "../files/AttachmentFilePreview";
-import { useRightPanelStore } from "~/rightPanelStore";
 import { COMPOSER_CONTEXT_KINDS } from "@t3tools/contracts";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { use, type ReactNode } from "react";
@@ -69,6 +68,9 @@ import {
 } from "../../reviewCommentContext";
 import { TimelineRowCtx } from "./timelineRowContext";
 import { userMessageFileLabel } from "./TimelineUserMessageRow.logic";
+import { openFile } from "../files/openFile";
+import { isSshFileLink } from "@t3tools/shared/sshFileLink";
+import { sshFileLinkDisplay } from "../files/sshFileLink";
 
 function UserMessageMentionChip(props: {
   record: Extract<KnownComposerContextRecord, { kind: "mention" }>;
@@ -76,8 +78,9 @@ function UserMessageMentionChip(props: {
 }) {
   const gt = useGT();
   const ctx = use(TimelineRowCtx);
-  const nativeDrag = useNativeFileDrag(ctx.activeThreadEnvironmentId, () =>
-    resolvePathLinkTarget(props.record.path, ctx.workspaceRoot ?? ""),
+  const nativeDrag = useNativeFileDrag(
+    isSshFileLink(props.record.path) ? null : ctx.activeThreadEnvironmentId,
+    () => resolvePathLinkTarget(props.record.path, ctx.workspaceRoot ?? ""),
   );
   return (
     <Tooltip>
@@ -90,8 +93,7 @@ function UserMessageMentionChip(props: {
             aria-label={gt("Preview {name}", { name: props.record.path })}
             data-markdown-copy={props.copyMarkdown}
             onClick={() => {
-              if (ctx.threadRef)
-                useRightPanelStore.getState().openFile(ctx.threadRef, props.record.path);
+              if (ctx.threadRef) openFile(ctx.threadRef, props.record.path);
             }}
           >
             <WorkspaceEntryIcon
@@ -603,7 +605,9 @@ function UserMessageReviewCommentCard({ comment }: { comment: ReviewCommentConte
     <div className="space-y-2 rounded-lg border border-border/70 bg-background/70 p-3">
       <div className="space-y-1">
         <div className="text-xs font-medium text-foreground">
-          {formatWorkspaceRelativePath(comment.filePath, ctx.workspaceRoot)}
+          {isSshFileLink(comment.filePath)
+            ? sshFileLinkDisplay(comment.filePath)
+            : formatWorkspaceRelativePath(comment.filePath, ctx.workspaceRoot)}
         </div>
         <div className="text-2xs text-muted-foreground">
           {reviewCommentSectionText(comment.sectionTitle, m)} ·{" "}

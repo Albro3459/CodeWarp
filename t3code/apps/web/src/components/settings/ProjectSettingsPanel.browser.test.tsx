@@ -127,9 +127,9 @@ vi.mock(import("./ProjectActionsSettings"), async (original) => ({
   ProjectActionsSettings: (() => null) as never,
 }));
 
-vi.mock(import("../files/projectFilesQueryState"), async (original) => ({
+vi.mock(import("../files/fileData"), async (original) => ({
   ...(await original()),
-  getProjectFileQueryAtom: () => missingProjectFile,
+  fileQueryAtom: (() => missingProjectFile) as never,
 }));
 
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";

@@ -2,6 +2,7 @@ import type { FileDiffMetadata, SelectedLineRange, SelectionSide } from "@pierre
 import { PullRequestContextMetadata, type PullRequestReviewPosition } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
+import { parseSshFileLink } from "./components/files/sshFileLink";
 import { isLineInFileDiff } from "./components/pullRequest/pullRequestDiff.logic";
 
 const ReviewCommentSelectionSchema = Schema.Struct({
@@ -81,7 +82,9 @@ export function buildFileReviewComment(input: {
     rangeLabel: startLine === endLine ? `L${startLine}` : `L${startLine} to L${endLine}`,
     text: input.text.trim(),
     diff: selectedLines.join("\n"),
-    fenceLanguage: inferReviewCommentFenceLanguage(input.filePath),
+    fenceLanguage: inferReviewCommentFenceLanguage(
+      parseSshFileLink(input.filePath)?.ref.path ?? input.filePath,
+    ),
   };
 }
 

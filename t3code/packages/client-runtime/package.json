@@ -307,6 +307,10 @@
       "types": "./src/state/preview.ts",
       "default": "./src/state/preview.ts"
     },
+    "./state/files": {
+      "types": "./src/state/files.ts",
+      "default": "./src/state/files.ts"
+    },
     "./state/projects": {
       "types": "./src/state/projects.ts",
       "default": "./src/state/projects.ts"

@@ -32,8 +32,8 @@ const directory: {
   isPending: false,
   loadingDirectories,
 };
-const pathSearch = {
-  entries: [],
+const nameSearch = {
+  matches: [],
   isPending: false,
   error: null,
   truncated: false,
@@ -41,7 +41,10 @@ const pathSearch = {
 };
 
 vi.mock("./useDirectoryEntries", () => ({ useDirectoryEntries: () => directory }));
-vi.mock("~/state/queries", () => ({ useProjectPathSearch: () => pathSearch }));
+vi.mock("./fileData", () => ({
+  useFileNameSearch: () => nameSearch,
+  useWindowFocusRefresh: () => {},
+}));
 vi.mock("~/fileContextMenu", () => ({
   useFileContextMenu: () => ({ buildItems: () => [], activate: () => Promise.resolve() }),
 }));
@@ -97,8 +100,8 @@ describe("FileBrowserPanel", () => {
     await using _screen = await render(
       <FileBrowserPanel
         environmentId={EnvironmentId.make("env-files")}
-        cwd="/repo"
-        projectName="repo"
+        root={{ host: "local", path: "/repo" }}
+        workspaceRoot="/repo"
         selectedPath={null}
         selectedPathRevealId={0}
         onOpenFile={() => {}}
@@ -135,8 +138,8 @@ describe("FileBrowserPanel", () => {
     await using _screen = await render(
       <FileBrowserPanel
         environmentId={EnvironmentId.make("env-files")}
-        cwd="/repo"
-        projectName="repo"
+        root={{ host: "local", path: "/repo" }}
+        workspaceRoot="/repo"
         selectedPath={null}
         selectedPathRevealId={0}
         onOpenFile={onOpenFile}
@@ -169,8 +172,8 @@ describe("FileBrowserPanel", () => {
     const renderPanel = () => (
       <FileBrowserPanel
         environmentId={EnvironmentId.make("env-files")}
-        cwd="/repo-large-folder-1"
-        projectName="repo"
+        root={{ host: "local", path: "/repo-large-folder-1" }}
+        workspaceRoot="/repo"
         selectedPath={null}
         selectedPathRevealId={0}
         onOpenFile={() => {}}
@@ -201,8 +204,8 @@ describe("FileBrowserPanel", () => {
     const renderPanel = () => (
       <FileBrowserPanel
         environmentId={EnvironmentId.make("env-files")}
-        cwd="/repo-large-folder-2"
-        projectName="repo"
+        root={{ host: "local", path: "/repo-large-folder-2" }}
+        workspaceRoot="/repo"
         selectedPath="src/aaa.ts"
         selectedPathRevealId={1}
         onOpenFile={onOpenFile}
@@ -234,8 +237,8 @@ describe("FileBrowserPanel", () => {
     const renderPanel = () => (
       <FileBrowserPanel
         environmentId={EnvironmentId.make("env-files")}
-        cwd="/repo-large-folder-3"
-        projectName="repo"
+        root={{ host: "local", path: "/repo-large-folder-3" }}
+        workspaceRoot="/repo"
         selectedPath={null}
         selectedPathRevealId={0}
         onOpenFile={() => {}}
@@ -248,7 +251,7 @@ describe("FileBrowserPanel", () => {
       { path: "lib/generated-existing.ts", kind: "file" },
     ]);
     await using screen = await render(renderPanel());
-    const search = page.getByRole("searchbox", { name: "Search repo files" });
+    const search = page.getByRole("searchbox", { name: "Search repo-large-folder-3 files" });
     await userEvent.fill(search, "generated-");
     await vi.waitFor(() => expect(findTreeRow("lib/generated-existing.ts")).not.toBeNull());
 
@@ -270,8 +273,8 @@ describe("FileBrowserPanel", () => {
     await using _screen = await render(
       <FileBrowserPanel
         environmentId={EnvironmentId.make("env-files")}
-        cwd="/repo"
-        projectName="repo"
+        root={{ host: "local", path: "/repo" }}
+        workspaceRoot="/repo"
         selectedPath={null}
         selectedPathRevealId={0}
         onOpenFile={() => {}}
@@ -293,12 +296,42 @@ describe("FileBrowserPanel", () => {
     await expect.element(search).toHaveFocus();
   });
 
+  it("opens files by path under its root and climbs to the parent folder from the .. row", async () => {
+    const onOpenFile = vi.fn();
+    const onNavigateUp = vi.fn();
+    await using _screen = await render(
+      <FileBrowserPanel
+        environmentId={EnvironmentId.make("env-files")}
+        root={{ host: "local", path: "/tmp/logs" }}
+        workspaceRoot="/repo"
+        selectedPath={null}
+        selectedPathRevealId={0}
+        onOpenFile={onOpenFile}
+        onNavigateUp={onNavigateUp}
+        workspaceMutationId={null}
+      />,
+    );
+    await vi.waitFor(() => expect(findTreeRow("README.md")).not.toBeNull());
+    findTreeRow("README.md")!.click();
+    await vi.waitFor(() =>
+      expect(onOpenFile).toHaveBeenCalledWith({ host: "local", path: "/tmp/logs/README.md" }),
+    );
+
+    const parent = page.getByRole("button", { name: "Parent folder" });
+    await userEvent.click(parent);
+    expect(onNavigateUp).toHaveBeenCalledTimes(1);
+
+    // Search results are under the root, so the parent row steps aside
+    await userEvent.fill(page.getByRole("searchbox", { name: "Search logs files" }), "read");
+    await expect.element(parent).not.toBeInTheDocument();
+  });
+
   it("keeps expanded folders when the panel remounts", async () => {
     const panel = () => (
       <FileBrowserPanel
         environmentId={EnvironmentId.make("env-files")}
-        cwd="/repo"
-        projectName="repo"
+        root={{ host: "local", path: "/repo" }}
+        workspaceRoot="/repo"
         selectedPath={null}
         selectedPathRevealId={0}
         onOpenFile={() => {}}
@@ -329,8 +362,8 @@ describe("FileBrowserPanel", () => {
     const renderPanel = (cwd: string) => (
       <FileBrowserPanel
         environmentId={EnvironmentId.make("env-files")}
-        cwd={cwd}
-        projectName="repo"
+        root={{ host: "local", path: cwd }}
+        workspaceRoot={cwd}
         selectedPath="d09"
         selectedPathRevealId={1}
         onOpenFile={() => {}}
@@ -339,7 +372,7 @@ describe("FileBrowserPanel", () => {
     );
     // The tree mounts empty and measures itself before the first listing arrives, as it does for real.
     async function renderRevealedPanel(cwd: string) {
-      writeExpandedDirectories(`env-files:${cwd}`, ["d01/", "d01/sub/"]);
+      writeExpandedDirectories(`env-files:local:${cwd}`, ["d01/", "d01/sub/"]);
       directory.ready = false;
       await using stack = new AsyncDisposableStack();
       const screen = stack.use(await render(renderPanel(cwd), { container: sizedContainer() }));

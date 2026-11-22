@@ -142,7 +142,6 @@ describe("openUrlInPreview from a link", () => {
         await openFileInPreview({
           threadRef: sideChatRef,
           filePath: "/repo/index.html",
-          workspaceRoot: "/repo",
           httpBaseUrl: "http://localhost:3000",
           createAssetUrl: async () => {
             unhost();

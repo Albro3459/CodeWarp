@@ -573,8 +573,7 @@ describe("large text preview recovery", () => {
         <WorkspaceLargeTextPreview
           key={key}
           environmentId={EnvironmentId.make("test")}
-          threadRef={{ environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("test") }}
-          absolutePath="/repo/large.txt"
+          file={{ host: "local", path: "/repo/large.txt" }}
           name="large.txt"
           delimiter={null}
           workspaceMutationId={mutation}
@@ -1498,10 +1497,7 @@ it("keeps a workspace PDF open across URL renewals and reloads it when the file 
   const preview = (mutation: string) => (
     <WorkspaceBrowserPreview
       environmentId={EnvironmentId.make("test")}
-      threadRef={{ environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("test") }}
-      draft={false}
-      workspaceRoot="/repo"
-      absolutePath="/repo/planning.pdf"
+      file={{ host: "local", path: "/repo/planning.pdf" }}
       title="Planning PDF"
       workspaceMutationId={mutation}
     />
@@ -1562,10 +1558,7 @@ it("loads an edited HTML file outside the workspace from a renewed URL", async (
   const preview = (mutation: string) => (
     <WorkspaceBrowserPreview
       environmentId={EnvironmentId.make("test")}
-      threadRef={{ environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("test") }}
-      draft={false}
-      workspaceRoot="/repo"
-      absolutePath="/tmp/report.html"
+      file={{ host: "local", path: "/tmp/report.html" }}
       title="Report"
       workspaceMutationId={mutation}
     />
@@ -1656,14 +1649,9 @@ it("keeps a workspace PDF's page, offset and zoom when a new revision reloads it
     return (
       <div className="flex h-[600px] w-[320px]">
         <WorkspaceBrowserPreview
-          environmentId={EnvironmentId.make("test")}
-          threadRef={{
-            environmentId: EnvironmentId.make("test"),
-            threadId: ThreadId.make(original),
-          }}
-          draft={false}
-          absolutePath={path}
-          workspaceRoot="/repo"
+          // A fresh environment per run keeps the viewer's saved place from an earlier run
+          environmentId={EnvironmentId.make(original)}
+          file={{ host: "local", path }}
           title="Planning PDF"
           workspaceMutationId={mutation}
         />

@@ -1,5 +1,11 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { type EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  type EnvironmentId,
+  type FileRef,
+  RunId,
+  ThreadId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { useClosedViewStore } from "./closedViewStore";
@@ -18,6 +24,20 @@ import {
 
 const refA = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-A"));
 const refB = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-B"));
+const threadKey = scopedThreadKey;
+
+const ROOT = "/repo";
+/** A path in the thread's folder, "" for the folder itself */
+const local = (path: string): FileRef => ({
+  host: "local",
+  path: path === "" ? ROOT : `${ROOT}/${path.replace(/\/$/, "")}`,
+});
+const fileId = (path: string) => `file:local:${local(path).path}`;
+const openFile = (ref: ScopedThreadRef, path: string, line?: number) =>
+  useRightPanelStore.getState().openFileRef(ref, local(path === "." ? "" : path), {
+    ...(line === undefined ? {} : { line }),
+    ...(path === "." || path.endsWith("/") ? { isFolder: true } : {}),
+  });
 
 beforeEach(() => {
   useClosedViewStore.setState({ entries: [] });
@@ -27,6 +47,7 @@ beforeEach(() => {
     userActionRevisionByThreadKey: {},
     closeRevisionByThreadKey: {},
   });
+  for (const ref of [refA, refB]) useRightPanelStore.getState().reconcileFileSurfaces(ref, ROOT);
 });
 
 async function reloadRightPanelStore() {
@@ -40,20 +61,95 @@ async function reloadRightPanelStore() {
 }
 
 describe("rightPanelStore", () => {
+  it.each(["upstream", "FileRef"])(
+    "rehydrates version 15 %s tabs alongside issues",
+    async (shape) => {
+      useRightPanelStore.getState().openIssue(refB, {
+        projectId: "project-a",
+        tracker: "github",
+        scope: "owner/repo",
+        key: "42",
+      });
+      const issue = selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refB)!;
+      const file =
+        shape === "upstream"
+          ? {
+              id: "file:src/app.ts",
+              kind: "file",
+              relativePath: "src/app.ts",
+              revealLine: 4,
+              revealRequestId: 2,
+            }
+          : {
+              id: fileId("src/app.ts"),
+              kind: "file",
+              ref: local("src/app.ts"),
+              revealLine: 4,
+              revealRequestId: 2,
+            };
+      const folder =
+        shape === "upstream"
+          ? { id: "files", kind: "files" }
+          : {
+              id: fileId(""),
+              kind: "file",
+              ref: local(""),
+              isFolder: true,
+              revealLine: null,
+              revealRequestId: 0,
+            };
+      const { storage, name } = useRightPanelStore.persist.getOptions();
+      await storage!.setItem(name!, {
+        state: {
+          byThreadKey: {
+            [threadKey(refA)]: {
+              isOpen: true,
+              activeSurfaceId: file.id,
+              surfaces: [folder, file, issue],
+              ...(shape === "FileRef" ? { fileRoot: ROOT } : {}),
+            },
+          },
+        },
+        version: 15,
+      });
+      await useRightPanelStore.persist.rehydrate();
+      useRightPanelStore.getState().reconcileFileSurfaces(refA, ROOT);
+      const state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+      expect(state.surfaces).toEqual([
+        {
+          id: fileId(""),
+          kind: "file",
+          ref: local(""),
+          isFolder: true,
+          revealLine: null,
+          revealRequestId: 0,
+        },
+        {
+          id: fileId("src/app.ts"),
+          kind: "file",
+          ref: local("src/app.ts"),
+          revealLine: 4,
+          revealRequestId: 2,
+        },
+        issue,
+      ]);
+      expect(state.activeSurfaceId).toBe(fileId("src/app.ts"));
+    },
+  );
+
   it("opens a hosted side chat's panel actions in its parent's panel until unhosted", () => {
-    const store = useRightPanelStore.getState();
     const unhost = hostRightPanel(refB, refA);
-    store.openFile(refB, "src/app.ts");
+    openFile(refB, "src/app.ts");
     expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)?.id).toBe(
-      "file:src/app.ts",
+      fileId("src/app.ts"),
     );
     expect(
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refB).surfaces,
     ).toEqual([]);
     unhost();
-    store.openFile(refB, "src/app.ts");
+    openFile(refB, "src/app.ts");
     expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refB)?.id).toBe(
-      "file:src/app.ts",
+      fileId("src/app.ts"),
     );
   });
 
@@ -64,13 +160,13 @@ describe("rightPanelStore", () => {
       repository: "pingdotgg/t3code",
       number: 42,
     });
-    store.openFile(refA, "src/app.ts");
+    openFile(refA, "src/app.ts");
     store.open(refA, "device");
     store.openPullRequest(refA, pr);
     store.open(refA, "diff");
     store.closeSurface(refA, pr.id);
     store.closeSurfacesToRight(refA, "device");
-    store.closeOtherSurfaces(refA, "file:src/app.ts");
+    store.closeOtherSurfaces(refA, fileId("src/app.ts"));
     expect(
       useClosedViewStore
         .getState()
@@ -80,7 +176,7 @@ describe("rightPanelStore", () => {
 
   it("reopens the active tab first after a bulk close", () => {
     const store = useRightPanelStore.getState();
-    store.open(refA, "files");
+    openFile(refA, ".");
     store.open(refA, "diff");
     store.open(refA, "device");
     store.activateSurface(refA, "diff");
@@ -90,21 +186,29 @@ describe("rightPanelStore", () => {
       useClosedViewStore
         .getState()
         .entries.map((entry) => entry.kind === "panel-tab" && entry.surface.id),
-    ).toEqual(["diff", "device", "files"]);
+    ).toEqual(["diff", "device", fileId("")]);
   });
 
   it("keeps one Warp tab per thread through reload, close and reopen", async () => {
     const store = useRightPanelStore.getState();
     store.open(refA, "warp");
-    store.open(refA, "files");
+    openFile(refA, ".");
     store.open(refA, "warp");
     await reloadRightPanelStore();
     expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
       isOpen: true,
       activeSurfaceId: "warp",
+      fileRoot: ROOT,
       surfaces: [
         { id: "warp", kind: "warp" },
-        { id: "files", kind: "files" },
+        {
+          id: fileId(""),
+          kind: "file",
+          ref: local(""),
+          isFolder: true,
+          revealLine: null,
+          revealRequestId: 1,
+        },
       ],
     });
 
@@ -113,7 +217,6 @@ describe("rightPanelStore", () => {
     const [closed] = useClosedViewStore.getState().entries;
     expect(closed).toMatchObject({ kind: "panel-tab", surface: { id: "warp", kind: "warp" } });
     await reopenClosedView(closed!, {
-      workspaceAvailable: true,
       openPreview: () => {
         throw new Error("A Warp tab must not create a browser session");
       },
@@ -121,11 +224,10 @@ describe("rightPanelStore", () => {
     expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refA)).toBe("warp");
   });
 
-  it("does not save an incidental Files replacement when opening an existing file", () => {
-    const store = useRightPanelStore.getState();
-    store.openFile(refA, "src/app.ts");
-    store.open(refA, "files");
-    store.openFile(refA, "src/app.ts");
+  it("does not save an incidental folder tab replacement when opening an existing file", () => {
+    openFile(refA, "src/app.ts");
+    openFile(refA, ".");
+    openFile(refA, "src/app.ts");
 
     expect(useClosedViewStore.getState().entries).toEqual([]);
   });
@@ -150,34 +252,34 @@ describe("rightPanelStore", () => {
       name: "Pixel",
       platform: "android",
     } as const;
-    store.openFile(refA, "src/app.ts");
-    store.closeSurface(refA, "file:src/app.ts");
+    openFile(refA, "src/app.ts");
+    store.closeSurface(refA, fileId("src/app.ts"));
     store.openDevice(refA, device);
     store.closeSurface(refA, "device:nucbox:emulator-5580");
 
-    store.openFile(refA, "src/app.ts");
+    openFile(refA, "src/app.ts");
     store.openDevice(refA, device, true);
 
     expect(
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces,
-    ).toEqual([expect.objectContaining({ id: "file:src/app.ts" })]);
+    ).toEqual([expect.objectContaining({ id: fileId("src/app.ts") })]);
   });
 
   it("records only closed tabs when a panel is hidden or a terminal tab closes", () => {
     const store = useRightPanelStore.getState();
     store.open(refA, "diff");
-    store.openFile(refA, "src/app.ts");
-    store.closeSurface(refA, "file:src/app.ts");
+    openFile(refA, "src/app.ts");
+    store.closeSurface(refA, fileId("src/app.ts"));
     store.close(refA);
     expect(useClosedViewStore.getState().entries).toMatchObject([
-      { kind: "panel-tab", threadRef: refA, surface: { id: "file:src/app.ts" } },
+      { kind: "panel-tab", threadRef: refA, surface: { id: fileId("src/app.ts") } },
     ]);
     store.toggleVisibility(refA);
     store.toggle(refA, "diff");
     store.openTerminal(refA, "term-1");
     store.closeSurface(refA, "terminal:term-1");
     expect(useClosedViewStore.getState().entries).toMatchObject([
-      { kind: "panel-tab", threadRef: refA, surface: { id: "file:src/app.ts" } },
+      { kind: "panel-tab", threadRef: refA, surface: { id: fileId("src/app.ts") } },
     ]);
     expect(useClosedViewStore.getState().entries).toHaveLength(1);
   });
@@ -238,12 +340,12 @@ describe("rightPanelStore", () => {
         name: "Pixel",
         platform: "android",
       } as const;
-      store.open(refA, "files");
+      openFile(refA, ".");
       store.openDevice(refA, target);
       if (mode === "one") store.closeSurface(refA, "device:nucbox:emulator-5580");
       if (mode === "all") store.closeAllSurfaces(refA);
-      if (mode === "others") store.closeOtherSurfaces(refA, "files");
-      if (mode === "right") store.closeSurfacesToRight(refA, "files");
+      if (mode === "others") store.closeOtherSurfaces(refA, fileId(""));
+      if (mode === "right") store.closeSurfacesToRight(refA, fileId(""));
       const persisted = JSON.parse(
         JSON.stringify({ byThreadKey: useRightPanelStore.getState().byThreadKey }),
       );
@@ -298,7 +400,7 @@ describe("rightPanelStore", () => {
   );
 
   it.each([
-    { choice: "file", choose: () => useRightPanelStore.getState().openFile(refA, "src/app.ts") },
+    { choice: "file", choose: () => openFile(refA, "src/app.ts") },
     {
       choice: "pull request",
       choose: () =>
@@ -350,7 +452,7 @@ describe("rightPanelStore", () => {
   it.each([
     {
       surface: linkedPullRequest,
-      choose: () => useRightPanelStore.getState().openFile(refA, "notes.md"),
+      choose: () => openFile(refA, "notes.md"),
     },
     {
       surface: { id: "pull-requests", kind: "pull-requests" } as const,
@@ -405,7 +507,7 @@ describe("rightPanelStore", () => {
     const store = useRightPanelStore.getState();
     store.openProactive(refA, completedDiff, store.getUserActionRevision(refA));
     const firstTurnRevision = store.getUserActionRevision(refA);
-    store.openFile(refA, "src/app.ts");
+    openFile(refA, "src/app.ts");
     expect(store.openProactive(refA, completedDiff, firstTurnRevision)).toBe(false);
 
     const nextTurnRevision = store.getUserActionRevision(refA);
@@ -429,8 +531,8 @@ describe("rightPanelStore", () => {
     expect(store.openProactive(refA, completedDiff, store.getUserActionRevision(refA))).toBe(false);
     expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refA)).toBeNull();
 
-    store.open(refA, "files");
-    store.openFile(refA, "src/app.ts");
+    openFile(refA, ".");
+    openFile(refA, "src/app.ts");
     await reloadRightPanelStore();
     expect(store.openProactive(refA, completedDiff, store.getUserActionRevision(refA))).toBe(false);
     expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refA)).toBe("file");
@@ -495,8 +597,8 @@ describe("rightPanelStore", () => {
     const otherEnvironment = scopeThreadRef("env-2" as EnvironmentId, refA.threadId);
     const store = useRightPanelStore.getState();
     const revision = store.getUserActionRevision(refA);
-    store.openFile(refB, "src/app.ts");
-    store.openFile(otherEnvironment, "src/app.ts");
+    openFile(refB, "src/app.ts");
+    openFile(otherEnvironment, "src/app.ts");
 
     expect(store.openProactive(refA, completedDiff, revision)).toBe(true);
     expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refB)).toBe("file");
@@ -507,10 +609,10 @@ describe("rightPanelStore", () => {
 
   it("does not treat resource reconciliation as a manual choice", () => {
     const store = useRightPanelStore.getState();
-    store.openFile(refA, "src/app.ts");
+    openFile(refA, "src/app.ts");
     const revision = store.getUserActionRevision(refA);
     store.reconcileBrowserSurfaces(refA, ["agent-browser"]);
-    store.reconcileFileSurfaces(refA, false);
+    store.reconcileFileSurfaces(refA, ROOT);
 
     expect(store.openProactive(refA, completedDiff, revision)).toBe(true);
     expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refA)).toBe("diff");
@@ -760,56 +862,131 @@ describe("rightPanelStore", () => {
     ).toEqual({ inlineOpen: true, popoverOpen: true });
   });
 
-  it("opens workspace-root links as the singleton files explorer", () => {
+  it("opens the thread's folder as a tab that a file opened elsewhere replaces", () => {
     const store = useRightPanelStore.getState();
-    store.openFile(refA, "README.md");
-    store.openFile(refA, ".");
-    store.openFile(refA, ".");
-    const state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
-    expect(state.activeSurfaceId).toBe("files");
-    expect(state.surfaces.map((surface) => surface.id)).toEqual(["file:README.md", "files"]);
-    store.closeSurface(refA, "files");
-    expect(
-      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).activeSurfaceId,
-    ).toBe("file:README.md");
-    store.openFile(refA, ".");
-    expect(
-      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).activeSurfaceId,
-    ).toBe("files");
+    openFile(refA, "README.md");
+    openFile(refA, ".");
+    openFile(refA, ".");
+    const state = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(state().activeSurfaceId).toBe(fileId(""));
+    expect(state().surfaces.map((surface) => surface.id)).toEqual([
+      fileId("README.md"),
+      fileId(""),
+    ]);
+    expect(state().surfaces[1]).toMatchObject({ ref: local(""), isFolder: true });
+
+    openFile(refA, "src/index.ts");
+    expect(state().surfaces.map((surface) => surface.id)).toEqual([
+      fileId("README.md"),
+      fileId("src/index.ts"),
+    ]);
+    store.closeSurface(refA, fileId("src/index.ts"));
+    expect(state().activeSurfaceId).toBe(fileId("README.md"));
   });
 
-  it("walks a folder browser up and back down in one tab", () => {
+  it("walks a folder tab up and back down in one tab", () => {
     const store = useRightPanelStore.getState();
     const state = () =>
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
-    store.openFile(refA, "README.md");
-    store.openFile(refA, "apps/web/src");
+    openFile(refA, "README.md");
+    openFile(refA, "apps/web/src");
 
-    store.navigateFolder(refA, "file:apps/web/src", "apps", "apps/web/src");
-    expect(state().activeSurfaceId).toBe("file:apps");
+    store.navigateFile(refA, fileId("apps/web/src"), local("apps"), {
+      isFolder: true,
+      folderTrail: local("apps/web/src").path,
+    });
+    expect(state().activeSurfaceId).toBe(fileId("apps"));
     expect(state().surfaces).toEqual([
-      expect.objectContaining({ id: "file:README.md" }),
+      expect.objectContaining({ id: fileId("README.md") }),
       expect.objectContaining({
-        id: "file:apps",
-        relativePath: "apps",
-        folderTrail: "apps/web/src",
+        id: fileId("apps"),
+        ref: local("apps"),
+        isFolder: true,
+        folderTrail: "/repo/apps/web/src",
       }),
     ]);
 
-    store.navigateFolder(refA, "file:apps", "", "apps/web/src");
-    expect(state().surfaces.map((surface) => surface.id)).toEqual(["file:README.md", "files"]);
-    expect(state().surfaces[1]).toEqual({
-      id: "files",
-      kind: "files",
-      folderTrail: "apps/web/src",
+    // Up past the workspace to the filesystem root
+    store.navigateFile(
+      refA,
+      fileId("apps"),
+      { host: "local", path: "/" },
+      {
+        isFolder: true,
+        folderTrail: "/repo/apps/web/src",
+      },
+    );
+    expect(state().surfaces[1]).toMatchObject({
+      id: "file:local:/",
+      ref: { host: "local", path: "/" },
+      folderTrail: "/repo/apps/web/src",
     });
 
-    store.navigateFolder(refA, "files", "apps/web/src", "apps/web/src");
-    expect(state().activeSurfaceId).toBe("file:apps/web/src");
+    store.navigateFile(refA, "file:local:/", local("apps/web/src"), {
+      isFolder: true,
+      folderTrail: "/repo/apps/web/src",
+    });
+    expect(state().activeSurfaceId).toBe(fileId("apps/web/src"));
     expect(state().surfaces[1]).toEqual({
-      id: "file:apps/web/src",
+      id: fileId("apps/web/src"),
       kind: "file",
-      relativePath: "apps/web/src",
+      ref: local("apps/web/src"),
+      isFolder: true,
+      revealLine: null,
+      revealRequestId: 1,
+    });
+  });
+
+  it("keeps an SSH tab's stored label when a link to the same host claims another", () => {
+    const store = useRightPanelStore.getState();
+    const ref = { host: "ssh-0000000000000003", path: "/srv/app.conf" } as const;
+    store.openFileRef(refA, ref, { label: "ubuntu@staging" });
+    store.openFileRef(refA, ref, { label: "root@prod" });
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces.at(-1),
+    ).toMatchObject({ ref, label: "ubuntu@staging" });
+  });
+
+  it("keeps an SSH tab's label up its host and takes the new one on another host", () => {
+    const store = useRightPanelStore.getState();
+    const state = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    const ended = { host: "ssh-0000000000000001", path: "/etc/nginx" } as const;
+    store.openFileRef(refA, ended, { isFolder: true, label: "ubuntu@test-host" });
+
+    store.navigateFile(
+      refA,
+      "file:ssh-0000000000000001:/etc/nginx",
+      { ...ended, path: "/etc" },
+      {
+        isFolder: true,
+      },
+    );
+    expect(state().surfaces.at(-1)).toMatchObject({
+      id: "file:ssh-0000000000000001:/etc",
+      label: "ubuntu@test-host",
+    });
+
+    const live = { host: "ssh-0000000000000002", path: "/etc" } as const;
+    store.navigateFile(refA, "file:ssh-0000000000000001:/etc", live, {
+      isFolder: true,
+      label: "ubuntu@test-host",
+    });
+    expect(state().surfaces.at(-1)).toMatchObject({ ref: live, label: "ubuntu@test-host" });
+    store.navigateFile(
+      refA,
+      "file:ssh-0000000000000002:/etc",
+      { host: "local", path: "/etc" },
+      {
+        isFolder: true,
+      },
+    );
+    expect(state().surfaces.at(-1)).toEqual({
+      id: "file:local:/etc",
+      kind: "file",
+      ref: { host: "local", path: "/etc" },
+      isFolder: true,
       revealLine: null,
       revealRequestId: 1,
     });
@@ -817,86 +994,62 @@ describe("rightPanelStore", () => {
 
   it("switches to a tab that already shows the folder instead of replacing it", () => {
     const store = useRightPanelStore.getState();
-    store.openFile(refA, "apps");
-    store.openFile(refA, "apps/web/src", 12);
+    openFile(refA, "apps/");
+    openFile(refA, "apps/web/src", 12);
 
-    store.navigateFolder(refA, "file:apps/web/src", "apps", "apps/web/src");
+    store.navigateFile(refA, fileId("apps/web/src"), local("apps"), {
+      isFolder: true,
+      folderTrail: "/repo/apps/web/src",
+    });
     const state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
-    expect(state.activeSurfaceId).toBe("file:apps");
-    expect(state.surfaces).toEqual([
-      { id: "file:apps", kind: "file", relativePath: "apps", revealLine: null, revealRequestId: 1 },
-    ]);
+    expect(state.activeSurfaceId).toBe(fileId("apps"));
+    expect(state.surfaces.map((surface) => surface.id)).toEqual([fileId("apps")]);
   });
 
   it("keeps a file's tab when walking up from it, and comes back to it", () => {
     const store = useRightPanelStore.getState();
     const state = () =>
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
-    store.openFile(refA, "src/app.ts", 40);
+    openFile(refA, "src/app.ts", 40);
+    const appFile = {
+      id: fileId("src/app.ts"),
+      kind: "file",
+      ref: local("src/app.ts"),
+      revealLine: 40,
+      revealRequestId: 1,
+    };
 
-    store.navigateFolder(refA, "file:src/app.ts", "src", "src/app.ts", true);
-    expect(state().activeSurfaceId).toBe("file:src");
+    store.navigateFile(refA, fileId("src/app.ts"), local("src"), {
+      isFolder: true,
+      folderTrail: "/repo/src/app.ts",
+      keepSource: true,
+    });
+    expect(state().activeSurfaceId).toBe(fileId("src"));
     expect(state().surfaces).toEqual([
-      {
-        id: "file:src/app.ts",
-        kind: "file",
-        relativePath: "src/app.ts",
-        revealLine: 40,
-        revealRequestId: 1,
-      },
-      expect.objectContaining({ id: "file:src", folderTrail: "src/app.ts" }),
+      appFile,
+      expect.objectContaining({ id: fileId("src"), folderTrail: "/repo/src/app.ts" }),
     ]);
 
-    store.navigateFolder(refA, "file:src", "src/app.ts", "src/app.ts");
-    expect(state().activeSurfaceId).toBe("file:src/app.ts");
-    expect(state().surfaces).toEqual([
-      {
-        id: "file:src/app.ts",
-        kind: "file",
-        relativePath: "src/app.ts",
-        revealLine: 40,
-        revealRequestId: 1,
-      },
-    ]);
+    store.navigateFile(refA, fileId("src"), local("src/app.ts"), {
+      isFolder: false,
+      folderTrail: "/repo/src/app.ts",
+    });
+    expect(state().activeSurfaceId).toBe(fileId("src/app.ts"));
+    expect(state().surfaces).toEqual([appFile]);
   });
 
   // regression: #15045 breadcrumb navigation from a closed tab must not resurrect it
   it("ignores navigation from a tab that was closed", () => {
     const store = useRightPanelStore.getState();
-    store.openFile(refA, "apps");
+    openFile(refA, "apps/");
     const before = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
-    store.navigateFolder(refA, "file:gone", "", "gone");
+    store.navigateFile(refA, "file:local:/gone", local(""), {
+      isFolder: true,
+      folderTrail: "/gone",
+    });
     expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toBe(
       before,
     );
-  });
-
-  it("replaces the standalone explorer with peer file surfaces", () => {
-    useRightPanelStore.getState().open(refA, "files");
-    useRightPanelStore.getState().openFile(refA, "src/index.ts");
-    useRightPanelStore.getState().openFile(refA, "src/index.ts");
-    useRightPanelStore.getState().openFile(refA, "README.md");
-
-    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
-      isOpen: true,
-      activeSurfaceId: "file:README.md",
-      surfaces: [
-        {
-          id: "file:src/index.ts",
-          kind: "file",
-          relativePath: "src/index.ts",
-          revealLine: null,
-          revealRequestId: 2,
-        },
-        {
-          id: "file:README.md",
-          kind: "file",
-          relativePath: "README.md",
-          revealLine: null,
-          revealRequestId: 1,
-        },
-      ],
-    });
   });
 
   it.each([
@@ -904,19 +1057,19 @@ describe("rightPanelStore", () => {
     ["notes/meeting ", "notes/meeting"],
     [" notes/meeting", "notes/meeting"],
   ])("keeps %j and %j in separate file tabs", (firstPath, secondPath) => {
-    useRightPanelStore.getState().openFile(refA, firstPath);
-    useRightPanelStore.getState().openFile(refA, secondPath);
+    openFile(refA, firstPath);
+    openFile(refA, secondPath);
 
     expect(
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces,
     ).toMatchObject([
-      { id: `file:${firstPath}`, relativePath: firstPath },
-      { id: `file:${secondPath}`, relativePath: secondPath },
+      { id: fileId(firstPath), ref: local(firstPath) },
+      { id: fileId(secondPath), ref: local(secondPath) },
     ]);
   });
 
-  it("keeps attachment and workspace file ids disjoint", () => {
-    useRightPanelStore.getState().openFile(refA, "attachment:shared-id");
+  it("keeps attachment and file ids disjoint", () => {
+    openFile(refA, "attachment:shared-id");
     useRightPanelStore.getState().openAttachment(refA, {
       type: "file",
       id: "shared-id",
@@ -929,67 +1082,95 @@ describe("rightPanelStore", () => {
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces.map(
         (surface) => surface.id,
       ),
-    ).toEqual(["file:attachment:shared-id", "attachment:shared-id"]);
+    ).toEqual([fileId("attachment:shared-id"), "attachment:shared-id"]);
   });
 
   it("updates line reveal requests when reopening a file surface", () => {
-    useRightPanelStore.getState().openFile(refA, "src/index.ts", 42);
-    useRightPanelStore.getState().openFile(refA, "src/index.ts", 87);
+    openFile(refA, "src/index.ts", 42);
+    openFile(refA, "src/index.ts", 87);
+    const indexFile = { id: fileId("src/index.ts"), kind: "file", ref: local("src/index.ts") };
 
     expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
       isOpen: true,
-      activeSurfaceId: "file:src/index.ts",
-      surfaces: [
-        {
-          id: "file:src/index.ts",
-          kind: "file",
-          relativePath: "src/index.ts",
-          revealLine: 87,
-          revealRequestId: 2,
-        },
-      ],
+      activeSurfaceId: fileId("src/index.ts"),
+      fileRoot: ROOT,
+      surfaces: [{ ...indexFile, revealLine: 87, revealRequestId: 2 }],
     });
 
-    useRightPanelStore.getState().openFile(refA, "src/index.ts");
+    openFile(refA, "src/index.ts");
 
     expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
       isOpen: true,
-      activeSurfaceId: "file:src/index.ts",
-      surfaces: [
-        {
-          id: "file:src/index.ts",
-          kind: "file",
-          relativePath: "src/index.ts",
-          revealLine: null,
-          revealRequestId: 3,
-        },
-      ],
+      activeSurfaceId: fileId("src/index.ts"),
+      fileRoot: ROOT,
+      surfaces: [{ ...indexFile, revealLine: null, revealRequestId: 3 }],
     });
   });
 
-  it("removes persisted file surfaces when their workspace no longer exists", () => {
-    useRightPanelStore.getState().openFile(refA, "src/index.ts");
-    useRightPanelStore.getState().open(refA, "device");
-    useRightPanelStore.getState().openFile(refA, "README.md");
-
-    useRightPanelStore.getState().reconcileFileSurfaces(refA, false);
-
-    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
-      isOpen: true,
-      activeSurfaceId: "device",
-      surfaces: [{ id: "device", kind: "device" }],
+  it("moves local tabs and folder trails under the thread's folder when it moves", () => {
+    const store = useRightPanelStore.getState();
+    const state = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    openFile(refA, "src/index.ts");
+    store.openFileRef(refA, { host: "local", path: "/etc/hosts" });
+    openFile(refA, "apps/web");
+    store.navigateFile(refA, fileId("apps/web"), local("apps"), {
+      isFolder: true,
+      folderTrail: "/repo/apps/web",
     });
 
-    useRightPanelStore.getState().openFile(refB, "conductor.json");
-    useRightPanelStore.getState().reconcileFileSurfaces(refB, false);
-    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refB)).toEqual({
-      isOpen: false,
-      activeSurfaceId: null,
-      surfaces: [],
-    });
+    store.reconcileFileSurfaces(refA, "/worktrees/feature");
+    expect(state().fileRoot).toBe("/worktrees/feature");
+    expect(state().activeSurfaceId).toBe("file:local:/worktrees/feature/apps");
+    expect(state().surfaces).toEqual([
+      expect.objectContaining({
+        id: "file:local:/worktrees/feature/src/index.ts",
+        ref: { host: "local", path: "/worktrees/feature/src/index.ts" },
+      }),
+      expect.objectContaining({ id: "file:local:/etc/hosts" }),
+      expect.objectContaining({
+        id: "file:local:/worktrees/feature/apps",
+        folderTrail: "/worktrees/feature/apps/web",
+      }),
+    ]);
+
+    // The same folder again changes nothing
+    const before = state();
+    store.reconcileFileSurfaces(refA, "/worktrees/feature");
+    expect(state()).toBe(before);
   });
 
-  it("keeps attachment previews when their workspace is unavailable", () => {
+  it("keeps the moved tab active when it lands on a tab already open", () => {
+    const store = useRightPanelStore.getState();
+    store.reconcileFileSurfaces(refA, "/repo/worktrees/feature");
+    store.openFileRef(refA, { host: "local", path: "/repo/x.ts" });
+    store.openFileRef(refA, { host: "local", path: "/repo/worktrees/feature/x.ts" });
+
+    store.reconcileFileSurfaces(refA, ROOT);
+    const state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(state.surfaces.map((surface) => surface.id)).toEqual(["file:local:/repo/x.ts"]);
+    expect(state.activeSurfaceId).toBe("file:local:/repo/x.ts");
+  });
+
+  it("leaves a tab in place when its draft couldn't move with it", () => {
+    const store = useRightPanelStore.getState();
+    store.reconcileFileSurfaces(refA, "/repo/worktrees/feature");
+    store.openFileRef(refA, { host: "local", path: "/repo/x.ts" });
+    store.openFileRef(refA, { host: "local", path: "/repo/worktrees/feature/x.ts" });
+    store.openFileRef(refA, { host: "local", path: "/repo/worktrees/feature/y.ts" });
+    store.activateSurface(refA, "file:local:/repo/worktrees/feature/x.ts");
+
+    store.reconcileFileSurfaces(refA, ROOT, new Set(["file:local:/repo/worktrees/feature/x.ts"]));
+    const state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(state.surfaces.map((surface) => surface.id)).toEqual([
+      "file:local:/repo/x.ts",
+      "file:local:/repo/worktrees/feature/x.ts",
+      "file:local:/repo/y.ts",
+    ]);
+    expect(state.activeSurfaceId).toBe("file:local:/repo/worktrees/feature/x.ts");
+  });
+
+  it("keeps file tabs and attachments when the thread has no folder", () => {
     const attachment = {
       type: "file" as const,
       id: "thread-A-attachment-pdf",
@@ -997,25 +1178,113 @@ describe("rightPanelStore", () => {
       mimeType: "application/pdf",
       sizeBytes: 42,
     };
-    useRightPanelStore.getState().openFile(refA, "README.md");
-    useRightPanelStore.getState().openAttachment(refA, attachment);
+    const store = useRightPanelStore.getState();
+    openFile(refA, "README.md");
+    store.openAttachment(refA, attachment);
 
-    useRightPanelStore.getState().reconcileFileSurfaces(refA, false);
+    store.reconcileFileSurfaces(refA, null);
 
-    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces.map(
+        (surface) => surface.id,
+      ),
+    ).toEqual([fileId("README.md"), "attachment:thread-A-attachment-pdf"]);
+  });
+
+  it("resolves saved relative file tabs once the thread's folder is known", () => {
+    const migrated = migratePersistedRightPanelState({
+      byThreadKey: {
+        [threadKey(refA)]: {
+          isOpen: true,
+          activeSurfaceId: fileId("src/app.ts"),
+          surfaces: [
+            { id: "files", kind: "files", folderTrail: "apps/web" },
+            {
+              id: fileId("src/app.ts"),
+              kind: "file",
+              relativePath: "src/app.ts",
+              revealLine: 4,
+              revealRequestId: 2,
+              folderTrail: "src/app.ts",
+            },
+            {
+              id: "file:/tmp/notes.md",
+              kind: "file",
+              relativePath: "/tmp/notes.md",
+              revealLine: null,
+              revealRequestId: 1,
+            },
+            {
+              id: "attachment:a",
+              kind: "file",
+              relativePath: "report.pdf",
+              revealLine: null,
+              revealRequestId: 0,
+              attachment: {
+                type: "file",
+                id: "a",
+                name: "report.pdf",
+                mimeType: "application/pdf",
+                sizeBytes: 1,
+              },
+            },
+          ],
+        },
+        [threadKey(refB)]: {
+          isOpen: true,
+          activeSurfaceId: "file:README.md",
+          surfaces: [
+            {
+              id: "file:README.md",
+              kind: "file",
+              relativePath: "README.md",
+              revealLine: null,
+              revealRequestId: 1,
+            },
+          ],
+        },
+      },
+    });
+    useRightPanelStore.setState(migrated);
+    const state = (ref: typeof refA) =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref);
+    expect(state(refA).fileRoot).toBe("");
+
+    useRightPanelStore.getState().reconcileFileSurfaces(refA, "/repo");
+    expect(state(refA)).toEqual({
       isOpen: true,
-      activeSurfaceId: "attachment:thread-A-attachment-pdf",
+      fileRoot: "/repo",
+      activeSurfaceId: fileId("src/app.ts"),
       surfaces: [
         {
-          id: "attachment:thread-A-attachment-pdf",
+          id: fileId(""),
           kind: "file",
-          relativePath: "report.pdf",
+          ref: local(""),
+          isFolder: true,
           revealLine: null,
           revealRequestId: 0,
-          attachment,
+          folderTrail: "/repo/apps/web",
         },
+        {
+          id: fileId("src/app.ts"),
+          kind: "file",
+          ref: local("src/app.ts"),
+          revealLine: 4,
+          revealRequestId: 2,
+          folderTrail: "/repo/src/app.ts",
+        },
+        expect.objectContaining({
+          id: "file:local:/tmp/notes.md",
+          ref: { host: "local", path: "/tmp/notes.md" },
+        }),
+        expect.objectContaining({ id: "attachment:a" }),
       ],
     });
+
+    // A thread without a folder can't resolve them
+    useRightPanelStore.getState().reconcileFileSurfaces(refB, null);
+    expect(state(refB).surfaces).toEqual([]);
+    expect(state(refB).isOpen).toBe(false);
   });
 
   it("tracks one surface per pull request", () => {
@@ -1069,7 +1338,6 @@ describe("rightPanelStore", () => {
     store.openPullRequest(refA, { ...pr, url: comment(4), revealUrl: comment(4) });
     store.closeSurface(refA, id);
     await reopenClosedView(useClosedViewStore.getState().entries[0]!, {
-      workspaceAvailable: true,
       openPreview: () => {
         throw new Error("A PR tab must not create a browser session");
       },
@@ -1121,7 +1389,6 @@ describe("rightPanelStore", () => {
       expect(active?.kind === "pull-request" && (active.detailTab ?? "summary")).toBe(tab);
       store.closeSurface(ref, active!.id);
       await reopenClosedView(useClosedViewStore.getState().entries[0]!, {
-        workspaceAvailable: true,
         openPreview: () => {
           throw new Error("A PR tab must not create a browser session");
         },
@@ -1228,7 +1495,7 @@ describe("rightPanelStore", () => {
 
   it("closing surfaces to the right activates the selected surface when active was removed", () => {
     useRightPanelStore.getState().openBrowser(refA, "tab-a");
-    useRightPanelStore.getState().openFile(refA, "src/index.ts");
+    openFile(refA, "src/index.ts");
     useRightPanelStore.getState().openTerminal(refA, "term-1");
 
     useRightPanelStore.getState().closeSurfacesToRight(refA, "browser:tab-a");

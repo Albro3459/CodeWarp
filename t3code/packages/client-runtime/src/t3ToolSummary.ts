@@ -1804,6 +1804,91 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "files-hosts": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg(
+              "{count, plural, one {Listed SSH sessions {count} time} other {Listed SSH sessions {count} times}}",
+              { count },
+            ),
+          )
+        : resolve(
+            msg(
+              "{count, plural, one {Tried to list SSH sessions {count} time} other {Tried to list SSH sessions {count} times}}",
+              { count },
+            ),
+          );
+      break;
+    }
+    case "files-list": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg(
+              "{count, plural, one {Listed {count} folder over SSH} other {Listed {count} folders over SSH}}",
+              { count },
+            ),
+          )
+        : resolve(
+            msg(
+              "{count, plural, one {Tried to list {count} folder over SSH} other {Tried to list {count} folders over SSH}}",
+              { count },
+            ),
+          );
+      break;
+    }
+    case "files-read": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg(
+              "{count, plural, one {Read {count} file over SSH} other {Read {count} files over SSH}}",
+              { count },
+            ),
+          )
+        : resolve(
+            msg(
+              "{count, plural, one {Tried to read {count} file over SSH} other {Tried to read {count} files over SSH}}",
+              { count },
+            ),
+          );
+      break;
+    }
+    case "files-search": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg(
+              "{count, plural, one {Searched files over SSH {count} time} other {Searched files over SSH {count} times}}",
+              { count },
+            ),
+          )
+        : resolve(
+            msg(
+              "{count, plural, one {Tried to search files over SSH {count} time} other {Tried to search files over SSH {count} times}}",
+              { count },
+            ),
+          );
+      break;
+    }
+    case "files-write": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg(
+              "{count, plural, one {Saved {count} file over SSH} other {Saved {count} files over SSH}}",
+              { count },
+            ),
+          )
+        : resolve(
+            msg(
+              "{count, plural, one {Tried to save {count} file over SSH} other {Tried to save {count} files over SSH}}",
+              { count },
+            ),
+          );
+      break;
+    }
   }
   return { label, failedCount };
 }

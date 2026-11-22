@@ -9,6 +9,7 @@ import { resolveShortcutCommand, type ShortcutEventLike } from "../../keybinding
 import {
   warpDisabledReason,
   warpFileTarget,
+  warpRemoteFileTarget,
   warpRoutedKeyEvent,
   warpRoutedShortcuts,
 } from "./warpSurface.logic";
@@ -158,5 +159,48 @@ describe("warpFileTarget", () => {
     reveal(null),
   ])("refuses %j", (message) => {
     expect(warpFileTarget(message, "/repo")).toBeNull();
+  });
+});
+
+describe("warpRemoteFileTarget", () => {
+  const host = "ssh-3f9a2c41d0e87b55";
+  const open = (fields: Record<string, unknown>) => ({
+    type: "warp-open-remote-file",
+    host,
+    label: "ubuntu@test-host",
+    path: "/etc/nginx/nginx.conf",
+    line: 12,
+    column: 4,
+    ...fields,
+  });
+
+  it("opens the path on the host at its line", () => {
+    expect(warpRemoteFileTarget(open({}))).toEqual({
+      ref: { host, path: "/etc/nginx/nginx.conf" },
+      label: "ubuntu@test-host",
+      line: 12,
+    });
+    expect(
+      warpRemoteFileTarget(open({ path: "/etc/nginx/../hosts/", line: 0, column: null })),
+    ).toEqual({ ref: { host, path: "/etc/hosts" }, label: "ubuntu@test-host", line: undefined });
+  });
+
+  it.each([
+    null,
+    { ...open({}), type: "warp-open-file" },
+    open({ host: "local" }),
+    open({ host: "ssh-nothex" }),
+    open({ host: "/home/me/.ssh/1" }),
+    open({ label: "" }),
+    open({ label: 7 }),
+    open({ label: "u".repeat(513) }),
+    open({ path: "etc/hosts" }),
+    open({ path: `/${"a".repeat(4096)}` }),
+    open({ path: "/etc/\0hosts" }),
+    open({ line: -1 }),
+    open({ line: 1.5 }),
+    open({ column: "4" }),
+  ])("refuses %j", (message) => {
+    expect(warpRemoteFileTarget(message)).toBeNull();
   });
 });

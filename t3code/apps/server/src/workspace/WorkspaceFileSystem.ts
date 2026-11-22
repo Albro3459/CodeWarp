@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
@@ -102,6 +103,19 @@ export class WorkspaceBinaryFileError extends Schema.TaggedError<WorkspaceBinary
   }
 }
 
+/** A SHA-256 of a whole file's bytes, or its size and mtime past the text cap */
+const hashVersion = (bytes: Uint8Array) =>
+  `sha256:${NodeCrypto.createHash("sha256").update(bytes).digest("hex")}`;
+const statVersion = (stat: NodeFS.Stats) => `stat:${stat.size}:${stat.mtimeMs}`;
+
+export type HostFileRead = {
+  readonly realPath: string;
+  readonly contents: string;
+  readonly byteLength: number;
+  readonly truncated: boolean;
+  readonly version: string;
+};
+
 export const WorkspaceFileSystemError = Schema.Union([
   WorkspaceFileSystemOperationError,
   WorkspaceFilePathEscapeError,
@@ -123,6 +137,28 @@ export class WorkspaceFileSystem extends Context.Service<
       ProjectReadFileResult,
       WorkspaceFileSystemError | WorkspacePaths.WorkspacePathOutsideRootError
     >;
+    /** Reads any absolute host path, with a version for `replaceHostFile`'s caller to check */
+    readonly readHostFile: (
+      absolutePath: string,
+    ) => Effect.Effect<
+      HostFileRead,
+      WorkspaceFileSystemError | WorkspacePaths.WorkspacePathOutsideRootError
+    >;
+    /**
+     * Whether `writeFile`'s rules would allow a save there: the real path inside a known
+     * workspace, and neither it nor the path as named in Git's folders. A folder answers for the
+     * files directly in it
+     */
+    readonly isWorkspaceWritable: (input: {
+      readonly namedPath: string;
+      readonly realPath: string;
+      readonly kind: "file" | "directory";
+    }) => Effect.Effect<boolean>;
+    /** Saves an existing file in place and returns its new version. Takes a real path */
+    readonly replaceHostFile: (
+      realPath: string,
+      contents: string,
+    ) => Effect.Effect<string, WorkspaceFileSystemOperationError>;
     /** Writes inside a known workspace only. */
     readonly writeFile: (
       input: ProjectWriteFileInput,
@@ -380,9 +416,7 @@ export const make = Effect.gen(function* () {
     };
   });
 
-  const readFile: WorkspaceFileSystem["Service"]["readFile"] = Effect.fn(
-    "WorkspaceFileSystem.readFile",
-  )(function* (input) {
+  const readTarget = Effect.fnUntraced(function* (input: ProjectReadFileInput) {
     const target = yield* resolveReadTarget(input);
     const absentResult = {
       relativePath: target.relativePath,
@@ -482,7 +516,14 @@ export const make = Effect.gen(function* () {
               new TextDecoder("utf-8", { fatal: true }).decode(fileBytes, { stream: truncated }),
             catch: binaryFileError,
           });
-          return { relativePath: target.relativePath, contents, byteLength: stat.size, truncated };
+          return {
+            relativePath: target.relativePath,
+            contents,
+            byteLength: stat.size,
+            truncated,
+            realPath: realTargetPath,
+            version: truncated ? statVersion(stat) : hashVersion(fileBytes),
+          };
         }),
       (handle) =>
         handle === null
@@ -499,6 +540,92 @@ export const make = Effect.gen(function* () {
                   cause,
                 }),
             }),
+    );
+  });
+
+  const readFile: WorkspaceFileSystem["Service"]["readFile"] = Effect.fn(
+    "WorkspaceFileSystem.readFile",
+  )(function* (input) {
+    const read = yield* readTarget(input);
+    return {
+      relativePath: read.relativePath,
+      contents: read.contents,
+      byteLength: read.byteLength,
+      truncated: read.truncated,
+      ...("exists" in read ? { exists: read.exists } : {}),
+    };
+  });
+
+  const readHostFile: WorkspaceFileSystem["Service"]["readHostFile"] = Effect.fn(
+    "WorkspaceFileSystem.readHostFile",
+  )(function* (absolutePath) {
+    const read = yield* readTarget({ cwd: path.dirname(absolutePath), relativePath: absolutePath });
+    // Only an optional read comes back absent
+    if (!("realPath" in read)) return yield* Effect.die("A required read came back absent");
+    return {
+      realPath: read.realPath,
+      contents: read.contents,
+      byteLength: read.byteLength,
+      truncated: read.truncated,
+      version: read.version,
+    };
+  });
+
+  const isWorkspaceWritable: WorkspaceFileSystem["Service"]["isWorkspaceWritable"] = Effect.fn(
+    "WorkspaceFileSystem.isWorkspaceWritable",
+  )(function* ({ namedPath, realPath, kind }) {
+    if (!(yield* knownWorkspaces.contains(realPath))) return false;
+    // The path as named is checked too: a `.git/config` symlink resolves away the `.git`.
+    const checked =
+      kind === "file"
+        ? [realPath, namedPath]
+        : [path.join(realPath, "_"), path.join(namedPath, "_")];
+    const inGit = yield* Effect.promise(() =>
+      Promise.all(checked.map((checkedPath) => isInGitFolder(checkedPath).catch(() => true))),
+    );
+    return !inGit.some(Boolean);
+  });
+
+  const replaceHostFile: WorkspaceFileSystem["Service"]["replaceHostFile"] = Effect.fn(
+    "WorkspaceFileSystem.replaceHostFile",
+  )(function* (realPath, contents) {
+    const operationError = (operation: "write-file" | "stat") => (cause: unknown) =>
+      new WorkspaceFileSystemOperationError({
+        workspaceRoot: path.dirname(realPath),
+        relativePath: realPath,
+        resolvedPath: realPath,
+        operationPath: realPath,
+        operation,
+        cause,
+      });
+    const keepsBom =
+      !contents.startsWith(UTF8_BOM) && (yield* Effect.promise(() => startsWithUtf8Bom(realPath)));
+    const bytes = Buffer.from(keepsBom ? UTF8_BOM + contents : contents);
+    return yield* Effect.acquireUseRelease(
+      Effect.tryPromise({
+        // Only an existing file: a symlink swapped in after the check is not followed.
+        try: () =>
+          NodeFSP.open(
+            realPath,
+            NodeFS.constants.O_WRONLY |
+              NodeFS.constants.O_TRUNC |
+              (NodeFS.constants.O_NOFOLLOW ?? 0) |
+              (NodeFS.constants.O_NONBLOCK ?? 0),
+          ),
+        catch: operationError("write-file"),
+      }),
+      (handle) =>
+        Effect.gen(function* () {
+          yield* Effect.tryPromise({
+            try: () => handle.writeFile(bytes),
+            catch: operationError("write-file"),
+          });
+          if (bytes.byteLength <= PROJECT_READ_FILE_MAX_BYTES) return hashVersion(bytes);
+          return statVersion(
+            yield* Effect.tryPromise({ try: () => handle.stat(), catch: operationError("stat") }),
+          );
+        }),
+      (handle) => Effect.promise(() => handle.close().catch(() => undefined)),
     );
   });
 
@@ -642,7 +769,14 @@ export const make = Effect.gen(function* () {
     return { relativePath: target.relativePath };
   });
 
-  return WorkspaceFileSystem.of({ getMetadata, readFile, writeFile });
+  return WorkspaceFileSystem.of({
+    getMetadata,
+    readFile,
+    readHostFile,
+    isWorkspaceWritable,
+    replaceHostFile,
+    writeFile,
+  });
 });
 
 export const layer = Layer.effect(WorkspaceFileSystem, make);

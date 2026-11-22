@@ -5,7 +5,11 @@ import {
   EnvironmentHttpApi,
 } from "@t3tools/contracts";
 import { isDevProxiedPath } from "@t3tools/shared/devProxy";
-import { injectMcpAppCookieBootstrap, injectMcpAppThemeBootstrap } from "@t3tools/shared/mcpApp";
+import {
+  injectMcpAppCookieBootstrap,
+  injectMcpAppThemeBootstrap,
+  MCP_APP_MAX_HTML_BYTES,
+} from "@t3tools/shared/mcpApp";
 import { FILE_PREVIEW_SCROLL_SCRIPT } from "@t3tools/shared/htmlRender";
 import { decodeOtlpTraceRecords } from "@t3tools/shared/observability";
 import * as ByteSize from "effect/ByteSize";
@@ -32,7 +36,12 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import { OtlpTracer, OtlpSerialization } from "effect/observability";
 
 import * as ServerConfig from "./config.ts";
-import { ASSET_ROUTE_PREFIX, readMcpAppHtml, resolveAsset } from "./assets/AssetAccess.ts";
+import {
+  ASSET_ROUTE_PREFIX,
+  readMcpAppHtml,
+  resolveAsset,
+  type ResolvedAsset,
+} from "./assets/AssetAccess.ts";
 import { sourceControlMediaResponse } from "./assets/sourceControlMediaResponse.ts";
 import { statMediaFile, streamMediaFile, type OpenMediaFile } from "./assets/MediaFile.ts";
 import {
@@ -50,6 +59,7 @@ import {
   failEnvironmentInternal,
 } from "./auth/http.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
+import * as Files from "./files/Files.ts";
 import { WEBHOOK_ROUTE_PREFIX } from "./scheduledTasks/ScheduledTaskService.ts";
 import {
   browserApiCorsAllowedHeaders,
@@ -269,6 +279,99 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     });
   }
   return yield* HttpServerResponse.file(asset.path, { status, offset, bytesToRead, headers });
+});
+
+/** A range request's ends, checked against the file's size by the host that has it */
+function requestedByteRange(header: string) {
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(header.trim());
+  if (!match || (!match[1] && !match[2])) return null;
+  const first = match[1] ? Number(match[1]) : undefined;
+  const last = match[2] ? Number(match[2]) : undefined;
+  if (
+    (first !== undefined && !Number.isSafeInteger(first)) ||
+    (last !== undefined && !Number.isSafeInteger(last)) ||
+    (first !== undefined && last !== undefined && last < first)
+  ) {
+    return null;
+  }
+  return { ...(first === undefined ? {} : { first }), ...(last === undefined ? {} : { last }) };
+}
+
+const SSH_ASSET_ERROR_STATUS = {
+  missing: 404,
+  "not-file": 404,
+  denied: 403,
+  "host-ended": 410,
+} as Record<string, number | undefined>;
+
+/** Streams a file from an SSH host. Its ssh child lives in the request's scope */
+export const sshAssetResponse = Effect.fn("sshAssetResponse")(function* (
+  asset: Extract<ResolvedAsset, { readonly kind: "ssh-file" }>,
+  requestHeaders: Record<string, string | undefined>,
+  method: "GET" | "HEAD",
+) {
+  const headers = assetResponseHeaders(asset.path, asset);
+  // Anything on the host can change the file, so every use asks again
+  headers["Cache-Control"] = "private, no-cache";
+  headers["Accept-Ranges"] = "bytes";
+  const htmlPreview =
+    asset.renderIntent === "file-preview" &&
+    !asset.download &&
+    headers["Content-Type"] === "text/html; charset=utf-8";
+  const rangeHeader = method === "GET" && !htmlPreview ? requestHeaders.range : undefined;
+  // If-Range requires a matching validator. A full response is safe when we cannot validate it.
+  const range =
+    rangeHeader && requestHeaders["if-range"] === undefined
+      ? requestedByteRange(rangeHeader)
+      : null;
+  const files = yield* Files.Files;
+  const ref = { host: asset.host, path: asset.path };
+  const within = asset.within === undefined ? {} : { within: asset.within };
+  const ifNoneMatch =
+    method === "GET" && range === null ? requestHeaders["if-none-match"] : undefined;
+  const etagOf = (version: string | null) =>
+    version === null ? undefined : `W/"${version.replaceAll(" ", "-")}"`;
+  // HEAD and revalidation ask for the answer's first line alone, without a stream slot
+  const head =
+    method === "HEAD" || ifNoneMatch !== undefined
+      ? yield* files.readBytes(ref, range ?? {}, { ...within, headOnly: true })
+      : null;
+  if (head?._tag === "bytes" && ifNoneMatch !== undefined && etagOf(head.version) === ifNoneMatch) {
+    return HttpServerResponse.empty({ status: 304, headers: { ...headers, ETag: ifNoneMatch } });
+  }
+  const read =
+    head !== null && (method === "HEAD" || head._tag === "unsatisfiable")
+      ? head
+      : yield* files.readBytes(ref, range ?? {}, within);
+  if (read._tag === "unsatisfiable") {
+    return HttpServerResponse.empty({
+      status: 416,
+      headers: { ...headers, "Content-Range": `bytes */${read.size}` },
+    });
+  }
+  const etag = etagOf(read.version);
+  if (etag !== undefined) headers.ETag = etag;
+  headers["Content-Type"] ??= Option.getOrElse(
+    Mime.getType(asset.path),
+    () => "application/octet-stream",
+  );
+  const script =
+    htmlPreview && read.count <= MCP_APP_MAX_HTML_BYTES + 128 * 1024
+      ? new TextEncoder().encode(FILE_PREVIEW_SCROLL_SCRIPT)
+      : null;
+  headers["Content-Length"] = String(read.count + (script?.byteLength ?? 0));
+  const status = range === null ? 200 : 206;
+  if (range !== null) {
+    headers["Content-Range"] = `bytes ${read.start}-${read.start + read.count - 1}/${read.size}`;
+  }
+  if (method === "HEAD" || read.count === 0) {
+    return HttpServerResponse.empty({ status, headers });
+  }
+  // A body that ends short fails, so the response is destroyed rather than looking complete
+  return HttpServerResponse.stream(
+    script === null ? read.body : Stream.concat(read.body, Stream.succeed(script)),
+    { status, headers },
+  );
 });
 
 export const layerHttpCompression = HttpRouter.middleware(HttpMiddleware.compression(), {
@@ -504,6 +607,20 @@ export const layerAssetRoute = HttpRouter.add(
             headers: { "cache-control": "private, no-store", "x-content-type-options": "nosniff" },
           }),
         ),
+      );
+    }
+    const method = request.method === "HEAD" ? "HEAD" : "GET";
+    if (asset.kind === "ssh-file") {
+      return yield* sshAssetResponse(asset, request.headers, method).pipe(
+        Effect.catchTags({
+          FilesError: (error) =>
+            Effect.succeed(
+              HttpServerResponse.empty({
+                status: SSH_ASSET_ERROR_STATUS[error.reason] ?? 502,
+                headers: { "cache-control": "private, no-store" },
+              }),
+            ),
+        }),
       );
     }
     return yield* assetFileResponse(

@@ -279,6 +279,10 @@
       "types": "./src/composerTrigger.ts",
       "import": "./src/composerTrigger.ts"
     },
+    "./sshFileLink": {
+      "types": "./src/sshFileLink.ts",
+      "import": "./src/sshFileLink.ts"
+    },
     "./triagePrompt": {
       "types": "./src/triagePrompt.ts",
       "import": "./src/triagePrompt.ts"

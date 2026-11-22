@@ -8,7 +8,7 @@ Warp as a surface in T3 Code. This repo holds the three codebases the work chang
 | `warp/` | Warp, the terminal app that builds to wasm | `warpdotdev/warp` at `f2ca97a`, with the 74 panelwarp patches and T3's changes on top | AGPL-3.0, some crates MIT |
 | `panelwarp/` | PTY host, page host and VS Code extension | `Albro3459/panelwarp`, branch `dev` (`05e2621`) | AGPL-3.0 |
 | `bench/` | Harness that measures Warp in a browser page | | |
-| `docs/` | Browser measurements, the panelwarp host contract and how T3 guards Warp's routes | | |
+| `docs/` | Browser measurements, the panelwarp host contract and how T3 guards Warp's routes and files | | |
 
 Each folder keeps its own licence file. Serving the modified Warp to other people over a network falls under section 13 of the AGPL. This project is not affiliated with Warp or T3.
 
@@ -164,6 +164,46 @@ Homebrew's rustup is keg-only, so `/opt/homebrew/opt/rustup/bin` and `~/.cargo/b
 T3 starts panelwarp's PTY daemon on first use, and the daemon outlives dev server restarts. Its shells get the environment it started with. It exits 5 minutes after its last shell, and keeps a closed page's shells for 10 minutes.
 
 Test against `~/.t3/dev`, never `~/.t3/userdata`. CodeLaunch runs T3 on the real data from a service copy of this repo (`T3_WARP_REPO`). That copy needs steps 1 and 2, plus the web client built with `VITE_HTTP_URL= VITE_WS_URL= vp run --filter @t3tools/web build` in `t3code/`. A T3 update that adds database migrations upgrades the real database on its first run there, and the installed T3 may not open it after that.
+
+## Files in any folder and over SSH
+
+T3's file panel opens any folder or file on T3's machine, and on any host with an `ssh` session in Warp. Both kinds work the same way:
+
+- A folder tree, with `..` and breadcrumbs up to `/`
+- Every preview T3 has, including HTML with its relative CSS and images
+- Editing with autosave
+- Name search, and "Search in folder" from a folder's menu
+- Mentions, line comments and links in agent replies
+
+There are several ways in:
+
+- Cmd+click a path in Warp, locally or in a Warpified `ssh` session.
+- Click a mention or a link in an agent's reply.
+- Pick a search result.
+- Use the host picker in the panel header. It lists this machine and every live Warp SSH session, and opens the host's home folder.
+
+How it behaves:
+
+- **Saves check for changes first.** When a file changed since T3 read it, nothing is written. A banner offers "Discard my edits" or "Save mine over it". Files in projects get this check too.
+- **SSH tabs** are named `user@hostname`. They re-read when the window gets focus, from the refresh button, when a turn ends, and after an agent saves on that host.
+- **When an SSH session ends,** its tabs say so and keep unsaved edits. If a live session has the same `user@hostname`, "Open in the current session" moves the edits there, and the first save runs the same check. Nothing moves without that click.
+- **Agents:** mentions and line comments on SSH files carry a `t3-ssh://user@hostname/path?host=ssh-…` link. Agents follow it with the `t3_files_hosts`, `t3_files_list`, `t3_files_read`, `t3_files_search` and `t3_files_write` tools, which reach SSH hosts only. Agents use their own tools on T3's machine. Saving through `t3_files_write` needs a full-access thread.
+- **Only Warp's own `ssh` sessions:** T3 reaches the sessions Warp's `ssh` wrapper starts, through the socket it keeps in `~/.ssh`. A plain `ssh` without the wrapper, `docker exec` and nested SSH aren't reached.
+
+What each request needs, and how T3 keeps SSH requests on the right host, are in [docs/security.md](docs/security.md).
+
+Known limits:
+
+- A file over 1 MiB opens read-only, as upstream does.
+- A save compares versions just before it writes, not atomically.
+- The web app asks before a reload or close while edits are unsaved. The desktop app doesn't yet, since its window doesn't handle Electron's `will-prevent-unload`.
+- Remote shells are tested under bash, zsh, dash, ksh, csh and tcsh. BusyBox and fish aren't tested.
+- A host whose `uname -n` has characters outside `[A-Za-z0-9._-]` can't be opened.
+- Name search outside a project's index ignores case only for ASCII letters.
+- SSH HTML previews reload when a turn ends or an agent saves on that host.
+- In a Warpified SSH session, Warp runs hidden commands right after each prompt, and a line typed in that moment is lost. It's Warp's behaviour. The bench waits for them to finish.
+
+`node bench/surface.mjs links` checks it in the real app. With `BENCH_SSH_HOST` set it checks an SSH session too, and `BENCH_SSH_CONFIG` can point it at a throwaway `sshd` on loopback (see [bench/README.md](bench/README.md)).
 
 ## Building and testing
 

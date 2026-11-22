@@ -1,8 +1,13 @@
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { Spinner } from "~/components/ui/spinner";
-import type { EnvironmentId } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type FileHostId,
+  type FileRef,
+  fileRefLabel,
+} from "@t3tools/contracts";
 import { ArrowLeftIcon, ChevronRightIcon } from "lucide-react";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { T, useGT, Var } from "gt-react";
 import { useState } from "react";
 
 import { PierreEntryIcon } from "~/components/chat/PierreEntryIcon";
@@ -19,34 +24,30 @@ import {
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { useTheme } from "~/hooks/useTheme";
 import { cn } from "~/lib/utils";
-import { isHostPath } from "@t3tools/shared/path";
 
+import { useFolderListing } from "./fileData";
 import {
-  breadcrumbPathOf,
   type FileBreadcrumb,
-  fileBreadcrumbChildren,
-  fileBreadcrumbParent,
+  fileBasename,
   fileBreadcrumbs,
-  isListableHostFolder,
+  joinFilePath,
+  parentFilePath,
+  relativeFilePath,
+  sortFileEntries,
 } from "./filePath";
-import { useProjectEntriesQuery } from "./projectFilesQueryState";
 
 interface FileBreadcrumbsProps {
-  readonly cwd: string;
   readonly environmentId: EnvironmentId;
-  /** Navigates to a folder; an empty path is the workspace root. */
-  readonly onNavigateFolder: (relativePath: string) => void;
-  readonly onOpenFile: (relativePath: string) => void;
-  readonly projectName: string;
-  /** Current path; an empty path is the workspace root. */
-  readonly relativePath: string;
+  readonly host: FileHostId;
+  /** The SSH host's `user@hostname`, shown at `/` and in each crumb's tooltip */
+  readonly hostLabel: string | undefined;
+  readonly onNavigateFolder: (path: string) => void;
+  readonly onOpenFile: (file: FileRef) => void;
+  /** The file or folder shown */
+  readonly path: string;
   /** Deepest visible path, including descendants retained after navigating up. */
   readonly trail: string;
   readonly workspaceMutationId: string | null;
-}
-
-function pathLabel(path: string, projectName: string): string {
-  return path.slice(path.lastIndexOf("/") + 1) || projectName;
 }
 
 function BreadcrumbLabel(props: {
@@ -74,38 +75,32 @@ function BreadcrumbLabel(props: {
 }
 
 function BreadcrumbMenuContent(props: {
-  readonly cwd: string;
   readonly currentFilePath: string;
   readonly directoryPath: string;
   readonly environmentId: EnvironmentId;
+  readonly host: FileHostId;
   readonly onDirectoryChange: (path: string) => void;
   readonly onOpenChange: (open: boolean) => void;
-  readonly onOpenFile: (path: string) => void;
-  readonly projectName: string;
+  readonly onOpenFile: (file: FileRef) => void;
   readonly rootPath: string;
   readonly workspaceMutationId: string | null;
 }) {
-  const messages = useMessages();
-  const entriesQuery = useProjectEntriesQuery(
+  const listing = useFolderListing(
     props.environmentId,
-    props.cwd,
-    props.directoryPath,
+    { host: props.host, path: props.directoryPath },
     props.workspaceMutationId,
-    messages,
   );
-  const gt = useGT();
   const { resolvedTheme } = useTheme();
-  const entries = entriesQuery.data?.entries ?? [];
-  const entriesTruncated = entriesQuery.data?.truncated ?? false;
-  const children = fileBreadcrumbChildren(entries, props.directoryPath);
-  const directoryAvailable = entriesQuery.data !== null;
-  const parentPath = fileBreadcrumbParent(props.directoryPath);
-  const canGoBack =
-    props.directoryPath !== props.rootPath &&
-    parentPath !== null &&
-    (props.rootPath === "" ||
-      parentPath === props.rootPath ||
-      parentPath.startsWith(`${props.rootPath}/`));
+  const folder = listing.folder?._tag === "listed" ? listing.folder : null;
+  const entriesTruncated = folder?.truncated ?? false;
+  const children = sortFileEntries(folder?.entries ?? []).map((entry) => ({
+    ...entry,
+    path: joinFilePath(props.directoryPath, entry.name),
+  }));
+  const directoryAvailable = folder !== null;
+  const parentPath = parentFilePath(props.directoryPath);
+  // The menu stays at or below the folder it opened from
+  const canGoBack = parentPath !== null && relativeFilePath(parentPath, props.rootPath) !== null;
 
   return (
     <MenuPopup
@@ -124,7 +119,7 @@ function BreadcrumbMenuContent(props: {
             <ArrowLeftIcon />
             <span className="truncate">
               <T>
-                Back to <Var>{pathLabel(parentPath, props.projectName)}</Var>
+                Back to <Var>{fileBasename(parentPath)}</Var>
               </T>
             </span>
           </MenuItem>
@@ -132,34 +127,32 @@ function BreadcrumbMenuContent(props: {
         </>
       ) : null}
       <MenuGroup key={props.directoryPath}>
-        {entriesQuery.isPending && entriesQuery.data === null ? (
+        {listing.isPending && listing.folder === null ? (
           <MenuItem disabled>
             <Spinner />
             <T>Loading folder…</T>
           </MenuItem>
-        ) : entriesQuery.error && entriesQuery.data === null ? (
-          <MenuItem closeOnClick={false} onClick={entriesQuery.refresh}>
-            <RefreshIcon refreshing={entriesQuery.isPending} />
+        ) : listing.error && listing.folder === null ? (
+          <MenuItem closeOnClick={false} onClick={listing.refresh}>
+            <RefreshIcon refreshing={listing.isPending} />
             <span className="min-w-0 flex-1 truncate">
               <T>Retry loading folder</T>
             </span>
           </MenuItem>
-        ) : !directoryAvailable && !entriesTruncated ? (
+        ) : !directoryAvailable ? (
           <MenuItem disabled>
             <T>This folder is no longer available.</T>
           </MenuItem>
         ) : children.length === 0 ? (
           <MenuItem disabled>
-            {entriesTruncated
-              ? gt("No entries from this folder are available in the partial workspace index.")
-              : gt("This folder is empty.")}
+            <T>This folder is empty.</T>
           </MenuItem>
         ) : (
           <MenuRadioGroup
             value={props.currentFilePath}
             onValueChange={(path) => {
               props.onOpenChange(false);
-              props.onOpenFile(path);
+              props.onOpenFile({ host: props.host, path });
             }}
           >
             {children.map((entry) => {
@@ -178,7 +171,7 @@ function BreadcrumbMenuContent(props: {
                         />
                       }
                     >
-                      {entry.label}
+                      {entry.name}
                     </TooltipTrigger>
                     <TooltipPopup side="right">{entry.path}</TooltipPopup>
                   </Tooltip>
@@ -207,11 +200,11 @@ function BreadcrumbMenuContent(props: {
           </MenuRadioGroup>
         )}
       </MenuGroup>
-      {entriesQuery.error && entriesQuery.data !== null ? (
+      {listing.error && listing.folder !== null ? (
         <>
           <MenuSeparator />
-          <MenuItem closeOnClick={false} onClick={entriesQuery.refresh}>
-            <RefreshIcon refreshing={entriesQuery.isPending} />
+          <MenuItem closeOnClick={false} onClick={listing.refresh}>
+            <RefreshIcon refreshing={listing.isPending} />
             <T>Refresh failed. Retry</T>
           </MenuItem>
         </>
@@ -220,7 +213,7 @@ function BreadcrumbMenuContent(props: {
         <>
           <MenuSeparator />
           <MenuItem disabled>
-            <T>Some workspace entries are not shown.</T>
+            <T>Some entries are not shown.</T>
           </MenuItem>
         </>
       ) : null}
@@ -232,12 +225,9 @@ function FolderContentsMenu(props: FileBreadcrumbsProps & { readonly crumb: File
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const [directoryPath, setDirectoryPath] = useState(props.crumb.path);
-  const [shownFor, setShownFor] = useState({
-    crumbPath: props.crumb.path,
-    relativePath: props.relativePath,
-  });
-  if (shownFor.crumbPath !== props.crumb.path || shownFor.relativePath !== props.relativePath) {
-    setShownFor({ crumbPath: props.crumb.path, relativePath: props.relativePath });
+  const [shownFor, setShownFor] = useState({ crumbPath: props.crumb.path, path: props.path });
+  if (shownFor.crumbPath !== props.crumb.path || shownFor.path !== props.path) {
+    setShownFor({ crumbPath: props.crumb.path, path: props.path });
     setOpen(false);
     setDirectoryPath(props.crumb.path);
   }
@@ -262,14 +252,13 @@ function FolderContentsMenu(props: FileBreadcrumbsProps & { readonly crumb: File
       </MenuTrigger>
       {open ? (
         <BreadcrumbMenuContent
-          cwd={props.cwd}
-          currentFilePath={props.relativePath}
+          currentFilePath={props.path}
           directoryPath={directoryPath}
           environmentId={props.environmentId}
+          host={props.host}
           onDirectoryChange={setDirectoryPath}
           onOpenChange={handleOpenChange}
           onOpenFile={props.onOpenFile}
-          projectName={props.projectName}
           rootPath={props.crumb.path}
           workspaceMutationId={props.workspaceMutationId}
         />
@@ -280,10 +269,10 @@ function FolderContentsMenu(props: FileBreadcrumbsProps & { readonly crumb: File
 
 function FolderBreadcrumb(props: {
   readonly crumb: FileBreadcrumb;
+  readonly pathLabel: string;
   /** Whether this crumb is below the current folder. */
   readonly descendant: boolean;
   readonly onNavigate: (path: string) => void;
-  readonly projectName: string;
 }) {
   return (
     <Tooltip>
@@ -301,17 +290,15 @@ function FolderBreadcrumb(props: {
       >
         <span className="block truncate">{props.crumb.label}</span>
       </TooltipTrigger>
-      <TooltipPopup side="top">{props.crumb.path || props.projectName}</TooltipPopup>
+      <TooltipPopup side="top">{props.pathLabel}</TooltipPopup>
     </Tooltip>
   );
 }
 
-/** Host paths outside the workspace omit contents menus; the browser already lists their destination. */
 export function FileBreadcrumbs(props: FileBreadcrumbsProps) {
-  const hostPath = isHostPath(props.relativePath);
-  const breadcrumbs = fileBreadcrumbs(props.projectName, props.trail);
-  const currentPath = breadcrumbPathOf(props.relativePath);
-  const currentIndex = breadcrumbs.findIndex((crumb) => crumb.path === currentPath);
+  const breadcrumbs = fileBreadcrumbs(props.trail, props.hostLabel);
+  const pathLabel = (path: string) => fileRefLabel({ host: props.host, path }, props.hostLabel);
+  const currentIndex = breadcrumbs.findIndex((crumb) => crumb.path === props.path);
   const gt = useGT();
 
   return (
@@ -321,35 +308,24 @@ export function FileBreadcrumbs(props: FileBreadcrumbsProps) {
           const current = index === currentIndex;
           return (
             <li
-              key={crumb.path || "project"}
+              key={crumb.path}
               className="flex min-w-0 shrink-0 items-center"
               data-file-crumb
               data-current-file-crumb={current}
             >
               {current ? (
                 <span aria-current="page">
-                  <BreadcrumbLabel
-                    current
-                    label={crumb.label}
-                    pathLabel={crumb.path || props.projectName}
-                  />
+                  <BreadcrumbLabel current label={crumb.label} pathLabel={pathLabel(crumb.path)} />
                 </span>
-              ) : hostPath && !isListableHostFolder(crumb.path) ? (
-                <BreadcrumbLabel label={crumb.label} pathLabel={crumb.path} />
               ) : (
                 <FolderBreadcrumb
                   crumb={crumb}
+                  pathLabel={pathLabel(crumb.path)}
                   descendant={index > currentIndex}
                   onNavigate={props.onNavigateFolder}
-                  projectName={props.projectName}
                 />
               )}
-              {index === breadcrumbs.length - 1 ? null : hostPath ? (
-                <ChevronRightIcon
-                  aria-hidden
-                  className="mx-1 size-3.5 shrink-0 text-muted-foreground/60"
-                />
-              ) : (
+              {index === breadcrumbs.length - 1 ? null : (
                 <FolderContentsMenu {...props} crumb={crumb} />
               )}
             </li>

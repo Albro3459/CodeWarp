@@ -22,6 +22,7 @@ import {
 import {
   type ScopedThreadRef,
   type EnvironmentId,
+  type FileRef,
   type ProjectId,
   type EnvironmentMachineKind,
   type FilesystemBrowseEntry,
@@ -87,9 +88,17 @@ export type CommandPaletteOpenIntent =
       readonly linkedThreads?: CommandPaletteLinkedThreads;
     };
 
+/** A folder the content search runs in, in place of the active project */
+export interface ContentSearchFolder {
+  readonly environmentId: EnvironmentId;
+  readonly threadRef: ScopedThreadRef;
+  readonly folder: FileRef;
+}
+
 export interface CommandPaletteUiState {
   readonly open: boolean;
   readonly mode: SearchOverlayMode;
+  readonly contentSearchFolder?: ContentSearchFolder;
   /** What the current palette session opened to; read once when the palette view mounts. */
   readonly openIntent: CommandPaletteOpenIntent | null;
   /** Bumped by every intent so an open palette starts over from the new one. */
@@ -114,6 +123,7 @@ export type CommandPaletteUiAction =
       readonly mode: "files" | "content";
       readonly context: CommandPaletteReturnContext;
     }
+  | { readonly _tag: "OpenContentSearchIn"; readonly folder: ContentSearchFolder }
   | { readonly _tag: "BackToCommand" };
 
 export function reduceCommandPaletteUiState(
@@ -160,6 +170,14 @@ export function reduceCommandPaletteUiState(
         query: action.query,
         ...(action.linkedThreads ? { linkedThreads: action.linkedThreads } : {}),
       });
+    case "OpenContentSearchIn":
+      return {
+        open: true,
+        mode: "content",
+        openIntent: null,
+        session,
+        contentSearchFolder: action.folder,
+      };
     case "OpenAddProject":
       return openWithIntent({ kind: "add-project" });
     case "OpenNewThreadIn":

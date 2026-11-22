@@ -33,6 +33,7 @@ const backgroundThreadId = ThreadId.make("thread:background");
 const oldProviderThreadId = ThreadId.make("thread:old-provider-background");
 const archivedThreadId = ThreadId.make("thread:archived-background");
 const unknownOwnerThreadId = ThreadId.make("thread:unknown-background-owner");
+const linkedThreadId = ThreadId.make("thread:linked");
 
 const backgroundShell = (threadId: ThreadId, providerInstanceId: ProviderInstanceId) => ({
   ...liveThreadShell(threadId, { activeRunId: null }),
@@ -56,6 +57,13 @@ const shells = new Map([
     {
       ...backgroundShell(archivedThreadId, ProviderInstanceId.make("codex")),
       archivedAt: liveThreadShell(archivedThreadId).updatedAt,
+    },
+  ],
+  [
+    linkedThreadId,
+    {
+      ...liveThreadShell(linkedThreadId),
+      linkOrigin: { sessionId: "link", label: "Laptop", access: "approval-required" as const },
     },
   ],
   [
@@ -123,6 +131,10 @@ const ProbeToolkit = Toolkit.make(
     McpSchema.EnabledWhen,
     McpInvocationContext.hiddenFromOutsideClients,
   ),
+  Tool.make("reads_as_local_caller", probe).annotate(
+    McpSchema.EnabledWhen,
+    McpInvocationContext.hiddenFromOutsideClients,
+  ),
   Tool.make("writes", probe),
   Tool.make("writes_with_capability", probe),
   Tool.make("writes_threads", {
@@ -143,6 +155,7 @@ const probeHandlers: McpToolAccess.Handlers<typeof ProbeToolkit.tools> = {
   reads: McpToolAccess.reads(() => ran),
   reads_as_caller: McpToolAccess.readsAsCaller(() => ran),
   acts_as_caller: McpToolAccess.actsAsCaller(() => ran),
+  reads_as_local_caller: McpToolAccess.readsAsLocalCaller("read here", () => ran),
   writes: McpToolAccess.writes(() => ran),
   writes_with_capability: McpToolAccess.writesWithCapability(() => ran),
   writes_threads: McpToolAccess.writesThreads(
@@ -189,6 +202,7 @@ export const refusedAtCompileTime = () => {
       reads: unchecked,
       reads_as_caller: unchecked,
       acts_as_caller: unchecked,
+      reads_as_local_caller: unchecked,
       writes: unchecked,
       writes_with_capability: unchecked,
       writes_threads: unchecked,
@@ -233,6 +247,7 @@ const background = threadCaller(backgroundThreadId);
 const oldProviderBackground = threadCaller(oldProviderThreadId);
 const archivedBackground = threadCaller(archivedThreadId);
 const unknownOwnerBackground = threadCaller(unknownOwnerThreadId);
+const linkedThread = threadCaller(linkedThreadId);
 const mismatchedProvider = {
   ...background,
   thread: { ...background.thread!, providerInstanceId: ProviderInstanceId.make("claude") },
@@ -269,6 +284,11 @@ it.effect.each([
   ["acts_as_caller", mismatchedProvider, {}, "parent_not_active"],
   ["acts_as_caller", archivedBackground, {}, "parent_not_active"],
   ["acts_as_caller", unknownOwnerBackground, {}, "parent_not_active"],
+
+  ["reads_as_local_caller", ended, {}, "ran"],
+  ["reads_as_local_caller", supervised, {}, "ran"],
+  ["reads_as_local_caller", linkedThread, {}, "capability_denied"],
+  ["writes_environment", linkedThread, {}, "capability_denied"],
 
   ["writes", supervised, {}, "ran"],
   ["writes", ended, {}, "parent_not_active"],
@@ -479,7 +499,7 @@ it.effect("refuses a linked environment to a tool that acts as its calling threa
 );
 
 // Discovery hides these tools. The handler must refuse on its own if that ever changes.
-it.effect.each(["reads_as_caller", "acts_as_caller"] as const)(
+it.effect.each(["reads_as_caller", "acts_as_caller", "reads_as_local_caller"] as const)(
   "%s refuses an outside client behind discovery",
   (tool) =>
     Effect.gen(function* () {

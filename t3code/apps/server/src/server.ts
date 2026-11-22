@@ -116,6 +116,7 @@ import * as WarpLayout from "./warp/WarpLayout.ts";
 import * as WarpLayoutHttp from "./warp/WarpLayoutHttp.ts";
 import * as WarpSettings from "./warp/WarpSettings.ts";
 import * as WarpSettingsHttp from "./warp/WarpSettingsHttp.ts";
+import * as WarpSshHttp from "./warp/WarpSshHttp.ts";
 import * as PreviewBrowser from "./preview/PreviewBrowser.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import * as GitManager from "./git/GitManager.ts";
@@ -143,6 +144,8 @@ import * as ProjectFaviconResolver from "./project/ProjectFaviconResolver.ts";
 import * as T3ProjectFileLoader from "./project/T3ProjectFileLoader.ts";
 import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
 import * as WorkspaceEntries from "./workspace/WorkspaceEntries.ts";
+import * as Files from "./files/Files.ts";
+import * as SshHosts from "./files/SshHosts.ts";
 import * as KnownWorkspaces from "./workspace/KnownWorkspaces.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
 import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
@@ -564,10 +567,20 @@ const layerWorkspaceFileSystem = WorkspaceFileSystem.layer.pipe(
   Layer.provide(layerKnownWorkspaces),
 );
 
+// Shares WarpSettings with its HTTP route by layer memoization, so both use one settings store,
+// and exposes the one SshHosts registry to the asset route and asset URLs.
+const layerFiles = Files.layer.pipe(
+  Layer.provideMerge(SshHosts.layer),
+  Layer.provide(layerWorkspaceEntries),
+  Layer.provide(layerWorkspaceFileSystem),
+  Layer.provide(WarpSettings.layer),
+);
+
 const layerWorkspace = Layer.mergeAll(
   WorkspacePaths.layer,
   layerWorkspaceEntries,
   layerWorkspaceFileSystem,
+  layerFiles,
 );
 
 const layerProjectFaviconResolver = ProjectFaviconResolver.layer.pipe(
@@ -883,6 +896,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ),
     WarpSettingsHttp.layer.pipe(Layer.provide(WarpSettings.layer)),
     WarpFilesHttp.layer.pipe(Layer.provide(WarpFiles.layer)),
+    WarpSshHttp.layer,
     ServerHttp.layerStaticAndDevRoute,
     Ws.layer,
     speechStreamRouteLayer,

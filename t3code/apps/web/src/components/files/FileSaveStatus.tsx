@@ -1,33 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
 import { T, Var } from "gt-react";
 
-import { fileSaveKey, type FileSaveTarget } from "../files/fileSaveSessions";
 import { Button } from "../ui/button";
 import {
-  overwriteWarpSettingsFile,
-  reloadWarpSettingsFile,
-  warpSettingsSaveErrorAtom,
-} from "./warpSettingsFile";
+  discardFileEdits,
+  fileSaveErrorAtom,
+  fileSaveKey,
+  type FileSaveTarget,
+  saveFileOver,
+} from "./fileSaveSessions";
 
-/**
- * Why the last save of one of Warp's settings files failed, with a way out of a conflict, or that
- * the file can't be edited until Warp loads
- */
-export default function WarpSettingsFileStatus({
-  target,
-  isWaitingForWarp,
-}: {
-  readonly target: FileSaveTarget;
-  readonly isWaitingForWarp: boolean;
-}) {
-  const error = useAtomValue(warpSettingsSaveErrorAtom(fileSaveKey(target)));
-  if (isWaitingForWarp) {
-    return (
-      <div role="status" className="shrink-0 border-b px-3 py-1.5 text-2xs text-muted-foreground">
-        <T>Open Warp in this tab to edit this file.</T>
-      </div>
-    );
-  }
+/** Why the file's last save failed, with a way out of a conflict */
+export default function FileSaveStatus({ target }: { readonly target: FileSaveTarget }) {
+  const error = useAtomValue(fileSaveErrorAtom(fileSaveKey(target)));
   if (error === null) return null;
   return (
     <div
@@ -42,14 +27,14 @@ export default function WarpSettingsFileStatus({
           <Button
             variant="warning-outline"
             size="micro"
-            onClick={() => reloadWarpSettingsFile(target, error.current)}
+            onClick={() => discardFileEdits(target, error)}
           >
             <T>Discard my edits</T>
           </Button>
           <Button
             variant="warning-outline"
             size="micro"
-            onClick={() => overwriteWarpSettingsFile(target, error.current)}
+            onClick={() => saveFileOver(target, error)}
           >
             <T>Save mine over it</T>
           </Button>

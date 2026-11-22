@@ -6,7 +6,8 @@ import {
 } from "./warpSettingsFile";
 import { parseWarpSettingsFiles, warpSettingsFileNameOf } from "./warpSettingsFile.logic";
 import { hasDraftSession, listWarpDraft, reportWarpTabId } from "./warpDraftCleanup";
-import { warpFileTarget, warpRoutedKeyEvent } from "./warpSurface.logic";
+import type { ResolvedFileTarget } from "../files/openFile";
+import { warpFileTarget, warpRemoteFileTarget, warpRoutedKeyEvent } from "./warpSurface.logic";
 
 // One Warp runtime per T3 tab: a single iframe on document.body, never moved, so moving it would
 // not reload Warp. Slots report where it should sit, and only "Reload Warp" replaces it.
@@ -32,8 +33,11 @@ export interface WarpBox {
   readonly height: number;
 }
 
-/** Opens a workspace-relative or host path in the current thread's file surface. */
-export type WarpFileOpener = (path: string, line: number | undefined) => void;
+/** Opens a workspace-relative or host path, or a file on an SSH host, in the current thread's file surface. */
+export type WarpFileOpener = (
+  target: string | ResolvedFileTarget,
+  line: number | undefined,
+) => void;
 
 export interface WarpPresentation {
   readonly rect: WarpBox;
@@ -181,17 +185,19 @@ function onMessage(event: MessageEvent) {
     }
     case "warp-open-file":
     case "warp-reveal-file": {
-      // The file surface shows nothing without a workspace, e.g. while the project loads
-      if (state.cwd === null) break;
       const target = warpFileTarget(message, state.cwd);
       if (target) state.openFile?.(target.path, target.line);
       break;
     }
+    case "warp-open-remote-file": {
+      const target = warpRemoteFileTarget(message);
+      if (target) state.openFile?.({ ref: target.ref, label: target.label }, target.line);
+      break;
+    }
     case "warp-open-settings-file": {
-      // One of the files the page reported with warp-ready, which the file surface edits through
-      // Warp's save route (warpSettingsFile.ts)
+      // One of the files the page reported with warp-ready, which saves through Warp's settings
       const { name, path } = message as { name?: unknown; path?: unknown };
-      if (state.cwd === null || typeof path !== "string") break;
+      if (typeof path !== "string") break;
       const fileName = warpSettingsFileNameOf(getWarpSettingsFiles(), path);
       if (fileName !== null && fileName === name) state.openFile?.(path, undefined);
       break;

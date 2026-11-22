@@ -1,3 +1,7 @@
+// @effect-diagnostics nodeBuiltinImport:off - native realpath returns the on-disk letter case, and SSH hosts' paths are POSIX.
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+
 import type { AssetResource } from "@t3tools/contracts";
 import {
   AssetAttachmentNotFoundError,
@@ -13,6 +17,7 @@ import {
   AssetWorkspacePathValidationError,
   AssetWorkspaceResolutionError,
   AssetWorkspaceRootNormalizationError,
+  FileHostId,
   SOURCE_CONTROL_MEDIA_ASSET,
   ThreadId,
   NativeAppIconReference,
@@ -41,6 +46,7 @@ import { MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH, toolOutputImages } from "@t3tools/
 import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
+import * as Duration from "effect/Duration";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -50,6 +56,8 @@ import * as Stream from "effect/Stream";
 
 import { base64UrlDecodeUtf8, base64UrlEncode } from "../auth/utils.ts";
 import * as AssetSigner from "./AssetSigner.ts";
+import * as SshHosts from "../files/SshHosts.ts";
+import * as FilesScript from "../files/FilesScript.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import { parseAttachmentFileExtension, resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -67,6 +75,8 @@ import { openMediaFile, readMediaFileHeader, type OpenMediaFile } from "./MediaF
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 export const ASSET_ROUTE_PREFIX = "/api/assets";
+
+const posix = NodePath.posix;
 
 const ASSET_TOKEN_TTL_MS = 60 * 60 * 1000;
 const PROJECT_FAVICON_TOKEN_BUCKET_MS = 30 * 60 * 1000;
@@ -147,6 +157,23 @@ const AssetClaimsSchema = Schema.Union([
     inode: Schema.String,
     expiresAt: Schema.Number,
   }),
+  // A file on an SSH host, streamed through its session when fetched.
+  Schema.Struct({
+    version: Schema.Literal(1),
+    kind: Schema.Literal("ssh-file-exact"),
+    host: FileHostId,
+    filePath: Schema.String,
+    download: Schema.optionalKey(Schema.Boolean),
+    expiresAt: Schema.Number,
+  }),
+  // Files under the folder of an HTML file outside any workspace, for its relative CSS and images.
+  Schema.Struct({
+    version: Schema.Literal(1),
+    kind: Schema.Literal("host-file-folder"),
+    host: FileHostId,
+    folderPath: Schema.String,
+    expiresAt: Schema.Number,
+  }),
   Schema.Struct({
     version: Schema.Literal(1),
     kind: Schema.Literal("attachment"),
@@ -220,6 +247,17 @@ export type ResolvedAsset =
       readonly kind: "bytes";
       readonly bytes: Uint8Array;
       readonly mimeType: string;
+    }
+  | {
+      readonly kind: "ssh-file";
+      readonly renderIntent?: "file-preview";
+      readonly host: SshHosts.SshHostId;
+      readonly path: string;
+      /** A folder claim's folder, which the file must really be under */
+      readonly within?: string;
+      readonly download?: boolean;
+      readonly fileName?: string;
+      readonly mimeType?: string;
     }
   | {
       readonly kind: "source-control-media";
@@ -434,7 +472,8 @@ const finalizeAbsoluteMediaFileAsset = Effect.fn("AssetAccess.finalizeAbsoluteMe
       });
     }
     const download =
-      input.resource._tag === "media-file" && input.resource.disposition === "attachment";
+      (input.resource._tag === "media-file" || input.resource._tag === "host-file") &&
+      input.resource.disposition === "attachment";
     if (!download && hostPreviewMimeTypeFromExtension(path.extname(canonicalFile)) === null) {
       return yield* new AssetPreviewTypeValidationError({ resource: input.resource });
     }
@@ -625,6 +664,74 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
         expiresAt,
       });
       claims = finalized.claims;
+      fileName = finalized.fileName;
+      imageDimensions = finalized.imageDimensions;
+      fileRevision = finalized.fileRevision;
+      break;
+    }
+    case "host-file": {
+      const { host, path: hostPath } = input.resource;
+      if (host !== "local") {
+        const download = input.resource.disposition === "attachment";
+        if (!download && hostPreviewMimeTypeFromExtension(posix.extname(hostPath)) === null) {
+          return yield* new AssetPreviewTypeValidationError({ resource: input.resource });
+        }
+        const resource = input.resource;
+        const sshHosts = yield* SshHosts.SshHosts;
+        const live = yield* sshHosts
+          .host(host)
+          .pipe(
+            Effect.mapError(
+              () => new AssetWorkspaceAssetNotFoundError({ resource, checkedPath: hostPath }),
+            ),
+          );
+        // The script reads a value per line, and a home of `/` may stand for one the host didn't report
+        const folderPath =
+          !download && /\.html?$/i.test(hostPath) && !hostPath.includes("\n") && live.home !== "/"
+            ? yield* sshHosts
+                .run(
+                  host,
+                  (target) =>
+                    FilesScript.previewFolderRequest(posix.dirname(hostPath), target.home),
+                  Duration.seconds(10),
+                  FilesScript.parsePreviewFolder,
+                )
+                .pipe(Effect.orElseSucceed(() => null))
+            : null;
+        claims =
+          folderPath !== null
+            ? { version: 1, kind: "host-file-folder", host, folderPath, expiresAt }
+            : {
+                version: 1,
+                kind: "ssh-file-exact",
+                host,
+                filePath: hostPath,
+                ...(download ? { download: true } : {}),
+                expiresAt,
+              };
+        fileName = posix.basename(hostPath);
+        break;
+      }
+      const finalized = yield* finalizeAbsoluteMediaFileAsset({
+        requestedPath: input.resource.path,
+        workspaceRoot: undefined,
+        resource: input.resource,
+        expiresAt,
+      });
+      // Native realpath gives the on-disk letter case; Effect's keeps the typed one.
+      const nativeRealPath = (value: string) =>
+        Effect.promise(() => NodeFSP.realpath(value).catch(() => null));
+      const folderPath = yield* nativeRealPath(path.dirname(finalized.claims.filePath));
+      const home = yield* nativeRealPath(yield* HostProcess.HomeDirectory);
+      // A folder claim serves its files to anyone with the URL, so never the home folder or above.
+      claims =
+        !finalized.claims.download &&
+        /\.html?$/i.test(finalized.claims.filePath) &&
+        folderPath !== null &&
+        home !== null &&
+        !isWithinRoot(path, home, folderPath)
+          ? { version: 1, kind: "host-file-folder", host: "local", folderPath, expiresAt }
+          : finalized.claims;
       fileName = finalized.fileName;
       imageDimensions = finalized.imageDimensions;
       fileRevision = finalized.fileRevision;
@@ -1091,6 +1198,21 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
         } satisfies ResolvedAsset)
       : null;
   }
+  if (claims.kind === "ssh-file-exact") {
+    if (decodedPath !== posix.basename(claims.filePath) || claims.host === "local") return null;
+    const fileName = posix.basename(claims.filePath);
+    const mimeType = claims.download
+      ? "application/octet-stream"
+      : hostPreviewMimeTypeFromExtension(posix.extname(fileName));
+    if (!mimeType) return null;
+    return {
+      kind: "ssh-file",
+      host: claims.host,
+      path: claims.filePath,
+      mimeType,
+      ...(claims.download ? { download: true, fileName } : {}),
+    } satisfies ResolvedAsset;
+  }
   if (claims.kind === "workspace-file-exact") {
     if (decodedPath !== path.basename(claims.relativePath)) return null;
     const exactWorkspaceFile = yield* resolveCanonicalWorkspaceFileForRequest({
@@ -1103,6 +1225,32 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
       : null;
   }
   if (!isPreviewDependencyPath(decodedPath, path)) return null;
+  if (claims.kind === "host-file-folder") {
+    if (claims.host !== "local") {
+      // Segments with a dot are refused above; the host checks where links lead
+      return {
+        kind: "ssh-file",
+        host: claims.host,
+        path: posix.join(claims.folderPath, decodedPath),
+        within: claims.folderPath,
+        renderIntent: "file-preview",
+      } satisfies ResolvedAsset;
+    }
+    const folderFile = yield* resolveCanonicalFile(path.join(claims.folderPath, decodedPath)).pipe(
+      Effect.tapError((cause) =>
+        Effect.logError("Failed to resolve canonical asset path.", {
+          folderPath: claims.folderPath,
+          cause,
+        }),
+      ),
+      Effect.orElseSucceed(() => null),
+    );
+    return folderFile !== null &&
+      isWithinRoot(path, folderFile, claims.folderPath) &&
+      isPreviewDependencyPath(path.relative(claims.folderPath, folderFile), path)
+      ? ({ kind: "file", path: folderFile, renderIntent: "file-preview" } satisfies ResolvedAsset)
+      : null;
+  }
   const joinedRelativePath =
     claims.baseRelativePath === "." ? decodedPath : path.join(claims.baseRelativePath, decodedPath);
   const workspaceFile = yield* resolveCanonicalWorkspaceFileForRequest({

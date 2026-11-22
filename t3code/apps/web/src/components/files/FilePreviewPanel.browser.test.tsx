@@ -1,5 +1,12 @@
 import { DEFAULT_THEMES, preloadHighlighter } from "@pierre/diffs";
-import { EnvironmentId, ThreadId, type ProjectReadFileResult } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  type FileHost,
+  type FileRef,
+  FilesError,
+  type FilesReadResult,
+  ThreadId,
+} from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { StrictMode, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -14,8 +21,11 @@ import {
 } from "~/lib/workspaceFocus";
 
 const state = vi.hoisted(() => ({
-  file: null as ProjectReadFileResult | null,
-  optimistic: null as ProjectReadFileResult | null,
+  file: null as FilesReadResult | null,
+  optimistic: null as FilesReadResult | null,
+  readError: null as import("@t3tools/contracts").FilesError | null,
+  hosts: [] as FileHost[],
+  moveEdits: vi.fn(),
   writeFile: vi.fn(),
   assetUrl: { _tag: "Loading" } as import("~/assets/assetUrls").AssetUrlState,
   mintUrl: vi.fn<() => Promise<string | null>>(),
@@ -134,31 +144,49 @@ vi.mock(import("./FileBrowserPanel"), () => ({
     </div>
   ),
 }));
+vi.mock(import("./fileHosts"), async (original) => ({
+  ...(await original()),
+  useFileHosts: () => ({
+    canOperateTerminal: true,
+    hosts: state.hosts,
+    isPending: false,
+    error: null,
+    refresh: vi.fn(),
+  }),
+  useLiveFileHostLabel: (_environmentId, host) =>
+    state.hosts.find((entry) => entry.id === host)?.label,
+}));
+vi.mock(import("./fileSaveSessions"), async (original) => ({
+  ...(await original()),
+  moveUnsavedFileEdits: state.moveEdits,
+}));
 vi.mock(import("../DiffWorkerPoolProvider"), () => ({
   DiffWorkerPoolProvider: ({ children }: { children?: ReactNode }) => <>{children}</>,
 }));
-vi.mock(import("./projectFilesQueryState"), async (original) => ({
+vi.mock(import("./fileData"), async (original) => ({
   ...(await original()),
-  useProjectFileQuery: () => ({
+  useFileQuery: () => ({
     data: state.file,
-    error: null,
+    error: state.readError?.message ?? null,
     isPending: false,
-    readError: null,
+    readError: state.readError,
     isNotFile: false,
-    isFile: true,
+    isFile: state.file !== null,
     refresh: vi.fn(),
   }),
-  getOptimisticProjectFileQueryData: () => state.optimistic,
-  getUnsavedProjectFileQueryData: () => null,
-  setProjectFileQueryData: (
-    _environmentId: EnvironmentId,
-    _cwd: string,
-    relativePath: string,
-    contents: string,
-  ) => {
-    state.optimistic = { relativePath, contents, truncated: false, byteLength: contents.length };
+  getFileData: () => state.optimistic ?? state.file,
+  getUnsavedFileContents: () => null,
+  setFileQueryData: (_environmentId, _ref, contents) => {
+    state.optimistic = {
+      contents,
+      version: state.file?.version ?? "",
+      truncated: false,
+      byteLength: contents.length,
+      writable: true,
+    };
   },
-  confirmProjectFileQueryData: () => true,
+  confirmFileQueryData: () => true,
+  refreshFile: () => {},
 }));
 
 import FilePreviewPanel from "./FilePreviewPanel";
@@ -172,11 +200,14 @@ function setup() {
   localStorage.setItem(keys[1]!, "true");
   state.file = null;
   state.optimistic = null;
+  state.readError = null;
+  state.hosts = [];
+  state.moveEdits.mockReset().mockReturnValue(true);
   state.assetUrl = { _tag: "Loading" };
   state.openedBrowserUrls = [];
   let mints = 0;
   state.mintUrl.mockReset().mockImplementation(async () => `/assets/report.docx?mint=${++mints}`);
-  state.writeFile.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  state.writeFile.mockReset().mockResolvedValue(AsyncResult.success({ version: "v2" }));
   return {
     [Symbol.dispose]() {
       for (const [index, key] of keys.entries()) {
@@ -190,21 +221,32 @@ function setup() {
 
 function markdownPreview(truncated: boolean, contents = "- [ ] Keep the rest of this file\n") {
   state.file = {
-    relativePath: "tasks.md",
     contents,
+    version: "v1",
     byteLength: truncated ? 1_200_000 : contents.length,
     truncated,
+    writable: true,
   };
   return filePreview("tasks.md");
 }
 
-function filePreview(relativePath: string, workspaceMutationId: string | null = null) {
+function filePreview(
+  relativePath: string,
+  workspaceMutationId: string | null = null,
+  ssh?: {
+    readonly file: FileRef;
+    readonly label: string;
+    readonly onReopenOnHost: (file: FileRef, label: string) => void;
+    readonly onHostLabel?: (label: string) => void;
+  },
+) {
   return (
     <FilePreviewPanel
       environmentId={environmentId}
-      cwd="/workspace"
-      projectName="Project"
-      relativePath={relativePath}
+      workspaceRoot="/workspace"
+      file={ssh?.file ?? { host: "local", path: `/workspace/${relativePath}` }}
+      hostLabel={ssh?.label}
+      isFolder={false}
       threadRef={threadRef}
       composerDraftTarget={threadRef}
       keybindings={[]}
@@ -214,10 +256,14 @@ function filePreview(relativePath: string, workspaceMutationId: string | null = 
       revealRequestId={0}
       onOpenFile={vi.fn()}
       onNavigateFolder={vi.fn()}
+      onSearchInFolder={vi.fn()}
+      onOpenHostFolder={vi.fn()}
+      onHostLabel={ssh?.onHostLabel ?? vi.fn()}
+      onReopenOnHost={ssh?.onReopenOnHost ?? vi.fn()}
       folderTrail={undefined}
-      onPendingChange={vi.fn()}
       selectedFilePending={false}
       workspaceMutationId={workspaceMutationId}
+      settledRunId={null}
     />
   );
 }
@@ -259,10 +305,11 @@ describe("source file focus", () => {
     using _focus = { [Symbol.dispose]: focus.dispose };
     expect(focus.focus("panel")).toBe(true);
     state.file = {
-      relativePath: "server.ts",
       contents: "const server = 1;\n",
+      version: "v1",
       byteLength: 18,
       truncated: false,
+      writable: true,
     };
     await screen.rerender(panel());
     await vi.waitFor(editorHasFocus);
@@ -298,10 +345,11 @@ describe("source file focus", () => {
     using _style = { [Symbol.dispose]: () => style.remove() };
     await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
     state.file = {
-      relativePath: "server.ts",
       contents: "const server = 1;\n",
+      version: "v1",
       byteLength: 18,
       truncated: false,
+      writable: true,
     };
     await using screen = await render(
       <div {...workspaceAreaProps("panel", 1, "Workspace panel")} style={{ width: 900 }}>
@@ -342,7 +390,13 @@ describe("source file scroll", () => {
     await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
     const sourceFile = (relativePath: string, lines: number) => {
       const contents = Array.from({ length: lines }, (_, i) => `const line${i} = ${i};`).join("\n");
-      state.file = { relativePath, contents, byteLength: contents.length, truncated: false };
+      state.file = {
+        contents,
+        version: "v1",
+        byteLength: contents.length,
+        truncated: false,
+        writable: true,
+      };
       // The app mounts under StrictMode, whose remount must not wipe the saved offset.
       return (
         <StrictMode>
@@ -395,11 +449,107 @@ describe("rendered Markdown task saves", () => {
     expect(state.writeFile).toHaveBeenCalledExactlyOnceWith({
       environmentId,
       input: {
-        cwd: "/workspace",
-        relativePath: "tasks.md",
+        ref: { host: "local", path: "/workspace/tasks.md" },
         contents: "- [x] Keep the rest of this file\n",
+        expectedVersion: "v1",
       },
     });
+  });
+});
+
+describe("ended SSH sessions", () => {
+  const ended: FileRef = { host: "ssh-0000000000000001", path: "/etc/nginx/nginx.conf" };
+  const live: FileHost = {
+    id: "ssh-0000000000000002",
+    label: "ubuntu@test-host",
+    home: "/home/ubuntu",
+  };
+
+  it("keeps unsaved edits in view and moves them only when asked", async () => {
+    using _settings = setup();
+    state.file = {
+      contents: "mine",
+      version: "v1",
+      byteLength: 4,
+      truncated: false,
+      writable: true,
+    };
+    state.readError = new FilesError({ reason: "host-ended" });
+    state.hosts = [{ ...live, id: "ssh-0000000000000003", label: "pi@raspberrypi" }, live];
+    const onReopenOnHost = vi.fn();
+    await using screen = await render(
+      filePreview("nginx.conf", null, { file: ended, label: "ubuntu@test-host", onReopenOnHost }),
+    );
+
+    await expect
+      .element(screen.getByText("The SSH session to ubuntu@test-host ended."))
+      .toBeVisible();
+    expect(state.moveEdits).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Open in the current session" }));
+
+    const moved = { host: live.id, path: ended.path };
+    expect(state.moveEdits).toHaveBeenCalledExactlyOnceWith(environmentId, ended, moved);
+    expect(onReopenOnHost).toHaveBeenCalledExactlyOnceWith(moved, "ubuntu@test-host");
+  });
+
+  it("stays on the ended tab when the live session has unsaved edits of its own", async () => {
+    using _settings = setup();
+    state.file = {
+      contents: "mine",
+      version: "v1",
+      byteLength: 4,
+      truncated: false,
+      writable: true,
+    };
+    state.readError = new FilesError({ reason: "host-ended" });
+    state.hosts = [live];
+    state.moveEdits.mockReturnValue(false);
+    const onReopenOnHost = vi.fn();
+    await using screen = await render(
+      filePreview("nginx.conf", null, { file: ended, label: "ubuntu@test-host", onReopenOnHost }),
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Open in the current session" }));
+
+    expect(state.moveEdits).toHaveBeenCalledOnce();
+    expect(onReopenOnHost).not.toHaveBeenCalled();
+  });
+
+  it("keeps the live session's label on the tab over the one its link claimed", async () => {
+    using _settings = setup();
+    state.file = { contents: "x", version: "v1", byteLength: 1, truncated: false, writable: true };
+    state.hosts = [{ id: ended.host, label: "ubuntu@staging", home: "/home/ubuntu" }];
+    const onHostLabel = vi.fn();
+    await using _screen = await render(
+      filePreview("nginx.conf", null, {
+        file: ended,
+        label: "root@prod",
+        onReopenOnHost: vi.fn(),
+        onHostLabel,
+      }),
+    );
+
+    await vi.waitFor(() => expect(onHostLabel).toHaveBeenCalledWith("ubuntu@staging"));
+  });
+
+  it("offers nothing when no live session reaches the same machine", async () => {
+    using _settings = setup();
+    state.readError = new FilesError({ reason: "host-ended" });
+    state.hosts = [{ ...live, label: "pi@raspberrypi" }];
+    await using screen = await render(
+      filePreview("nginx.conf", null, {
+        file: ended,
+        label: "ubuntu@test-host",
+        onReopenOnHost: vi.fn(),
+      }),
+    );
+
+    await expect
+      .element(screen.getByText("The SSH session to ubuntu@test-host ended."))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Open in the current session" }))
+      .not.toBeInTheDocument();
   });
 });
 
@@ -466,7 +616,8 @@ describe("open file in preview browser", () => {
   it("mints a fresh asset URL on every click so the browser cannot reuse cached bytes", async () => {
     using _settings = setup();
     state.file = {
-      relativePath: "page.html",
+      version: "page-v1",
+      writable: true,
       contents: "<h1>page</h1>",
       byteLength: 13,
       truncated: false,
