@@ -74,7 +74,7 @@ git subtree merge --prefix=t3code --squash refs/upstream/t3code/vX.Y.Z
 (cd t3code && node scripts/update-release-package-versions.ts X.Y.Z)
 ```
 
-Replace `X.Y.Z` with the version you are importing. Upstream tags still carry the previous version in the package manifests, so update them after the merge. Keep the upstream tag under `refs/upstream/`. A single `vX.Y.Z` tag at this repo's HEAD overrides the manifest version in T3 builds when the release manifests are clean.
+Replace `X.Y.Z` with the version you are importing. Upstream tags still carry the previous version in the package manifests, so update them after the merge. Keep the upstream tag under `refs/upstream/`. A single `vX.Y.Z` tag at this repo's HEAD overrides the manifest version in T3 builds when the release manifests are clean. Then rebuild T3's Warp bundle (step 2 of [Running Warp in T3](#running-warp-in-t3)), so Warp's About page shows the new version.
 
 Warp's UI strings have keys in T3's translation catalogs (`t3code/apps/web/src/i18n/translations/*.json`). When those files conflict, take upstream's copies and regenerate them, which adds the Warp keys back with English values:
 
