@@ -43,6 +43,16 @@ if [ -z "$FEATURES" ]; then
   FEATURES=remote_tty
   [ -n "$T3_OUT" ] && FEATURES=remote_tty,terminal_only
 fi
+if [ -n "$T3_OUT" ]; then
+  HOST_VERSION=$(node -p '
+    const root = process.argv[1];
+    const { version } = require(root + "/apps/server/package.json");
+    const { resolveTaggedSourceVersion } = require(root + "/scripts/lib/tagged-source-version.ts");
+    resolveTaggedSourceVersion(root, version)
+  ' "$SCRIPT_DIR/../../t3code") || exit 1
+else
+  HOST_VERSION=$(node -p 'require(process.argv[1]).version' "$SCRIPT_DIR/../package.json") || exit 1
+fi
 cd "$WARP_SRC" || exit 1
 if [ -z "$NOTE" ]; then
   NOTE="$(git log -1 --format=%s)"
@@ -126,7 +136,8 @@ finish() {
   if [ -n "$T3_OUT" ]; then package_t3; else optimize; fi
 }
 start=$(date +%s)
-if ./script/wasm/bundle --no-split --channel oss --profile "$PROFILE" --features "$FEATURES" >"$LOG" 2>&1 \
+if WARP_ABOUT_VERSION="v$HOST_VERSION" \
+  ./script/wasm/bundle --no-split --channel oss --profile "$PROFILE" --features "$FEATURES" >"$LOG" 2>&1 \
   && finish; then
   secs=$(( $(date +%s) - start ))
   echo "build ok ($PROFILE) in ${secs}s: $NOTE"
