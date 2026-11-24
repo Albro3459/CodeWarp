@@ -12,7 +12,10 @@
 #              files, laid out under the URL paths Warp requests (assets/client/wasm,
 #              assets/client/static). Each file is replaced whole, the wasm before warp.js, which
 #              narrows the moment when T3 serves a warp.js with the wrong wasm. The profile's own
-#              bundle is left unoptimized and its warp.js moved aside, so the panel skips it
+#              bundle is left unoptimized and its warp.js moved aside, so the panel skips it.
+#              Warp's About page shows T3 Code's version: APP_VERSION when set, else the version
+#              of the T3 Code checkout at T3_SRC, which must exist either way (default: the t3code
+#              folder next to panelwarp)
 # The panel loads whichever bundle was built most recently (see resolveBundleDir in extension.js).
 set -o pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -42,6 +45,19 @@ done
 if [ -z "$FEATURES" ]; then
   FEATURES=remote_tty
   [ -n "$T3_OUT" ] && FEATURES=remote_tty,terminal_only
+fi
+if [ -n "$T3_OUT" ]; then
+  T3_SRC="${T3_SRC:-$SCRIPT_DIR/../../t3code}"
+  [ -f "$T3_SRC/scripts/lib/tagged-source-version.ts" ] \
+    || { echo "no T3 Code checkout at $T3_SRC; set T3_SRC"; exit 2; }
+  HOST_VERSION=$(node -p '
+    const root = require("node:path").resolve(process.argv[1]);
+    const { version } = require(root + "/apps/server/package.json");
+    const { resolveTaggedSourceVersion } = require(root + "/scripts/lib/tagged-source-version.ts");
+    process.env.APP_VERSION?.trim() || resolveTaggedSourceVersion(root, version)
+  ' "$T3_SRC") || exit 1
+else
+  HOST_VERSION=$(node -p 'require(process.argv[1]).version' "$SCRIPT_DIR/../package.json") || exit 1
 fi
 cd "$WARP_SRC" || exit 1
 if [ -z "$NOTE" ]; then
@@ -126,7 +142,8 @@ finish() {
   if [ -n "$T3_OUT" ]; then package_t3; else optimize; fi
 }
 start=$(date +%s)
-if ./script/wasm/bundle --no-split --channel oss --profile "$PROFILE" --features "$FEATURES" >"$LOG" 2>&1 \
+if WARP_ABOUT_VERSION="v$HOST_VERSION" \
+  ./script/wasm/bundle --no-split --channel oss --profile "$PROFILE" --features "$FEATURES" >"$LOG" 2>&1 \
   && finish; then
   secs=$(( $(date +%s) - start ))
   echo "build ok ($PROFILE) in ${secs}s: $NOTE"

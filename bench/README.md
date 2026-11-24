@@ -92,14 +92,14 @@ The source launcher normally loads repository env files. A runner-only preload s
 Build prerequisites, for the primary agent or operator:
 
 ```sh
-cd /Users/alexbrodsky/GitHub/t3-code-warp/t3code
+cd $HOME/GitHub/t3-code-warp/t3code
 VITE_HTTP_URL= VITE_WS_URL= fnm exec --using 26.13.1 vp run --filter @t3tools/web build
 
 # Keep both native build output and logs private and separate from the normal Warp profile
 stage2_build="$(python3 -c 'import tempfile; print(tempfile.mkdtemp(prefix="warp-stage2-build-"))')"
-WARP_SRC=/Users/alexbrodsky/GitHub/t3-code-warp/warp \
+WARP_SRC=$HOME/GitHub/t3-code-warp/warp \
 WARP_TARGET_DIR="$stage2_build/target" LOG="$stage2_build/build.log" \
-fnm exec --using 26.13.1 bash /Users/alexbrodsky/GitHub/t3-code-warp/panelwarp/scripts/build-warp.sh \
+fnm exec --using 26.13.1 bash $HOME/GitHub/t3-code-warp/panelwarp/scripts/build-warp.sh \
   --release --t3 "$stage2_build/bundle"
 ```
 
@@ -108,8 +108,8 @@ The T3 build skips the obsolete patch exporter before invocation. Packaging move
 Run the focused fixtures without T3 or a browser:
 
 ```sh
-cd /Users/alexbrodsky/GitHub/t3-code-warp
-fnm exec --using 26.13.1 node --test /Users/alexbrodsky/GitHub/t3-code-warp/bench/stage2.test.mjs
+cd $HOME/GitHub/t3-code-warp
+fnm exec --using 26.13.1 node --test $HOME/GitHub/t3-code-warp/bench/stage2.test.mjs
 ```
 
 They cover canonical sandbox paths, safe `userdata`, PID/start identity, rejected live ports/home, HTTP/WS Host and Origin forwarding, forwarded HTTPS in the actual T3 request URL helper, PTY-only downstream throttling, responsive input/settings/T3 streams, controlled disconnect/reconnect, lazy spawn capture and a real node-pty shell. Only disposable local fixture servers are started. Fixture directories stay outside Git for inspection.
@@ -117,9 +117,9 @@ They cover canonical sandbox paths, safe `userdata`, PID/start identity, rejecte
 Prepare checks assets, installed dependencies and the actual loaded node-pty spawn helper without starting any runtime. It reports a narrow execute-bit repair if needed and never applies it. Serve keeps the isolated app available for the primary's Browser panel pass:
 
 ```sh
-fnm exec --using 26.13.1 node /Users/alexbrodsky/GitHub/t3-code-warp/bench/stage2.mjs \
+fnm exec --using 26.13.1 node $HOME/GitHub/t3-code-warp/bench/stage2.mjs \
   prepare --bundle "$stage2_build/bundle"
-fnm exec --using 26.13.1 node /Users/alexbrodsky/GitHub/t3-code-warp/bench/stage2.mjs \
+fnm exec --using 26.13.1 node $HOME/GitHub/t3-code-warp/bench/stage2.mjs \
   serve --bundle "$stage2_build/bundle" --timeout-minutes 30
 ```
 
@@ -127,9 +127,9 @@ Serve prints one JSON line containing `runFile`, `proxyOrigin`, `fixtureDir`, th
 
 ```sh
 stage2_run=/absolute/path/from/serve/run.json
-fnm exec --using 26.13.1 node /Users/alexbrodsky/GitHub/t3-code-warp/bench/stage2.mjs \
+fnm exec --using 26.13.1 node $HOME/GitHub/t3-code-warp/bench/stage2.mjs \
   control --run-file "$stage2_run" --command status
-fnm exec --using 26.13.1 node /Users/alexbrodsky/GitHub/t3-code-warp/bench/stage2.mjs \
+fnm exec --using 26.13.1 node $HOME/GitHub/t3-code-warp/bench/stage2.mjs \
   control --run-file "$stage2_run" --command check
 ```
 
@@ -151,11 +151,11 @@ The runtime check uses the proxy origin and its own paired session. It checks an
 Pass controls after `--command`, for example:
 
 ```sh
-fnm exec --using 26.13.1 node /Users/alexbrodsky/GitHub/t3-code-warp/bench/stage2.mjs \
+fnm exec --using 26.13.1 node $HOME/GitHub/t3-code-warp/bench/stage2.mjs \
   control --run-file "$stage2_run" --command check --idle-ten-minutes
-fnm exec --using 26.13.1 node /Users/alexbrodsky/GitHub/t3-code-warp/bench/stage2.mjs \
+fnm exec --using 26.13.1 node $HOME/GitHub/t3-code-warp/bench/stage2.mjs \
   control --run-file "$stage2_run" --command slow --bytes-per-second 32768 --duration-ms 15000
-fnm exec --using 26.13.1 node /Users/alexbrodsky/GitHub/t3-code-warp/bench/stage2.mjs \
+fnm exec --using 26.13.1 node $HOME/GitHub/t3-code-warp/bench/stage2.mjs \
   control --run-file "$stage2_run" --command stop
 ```
 

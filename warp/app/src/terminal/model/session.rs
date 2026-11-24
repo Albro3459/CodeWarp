@@ -665,7 +665,21 @@ impl SessionInfo {
         launch_data: Option<ShellLaunchData>,
         ssh_wrapper_session: Option<SSHValue>,
         active_block_session_id: Option<SessionId>,
+        terminal_only: bool,
     ) -> Self {
+        // A remote shell that never sends InitShell can leave an SSH hook pending
+        let ssh_wrapper_session = ssh_wrapper_session.filter(|ssh| {
+            !terminal_only || ssh.remote_session_id == Some(init_shell_value.session_id.as_u64())
+        });
+        let ssh_parent_session_id = if terminal_only {
+            // The wrapper names the shell that ran ssh, even if the active block has no session
+            ssh_wrapper_session
+                .as_ref()
+                .and_then(|ssh| ssh.session_id)
+                .map(SessionId::from)
+        } else {
+            None
+        };
         let is_ssh_wrapper_session = match ssh_wrapper_session {
             Some(ssh_value) => IsSSHWrapperSession::Yes {
                 socket_path: ssh_value.socket_path,
@@ -688,7 +702,7 @@ impl SessionInfo {
         let spawning_session_id = if matches!(session_type, BootstrapSessionType::WarpifiedRemote)
             || subshell_info.is_some()
         {
-            active_block_session_id
+            ssh_parent_session_id.or(active_block_session_id)
         } else {
             None
         };

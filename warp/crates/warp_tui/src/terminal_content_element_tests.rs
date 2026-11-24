@@ -142,6 +142,7 @@ fn input_matching_model() -> Arc<FairMutex<TerminalModel>> {
         None,
         None,
         None,
+        false,
     )
     .merge_from_bootstrapped_value(ansi::BootstrappedValue {
         shell: "bash".into(),

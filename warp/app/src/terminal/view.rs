@@ -27404,12 +27404,14 @@ impl TerminalView {
                 .command_to_string()
                 .split_whitespace()
                 .next()
-                .is_some_and(|program| {
-                    matches!(
-                        program.rsplit('/').next(),
-                        Some("ssh" | "mosh" | "autossh" | "et")
-                    )
-                })
+                .is_some_and(Self::is_ssh_program)
+    }
+
+    fn is_ssh_program(program: &str) -> bool {
+        matches!(
+            program.rsplit('/').next(),
+            Some("ssh" | "mosh" | "autossh" | "et")
+        )
     }
 
     fn ssh_session_info(&self, ctx: &ViewContext<Self>) -> Option<InteractiveSshCommand> {
