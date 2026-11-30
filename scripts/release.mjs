@@ -102,15 +102,15 @@ function build(allowDirty) {
   // A clean build comes from a fresh worktree of HEAD at a neutral path: edits made during the
   // build can't reach it, ignored files like .env.local aren't there, and the binaries don't
   // carry this checkout's path
-  const src = allowDirty ? root : fs.mkdtempSync(path.join(os.tmpdir(), "t3-code-warp-build-"));
-  // Env files can hold T3 Connect keys or dev origins, which a build bakes in
+  // Env files can hold T3 Connect keys or dev origins, which a build bakes in. A worktree has none
   const envFiles = ["t3code", "t3code/apps/web", "t3code/apps/server"].flatMap((dir) =>
     fs
-      .readdirSync(path.join(src, dir))
+      .readdirSync(path.join(root, dir))
       .filter((name) => name.startsWith(".env") && name !== ".env.example")
-      .map((name) => path.join(src, dir, name)),
+      .map((name) => path.join(root, dir, name)),
   );
   if (allowDirty && envFiles.length > 0) fail(`move these aside for the build: ${envFiles.join(", ")}`);
+  const src = allowDirty ? root : fs.mkdtempSync(path.join(os.tmpdir(), "t3-code-warp-build-"));
 
   // Files in the archive are readable by everyone, as in upstream's CI builds, whatever this shell uses
   process.umask(0o022);
