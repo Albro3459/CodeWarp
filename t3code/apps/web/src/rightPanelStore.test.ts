@@ -1038,6 +1038,37 @@ describe("rightPanelStore", () => {
     expect(state().surfaces).toEqual([appFile]);
   });
 
+  it("drops a folder tab's claim where it is, without showing the tab or the panel", () => {
+    const store = useRightPanelStore.getState();
+    const state = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    openFile(refA, "src/app.ts");
+    store.navigateFile(refA, fileId("src/app.ts"), local("src"), {
+      isFolder: true,
+      folderTrail: "/repo/src/app.ts",
+      keepSource: true,
+    });
+    // The user moves on while Retry asks the host what the path is
+    store.activateSurface(refA, fileId("src/app.ts"));
+    store.close(refA);
+
+    store.dropFileSurfaceFolder(refA, fileId("src"));
+    expect(state()).toMatchObject({ isOpen: false, activeSurfaceId: fileId("src/app.ts") });
+    expect(state().surfaces[1]).toEqual({
+      id: fileId("src"),
+      kind: "file",
+      ref: local("src"),
+      revealLine: null,
+      revealRequestId: 1,
+    });
+
+    // A tab that closed, or isn't a folder tab, stays as it is
+    const before = state();
+    store.dropFileSurfaceFolder(refA, "file:local:/gone");
+    store.dropFileSurfaceFolder(refA, fileId("src/app.ts"));
+    expect(state()).toBe(before);
+  });
+
   // regression: #15045 breadcrumb navigation from a closed tab must not resurrect it
   it("ignores navigation from a tab that was closed", () => {
     const store = useRightPanelStore.getState();

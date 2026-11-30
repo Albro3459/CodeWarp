@@ -310,6 +310,9 @@ export function RightPanelSurfaceContent(props: {
                 label,
               })
             }
+            onFolderIsFile={() =>
+              useRightPanelStore.getState().dropFileSurfaceFolder(threadRef, surface.id)
+            }
             onNavigate={(target, options) =>
               useRightPanelStore.getState().navigateFile(threadRef, surface.id, target, options)
             }

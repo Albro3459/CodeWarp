@@ -189,6 +189,8 @@ interface FilePreviewPanelProps {
   onOpenHostFolder: (folder: FileRef, label?: string) => void;
   /** Moves the tab to the same path on a live session, after its own ended */
   onReopenOnHost: (file: FileRef, label: string) => void;
+  /** Drops the tab's folder claim where it is, once its path turned out to be a file */
+  onFolderIsFile: () => void;
   /** Retained descendant breadcrumb path after navigating up; see navigateFile. */
   folderTrail: string | undefined;
   selectedFilePending: boolean;
@@ -1216,6 +1218,7 @@ export default function FilePreviewPanel({
   onSearchInFolder,
   onOpenHostFolder,
   onReopenOnHost,
+  onFolderIsFile,
   onHostLabel,
   folderTrail,
   selectedFilePending,
@@ -1483,11 +1486,8 @@ export default function FilePreviewPanel({
   // A tab saved as a folder for a file only finds out by asking. A missing folder stays a folder
   const retryMissingFolder = () => {
     if (!fileRef) return;
-    const file = fileRef;
-    void statPaths(environmentId, file.host, [file.path]).then((result) => {
-      if (result._tag !== "Success" || result.value.kinds[0] !== "file") return;
-      // A trail ending at the file itself is dropped, since nothing is below a file
-      onNavigate(file, { isFolder: false, folderTrail: file.path, keepSource: false });
+    void statPaths(environmentId, fileRef.host, [fileRef.path]).then((result) => {
+      if (result._tag === "Success" && result.value.kinds[0] === "file") onFolderIsFile();
     });
   };
   const explorerParent = explorerRoot === null ? null : parentFilePath(explorerRoot.path);

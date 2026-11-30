@@ -209,6 +209,8 @@ interface RightPanelStoreState {
   ) => void;
   /** Keeps the live session's label on an SSH tab, which a later ended session is matched by */
   setFileSurfaceLabel: (ref: ScopedThreadRef, surfaceId: string, label: string) => void;
+  /** Drops a folder tab's claim once its path is a file, where it is, without showing it */
+  dropFileSurfaceFolder: (ref: ScopedThreadRef, surfaceId: string) => void;
   openAttachment: (ref: ScopedThreadRef, attachment: ChatFileAttachment) => void;
   openPullRequest: (
     ref: ScopedThreadRef,
@@ -1102,6 +1104,23 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             ),
           })),
         ),
+      dropFileSurfaceFolder: (ref, surfaceId) =>
+        set((state) => {
+          const threadKey = scopedThreadKey(ref);
+          const existing = state.byThreadKey[threadKey]?.surfaces.find(
+            (surface): surface is FileRefSurface =>
+              surface.id === surfaceId && surface.kind === "file",
+          );
+          if (existing?.isFolder !== true) return state;
+          // Nothing is below a file, so its trail goes too
+          const { isFolder: _isFolder, folderTrail: _folderTrail, ...file } = existing;
+          return automaticUpdate(state, threadKey, (current) => ({
+            ...current,
+            surfaces: current.surfaces.map((surface) =>
+              surface.id === surfaceId ? file : surface,
+            ),
+          }));
+        }),
       openAttachment: (ref, attachment) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) =>

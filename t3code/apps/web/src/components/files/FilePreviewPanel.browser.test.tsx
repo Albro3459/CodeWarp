@@ -8,7 +8,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { type ComponentProps, StrictMode, type ReactNode } from "react";
+import { StrictMode, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../../test/render";
@@ -268,7 +268,7 @@ function filePreview(
   tab?: {
     readonly isFolder?: boolean;
     readonly onOpenFile?: (file: FileRef) => void;
-    readonly onNavigate?: ComponentProps<typeof FilePreviewPanel>["onNavigate"];
+    readonly onFolderIsFile?: () => void;
   },
 ) {
   return (
@@ -286,11 +286,12 @@ function filePreview(
       revealLine={null}
       revealRequestId={0}
       onOpenFile={tab?.onOpenFile ?? vi.fn()}
-      onNavigate={tab?.onNavigate ?? vi.fn()}
+      onNavigate={vi.fn()}
       onSearchInFolder={vi.fn()}
       onOpenHostFolder={vi.fn()}
       onHostLabel={ssh?.onHostLabel ?? vi.fn()}
       onReopenOnHost={ssh?.onReopenOnHost ?? vi.fn()}
+      onFolderIsFile={tab?.onFolderIsFile ?? vi.fn()}
       folderTrail={undefined}
       selectedFilePending={false}
       workspaceMutationId={workspaceMutationId}
@@ -424,24 +425,26 @@ describe("file explorer", () => {
     expect(onOpenFile).toHaveBeenCalledWith({ host: "local", path: "/workspace/client.ts" });
   });
 
-  it("turns a folder tab into a file tab on Retry only when its path is a file", async () => {
+  it("drops a folder tab's claim on Retry only when its path is a file", async () => {
     using _settings = setup();
-    const onNavigate = vi.fn();
+    const onFolderIsFile = vi.fn();
     await using screen = await render(
-      filePreview("README.md", null, undefined, { isFolder: true, onNavigate }),
+      filePreview("README.md", null, undefined, { isFolder: true, onFolderIsFile }),
     );
     const retry = screen.getByRole("button", { name: "Retry missing root" });
 
     // A folder that's gone for now stays a folder tab
     await userEvent.click(retry);
+    await state.statPaths.mock.results[0]?.value;
+    expect(onFolderIsFile).not.toHaveBeenCalled();
+
     state.statKind = "file";
     await userEvent.click(retry);
-    await vi.waitFor(() => expect(onNavigate).toHaveBeenCalledTimes(1));
-    expect(state.statPaths).toHaveBeenCalledTimes(2);
-    expect(onNavigate).toHaveBeenCalledWith(
-      { host: "local", path: "/workspace/README.md" },
-      { isFolder: false, folderTrail: "/workspace/README.md", keepSource: false },
-    );
+    await state.statPaths.mock.results[1]?.value;
+    expect(onFolderIsFile).toHaveBeenCalledTimes(1);
+    expect(state.statPaths).toHaveBeenLastCalledWith(environmentId, "local", [
+      "/workspace/README.md",
+    ]);
   });
 });
 
