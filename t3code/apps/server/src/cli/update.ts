@@ -581,10 +581,17 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       unitPath === undefined
         ? Option.none<string>()
         : yield* fs.readFile(unitPath).pipe(Effect.map(decodeServiceUnit), Effect.option);
+    const program = Option.flatMapNullishOr(unit, BootService.bootServiceProgramOf);
     yield* prunePinnedRuntimes({
       baseDir: input.baseDir,
       keep: [currentVersion, targetVersion],
-      references: Option.toArray(Option.flatMapNullishOr(unit, BootService.bootServiceProgramOf)),
+      // The unit may name it through another spelling of a symlinked T3 home.
+      references: Option.isNone(program)
+        ? []
+        : [
+            program.value,
+            yield* fs.realPath(program.value).pipe(Effect.orElseSucceed(() => program.value)),
+          ],
     });
   }
 

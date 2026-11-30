@@ -130,10 +130,9 @@ function build(allowDirty) {
     if (!allowDirty) run("git", ["worktree", "add", "--detach", src, commit], { cwd: root });
     buildFrom(src, env);
   } finally {
-    if (!allowDirty) {
-      spawnSync("git", ["worktree", "remove", "--force", src], { cwd: root, stdio: "inherit" });
+    if (!allowDirty && spawnSync("git", ["worktree", "remove", "--force", src], { cwd: root, stdio: "inherit" }).status !== 0) {
       fs.rmSync(src, { recursive: true, force: true });
-      spawnSync("git", ["worktree", "prune"], { cwd: root, stdio: "inherit" });
+      console.warn(`\nCouldn't remove the build worktree ${src}. Its folder is gone; run git worktree prune to forget it`);
     }
   }
 
@@ -238,8 +237,15 @@ function deploy() {
   if (remoteTag !== null && remoteTag !== record.commit) fail(`origin's ${tag} points at ${remoteTag}`);
   if (remoteTag === null) run("git", ["push", "origin", `refs/tags/${tag}`], { cwd: root });
 
-  const existing = tryRead("gh", ["release", "view", tag, "--repo", REPO, "--json", "isDraft,assets"]);
-  if (existing === null) {
+  const lookup = spawnSync("gh", ["release", "view", tag, "--repo", REPO, "--json", "isDraft,assets"], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  // A failed lookup isn't proof there's no release: creating then could leave a second draft
+  if (lookup.status !== 0 && !/release not found/i.test(lookup.stderr)) {
+    fail(`couldn't look up the ${tag} GitHub release: ${lookup.stderr.trim()}`);
+  }
+  if (lookup.status !== 0) {
     run(
       "gh",
       ["release", "create", tag, archive, sums, "--repo", REPO, "--title", tag, "--generate-notes", "--verify-tag", "--latest"],
@@ -248,16 +254,14 @@ function deploy() {
   } else {
     // An earlier attempt's release, maybe still a draft, must hold this build's exact files, or
     // the launcher's checksum check fails
-    const release = JSON.parse(existing);
-    const names = release.assets.map((asset) => asset.name);
+    const release = JSON.parse(lookup.stdout);
+    const uploaded = new Set(release.assets.filter((asset) => asset.state === "uploaded").map((asset) => asset.name));
+    // Check every finished file first, so a mismatch stops before anything is added
     const download = fs.mkdtempSync(path.join(os.tmpdir(), "t3-code-warp-deploy-"));
     try {
       for (const file of [archive, sums]) {
         const name = path.basename(file);
-        if (!names.includes(name)) {
-          run("gh", ["release", "upload", tag, file, "--repo", REPO], { cwd: root });
-          continue;
-        }
+        if (!uploaded.has(name)) continue;
         run("gh", ["release", "download", tag, "--repo", REPO, "--pattern", name, "--dir", download], { cwd: root });
         if (fileHash(path.join(download, name), "sha256") !== fileHash(file, "sha256")) {
           fail(`the ${tag} GitHub release has a different ${name}. Delete the release or bump the version`);
@@ -266,6 +270,12 @@ function deploy() {
     } finally {
       fs.rmSync(download, { recursive: true, force: true });
     }
+    // An interrupted upload leaves a placeholder asset with the file's name
+    for (const asset of release.assets.filter((asset) => asset.state !== "uploaded")) {
+      run("gh", ["release", "delete-asset", tag, asset.name, "--repo", REPO, "--yes"], { cwd: root });
+    }
+    const missing = [archive, sums].filter((file) => !uploaded.has(path.basename(file)));
+    if (missing.length > 0) run("gh", ["release", "upload", tag, ...missing, "--repo", REPO], { cwd: root });
     if (release.isDraft) run("gh", ["release", "edit", tag, "--repo", REPO, "--draft=false", "--latest"], { cwd: root });
   }
   if (read("gh", ["release", "view", tag, "--repo", REPO, "--json", "isDraft", "--jq", ".isDraft"]) !== "false") {
