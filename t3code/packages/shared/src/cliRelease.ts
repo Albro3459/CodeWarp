@@ -3,7 +3,10 @@ import * as Schema from "effect/Schema";
 
 import { compareSemverVersions } from "./semver.ts";
 
-const CLI_RELEASE_REPOSITORY = "pingdotgg/t3code";
+// t3-code-warp publishes its own releases and npm launcher, apart from upstream's `t3`
+const CLI_RELEASE_REPOSITORY = "Albro3459/t3-code-warp";
+export const CLI_NPM_PACKAGE_NAME = "@albro3459/t3-code-warp";
+export const CLI_NPM_BIN_NAME = "t3-code-warp";
 export const CLI_RELEASES_PAGE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases`;
 export const CLI_RELEASE_CHECKSUMS_FILE = "SHA256SUMS";
 export const CLI_RELEASE_BASE_URL_ENV = "T3CODE_RELEASE_BASE_URL";

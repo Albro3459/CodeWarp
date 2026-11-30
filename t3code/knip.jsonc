@@ -64,9 +64,15 @@
         "src/provider/testFixtures/*.mjs",
         // graphqlgen reads its config.
         "graphql.config.ts",
+        // t3-code-warp leaves triage and install out of its CLI (binCli.ts) and keeps their code
+        // as upstream has it
+        "src/cli/triage.ts",
       ],
-      // The generated operations export every selection's class.
-      "ignoreIssues": { "**/*.graphql.ts": ["exports", "types", "namespaceMembers"] },
+      "ignoreIssues": {
+        // The generated operations export every selection's class.
+        "**/*.graphql.ts": ["exports", "types", "namespaceMembers"],
+        "src/cli/install.ts": ["exports"],
+      },
       // Keep the transitive Effect runtime pinned for standalone npm installs.
       // The Vite+ web build prerequisite.
       // Native and disk-loaded provider packages stay external to the bundle; the
