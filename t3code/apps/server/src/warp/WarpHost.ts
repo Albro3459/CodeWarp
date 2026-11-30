@@ -57,6 +57,8 @@ export type PtyHostOptions = {
   readonly env: NodeJS.ProcessEnv;
   /** Replaces the 10 minutes a detached shell waits for its page, for tests */
   readonly detachTimeoutMs?: number;
+  /** Runs daemon.js in place of `node daemon.js` */
+  readonly daemonCommand?: ReadonlyArray<string>;
 };
 
 export type PtyHost = { readonly ptyBaseUrl: string };
@@ -186,8 +188,13 @@ export const make = Effect.fn("WarpHost.make")(function* (
   const { stateDir } = yield* ServerConfig.ServerConfig;
   const context = yield* Effect.context<never>();
   const scope = yield* Effect.scope;
-  const rawBundleDir = yield* Config.String("T3CODE_WARP_BUNDLE_DIR").pipe(Config.option);
-  const rawPanelwarpDir = yield* Config.String("T3CODE_PANELWARP_DIR").pipe(Config.option);
+  // A release archive has both beside the executable
+  const rawBundleDir = yield* Config.String("T3CODE_WARP_BUNDLE_DIR").pipe(
+    Config.withDefault(path.join(import.meta.dirname, "warp")),
+  );
+  const rawPanelwarpDir = yield* Config.String("T3CODE_PANELWARP_DIR").pipe(
+    Config.withDefault(path.join(import.meta.dirname, "panelwarp")),
+  );
   const shell = yield* Config.String("SHELL").pipe(Config.option);
   // The live env, like T3's own terminals. Config keeps a copy from before fixPath adds the login
   // shell's PATH
@@ -195,6 +202,8 @@ export const make = Effect.fn("WarpHost.make")(function* (
   const platform = yield* HostProcess.Platform;
   const resolveExecutable = yield* SpawnExecutableResolution;
   const detachTimeoutMs = yield* Config.Int("T3CODE_WARP_DETACH_TIMEOUT_MS").pipe(Config.option);
+  const isExecutable = yield* HostProcess.IsExecutable;
+  const executablePath = yield* HostProcess.ExecutablePath;
   const settingsFiles = {
     "settings.toml": settingsFilePath(path, stateDir, "settings.toml"),
     "keybindings.yaml": settingsFilePath(path, stateDir, "keybindings.yaml"),
@@ -207,11 +216,8 @@ export const make = Effect.fn("WarpHost.make")(function* (
     );
 
   const paths = Effect.gen(function* () {
-    if (Option.isNone(rawBundleDir) || Option.isNone(rawPanelwarpDir)) {
-      return yield* new WarpNotConfiguredError();
-    }
-    const bundleDir = path.resolve(rawBundleDir.value);
-    const panelwarpDir = path.resolve(rawPanelwarpDir.value);
+    const bundleDir = path.resolve(rawBundleDir);
+    const panelwarpDir = path.resolve(rawPanelwarpDir);
     if (!(yield* isDirectory(bundleDir)) || !(yield* isDirectory(panelwarpDir))) {
       return yield* new WarpNotConfiguredError();
     }
@@ -326,6 +332,10 @@ export const make = Effect.fn("WarpHost.make")(function* (
           env,
           log: (message) => Effect.runForkWith(context)(Effect.logInfo(message)),
           ...(Option.isSome(detachTimeoutMs) && { detachTimeoutMs: detachTimeoutMs.value }),
+          // A packaged build is one executable, so it runs daemon.js through a hidden command
+          ...(isExecutable && {
+            daemonCommand: [executablePath, "__warp-daemon", path.join(panelwarpDir, "daemon.js")],
+          }),
         }),
       catch: (cause) => new WarpHostStartError({ cause }),
     }).pipe(Effect.tap(track));

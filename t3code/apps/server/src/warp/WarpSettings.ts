@@ -5,7 +5,6 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";
@@ -116,7 +115,10 @@ export const make = Effect.fn("WarpSettings.make")(function* (
   const path = yield* Path.Path;
   const { stateDir } = yield* ServerConfig.ServerConfig;
   const context = yield* Effect.context<never>();
-  const rawPanelwarpDir = yield* Config.String("T3CODE_PANELWARP_DIR").pipe(Config.option);
+  // A release archive has panelwarp beside the executable
+  const rawPanelwarpDir = yield* Config.String("T3CODE_PANELWARP_DIR").pipe(
+    Config.withDefault(path.join(import.meta.dirname, "panelwarp")),
+  );
 
   let store: SettingsStore | undefined;
   let isStoreLoaded = false;
@@ -124,8 +126,7 @@ export const make = Effect.fn("WarpSettings.make")(function* (
 
   const getStore = Effect.gen(function* () {
     if (store !== undefined) return store;
-    if (Option.isNone(rawPanelwarpDir)) return yield* new WarpNotConfiguredError();
-    const panelwarpDir = path.resolve(rawPanelwarpDir.value);
+    const panelwarpDir = path.resolve(rawPanelwarpDir);
     const isDirectory = yield* fileSystem.stat(panelwarpDir).pipe(
       Effect.map((info) => info.type === "Directory"),
       Effect.orElseSucceed(() => false),
