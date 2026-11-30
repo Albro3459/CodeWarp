@@ -435,12 +435,14 @@ describe("file explorer", () => {
 
     // A folder that's gone for now stays a folder tab
     await userEvent.click(retry);
-    await state.statPaths.mock.results[0]?.value;
+    expect(state.statPaths).toHaveBeenCalledTimes(1);
+    await state.statPaths.mock.results[0]!.value;
     expect(onFolderIsFile).not.toHaveBeenCalled();
 
     state.statKind = "file";
     await userEvent.click(retry);
-    await state.statPaths.mock.results[1]?.value;
+    expect(state.statPaths).toHaveBeenCalledTimes(2);
+    await state.statPaths.mock.results[1]!.value;
     expect(onFolderIsFile).toHaveBeenCalledTimes(1);
     expect(state.statPaths).toHaveBeenLastCalledWith(environmentId, "local", [
       "/workspace/README.md",

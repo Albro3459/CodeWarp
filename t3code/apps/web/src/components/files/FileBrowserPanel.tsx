@@ -308,6 +308,10 @@ export default function FileBrowserPanel({
     },
   );
 
+  // Pierre keeps the handlers the tree was made with, so they open files through the latest props
+  const openTreeFile = useStableCallback((relativePath: string) =>
+    onOpenFile(panelRef(relativePath)),
+  );
   const loadingDirectoriesRef = useRef(loadingDirectories);
   const dragMention = createFileTreeDragMentionController({ mentionPath: mentionOf });
   const { model } = useFileTree({
@@ -335,7 +339,7 @@ export default function FileBrowserPanel({
       const selectedPath = selectedPaths.at(-1)?.replace(/\/$/, "");
       if (selectedPath && entryKindsRef.current.get(selectedPath) === "file") {
         treeSelectionPathRef.current = selectedPath;
-        onOpenFile(panelRef(selectedPath));
+        openTreeFile(selectedPath);
       }
     },
     paths: [],
@@ -473,7 +477,7 @@ export default function FileBrowserPanel({
     const selectedPaths = model.getSelectedPaths();
     if (selectedPaths.length !== 1 || selectedPaths[0] !== path) return;
     treeSelectionPathRef.current = path;
-    onOpenFile(panelRef(path));
+    openTreeFile(path);
   };
   const handleSearchValueChange = (value: string) => {
     setQuery(value);

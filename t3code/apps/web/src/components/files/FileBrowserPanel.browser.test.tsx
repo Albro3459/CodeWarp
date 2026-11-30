@@ -328,6 +328,32 @@ describe("FileBrowserPanel", () => {
     await expect.element(parent).not.toBeInTheDocument();
   });
 
+  it("opens files through the handler it was given last", async () => {
+    const first = vi.fn();
+    const latest = vi.fn();
+    const panel = (onOpenFile: typeof first) => (
+      <FileBrowserPanel
+        environmentId={EnvironmentId.make("env-files")}
+        root={{ host: "local", path: "/repo" }}
+        workspaceRoot="/repo"
+        selectedPath={null}
+        selectedPathRevealId={0}
+        onOpenFile={onOpenFile}
+        workspaceMutationId={null}
+      />
+    );
+    await using screen = await render(panel(first));
+    await vi.waitFor(() => expect(findTreeRow("README.md")).not.toBeNull());
+
+    // A file tab keeps its tree as it moves between files, and its handler knows the file shown
+    await screen.rerender(panel(latest));
+    findTreeRow("README.md")!.click();
+    await vi.waitFor(() =>
+      expect(latest).toHaveBeenCalledWith({ host: "local", path: "/repo/README.md" }),
+    );
+    expect(first).not.toHaveBeenCalled();
+  });
+
   it("opens the selected file again when its row is clicked or activated", async () => {
     const onOpenFile = vi.fn();
     using _listing = withDirectoryListing([...entries, { path: "notes.md", kind: "file" }]);
