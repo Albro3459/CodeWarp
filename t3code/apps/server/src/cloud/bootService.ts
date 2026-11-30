@@ -1603,9 +1603,40 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   return BootService.of({ install, restart, withStopped, uninstall, status });
 });
 
-export const layer = (input: {
+/**
+ * t3-code-warp shares upstream T3's service name and T3 home, so it reports no background service:
+ * `update`, `up` and `connect` then leave an installed upstream service alone. Tests use `make`.
+ */
+export const layer = (_input: {
   readonly baseDir: string;
   readonly logsDir: string;
   readonly cliVersion: string;
   readonly host?: BootServiceHost;
-}) => Layer.effect(BootService, make(input));
+}) =>
+  Layer.effect(
+    BootService,
+    Effect.gen(function* () {
+      const unsupported = new BootServiceUnsupportedError({
+        platform: yield* HostProcess.Platform,
+      });
+      return BootService.of({
+        install: Effect.fn("cloud.boot_service.install")(function* () {
+          return yield* unsupported;
+        }),
+        restart: Effect.fail(unsupported),
+        withStopped: Effect.fn("cloud.boot_service.with_stopped")(function* <A, E, R>(
+          operation: Effect.Effect<A, E, R>,
+        ): Effect.fn.Return<A, E | BootServiceError, R> {
+          return yield* operation;
+        }),
+        uninstall: Effect.fail(unsupported),
+        status: Effect.succeed({
+          supported: false,
+          installed: false,
+          current: false,
+          unitPath: "",
+          logPath: "",
+        }),
+      });
+    }),
+  );
