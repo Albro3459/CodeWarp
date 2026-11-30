@@ -6,6 +6,11 @@ import { InlineButton } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
+// The AGPL asks that everyone using t3-code-warp over a network can get its source
+const SOURCE_URL = APP_VERSION.includes("-warp.")
+  ? `https://github.com/Albro3459/t3-code-warp/tree/v${APP_VERSION}`
+  : "https://github.com/Albro3459/t3-code-warp";
+
 export function AboutVersionTitle() {
   const gt = useGT();
   const { copyToClipboard } = useCopyToClipboard<void>({
@@ -48,6 +53,14 @@ export function AboutVersionTitle() {
           </TooltipPopup>
         </Tooltip>
       </code>
+      <a
+        href={SOURCE_URL}
+        target="_blank"
+        rel="noreferrer"
+        className="text-2xs underline underline-offset-2 hover:text-foreground"
+      >
+        <T>Source</T>
+      </a>
     </span>
   );
 }
