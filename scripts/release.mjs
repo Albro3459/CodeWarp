@@ -28,9 +28,9 @@ const sums = path.join(out, "SHA256SUMS");
 const launcher = path.join(out, "npm", "t3-code-warp.tgz");
 const buildFile = path.join(out, "BUILD.json");
 
+// Throws, so `finally` blocks still clean up; the entry point prints it
 function fail(message) {
-  console.error(`release: ${message}`);
-  process.exit(1);
+  throw new Error(message);
 }
 
 function run(command, args, options = {}) {
@@ -75,6 +75,8 @@ function findPersonalDetails() {
     run("tar", ["-xzf", archive, "-C", scan]);
     run("tar", ["-xzf", launcher, "-C", scan]);
     const found = spawnSync("grep", ["-rlF", os.homedir(), scan], { encoding: "utf8" });
+    // grep exits 1 when nothing matches, and 2 when it couldn't read something
+    if (found.status !== 0 && found.status !== 1) fail(`couldn't scan the release: ${found.stderr}`);
     const files = found.stdout.trim().split("\n").filter(Boolean);
     const { username } = os.userInfo();
     for (const file of [archive, launcher]) {
@@ -124,11 +126,15 @@ function build(allowDirty) {
 
   fs.rmSync(out, { recursive: true, force: true });
   fs.mkdirSync(out, { recursive: true });
-  if (!allowDirty) run("git", ["worktree", "add", "--detach", src, commit], { cwd: root });
   try {
+    if (!allowDirty) run("git", ["worktree", "add", "--detach", src, commit], { cwd: root });
     buildFrom(src, env);
   } finally {
-    if (!allowDirty) run("git", ["worktree", "remove", "--force", src], { cwd: root });
+    if (!allowDirty) {
+      spawnSync("git", ["worktree", "remove", "--force", src], { cwd: root, stdio: "inherit" });
+      fs.rmSync(src, { recursive: true, force: true });
+      spawnSync("git", ["worktree", "prune"], { cwd: root, stdio: "inherit" });
+    }
   }
 
   const personal = findPersonalDetails();
@@ -221,25 +227,49 @@ function deploy() {
   const localTag = tryRead("git", ["rev-parse", "--verify", "--quiet", `refs/tags/${tag}^{commit}`]);
   if (localTag !== null && localTag !== record.commit) fail(`${tag} already points at ${localTag}`);
   if (localTag === null) run("git", ["tag", tag, record.commit], { cwd: root });
-  const remoteTag = read("git", ["ls-remote", "origin", `refs/tags/${tag}`]).split(/\s+/)[0] || null;
+  // An annotated tag lists its commit on the ^{} line
+  const remoteRefs = new Map(
+    read("git", ["ls-remote", "origin", `refs/tags/${tag}`, `refs/tags/${tag}^{}`])
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => line.split(/\s+/).reverse()),
+  );
+  const remoteTag = remoteRefs.get(`refs/tags/${tag}^{}`) ?? remoteRefs.get(`refs/tags/${tag}`) ?? null;
   if (remoteTag !== null && remoteTag !== record.commit) fail(`origin's ${tag} points at ${remoteTag}`);
   if (remoteTag === null) run("git", ["push", "origin", `refs/tags/${tag}`], { cwd: root });
 
-  const assets = tryRead("gh", ["release", "view", tag, "--repo", REPO, "--json", "assets", "--jq", ".assets[].name"]);
-  if (assets === null) {
+  const existing = tryRead("gh", ["release", "view", tag, "--repo", REPO, "--json", "isDraft,assets"]);
+  if (existing === null) {
     run(
       "gh",
       ["release", "create", tag, archive, sums, "--repo", REPO, "--title", tag, "--generate-notes", "--verify-tag", "--latest"],
       { cwd: root },
     );
   } else {
-    // A release from an earlier attempt must hold this build, or the launcher's checksum check fails
-    const publishedSums = tryRead("gh", ["release", "download", tag, "--repo", REPO, "--pattern", "SHA256SUMS", "--output", "-"]);
-    if (publishedSums !== null && `${publishedSums}\n` !== fs.readFileSync(sums, "utf8")) {
-      fail(`the ${tag} GitHub release holds a different build. Delete it or bump the version`);
+    // An earlier attempt's release, maybe still a draft, must hold this build's exact files, or
+    // the launcher's checksum check fails
+    const release = JSON.parse(existing);
+    const names = release.assets.map((asset) => asset.name);
+    const download = fs.mkdtempSync(path.join(os.tmpdir(), "t3-code-warp-deploy-"));
+    try {
+      for (const file of [archive, sums]) {
+        const name = path.basename(file);
+        if (!names.includes(name)) {
+          run("gh", ["release", "upload", tag, file, "--repo", REPO], { cwd: root });
+          continue;
+        }
+        run("gh", ["release", "download", tag, "--repo", REPO, "--pattern", name, "--dir", download], { cwd: root });
+        if (fileHash(path.join(download, name), "sha256") !== fileHash(file, "sha256")) {
+          fail(`the ${tag} GitHub release has a different ${name}. Delete the release or bump the version`);
+        }
+      }
+    } finally {
+      fs.rmSync(download, { recursive: true, force: true });
     }
-    const missing = [archive, sums].filter((file) => !assets.split("\n").includes(path.basename(file)));
-    if (missing.length > 0) run("gh", ["release", "upload", tag, ...missing, "--repo", REPO], { cwd: root });
+    if (release.isDraft) run("gh", ["release", "edit", tag, "--repo", REPO, "--draft=false", "--latest"], { cwd: root });
+  }
+  if (read("gh", ["release", "view", tag, "--repo", REPO, "--json", "isDraft", "--jq", ".isDraft"]) !== "false") {
+    fail(`the ${tag} GitHub release is still a draft`);
   }
 
   const published = tryRead("npm", ["view", `${NPM_PACKAGE}@${version}`, "dist.integrity"]);
@@ -254,7 +284,12 @@ function deploy() {
 }
 
 const [command, ...flags] = process.argv.slice(2);
-if (command === "version") bumpVersion();
-else if (command === "build") build(flags.includes("--allow-dirty"));
-else if (command === "deploy") deploy();
-else fail("usage: node scripts/release.mjs version | build [--allow-dirty] | deploy");
+try {
+  if (command === "version") bumpVersion();
+  else if (command === "build") build(flags.includes("--allow-dirty"));
+  else if (command === "deploy") deploy();
+  else fail("usage: node scripts/release.mjs version | build [--allow-dirty] | deploy");
+} catch (error) {
+  console.error(`release: ${error.message}`);
+  process.exitCode = 1;
+}
