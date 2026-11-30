@@ -8,7 +8,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { StrictMode, type ReactNode } from "react";
+import { type ComponentProps, StrictMode, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../../test/render";
@@ -31,6 +31,8 @@ const state = vi.hoisted(() => ({
   mintUrl: vi.fn<() => Promise<string | null>>(),
   browserAssetMints: 0,
   openedBrowserUrls: [] as string[],
+  statKind: "missing" as import("@t3tools/contracts").FileStatKind,
+  statPaths: vi.fn(),
 }));
 
 vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
@@ -133,14 +135,33 @@ vi.mock(import("./OfficeFilePreview"), () => ({
 }));
 vi.mock(import("./FileBreadcrumbs"), () => ({ FileBreadcrumbs: () => <></> }));
 vi.mock(import("./FileBrowserPanel"), () => ({
-  default: () => (
+  default: (props: {
+    root: FileRef;
+    onOpenFile: (file: FileRef) => void;
+    onRetryMissingRoot?: (() => void) | undefined;
+  }) => (
     <div role="tree">
       <button type="button" role="treeitem" data-item-path="src/">
         src
       </button>
-      <button type="button" role="treeitem" data-item-path="server.ts">
-        server.ts
-      </button>
+      {["server.ts", "client.ts"].map((name) => (
+        <button
+          key={name}
+          type="button"
+          role="treeitem"
+          data-item-path={name}
+          onClick={() =>
+            props.onOpenFile({ host: props.root.host, path: `${props.root.path}/${name}` })
+          }
+        >
+          {name}
+        </button>
+      ))}
+      {props.onRetryMissingRoot ? (
+        <button type="button" onClick={props.onRetryMissingRoot}>
+          Retry missing root
+        </button>
+      ) : null}
     </div>
   ),
 }));
@@ -187,6 +208,7 @@ vi.mock(import("./fileData"), async (original) => ({
   },
   confirmFileQueryData: () => true,
   refreshFile: () => {},
+  statPaths: state.statPaths as never,
 }));
 
 import FilePreviewPanel from "./FilePreviewPanel";
@@ -208,6 +230,10 @@ function setup() {
   let mints = 0;
   state.mintUrl.mockReset().mockImplementation(async () => `/assets/report.docx?mint=${++mints}`);
   state.writeFile.mockReset().mockResolvedValue(AsyncResult.success({ version: "v2" }));
+  state.statKind = "missing";
+  state.statPaths
+    .mockReset()
+    .mockImplementation(async () => AsyncResult.success({ kinds: [state.statKind] }));
   return {
     [Symbol.dispose]() {
       for (const [index, key] of keys.entries()) {
@@ -239,6 +265,11 @@ function filePreview(
     readonly onReopenOnHost: (file: FileRef, label: string) => void;
     readonly onHostLabel?: (label: string) => void;
   },
+  tab?: {
+    readonly isFolder?: boolean;
+    readonly onOpenFile?: (file: FileRef) => void;
+    readonly onNavigate?: ComponentProps<typeof FilePreviewPanel>["onNavigate"];
+  },
 ) {
   return (
     <FilePreviewPanel
@@ -246,7 +277,7 @@ function filePreview(
       workspaceRoot="/workspace"
       file={ssh?.file ?? { host: "local", path: `/workspace/${relativePath}` }}
       hostLabel={ssh?.label}
-      isFolder={false}
+      isFolder={tab?.isFolder ?? false}
       threadRef={threadRef}
       composerDraftTarget={threadRef}
       keybindings={[]}
@@ -254,8 +285,8 @@ function filePreview(
       openInShortcutEnabled={false}
       revealLine={null}
       revealRequestId={0}
-      onOpenFile={vi.fn()}
-      onNavigate={vi.fn()}
+      onOpenFile={tab?.onOpenFile ?? vi.fn()}
+      onNavigate={tab?.onNavigate ?? vi.fn()}
       onSearchInFolder={vi.fn()}
       onOpenHostFolder={vi.fn()}
       onHostLabel={ssh?.onHostLabel ?? vi.fn()}
@@ -377,6 +408,40 @@ describe("source file focus", () => {
     (fileRow.element() as HTMLElement).focus();
     await userEvent.keyboard("{Enter}");
     await vi.waitFor(editorHasFocus);
+  });
+});
+
+describe("file explorer", () => {
+  it("opens other files and leaves the one the tab shows alone", async () => {
+    using _settings = setup();
+    localStorage.setItem("t3code.fileExplorerOpen", "true");
+    const onOpenFile = vi.fn();
+    await using screen = await render(filePreview("server.ts", null, undefined, { onOpenFile }));
+
+    await userEvent.click(screen.getByRole("treeitem", { name: "server.ts" }));
+    expect(onOpenFile).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("treeitem", { name: "client.ts" }));
+    expect(onOpenFile).toHaveBeenCalledWith({ host: "local", path: "/workspace/client.ts" });
+  });
+
+  it("turns a folder tab into a file tab on Retry only when its path is a file", async () => {
+    using _settings = setup();
+    const onNavigate = vi.fn();
+    await using screen = await render(
+      filePreview("README.md", null, undefined, { isFolder: true, onNavigate }),
+    );
+    const retry = screen.getByRole("button", { name: "Retry missing root" });
+
+    // A folder that's gone for now stays a folder tab
+    await userEvent.click(retry);
+    state.statKind = "file";
+    await userEvent.click(retry);
+    await vi.waitFor(() => expect(onNavigate).toHaveBeenCalledTimes(1));
+    expect(state.statPaths).toHaveBeenCalledTimes(2);
+    expect(onNavigate).toHaveBeenCalledWith(
+      { host: "local", path: "/workspace/README.md" },
+      { isFolder: false, folderTrail: "/workspace/README.md", keepSource: false },
+    );
   });
 });
 

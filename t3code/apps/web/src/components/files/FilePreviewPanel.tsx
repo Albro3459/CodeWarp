@@ -146,6 +146,7 @@ import {
   getFileData,
   hostFileResource,
   refreshFile,
+  statPaths,
   useFileQuery,
   useWindowFocusRefresh,
 } from "./fileData";
@@ -1472,6 +1473,23 @@ export default function FilePreviewPanel({
       },
     );
   };
+  // Opening the file this tab shows again would only reset its line reveal
+  const openFromExplorer = (file: FileRef) => {
+    if (!isFolder && fileRef !== null && file.host === fileRef.host && file.path === fileRef.path) {
+      return;
+    }
+    onOpenFile(file);
+  };
+  // A tab saved as a folder for a file only finds out by asking. A missing folder stays a folder
+  const retryMissingFolder = () => {
+    if (!fileRef) return;
+    const file = fileRef;
+    void statPaths(environmentId, file.host, [file.path]).then((result) => {
+      if (result._tag !== "Success" || result.value.kinds[0] !== "file") return;
+      // A trail ending at the file itself is dropped, since nothing is below a file
+      onNavigate(file, { isFolder: false, folderTrail: file.path, keepSource: false });
+    });
+  };
   const explorerParent = explorerRoot === null ? null : parentFilePath(explorerRoot.path);
   const onFilePostRender = useFileLineReveal(path, revealLine, revealRequestId);
   const fileQuery = fileRef === null ? null : fileQueryAtom(environmentId, fileRef);
@@ -1897,7 +1915,7 @@ export default function FilePreviewPanel({
                       : relativeFilePath(fileRef.path, explorerRoot.path)
                 }
                 selectedPathRevealId={revealRequestId}
-                onOpenFile={onOpenFile}
+                onOpenFile={openFromExplorer}
                 {...(explorerParent === null
                   ? {}
                   : { onNavigateUp: () => navigateTo(explorerParent, true) })}
@@ -1906,9 +1924,7 @@ export default function FilePreviewPanel({
                 workspaceMutationId={insideWorkspace || isFolder || isSsh ? readRevision : null}
                 hostLabel={hostLabel}
                 {...(isFolder ? { onReopenOnHost: reopenOnHost } : {})}
-                {...(knownFolder
-                  ? { onRetryMissingRoot: () => navigateTo(explorerRoot.path, false) }
-                  : {})}
+                {...(knownFolder ? { onRetryMissingRoot: retryMissingFolder } : {})}
                 {...(previewPath && !isMedia && !isPdf
                   ? {
                       onRefreshSelectedFile: () => {

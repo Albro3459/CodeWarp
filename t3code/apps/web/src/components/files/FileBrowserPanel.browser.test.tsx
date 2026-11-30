@@ -363,11 +363,21 @@ describe("FileBrowserPanel", () => {
     await vi.waitFor(() => expect(onOpenFile).toHaveBeenCalledTimes(3));
     expect(onOpenFile).toHaveBeenLastCalledWith({ host: "local", path: "/repo/notes.md" });
 
-    // Modifier clicks only change the selection
+    // In a search Pierre takes Enter itself, with no row click
+    await userEvent.fill(page.getByRole("searchbox", { name: "Search repo files" }), "notes");
+    findTreeRow("notes.md")!.focus();
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(onOpenFile).toHaveBeenCalledTimes(4));
+    expect(onOpenFile).toHaveBeenLastCalledWith({ host: "local", path: "/repo/notes.md" });
+
+    // Cmd+click on the selected row only deselects it
     findTreeRow("notes.md")!.dispatchEvent(
       new MouseEvent("click", { bubbles: true, composed: true, metaKey: true }),
     );
-    expect(onOpenFile).toHaveBeenCalledTimes(3);
+    await vi.waitFor(() =>
+      expect(findTreeRow("notes.md")?.getAttribute("aria-selected")).not.toBe("true"),
+    );
+    expect(onOpenFile).toHaveBeenCalledTimes(4);
   });
 
   it("asks its caller to look at the root again when Retry follows a missing root", async () => {

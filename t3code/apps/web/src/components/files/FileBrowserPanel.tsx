@@ -451,6 +451,30 @@ export default function FileBrowserPanel({
   const stopFollowingReveal = () => {
     followedRevealRef.current = null;
   };
+  // Pierre reports no change for the selected row, so activating it opens its file here, before
+  // Pierre sees the event. A folder tab selects the file it was walked up from
+  const openSelectedRow = (event: {
+    nativeEvent: Event;
+    altKey: boolean;
+    ctrlKey: boolean;
+    metaKey: boolean;
+    shiftKey: boolean;
+  }) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (dragMention.isDragInProgress()) return;
+    const path = event.nativeEvent
+      .composedPath()
+      .find(
+        (node): node is Element =>
+          node instanceof Element && node.matches('[role="treeitem"][data-item-path]'),
+      )
+      ?.getAttribute("data-item-path");
+    if (!path || entryKindsRef.current.get(path) !== "file") return;
+    const selectedPaths = model.getSelectedPaths();
+    if (selectedPaths.length !== 1 || selectedPaths[0] !== path) return;
+    treeSelectionPathRef.current = path;
+    onOpenFile(panelRef(path));
+  };
   const handleSearchValueChange = (value: string) => {
     setQuery(value);
     if (value.trim().length === 0) {
@@ -596,23 +620,10 @@ export default function FileBrowserPanel({
       // Capture dragstart before the tree selects the row so selection sees the drag flag.
       onDragStartCapture={(event) => dragMention.handleDragStart(event.nativeEvent)}
       onDragEnd={() => dragMention.handleDragEnd((path) => model.getItem(path)?.deselect())}
-      // Pierre reports no change for a click on the selected row, so this opens its file before
-      // Pierre sees the click. A folder tab selects the file it was walked up from
-      onClickCapture={(event) => {
-        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-        if (dragMention.isDragInProgress()) return;
-        const path = event.nativeEvent
-          .composedPath()
-          .find(
-            (node): node is Element =>
-              node instanceof Element && node.matches('[role="treeitem"][data-item-path]'),
-          )
-          ?.getAttribute("data-item-path");
-        if (!path || entryKindsRef.current.get(path) !== "file") return;
-        const selectedPaths = model.getSelectedPaths();
-        if (selectedPaths.length !== 1 || selectedPaths[0] !== path) return;
-        treeSelectionPathRef.current = path;
-        onOpenFile(panelRef(path));
+      onClickCapture={openSelectedRow}
+      // In a search, Pierre takes Enter itself and the row gets no click
+      onKeyDownCapture={(event) => {
+        if (event.key === "Enter" && model.isSearchOpen()) openSelectedRow(event);
       }}
       onWheel={stopFollowingReveal}
       onPointerDown={stopFollowingReveal}
