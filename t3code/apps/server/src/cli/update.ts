@@ -574,10 +574,13 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
 
   // A handed-off service install rewrites the unit later, while the old launcher may be stopped.
   if (servicePlan?.handedOff !== true) {
-    // A stopped service's unit still names the launcher runtime it will start.
-    const unit = yield* fs
-      .readFile(status.unitPath)
-      .pipe(Effect.map(decodeServiceUnit), Effect.option);
+    // A stopped service's unit still names the launcher runtime it will start. t3-code-warp's
+    // BootService reports no unit, so read upstream T3's unit, whose runtime must stay
+    const unitPath = yield* BootService.bootServiceUnitPath();
+    const unit =
+      unitPath === undefined
+        ? Option.none<string>()
+        : yield* fs.readFile(unitPath).pipe(Effect.map(decodeServiceUnit), Effect.option);
     yield* prunePinnedRuntimes({
       baseDir: input.baseDir,
       keep: [currentVersion, targetVersion],
