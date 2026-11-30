@@ -1,0 +1,39 @@
+# Files in any folder and over SSH
+
+T3's file panel opens any folder or file on T3's machine, and on any host with an `ssh` session in Warp. Both kinds work the same way:
+
+- A folder tree, with `..` and breadcrumbs up to `/`
+- Every preview T3 has, including HTML with its relative CSS and images
+- Editing with autosave
+- Name search, and "Search in folder" from a folder's menu
+- Mentions, line comments and links in agent replies
+
+There are several ways in:
+
+- Cmd+click a path in Warp, locally or in a Warpified `ssh` session.
+- Click a mention or a link in an agent's reply.
+- Pick a search result.
+- Use the host picker in the panel header. It lists this machine and every live Warp SSH session, and opens the host's home folder.
+
+## How it behaves
+
+- **Saves check for changes first.** When a file changed since T3 read it, nothing is written. A banner offers "Discard my edits" or "Save mine over it". Files in projects get this check too.
+- **SSH tabs** are named `user@hostname`. They re-read when the window gets focus, from the refresh button, when a turn ends, and after an agent saves on that host.
+- **When an SSH session ends,** its tabs say so and keep unsaved edits. If a live session has the same `user@hostname`, "Open in the current session" moves the edits there, and the first save runs the same check. Nothing moves without that click.
+- **Agents:** mentions and line comments on SSH files carry a `t3-ssh://user@hostname/path?host=ssh-…` link. Agents follow it with the `t3_files_hosts`, `t3_files_list`, `t3_files_read`, `t3_files_search` and `t3_files_write` tools, which reach SSH hosts only. Agents use their own tools on T3's machine. Saving through `t3_files_write` needs a full-access thread.
+- **Only Warp's own `ssh` sessions:** T3 reaches the sessions Warp's `ssh` wrapper starts, through the socket it keeps in `~/.ssh`. A plain `ssh` without the wrapper, `docker exec` and nested SSH aren't reached.
+
+What each request needs, and how T3 keeps SSH requests on the right host, are in [security.md](security.md).
+
+## Known limits
+
+- A file over 1 MiB opens read-only, as upstream does.
+- A save compares versions just before it writes, not atomically.
+- The web app asks before a reload or close while edits are unsaved. The desktop app doesn't yet, since its window doesn't handle Electron's `will-prevent-unload`.
+- Remote shells are tested under bash, zsh, dash, ksh, csh and tcsh. BusyBox and fish aren't tested.
+- A host whose `uname -n` has characters outside `[A-Za-z0-9._-]` can't be opened.
+- Name search outside a project's index ignores case only for ASCII letters.
+- SSH HTML previews reload when a turn ends or an agent saves on that host.
+- In a Warpified SSH session, Warp runs hidden commands right after each prompt, and a line typed in that moment is lost. It's Warp's behaviour. The bench waits for them to finish.
+
+`node bench/surface.mjs links` checks it in the real app. With `BENCH_SSH_HOST` set it checks an SSH session too, and `BENCH_SSH_CONFIG` can point it at a throwaway `sshd` on loopback (see [bench/README.md](../bench/README.md)).
