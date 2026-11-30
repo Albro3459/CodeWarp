@@ -237,15 +237,17 @@ function deploy() {
   if (remoteTag !== null && remoteTag !== record.commit) fail(`origin's ${tag} points at ${remoteTag}`);
   if (remoteTag === null) run("git", ["push", "origin", `refs/tags/${tag}`], { cwd: root });
 
-  const lookup = spawnSync("gh", ["release", "view", tag, "--repo", REPO, "--json", "isDraft,assets"], {
-    cwd: root,
-    encoding: "utf8",
-  });
-  // A failed lookup isn't proof there's no release: creating then could leave a second draft
-  if (lookup.status !== 0 && !/release not found/i.test(lookup.stderr)) {
-    fail(`couldn't look up the ${tag} GitHub release: ${lookup.stderr.trim()}`);
-  }
-  if (lookup.status !== 0) {
+  // GitHub's full release list includes drafts. A failed listing throws here, since creating a
+  // release without proof there's none could leave a second draft for the tag
+  const releases = read("gh", [
+    "api", "--paginate", `repos/${REPO}/releases`,
+    "--jq", `.[] | select(.tag_name == "${tag}") | {draft, assets: [.assets[] | {name, state}]} | tojson`,
+  ])
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+  if (releases.length > 1) fail(`${REPO} has ${releases.length} releases for ${tag}. Delete the extra drafts`);
+  if (releases.length === 0) {
     run(
       "gh",
       ["release", "create", tag, archive, sums, "--repo", REPO, "--title", tag, "--generate-notes", "--verify-tag", "--latest"],
@@ -254,7 +256,7 @@ function deploy() {
   } else {
     // An earlier attempt's release, maybe still a draft, must hold this build's exact files, or
     // the launcher's checksum check fails
-    const release = JSON.parse(lookup.stdout);
+    const [release] = releases;
     const uploaded = new Set(release.assets.filter((asset) => asset.state === "uploaded").map((asset) => asset.name));
     // Check every finished file first, so a mismatch stops before anything is added
     const download = fs.mkdtempSync(path.join(os.tmpdir(), "t3-code-warp-deploy-"));
@@ -276,7 +278,7 @@ function deploy() {
     }
     const missing = [archive, sums].filter((file) => !uploaded.has(path.basename(file)));
     if (missing.length > 0) run("gh", ["release", "upload", tag, ...missing, "--repo", REPO], { cwd: root });
-    if (release.isDraft) run("gh", ["release", "edit", tag, "--repo", REPO, "--draft=false", "--latest"], { cwd: root });
+    if (release.draft) run("gh", ["release", "edit", tag, "--repo", REPO, "--draft=false", "--latest"], { cwd: root });
   }
   if (read("gh", ["release", "view", tag, "--repo", REPO, "--json", "isDraft", "--jq", ".isDraft"]) !== "false") {
     fail(`the ${tag} GitHub release is still a draft`);
