@@ -520,7 +520,14 @@ async function startServer({
 
   const staticHttp = http.createServer((req, res) => {
     lastActivity = Date.now();
-    const pathname = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+    // Parsing a request target like `//` throws, and a throw here ends the daemon with its shells
+    let pathname;
+    try {
+      pathname = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+    } catch {
+      res.writeHead(400).end();
+      return;
+    }
     let file;
     if (pathname === '/') {
       file = HOST_PAGE;
@@ -633,7 +640,8 @@ if (require.main === module) {
   }
   startServer({
     bundleDir,
-    token: process.env.WARP_PANEL_TOKEN,
+    // Without a token, any web page could frame the page and drive its shells
+    token: process.env.WARP_PANEL_TOKEN || crypto.randomBytes(32).toString('hex'),
     ptyPort: Number(process.env.PTY_PORT || 3030),
     staticPort: Number(process.env.STATIC_PORT || 8080),
   }).then(({ pageUrl, ptyUrl }) => {
