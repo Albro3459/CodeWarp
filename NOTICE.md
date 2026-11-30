@@ -17,6 +17,8 @@ Changes this project makes inside a folder are under that folder's license. Copy
 
 A release build contains code from all three folders, so it is distributed under AGPL-3.0-only as a whole. The MIT parts keep their own notices: in a release archive, T3 Code's license is `LICENSE-T3CODE`, and `warp/LICENSE-MIT` covers only the `warpui_core` and `warpui` crates. Each release is built from the tag of the same name in this repository, and that tag is its complete source.
 
+The `@albro3459/t3-code-warp` npm package is only a launcher, made of T3 Code's MIT code, and carries T3 Code's license. The release archive it downloads is the AGPL build above.
+
 T3 Code's web client lists its own third-party notices. Warp's fallback fonts ship with their licenses beside them: `OFL.txt` (SIL Open Font License 1.1) for the Noto fonts and `hack-nerd-font/LICENSE.md` for Hack Nerd Font.
 
-Section 13 of the AGPL applies when you change this project and let other people use it over a network: you must offer them the source of your version.
+Section 13 of the AGPL applies when you change this project and let other people use it over a network: you must offer them the source of your version. A release offers its own with the Source link next to the version in Settings.

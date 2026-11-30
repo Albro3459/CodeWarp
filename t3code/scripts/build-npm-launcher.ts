@@ -37,9 +37,9 @@ export function npmLauncherPackageManifest(version: string, databaseMigration: n
     name: CLI_NPM_PACKAGE_NAME,
     version,
     description:
-      "T3 Code with Warp's terminal, unofficial. Downloads the self-contained executable from the GitHub Release.",
-    // The release archive it downloads holds Warp and panelwarp, which are AGPL
-    license: "AGPL-3.0-only",
+      "T3 Code with Warp's terminal, unofficial. Downloads the self-contained executable, AGPL-3.0, from the GitHub Release.",
+    // The launcher is T3 Code's MIT code. The archive it downloads is AGPL, as its NOTICE.md says
+    license: "MIT",
     repository: { type: "git", url: "https://github.com/Albro3459/t3-code-warp" },
     bin: { [CLI_NPM_BIN_NAME]: "./bin/t3.mjs" },
     files: ["bin", "dist"],
@@ -89,8 +89,12 @@ export const buildNpmLauncher = Effect.fn("buildNpmLauncher")(function* (input: 
   yield* fs.chmod(path.join(stageDir, "bin/t3.mjs"), 0o755);
   yield* fs.copyFile(path.join(sourceDir, "bin.mjs"), path.join(stageDir, "dist/bin.mjs"));
   const repoRoot = yield* path.fromFileUrl(new URL("../../", import.meta.url));
-  for (const file of ["README.md", "LICENSE", "NOTICE.md"]) {
-    yield* fs.copyFile(path.join(repoRoot, file), path.join(stageDir, file));
+  for (const [from, to] of [
+    ["t3code/LICENSE", "LICENSE"],
+    ["README.md", "README.md"],
+    ["NOTICE.md", "NOTICE.md"],
+  ] as const) {
+    yield* fs.copyFile(path.join(repoRoot, from), path.join(stageDir, to));
   }
 
   const packageDir = path.join(input.outputDir, NPM_LAUNCHER_PACKAGE_NAME);
@@ -99,10 +103,24 @@ export const buildNpmLauncher = Effect.fn("buildNpmLauncher")(function* (input: 
   const tar = (yield* HostProcess.Platform) === "win32" ? windowsSystemTar() : "tar";
   // npm tarballs root everything under `package/`.
   const child = yield* spawner.spawn(
-    ChildProcess.make(tar, ["-czf", tarball, "-C", scratch, "package"], {
-      stdout: "inherit",
-      stderr: "inherit",
-    }),
+    ChildProcess.make(
+      tar,
+      [
+        // t3-code-warp: no builder's user names or macOS file metadata in the entries
+        ...((yield* HostProcess.Platform) === "darwin"
+          ? ["--numeric-owner", "--no-mac-metadata", "--no-xattrs"]
+          : []),
+        "-czf",
+        tarball,
+        "-C",
+        scratch,
+        "package",
+      ],
+      {
+        stdout: "inherit",
+        stderr: "inherit",
+      },
+    ),
   );
   const exitCode = Number(yield* child.exitCode);
   if (exitCode !== 0) {

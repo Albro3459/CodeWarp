@@ -2,27 +2,31 @@
 // Builds and publishes a t3-code-warp release: a macOS arm64 archive on GitHub, and the npm
 // launcher that downloads it. The version is package.json's, T3 Code's version plus -warp.N.
 //   version  bumps -warp.N, or starts at -warp.1 after a T3 Code import
-//   build    builds and smoke-tests everything into release/<version>/. --allow-dirty builds
-//            uncommitted changes for testing, and deploy refuses that build
-//   deploy   tags HEAD, pushes the tag, creates the GitHub release, then publishes to npm
+//   build    builds and smoke-tests everything into release/<version>/, from a fresh worktree of
+//            HEAD. --allow-dirty builds this checkout as it is, for testing, and deploy refuses it
+//   deploy   tags the built commit, pushes the tag, creates the GitHub release, then publishes to
+//            npm. A deploy that failed partway can run again: it checks and skips finished steps
 import { execFileSync, spawnSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 const REPO = "Albro3459/t3-code-warp";
+const NPM_PACKAGE = "@albro3459/t3-code-warp";
 // sysinfo in T3's resource monitor needs a newer Rust than the one Warp pins
 const RESOURCE_MONITOR_TOOLCHAIN = "1.95.0";
 
 const root = path.resolve(import.meta.dirname, "..");
-const t3 = path.join(root, "t3code");
 const packagePath = path.join(root, "package.json");
 const manifest = JSON.parse(fs.readFileSync(packagePath, "utf8"));
 const { version } = manifest;
 const tag = `v${version}`;
 const out = path.join(root, "release", version);
-const archive = `t3-${version}-darwin-arm64.tar.gz`;
+const archive = path.join(out, `t3-${version}-darwin-arm64.tar.gz`);
+const sums = path.join(out, "SHA256SUMS");
 const launcher = path.join(out, "npm", "t3-code-warp.tgz");
-const buildCommitFile = path.join(out, "BUILD_COMMIT");
+const buildFile = path.join(out, "BUILD.json");
 
 function fail(message) {
   console.error(`release: ${message}`);
@@ -38,17 +42,50 @@ function run(command, args, options = {}) {
 const read = (command, args, options = {}) =>
   execFileSync(command, args, { encoding: "utf8", cwd: root, ...options }).trim();
 
+/** The command's trimmed output, or null when it fails */
+function tryRead(command, args) {
+  const result = spawnSync(command, args, { cwd: root, encoding: "utf8" });
+  return result.status === 0 ? result.stdout.trim() : null;
+}
+
 const succeeds = (command, args) =>
   spawnSync(command, args, { cwd: root, stdio: "ignore" }).status === 0;
 
 const isDirty = () => read("git", ["status", "--porcelain"]) !== "";
 
+const fileHash = (file, algorithm, encoding = "hex") =>
+  crypto.createHash(algorithm).update(fs.readFileSync(file)).digest(encoding);
+
 function bumpVersion() {
-  const base = JSON.parse(fs.readFileSync(path.join(t3, "apps/server/package.json"), "utf8")).version;
-  const build = version.startsWith(`${base}-warp.`) ? Number(version.slice(base.length + 6)) : 0;
-  const next = `${base}-warp.${Number.isInteger(build) ? build + 1 : 1}`;
+  const t3Version = JSON.parse(
+    fs.readFileSync(path.join(root, "t3code/apps/server/package.json"), "utf8"),
+  ).version;
+  const build = version.startsWith(`${t3Version}-warp.`)
+    ? Number(version.slice(t3Version.length + 6))
+    : 0;
+  const next = `${t3Version}-warp.${Number.isInteger(build) ? build + 1 : 1}`;
   fs.writeFileSync(packagePath, `${JSON.stringify({ ...manifest, version: next }, null, 2)}\n`);
   console.log(`${version} -> ${next}`);
+}
+
+/** Files under the release that mention this machine's home folder or user, which must stay private */
+function findPersonalDetails() {
+  const scan = fs.mkdtempSync(path.join(os.tmpdir(), "t3-code-warp-scan-"));
+  try {
+    run("tar", ["-xzf", archive, "-C", scan]);
+    run("tar", ["-xzf", launcher, "-C", scan]);
+    const found = spawnSync("grep", ["-rlF", os.homedir(), scan], { encoding: "utf8" });
+    const files = found.stdout.trim().split("\n").filter(Boolean);
+    const { username } = os.userInfo();
+    for (const file of [archive, launcher]) {
+      if (read("tar", ["-tzvf", file]).split("\n").some((line) => line.split(/\s+/).includes(username))) {
+        files.push(`${path.basename(file)} (owner names in its entries)`);
+      }
+    }
+    return files.map((file) => file.replace(`${scan}/`, ""));
+  } finally {
+    fs.rmSync(scan, { recursive: true, force: true });
+  }
 }
 
 function build(allowDirty) {
@@ -57,14 +94,23 @@ function build(allowDirty) {
     fail(`T3 Code builds with Node ${nodeVersion}. Run: fnm exec --using ${nodeVersion} npm run build:release`);
   }
   if (!allowDirty && isDirty()) fail("commit or stash changes first, or pass --allow-dirty to test");
-  // Env files can hold T3 Connect keys or dev origins, which a build bakes in
-  const envFiles = [".env", ".env.local", "apps/web/.env", "apps/web/.env.local"]
-    .map((file) => path.join(t3, file))
-    .filter((file) => fs.existsSync(file));
-  if (envFiles.length > 0) fail(`move these aside for the build: ${envFiles.join(", ")}`);
   if (!succeeds("cargo", [`+${RESOURCE_MONITOR_TOOLCHAIN}`, "--version"])) {
     fail(`install Rust ${RESOURCE_MONITOR_TOOLCHAIN}: rustup toolchain install ${RESOURCE_MONITOR_TOOLCHAIN} --profile minimal`);
   }
+  const commit = read("git", ["rev-parse", "HEAD"]);
+
+  // A clean build comes from a fresh worktree of HEAD at a neutral path: edits made during the
+  // build can't reach it, ignored files like .env.local aren't there, and the binaries don't
+  // carry this checkout's path
+  const src = allowDirty ? root : fs.mkdtempSync(path.join(os.tmpdir(), "t3-code-warp-build-"));
+  // Env files can hold T3 Connect keys or dev origins, which a build bakes in
+  const envFiles = ["t3code", "t3code/apps/web", "t3code/apps/server"].flatMap((dir) =>
+    fs
+      .readdirSync(path.join(src, dir))
+      .filter((name) => name.startsWith(".env") && name !== ".env.example")
+      .map((name) => path.join(src, dir, name)),
+  );
+  if (allowDirty && envFiles.length > 0) fail(`move these aside for the build: ${envFiles.join(", ")}`);
 
   // Files in the archive are readable by everyone, as in upstream's CI builds, whatever this shell uses
   process.umask(0o022);
@@ -73,16 +119,46 @@ function build(allowDirty) {
     Object.entries(process.env).filter(([key]) => !/^(T3CODE_|VITE_|EXPO_PUBLIC_)/.test(key)),
   );
   env.APP_VERSION = version;
+  // No ._ files for macOS metadata in the archives
+  env.COPYFILE_DISABLE = "1";
 
   fs.rmSync(out, { recursive: true, force: true });
   fs.mkdirSync(out, { recursive: true });
+  if (!allowDirty) run("git", ["worktree", "add", "--detach", src, commit], { cwd: root });
+  try {
+    buildFrom(src, env);
+  } finally {
+    if (!allowDirty) run("git", ["worktree", "remove", "--force", src], { cwd: root });
+  }
+
+  const personal = findPersonalDetails();
+  if (personal.length > 0) {
+    const list = personal.map((file) => `  ${file}`).join("\n");
+    if (!allowDirty) fail(`the release names this machine's user or home folder in:\n${list}`);
+    console.warn(`\nThis test build names this machine's user or home folder in:\n${list}`);
+  }
+  const record = {
+    version,
+    commit,
+    deployable: !allowDirty,
+    archiveSha256: fileHash(archive, "sha256"),
+    launcherSha256: fileHash(launcher, "sha256"),
+  };
+  fs.writeFileSync(buildFile, `${JSON.stringify(record, null, 2)}\n`);
+  console.log(`\nBuilt ${version} from ${commit}${allowDirty ? " with uncommitted changes" : ""} into ${out}`);
+}
+
+function buildFrom(src, env) {
+  const t3 = path.join(src, "t3code");
   const warpBundle = path.join(out, "warp-bundle");
-  run(path.join(root, "panelwarp/scripts/build-warp.sh"), ["--release", "--t3", warpBundle], {
-    cwd: root,
+  run(path.join(src, "panelwarp/scripts/build-warp.sh"), ["--release", "--t3", warpBundle], {
+    cwd: src,
     env: {
       ...env,
-      WARP_SRC: path.join(root, "warp"),
+      WARP_SRC: path.join(src, "warp"),
+      // This checkout's build cache, which a fresh worktree reuses for its dependencies
       WARP_TARGET_DIR: path.join(root, "warp/target"),
+      T3_SRC: t3,
       LOG: path.join(out, "warp-build.log"),
     },
   });
@@ -91,11 +167,12 @@ function build(allowDirty) {
   run("vp", ["run", "--filter", "t3", "build"], { cwd: t3, env });
   run("node", ["scripts/apply-web-brand-assets.ts", "production", "apps/server/dist/client"], { cwd: t3, env });
 
-  const monitorManifest = path.join(t3, "native/resource-monitor/Cargo.toml");
-  run("cargo", [`+${RESOURCE_MONITOR_TOOLCHAIN}`, "build", "--locked", "--release", "--manifest-path", monitorManifest], {
-    cwd: t3,
-    env,
-  });
+  run(
+    "cargo",
+    [`+${RESOURCE_MONITOR_TOOLCHAIN}`, "build", "--locked", "--release", "--manifest-path", "native/resource-monitor/Cargo.toml"],
+    // Its panic messages name dependency sources under ~/.cargo
+    { cwd: t3, env: { ...env, RUSTFLAGS: `--remap-path-prefix=${os.homedir()}=~` } },
+  );
   const monitorDir = path.join(out, "resource-monitor");
   fs.mkdirSync(path.join(monitorDir, "darwin-arm64"), { recursive: true });
   fs.copyFileSync(
@@ -114,56 +191,66 @@ function build(allowDirty) {
       "--output-dir", out,
       "--resource-monitor-dir", monitorDir,
       "--warp-bundle-dir", warpBundle,
-      "--panelwarp-dir", path.join(root, "panelwarp"),
+      "--panelwarp-dir", path.join(src, "panelwarp"),
     ],
     { cwd: t3, env },
   );
-  run("node", ["scripts/smoke-cli-archive.ts", "--archive", path.join(out, archive), "--expect-version", version], {
-    cwd: t3,
-    env,
-  });
-  fs.writeFileSync(path.join(out, "SHA256SUMS"), `${read("shasum", ["-a", "256", archive], { cwd: out })}\n`);
+  run("node", ["scripts/smoke-cli-archive.ts", "--archive", archive, "--expect-version", version], { cwd: t3, env });
+  fs.writeFileSync(sums, `${fileHash(archive, "sha256")}  ${path.basename(archive)}\n`);
   run("node", ["scripts/build-npm-launcher.ts", "--version", version, "--output-dir", path.join(out, "npm")], {
     cwd: t3,
     env,
   });
-
-  const commit = read("git", ["rev-parse", "HEAD"]);
-  fs.writeFileSync(buildCommitFile, `${commit}${isDirty() ? "-dirty" : ""}\n`);
-  console.log(`\nBuilt ${version} from ${commit} into ${out}`);
 }
 
 function deploy() {
-  if (!fs.existsSync(buildCommitFile)) fail(`no build for ${version}. Run npm run build:release first`);
-  const built = fs.readFileSync(buildCommitFile, "utf8").trim();
-  const head = read("git", ["rev-parse", "HEAD"]);
-  if (built !== head || isDirty()) {
-    fail(`release/${version} was built from ${built}, not a clean ${head}. Rebuild it`);
+  if (!fs.existsSync(buildFile)) fail(`no build for ${version}. Run npm run build:release first`);
+  const record = JSON.parse(fs.readFileSync(buildFile, "utf8"));
+  if (!record.deployable) fail(`release/${version} is a test build with uncommitted changes. Rebuild it`);
+  if (
+    fileHash(archive, "sha256") !== record.archiveSha256 ||
+    fileHash(launcher, "sha256") !== record.launcherSha256 ||
+    fs.readFileSync(sums, "utf8") !== `${record.archiveSha256}  ${path.basename(archive)}\n`
+  ) {
+    fail(`release/${version} changed since it was built. Rebuild it`);
   }
-  if (succeeds("git", ["rev-parse", "--verify", "--quiet", `refs/tags/${tag}`])) fail(`${tag} already exists`);
   if (!succeeds("gh", ["auth", "status"])) fail("log in with gh auth login");
   if (!succeeds("npm", ["whoami"])) fail("log in with npm login");
 
   // The tag is the release's source, which the AGPL requires us to offer
-  run("git", ["tag", tag], { cwd: root });
-  run("git", ["push", "origin", tag], { cwd: root });
-  run(
-    "gh",
-    [
-      "release", "create", tag,
-      path.join(out, archive),
-      path.join(out, "SHA256SUMS"),
-      "--repo", REPO,
-      "--title", tag,
-      "--generate-notes",
-      "--verify-tag",
-      "--latest",
-    ],
-    { cwd: root },
-  );
-  // npm needs a tag for a prerelease version, and the launcher needs the GitHub release to exist
-  run("npm", ["publish", launcher, "--access", "public", "--tag", "latest"], { cwd: root });
-  console.log(`\nPublished ${version}. Try it with: npx @albro3459/t3-code-warp@${version} --version`);
+  const localTag = tryRead("git", ["rev-parse", "--verify", "--quiet", `refs/tags/${tag}^{commit}`]);
+  if (localTag !== null && localTag !== record.commit) fail(`${tag} already points at ${localTag}`);
+  if (localTag === null) run("git", ["tag", tag, record.commit], { cwd: root });
+  const remoteTag = read("git", ["ls-remote", "origin", `refs/tags/${tag}`]).split(/\s+/)[0] || null;
+  if (remoteTag !== null && remoteTag !== record.commit) fail(`origin's ${tag} points at ${remoteTag}`);
+  if (remoteTag === null) run("git", ["push", "origin", `refs/tags/${tag}`], { cwd: root });
+
+  const assets = tryRead("gh", ["release", "view", tag, "--repo", REPO, "--json", "assets", "--jq", ".assets[].name"]);
+  if (assets === null) {
+    run(
+      "gh",
+      ["release", "create", tag, archive, sums, "--repo", REPO, "--title", tag, "--generate-notes", "--verify-tag", "--latest"],
+      { cwd: root },
+    );
+  } else {
+    // A release from an earlier attempt must hold this build, or the launcher's checksum check fails
+    const publishedSums = tryRead("gh", ["release", "download", tag, "--repo", REPO, "--pattern", "SHA256SUMS", "--output", "-"]);
+    if (publishedSums !== null && `${publishedSums}\n` !== fs.readFileSync(sums, "utf8")) {
+      fail(`the ${tag} GitHub release holds a different build. Delete it or bump the version`);
+    }
+    const missing = [archive, sums].filter((file) => !assets.split("\n").includes(path.basename(file)));
+    if (missing.length > 0) run("gh", ["release", "upload", tag, ...missing, "--repo", REPO], { cwd: root });
+  }
+
+  const published = tryRead("npm", ["view", `${NPM_PACKAGE}@${version}`, "dist.integrity"]);
+  const integrity = `sha512-${fileHash(launcher, "sha512", "base64")}`;
+  if (published === null || published === "") {
+    // npm needs a tag for a prerelease version, and the launcher needs the GitHub release to exist
+    run("npm", ["publish", launcher, "--access", "public", "--tag", "latest"], { cwd: root });
+  } else if (published !== integrity) {
+    fail(`${NPM_PACKAGE}@${version} is already on npm with different contents. Bump the version`);
+  }
+  console.log(`\nPublished ${version}. Try it with: npx ${NPM_PACKAGE}@${version} --version`);
 }
 
 const [command, ...flags] = process.argv.slice(2);

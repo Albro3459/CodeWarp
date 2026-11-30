@@ -788,6 +788,10 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
     yield* runCommand(
       ChildProcess.make("tar", [
         ...(input.platform === "linux" ? ["--hard-dereference"] : []),
+        // t3-code-warp: no builder's user names or macOS file metadata in the entries
+        ...(input.platform === "mac"
+          ? ["--numeric-owner", "--no-mac-metadata", "--no-xattrs"]
+          : []),
         "-czf",
         archivePath,
         "-C",
