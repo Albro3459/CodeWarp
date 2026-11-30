@@ -51,19 +51,19 @@ describe("relativeFilePath", () => {
 });
 
 describe("fileBreadcrumbs", () => {
-  it("runs from the filesystem root to the path", () => {
+  it("runs from the filesystem root to the path, which may be a file", () => {
     expect(fileBreadcrumbs("/tmp/t3-cleanup/report.md")).toEqual([
-      { label: "/", path: "/" },
-      { label: "tmp", path: "/tmp" },
-      { label: "t3-cleanup", path: "/tmp/t3-cleanup" },
+      { label: "/", path: "/", isFolder: true },
+      { label: "tmp", path: "/tmp", isFolder: true },
+      { label: "t3-cleanup", path: "/tmp/t3-cleanup", isFolder: true },
       { label: "report.md", path: "/tmp/t3-cleanup/report.md" },
     ]);
-    expect(fileBreadcrumbs("/")).toEqual([{ label: "/", path: "/" }]);
+    expect(fileBreadcrumbs("/")).toEqual([{ label: "/", path: "/", isFolder: true }]);
   });
 
   it("names an SSH host at its root", () => {
     expect(fileBreadcrumbs("/etc", "ubuntu@test-host")).toEqual([
-      { label: "ubuntu@test-host:/", path: "/" },
+      { label: "ubuntu@test-host:/", path: "/", isFolder: true },
       { label: "etc", path: "/etc" },
     ]);
   });

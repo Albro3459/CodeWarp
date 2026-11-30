@@ -172,7 +172,15 @@ interface FilePreviewPanelProps {
   revealLine: number | null;
   revealRequestId: number;
   onOpenFile: (file: FileRef) => void;
-  onNavigateFolder: (folder: FileRef, folderTrail: string, keepSource: boolean) => void;
+  /** Moves the tab, or opens beside it with `keepSource`. A path not known as a folder reads first */
+  onNavigate: (
+    target: FileRef,
+    options: {
+      readonly isFolder: boolean;
+      readonly folderTrail: string;
+      readonly keepSource: boolean;
+    },
+  ) => void;
   onSearchInFolder: (folder: FileRef) => void;
   /** Keeps the live session's label on the tab */
   onHostLabel: (label: string) => void;
@@ -1203,7 +1211,7 @@ export default function FilePreviewPanel({
   revealLine,
   revealRequestId,
   onOpenFile,
-  onNavigateFolder,
+  onNavigate,
   onSearchInFolder,
   onOpenHostFolder,
   onReopenOnHost,
@@ -1453,12 +1461,15 @@ export default function FilePreviewPanel({
     previewAvailable &&
     isBrowserPreviewFile(previewPath);
   // Navigating up preserves the file tab and keeps the trail to find the way back down
-  const navigateToFolder = (folderPath: string) => {
+  const navigateTo = (path: string, isTargetFolder: boolean) => {
     if (!fileRef) return;
-    onNavigateFolder(
-      { host: fileRef.host, path: folderPath },
-      retainedBreadcrumbTrail(breadcrumbTrail ?? undefined, folderPath),
-      !isFolder,
+    onNavigate(
+      { host: fileRef.host, path },
+      {
+        isFolder: isTargetFolder,
+        folderTrail: retainedBreadcrumbTrail(breadcrumbTrail ?? undefined, path),
+        keepSource: !isFolder,
+      },
     );
   };
   const explorerParent = explorerRoot === null ? null : parentFilePath(explorerRoot.path);
@@ -1579,7 +1590,7 @@ export default function FilePreviewPanel({
                 environmentId={environmentId}
                 host={fileRef.host}
                 hostLabel={hostLabel}
-                onNavigateFolder={navigateToFolder}
+                onNavigate={navigateTo}
                 onOpenFile={onOpenFile}
                 path={fileRef.path}
                 trail={breadcrumbTrail}
@@ -1889,12 +1900,15 @@ export default function FilePreviewPanel({
                 onOpenFile={onOpenFile}
                 {...(explorerParent === null
                   ? {}
-                  : { onNavigateUp: () => navigateToFolder(explorerParent) })}
+                  : { onNavigateUp: () => navigateTo(explorerParent, true) })}
                 onSearchInFolder={onSearchInFolder}
                 answersPanelFind={!previewPath}
                 workspaceMutationId={insideWorkspace || isFolder || isSsh ? readRevision : null}
                 hostLabel={hostLabel}
                 {...(isFolder ? { onReopenOnHost: reopenOnHost } : {})}
+                {...(knownFolder
+                  ? { onRetryMissingRoot: () => navigateTo(explorerRoot.path, false) }
+                  : {})}
                 {...(previewPath && !isMedia && !isPdf
                   ? {
                       onRefreshSelectedFile: () => {

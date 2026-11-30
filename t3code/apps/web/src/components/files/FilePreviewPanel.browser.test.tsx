@@ -255,7 +255,7 @@ function filePreview(
       revealLine={null}
       revealRequestId={0}
       onOpenFile={vi.fn()}
-      onNavigateFolder={vi.fn()}
+      onNavigate={vi.fn()}
       onSearchInFolder={vi.fn()}
       onOpenHostFolder={vi.fn()}
       onHostLabel={ssh?.onHostLabel ?? vi.fn()}

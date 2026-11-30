@@ -68,6 +68,8 @@ interface FileBrowserPanelProps {
   hostLabel?: string | undefined;
   /** Offered once the SSH session ends, when the tree is the tab's contents */
   onReopenOnHost?: ((host: FileHost) => void) | undefined;
+  /** Retry after the root's listing found nothing, as when a folder tab's path is a file */
+  onRetryMissingRoot?: (() => void) | undefined;
   answersPanelFind?: boolean;
 }
 
@@ -175,6 +177,7 @@ export default function FileBrowserPanel({
   workspaceMutationId,
   hostLabel,
   onReopenOnHost,
+  onRetryMissingRoot,
   answersPanelFind = false,
 }: FileBrowserPanelProps) {
   const gt = useGT();
@@ -194,6 +197,7 @@ export default function FileBrowserPanel({
     refresh,
     ready,
     error,
+    rootMissing,
     isPending,
     loadingDirectories,
     hostEnded,
@@ -592,6 +596,24 @@ export default function FileBrowserPanel({
       // Capture dragstart before the tree selects the row so selection sees the drag flag.
       onDragStartCapture={(event) => dragMention.handleDragStart(event.nativeEvent)}
       onDragEnd={() => dragMention.handleDragEnd((path) => model.getItem(path)?.deselect())}
+      // Pierre reports no change for a click on the selected row, so this opens its file before
+      // Pierre sees the click. A folder tab selects the file it was walked up from
+      onClickCapture={(event) => {
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        if (dragMention.isDragInProgress()) return;
+        const path = event.nativeEvent
+          .composedPath()
+          .find(
+            (node): node is Element =>
+              node instanceof Element && node.matches('[role="treeitem"][data-item-path]'),
+          )
+          ?.getAttribute("data-item-path");
+        if (!path || entryKindsRef.current.get(path) !== "file") return;
+        const selectedPaths = model.getSelectedPaths();
+        if (selectedPaths.length !== 1 || selectedPaths[0] !== path) return;
+        treeSelectionPathRef.current = path;
+        onOpenFile(panelRef(path));
+      }}
       onWheel={stopFollowingReveal}
       onPointerDown={stopFollowingReveal}
       onTouchStart={stopFollowingReveal}
@@ -659,7 +681,10 @@ export default function FileBrowserPanel({
       ) : error || pathSearch.error ? (
         <button
           type="button"
-          onClick={handleRefresh}
+          onClick={() => {
+            if (rootMissing) onRetryMissingRoot?.();
+            handleRefresh();
+          }}
           className="p-4 text-left text-xs leading-relaxed text-destructive"
         >
           {gt("{error} Click to retry.", { error: error ?? pathSearch.error })}

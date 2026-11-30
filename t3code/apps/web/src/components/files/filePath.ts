@@ -40,18 +40,24 @@ export function relativeFilePath(path: string, folder: string): string | null {
 export interface FileBreadcrumb {
   label: string;
   path: string;
+  /** Known to be a folder. The last crumb can be a file, like the one a folder tab's trail ends at */
+  isFolder?: true;
 }
 
-/** Every folder from `/` down to `path`. `/` on an SSH host shows `user@hostname:/` */
+/** Every crumb from `/` down to `path`. `/` on an SSH host shows `user@hostname:/` */
 export function fileBreadcrumbs(path: string, hostLabel?: string): FileBreadcrumb[] {
   const crumbs: FileBreadcrumb[] = [
-    { label: hostLabel === undefined ? "/" : `${hostLabel}:/`, path: "/" },
+    { label: hostLabel === undefined ? "/" : `${hostLabel}:/`, path: "/", isFolder: true },
   ];
+  const parts = path.split("/").filter((part) => part !== "");
   let current = "/";
-  for (const part of path.split("/")) {
-    if (part === "") continue;
+  for (const [index, part] of parts.entries()) {
     current = joinFilePath(current, part);
-    crumbs.push({ label: part, path: current });
+    crumbs.push(
+      index < parts.length - 1
+        ? { label: part, path: current, isFolder: true }
+        : { label: part, path: current },
+    );
   }
   return crumbs;
 }
