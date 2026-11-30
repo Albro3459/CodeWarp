@@ -32,10 +32,10 @@
 // recorded output (shellRecorder.js), then "adopted".
 // Warp writes its own shell bootstrap over the socket, so we only spawn the shell (see shellLaunch).
 //
-// Auth: with a token (the VS Code extension always passes one), every PTY connection must carry
-// ?token=<token>. Without one (`node server.js <bundle>` for local dev), connections are only
-// accepted from the dev page's own origin, since browsers let any website open WebSockets to
-// localhost.
+// Auth: with a token (T3, the VS Code extension and `node server.js <bundle>` always have one),
+// every PTY connection must carry ?token=<token>. A direct startServer call without one only
+// accepts connections from the dev page's own origin, since browsers let any website open
+// WebSockets to localhost.
 //
 // The static server serves Warp's web bundle (mirroring warp's crates/serve-wasm routes) plus
 // media/host.html as the page. It holds no secrets: the token only ever travels in the page URL's
@@ -46,6 +46,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const zlib = require('zlib');
+const { pipeline } = require('stream');
 const { execFile } = require('child_process');
 const { WebSocket, WebSocketServer } = require('ws');
 // node-pty is native code: loaded only in the PTY host (on the first spawn), never in VS Code's
@@ -393,7 +394,9 @@ async function startServer({
   };
 
   const ptyHttp = http.createServer((req, res) => {
-    if (new URL(req.url, 'http://localhost').pathname !== '/transfer') {
+    // A request target like `//` doesn't parse, and a throw here ends the daemon with its shells
+    const target = URL.canParse(req.url, 'http://localhost') ? new URL(req.url, 'http://localhost') : null;
+    if (target?.pathname !== '/transfer') {
       res.writeHead(404).end();
       return;
     }
@@ -994,7 +997,15 @@ async function startServer({
 
   const staticHttp = http.createServer((req, res) => {
     lastActivity = Date.now();
-    const pathname = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+    let pathname = null;
+    try {
+      pathname = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+    } catch {}
+    // A target that doesn't parse, or a NUL byte fs would throw on, would end the daemon's shells
+    if (pathname === null || pathname.includes('\0')) {
+      res.writeHead(400).end();
+      return;
+    }
     let file;
     if (pathname === '/') {
       file = HOST_PAGE;
@@ -1037,20 +1048,22 @@ async function startServer({
         res.writeHead(304, headers).end();
         return;
       }
-      const stream = fs.createReadStream(served.file);
+      // A file gone since the stat, or a bad .br, ends this response instead of the daemon
+      const send = (...transforms) =>
+        pipeline(fs.createReadStream(served.file), ...transforms, res, () => {});
       if (!served.brotli) {
         res.writeHead(200, { ...headers, 'Content-Length': stat.size });
-        stream.pipe(res);
+        send();
         return;
       }
       const size = decodedSize(served.file);
       if (size) headers['X-Decoded-Length'] = size;
       if (/\bbr\b/.test(req.headers['accept-encoding'] || '')) {
         res.writeHead(200, { ...headers, 'Content-Encoding': 'br', 'Content-Length': stat.size });
-        stream.pipe(res);
+        send();
       } else {
         res.writeHead(200, size ? { ...headers, 'Content-Length': size } : headers);
-        stream.pipe(zlib.createBrotliDecompress()).pipe(res);
+        send(zlib.createBrotliDecompress());
       }
     });
   });
@@ -1116,7 +1129,8 @@ if (require.main === module) {
   }
   startServer({
     bundleDir,
-    token: process.env.WARP_PANEL_TOKEN,
+    // Without a token, any web page could frame the page and drive its shells
+    token: process.env.WARP_PANEL_TOKEN || crypto.randomBytes(32).toString('hex'),
     ptyPort: Number(process.env.PTY_PORT || 3030),
     staticPort: Number(process.env.STATIC_PORT || 8080),
   }).then(({ pageUrl, ptyUrl }) => {
