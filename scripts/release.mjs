@@ -68,20 +68,28 @@ function bumpVersion() {
   console.log(`${version} -> ${next}`);
 }
 
-/** Files under the release that mention this machine's home folder or user, which must stay private */
+/** Files under the release that mention this machine's home folder, user or hostname, which must stay private */
 function findPersonalDetails() {
   const scan = fs.mkdtempSync(path.join(os.tmpdir(), "t3-code-warp-scan-"));
   try {
     run("tar", ["-xzf", archive, "-C", scan]);
     run("tar", ["-xzf", launcher, "-C", scan]);
-    const found = spawnSync("grep", ["-rlF", os.homedir(), scan], { encoding: "utf8" });
+    // A Mac's hostname can carry its organization's domain, in any case. grep -i folds only ASCII,
+    // so the original spellings go in too
+    const identities = [os.homedir(), os.userInfo().username, os.hostname()];
+    const names = [...new Set([...identities, ...identities.map((name) => name.toLowerCase())])];
+    // A UTF-8 locale makes grep skip matches in files that aren't valid UTF-8
+    const found = spawnSync("grep", ["-rliF", ...names.flatMap((name) => ["-e", name]), scan], {
+      encoding: "utf8",
+      env: { ...process.env, LC_ALL: "C" },
+    });
     // grep exits 1 when nothing matches, and 2 when it couldn't read something
     if (found.status !== 0 && found.status !== 1) fail(`couldn't scan the release: ${found.stderr}`);
     const files = found.stdout.trim().split("\n").filter(Boolean);
-    const { username } = os.userInfo();
     for (const file of [archive, launcher]) {
-      if (read("tar", ["-tzvf", file]).split("\n").some((line) => line.split(/\s+/).includes(username))) {
-        files.push(`${path.basename(file)} (owner names in its entries)`);
+      const entries = read("tar", ["-tzvf", file]).toLowerCase().split("\n");
+      if (entries.some((line) => names.some((name) => line.includes(name)))) {
+        files.push(`${path.basename(file)} (owners, entry names or link targets)`);
       }
     }
     return files.map((file) => file.replace(`${scan}/`, ""));
@@ -139,8 +147,8 @@ function build(allowDirty) {
   const personal = findPersonalDetails();
   if (personal.length > 0) {
     const list = personal.map((file) => `  ${file}`).join("\n");
-    if (!allowDirty) fail(`the release names this machine's user or home folder in:\n${list}`);
-    console.warn(`\nThis test build names this machine's user or home folder in:\n${list}`);
+    if (!allowDirty) fail(`the release names this machine's user, home folder or hostname in:\n${list}`);
+    console.warn(`\nThis test build names this machine's user, home folder or hostname in:\n${list}`);
   }
   const record = {
     version,
