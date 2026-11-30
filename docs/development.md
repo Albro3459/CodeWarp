@@ -156,10 +156,6 @@ T3 starts panelwarp's PTY daemon on first use, and the daemon outlives dev serve
 
 Test against `~/.t3/dev`, never `~/.t3/userdata`.
 
-### A source build on real data
-
-[CodeLaunch](https://github.com/Albro3459/CodeLaunch) can run T3 on the real data in `~/.t3/userdata` from a separate checkout of this repo (`T3_WARP_REPO`), kept apart from the one you work in. That checkout needs steps 1 and 2, plus the web client built with `VITE_HTTP_URL= VITE_WS_URL= vp run --filter @t3tools/web build` in `t3code/`. A T3 update that adds database migrations upgrades the real database on its first run there, and the installed T3 may not open it after that.
-
 ## Releases
 
 A release is a macOS arm64 archive on GitHub, `t3-<version>-darwin-arm64.tar.gz`, and the `@albro3459/t3-code-warp` npm launcher that downloads it. The archive holds T3's single executable with Warp's bundle in `warp/` and panelwarp's PTY host in `panelwarp/`, which T3 finds beside the executable. The version in the root `package.json` is T3 Code's plus `-warp.N`, and the app reports it too.
@@ -177,6 +173,7 @@ npm run deploy
 - `-- --allow-dirty` builds this checkout as it is, for testing, and `deploy` refuses that build
 - `deploy` checks the files against `BUILD.json`, tags the built commit `v<version>` and pushes the tag, creates the GitHub release with the archive and `SHA256SUMS`, then publishes the launcher with `npm publish --tag latest`. npm needs the tag for a prerelease version. The launcher downloads from the release, so npm goes last. After a failure, run it again: it skips the steps that finished, once it has checked they match this build
 - The tag is the release's complete source, which the AGPL requires the project to offer
+- A release runs on the real data in `~/.t3`, through `npx` or [CodeLaunch](https://github.com/Albro3459/CodeLaunch)'s `T3_PACKAGE`. One whose T3 version adds database migrations upgrades that database on its first run, and an older T3 may not open it after that
 - `T3CODE_RELEASE_BASE_URL` points the launcher at another copy of the release files, such as a local folder served over HTTP
 
 ## Building and testing
