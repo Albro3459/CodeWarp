@@ -117,8 +117,8 @@ async function open(origin, route) {
 
 test('HTTP and upgrade proxy preserve Host, Origin and forwarded HTTPS headers', async (t) => {
   const { proxy } = await fixtureProxy(t);
-  const response = await fetch(`${proxy.origin}/fixture?query=1`, { headers: { origin: proxy.origin, 'x-forwarded-proto': 'https', 'x-forwarded-host': 'code.gocloudlaunch.com' } });
-  assert.deepEqual(await response.json(), { host: new URL(proxy.origin).host, origin: proxy.origin, forwardedProto: 'https', forwardedHost: 'code.gocloudlaunch.com', url: '/fixture?query=1' });
+  const response = await fetch(`${proxy.origin}/fixture?query=1`, { headers: { origin: proxy.origin, 'x-forwarded-proto': 'https', 'x-forwarded-host': 'code.example.com' } });
+  assert.deepEqual(await response.json(), { host: new URL(proxy.origin).host, origin: proxy.origin, forwardedProto: 'https', forwardedHost: 'code.example.com', url: '/fixture?query=1' });
   const { ws, greeting } = await open(proxy.origin, '/ws');
   assert.deepEqual(greeting, { path: '/ws', host: new URL(proxy.origin).host, origin: proxy.origin });
   const echoed = once(ws, 'message');
@@ -138,11 +138,11 @@ test('T3 request URL honors forwarded HTTPS without replacing the public Host', 
   const { fromWeb } = requireServer('effect/http/HttpServerRequest');
   const { requestUrl } = await import('../t3code/apps/server/src/requestUrl.ts');
   for (const [forwardedProto, expected] of [['https', 'https:'], ['http', 'http:']]) {
-    const request = fromWeb(new Request('http://code.gocloudlaunch.com/api/auth/session', { headers: { host: 'code.gocloudlaunch.com', 'x-forwarded-proto': forwardedProto } }));
+    const request = fromWeb(new Request('http://code.example.com/api/auth/session', { headers: { host: 'code.example.com', 'x-forwarded-proto': forwardedProto } }));
     const result = requestUrl(request);
     assert.equal(result._tag, 'Some');
     assert.equal(result.value.protocol, expected);
-    assert.equal(result.value.host, 'code.gocloudlaunch.com');
+    assert.equal(result.value.host, 'code.example.com');
   }
 });
 
