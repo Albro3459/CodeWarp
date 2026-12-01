@@ -646,37 +646,45 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
     return { baseDir, versionsDir, install };
   });
 
-  it.effect("removes only completed runtimes nothing references", () =>
+  it.effect("removes only completed Warp runtimes nothing references", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const { baseDir, versionsDir, install } = yield* setup([
-        "1.0.0",
-        "1.1.0",
-        "1.2.0",
-        "1.2.5",
-        "1.3.0",
-        "1.3.5",
-        "1.4.0",
-        "1.5.0",
-        "2.0.0",
-        "2.1.0",
+        "1.0.0-warp.1",
+        "1.1.0-warp.1",
+        "1.2.0-warp.1",
+        "1.2.5-warp.1",
+        "1.3.0-warp.1",
+        "1.3.5-warp.1",
+        "1.4.0-warp.1",
+        "1.5.0-warp.1",
+        "2.0.0-warp.1",
+        "2.1.0-warp.1",
       ]);
       // A downgrade another process installed but has not pointed anything at yet.
-      yield* install("0.5.0", "just now");
-      yield* install("1.0.1", "never");
+      yield* install("0.5.0-warp.1", "just now");
+      yield* install("1.0.1-warp.1", "never");
       yield* install(".staging-abc", "never");
+      yield* install(".pruned-0.8.0-warp.1");
       yield* install(".pruned-0.8.0");
+      yield* install("1.0.0");
       yield* install("other", "never");
-      yield* fs.symlink(path.join(versionsDir, "other"), path.join(versionsDir, "0.9.0"));
+      yield* fs.symlink(path.join(versionsDir, "other"), path.join(versionsDir, "0.9.0-warp.1"));
       const binDir = path.join(baseDir, "bin");
       const customBinDir = path.join(baseDir, "custom-bin");
       yield* fs.makeDirectory(binDir);
       yield* fs.makeDirectory(customBinDir);
       // Chained: the launcher reaches its runtime through a second link.
-      yield* fs.symlink(path.join(versionsDir, "1.2.0", "t3"), path.join(baseDir, "alias-t3"));
+      yield* fs.symlink(
+        path.join(versionsDir, "1.2.0-warp.1", "t3"),
+        path.join(baseDir, "alias-t3"),
+      );
       yield* fs.symlink(path.join(baseDir, "alias-t3"), path.join(binDir, "t3"));
-      yield* fs.symlink(path.join(versionsDir, "1.2.5", "t3"), path.join(customBinDir, "t3"));
+      yield* fs.symlink(
+        path.join(versionsDir, "1.2.5-warp.1", "t3"),
+        path.join(customBinDir, "t3"),
+      );
       yield* fs.writeFileString(
         path.join(baseDir, "runtime", "launchers"),
         `${path.join(customBinDir, "t3")}\n`,
@@ -685,45 +693,59 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
         path.join(baseDir, "runtime", "service-state.json"),
         JSON.stringify({
           protocol: SERVICE_LAUNCHER_PROTOCOL,
-          activeVersion: "1.4.0",
-          update: { id: "u", fromVersion: "1.4.0", targetVersion: "1.5.0", status: "rolled-back" },
+          activeVersion: "1.4.0-warp.1",
+          update: {
+            id: "u",
+            fromVersion: "1.4.0-warp.1",
+            targetVersion: "1.5.0-warp.1",
+            status: "rolled-back",
+          },
         }),
       );
 
       const removed = yield* prunePinnedRuntimes({
         baseDir,
-        keep: ["2.0.0"],
-        references: [`ExecStart=${path.join(versionsDir, "1.3.5", "t3")} __service-launcher`],
+        keep: ["2.0.0-warp.1"],
+        references: [
+          `ExecStart=${path.join(versionsDir, "1.3.5-warp.1", "t3")} __service-launcher`,
+        ],
       }).pipe(
         Effect.provideService(
           ProcessRunner.ProcessRunner,
-          lsofRunner(`p42\nftxt\nn${path.join(versionsDir, "1.3.0", "t3")}\n`),
+          lsofRunner(`p42\nftxt\nn${path.join(versionsDir, "1.3.0-warp.1", "t3")}\n`),
         ),
         Effect.provideService(HostProcess.Platform, "darwin"),
         Effect.provideService(HostProcess.Environment, { T3CODE_INSTALL_BIN_DIR: binDir }),
       );
 
-      // 1.2.0 is the default launcher, 1.2.5 a recorded one, 1.3.0 running, 1.3.5 in the unit,
-      // 1.4.0 active, 1.5.0 the rolled-back target, 2.0.0 the caller's, 0.5.0 just installed.
-      // Being newer than the caller's version does not keep 2.1.0.
-      assert.deepEqual(removed.toSorted(), ["0.8.0", "1.0.0", "1.1.0", "2.1.0"]);
+      // 1.2.0-warp.1 is the default launcher, 1.2.5-warp.1 a recorded one, 1.3.0-warp.1 running, 1.3.5-warp.1 in the unit,
+      // 1.4.0-warp.1 active, 1.5.0-warp.1 the rolled-back target, 2.0.0-warp.1 the caller's, 0.5.0-warp.1 just installed.
+      // Being newer than the caller's version does not keep 2.1.0-warp.1.
+      assert.deepEqual(removed.toSorted(), [
+        "0.8.0-warp.1",
+        "1.0.0-warp.1",
+        "1.1.0-warp.1",
+        "2.1.0-warp.1",
+      ]);
       // The launcher found on PATH is remembered for a service that cannot see it.
       assert.equal(
         yield* fs.readFileString(path.join(baseDir, "runtime", "launchers")),
         `${path.join(customBinDir, "t3")}\n\n${path.join(binDir, "t3")}\n`,
       );
       assert.deepEqual((yield* fs.readDirectory(versionsDir)).toSorted(), [
+        ".pruned-0.8.0",
         ".staging-abc",
-        "0.5.0",
-        "0.9.0",
-        "1.0.1",
-        "1.2.0",
-        "1.2.5",
-        "1.3.0",
-        "1.3.5",
-        "1.4.0",
-        "1.5.0",
-        "2.0.0",
+        "0.5.0-warp.1",
+        "0.9.0-warp.1",
+        "1.0.0",
+        "1.0.1-warp.1",
+        "1.2.0-warp.1",
+        "1.2.5-warp.1",
+        "1.3.0-warp.1",
+        "1.3.5-warp.1",
+        "1.4.0-warp.1",
+        "1.5.0-warp.1",
+        "2.0.0-warp.1",
         "other",
       ]);
     }),
@@ -747,11 +769,14 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const { baseDir, versionsDir } = yield* setup(["1.0.0", "1.1.0"]);
+      const { baseDir, versionsDir } = yield* setup(["1.0.0-warp.1", "1.1.0-warp.1"]);
       const binDir = path.join(baseDir, "bin");
       yield* fs.makeDirectory(binDir);
-      yield* fs.symlink(path.join(versionsDir, "1.1.0", "t3"), path.join(binDir, "t3"));
-      const ownDir = path.join(versionsDir, "1.0.0");
+      yield* fs.symlink(path.join(versionsDir, "1.1.0-warp.1", "t3"), path.join(binDir, "t3"));
+      const ownDir = path.join(
+        linkedHome ? yield* fs.realPath(versionsDir) : versionsDir,
+        "1.0.0-warp.1",
+      );
       if (recorded) {
         yield* fs.writeFileString(
           path.join(baseDir, "runtime", "launchers"),
@@ -765,7 +790,7 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
       if (linkedHome) yield* fs.symlink(baseDir, home);
 
       // The launch agent puts the running runtime's own directory on PATH.
-      const removed = yield* prunePinnedRuntimes({ baseDir: home, keep: ["2.0.0"] }).pipe(
+      const removed = yield* prunePinnedRuntimes({ baseDir: home, keep: ["2.0.0-warp.1"] }).pipe(
         Effect.provideService(
           ProcessRunner.ProcessRunner,
           lsofRunner("p1\nftxt\nn/sbin/launchd\n"),
@@ -776,7 +801,7 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
           PATH: onPath ? `${ownDir}:/usr/bin:/bin` : "/usr/bin:/bin",
         }),
       );
-      assert.deepEqual(removed, ["1.0.0"]);
+      assert.deepEqual(removed, ["1.0.0-warp.1"]);
     }),
   );
 
@@ -791,24 +816,24 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const { baseDir, versionsDir } = yield* setup(["1.0.0", "1.1.0"]);
+      const { baseDir, versionsDir } = yield* setup(["1.0.0-warp.1", "1.1.0-warp.1"]);
       let pathDirs = "/usr/bin:/bin";
       if (via === "bin") {
         // The installer accepts any bin directory, including one under the versions directory.
         const binDir = path.join(versionsDir, "bin");
         yield* fs.makeDirectory(binDir);
-        yield* fs.symlink(path.join(versionsDir, "1.0.0", "t3"), path.join(binDir, "t3"));
+        yield* fs.symlink(path.join(versionsDir, "1.0.0-warp.1", "t3"), path.join(binDir, "t3"));
         yield* fs.writeFileString(
           path.join(baseDir, "runtime", "launchers"),
           `${path.join(binDir, "t3")}\n`,
         );
       } else {
         const linkedDir = path.join(via === "linked dir" ? baseDir : versionsDir, "current");
-        yield* fs.symlink(path.join(versionsDir, "1.0.0"), linkedDir);
+        yield* fs.symlink(path.join(versionsDir, "1.0.0-warp.1"), linkedDir);
         pathDirs = `${linkedDir}:${pathDirs}`;
       }
 
-      const removed = yield* prunePinnedRuntimes({ baseDir, keep: ["2.0.0"] }).pipe(
+      const removed = yield* prunePinnedRuntimes({ baseDir, keep: ["2.0.0-warp.1"] }).pipe(
         Effect.provideService(
           ProcessRunner.ProcessRunner,
           lsofRunner("p1\nftxt\nn/sbin/launchd\n"),
@@ -816,7 +841,7 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
         Effect.provideService(HostProcess.Platform, "darwin"),
         Effect.provideService(HostProcess.Environment, { PATH: pathDirs }),
       );
-      assert.deepEqual(removed, ["1.1.0"]);
+      assert.deepEqual(removed, ["1.1.0-warp.1"]);
     }),
   );
 
@@ -829,10 +854,10 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const { baseDir, versionsDir } = yield* setup(["1.0.0", "1.1.0"]);
+      const { baseDir, versionsDir } = yield* setup(["1.0.0-warp.1", "1.1.0-warp.1"]);
       const binDir = path.join(baseDir, "custom-bin");
       yield* fs.makeDirectory(binDir);
-      yield* fs.symlink(path.join(versionsDir, "1.0.0", "t3"), path.join(binDir, "t3"));
+      yield* fs.symlink(path.join(versionsDir, "1.0.0-warp.1", "t3"), path.join(binDir, "t3"));
       const launchersFile = path.join(baseDir, "runtime", "launchers");
       yield* fs.writeFileString(launchersFile, recorded);
       const prune = (environment: Record<string, string>) =>
@@ -862,7 +887,7 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
       const removed = yield* prune({});
 
       assert.deepEqual(removed, []);
-      assert.isTrue(yield* fs.exists(path.join(versionsDir, "1.0.0", "t3")));
+      assert.isTrue(yield* fs.exists(path.join(versionsDir, "1.0.0-warp.1", "t3")));
     }),
   );
 
@@ -870,15 +895,15 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const { baseDir, versionsDir } = yield* setup(["1.0.0", "1.1.0"]);
+      const { baseDir, versionsDir } = yield* setup(["1.0.0-warp.1", "1.1.0-warp.1"]);
       const shim = path.join(baseDir, "t3.cmd");
       yield* fs.writeFileString(
         shim,
-        `@echo off\r\n"${path.join(versionsDir, "1.0.0", "t3.exe").toUpperCase()}" %*`,
+        `@echo off\r\n"${path.join(versionsDir, "1.0.0-warp.1", "t3.exe").toUpperCase()}" %*`,
       );
       yield* fs.writeFileString(path.join(baseDir, "runtime", "launchers"), `${shim}\n`);
 
-      const removed = yield* prunePinnedRuntimes({ baseDir, keep: ["2.0.0"] }).pipe(
+      const removed = yield* prunePinnedRuntimes({ baseDir, keep: ["2.0.0-warp.1"] }).pipe(
         Effect.provideService(
           ProcessRunner.ProcessRunner,
           lsofRunner("C:\\Windows\\explorer.exe\n"),
@@ -886,7 +911,7 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
         Effect.provideService(HostProcess.Platform, "win32"),
         Effect.provideService(HostProcess.Environment, {}),
       );
-      assert.deepEqual(removed, ["1.1.0"]);
+      assert.deepEqual(removed, ["1.1.0-warp.1"]);
     }),
   );
 
@@ -902,18 +927,18 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const { baseDir, versionsDir } = yield* setup(["1.0.0"]);
+      const { baseDir, versionsDir } = yield* setup(["1.0.0-warp.1"]);
       const statePath = path.join(baseDir, "runtime", "service-state.json");
       if (state === null) yield* fs.makeDirectory(statePath);
       else if (state !== undefined) yield* fs.writeFileString(statePath, state);
 
-      const removed = yield* prunePinnedRuntimes({ baseDir, keep: ["2.0.0"] }).pipe(
+      const removed = yield* prunePinnedRuntimes({ baseDir, keep: ["2.0.0-warp.1"] }).pipe(
         Effect.provideService(ProcessRunner.ProcessRunner, lsofRunner(lsof)),
         Effect.provideService(HostProcess.Platform, "darwin"),
         Effect.provideService(HostProcess.Environment, { T3CODE_INSTALL_BIN_DIR: baseDir }),
       );
       assert.deepEqual(removed, []);
-      assert.deepEqual(yield* fs.readDirectory(versionsDir), ["1.0.0"]);
+      assert.deepEqual(yield* fs.readDirectory(versionsDir), ["1.0.0-warp.1"]);
     }),
   );
 
@@ -923,8 +948,8 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const { baseDir, versionsDir } = yield* setup(["1.0.0", "1.1.0"]);
-        const entry = path.join(versionsDir, "1.0.0", "t3");
+        const { baseDir, versionsDir } = yield* setup(["1.0.0-warp.1", "1.1.0-warp.1"]);
+        const entry = path.join(versionsDir, "1.0.0-warp.1", "t3");
         // Multicall coreutils (Ubuntu's uutils) refuse to run renamed, so copy Node instead.
         yield* fs.copyFile(process.execPath, entry);
         yield* fs.chmod(entry, 0o755);
@@ -936,12 +961,12 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
         yield* spawner.spawn(ChildProcess.make(link, ["-e", "setTimeout(() => {}, 30_000)"]));
         yield* fs.remove(link);
 
-        const removed = yield* prunePinnedRuntimes({ baseDir, keep: ["2.0.0"] }).pipe(
+        const removed = yield* prunePinnedRuntimes({ baseDir, keep: ["2.0.0-warp.1"] }).pipe(
           Effect.provideService(HostProcess.Platform, "linux"),
           Effect.provideService(HostProcess.Environment, { T3CODE_INSTALL_BIN_DIR: baseDir }),
           Effect.provide(ProcessRunner.layer),
         );
-        assert.deepEqual(removed, ["1.1.0"]);
+        assert.deepEqual(removed, ["1.1.0-warp.1"]);
       }),
   );
 });

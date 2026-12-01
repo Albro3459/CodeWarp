@@ -25,6 +25,7 @@ import {
   cliReleaseChannelOf,
   crossesReleaseTrack,
 } from "@t3tools/shared/cliRelease";
+import { isWarpCliVersion } from "@t3tools/shared/semver";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
@@ -43,7 +44,7 @@ import {
 import { bootServiceProgramOf, bootServiceUnitPath } from "./bootService.ts";
 import { runStagedServicePreflight } from "./servicePreflight.ts";
 import * as ServiceLauncherClient from "./serviceLauncherClient.ts";
-import { decodeServiceUnit, isExactServiceVersion } from "./serviceProtocol.ts";
+import { decodeServiceUnit } from "./serviceProtocol.ts";
 
 export function resolveServerSelfUpdateCapability(input: {
   readonly desktopManaged: boolean;
@@ -202,12 +203,14 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
       );
     }
 
+    const targetVersion = input.targetVersion.trim();
+    if (!isWarpCliVersion(targetVersion)) {
+      return yield* failWith(
+        `Expected a t3-code-warp version in MAJOR.MINOR.PATCH-warp.N form, got '${targetVersion}'.`,
+      );
+    }
     const unsafeCrossing = crossesTrackUnsafely(input);
     if (unsafeCrossing !== null) return yield* failWith(unsafeCrossing);
-    const targetVersion = input.targetVersion.trim();
-    if (!isExactServiceVersion(targetVersion)) {
-      return yield* failWith(`'${targetVersion}' is not an exact t3 version.`);
-    }
     if (yield* Ref.getAndSet(inFlight, true)) {
       return yield* failWith("A server update is already in progress.");
     }

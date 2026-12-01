@@ -130,7 +130,12 @@ describe("readEnvironmentFromLoginShell", () => {
           encoding: "utf8",
           env: { PATH: process.env.PATH },
         }).trim();
-        NodeFS.copyFileSync(printenv, NodePath.join(tools, "printenv"));
+        // macOS can kill a copied system executable when it runs outside its signed location.
+        NodeFS.writeFileSync(
+          NodePath.join(tools, "printenv"),
+          `#!/bin/sh\nexec '${printenv.replaceAll("'", "'\\''")}' "$@"\n`,
+          { mode: 0o755 },
+        );
         vi.stubEnv("PATH", tools);
         const shellPath = NodePath.join(home, "bin");
         const bashEnv = NodePath.join(home, "env.bash");

@@ -12,12 +12,13 @@ import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { CLI_NPM_BIN_NAME, CLI_NPM_PACKAGE_NAME } from "@t3tools/shared/cliRelease";
 import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
-import serverPackageJson from "../apps/server/package.json" with { type: "json" };
 
 import { windowsSystemTar } from "./lib/windows-tar.ts";
 
-export const NPM_LAUNCHER_PACKAGE_NAME = "t3";
+// The output file names; the published name is CLI_NPM_PACKAGE_NAME
+export const NPM_LAUNCHER_PACKAGE_NAME = "t3-code-warp";
 
 const encodePackageJson = Schema.encodeEffect(fromJsonStringPretty(Schema.Unknown));
 
@@ -33,13 +34,14 @@ export class NpmLauncherCommandFailedError extends Schema.TaggedError<NpmLaunche
 /** engines requires import.meta.dirname and fetch. `t3code` is read back by npmReleaseDatabaseMigration. */
 export function npmLauncherPackageManifest(version: string, databaseMigration: number) {
   return {
-    name: NPM_LAUNCHER_PACKAGE_NAME,
+    name: CLI_NPM_PACKAGE_NAME,
     version,
     description:
-      "T3 Code CLI. Downloads the self-contained executable for this platform from the GitHub Release.",
-    license: serverPackageJson.license,
-    repository: serverPackageJson.repository,
-    bin: { t3: "./bin/t3.mjs" },
+      "T3 Code with Warp's terminal, unofficial. Downloads the self-contained executable, AGPL-3.0, from the GitHub Release.",
+    // The launcher is T3 Code's MIT code. The archive it downloads is AGPL, as its NOTICE.md says
+    license: "MIT",
+    repository: { type: "git", url: "https://github.com/Albro3459/t3-code-warp" },
+    bin: { [CLI_NPM_BIN_NAME]: "./bin/t3.mjs" },
     files: ["bin", "dist"],
     engines: { node: ">=20.11" },
     t3code: { databaseMigration },
@@ -86,9 +88,13 @@ export const buildNpmLauncher = Effect.fn("buildNpmLauncher")(function* (input: 
   yield* fs.copyFile(path.join(sourceDir, "t3.mjs"), path.join(stageDir, "bin/t3.mjs"));
   yield* fs.chmod(path.join(stageDir, "bin/t3.mjs"), 0o755);
   yield* fs.copyFile(path.join(sourceDir, "bin.mjs"), path.join(stageDir, "dist/bin.mjs"));
-  const readme = yield* path.fromFileUrl(new URL("../apps/server/README.md", import.meta.url));
-  if (yield* fs.exists(readme)) {
-    yield* fs.copyFile(readme, path.join(stageDir, "README.md"));
+  const repoRoot = yield* path.fromFileUrl(new URL("../../", import.meta.url));
+  for (const [from, to] of [
+    ["t3code/LICENSE", "LICENSE"],
+    ["README.md", "README.md"],
+    ["NOTICE.md", "NOTICE.md"],
+  ] as const) {
+    yield* fs.copyFile(path.join(repoRoot, from), path.join(stageDir, to));
   }
 
   const packageDir = path.join(input.outputDir, NPM_LAUNCHER_PACKAGE_NAME);
@@ -97,10 +103,24 @@ export const buildNpmLauncher = Effect.fn("buildNpmLauncher")(function* (input: 
   const tar = (yield* HostProcess.Platform) === "win32" ? windowsSystemTar() : "tar";
   // npm tarballs root everything under `package/`.
   const child = yield* spawner.spawn(
-    ChildProcess.make(tar, ["-czf", tarball, "-C", scratch, "package"], {
-      stdout: "inherit",
-      stderr: "inherit",
-    }),
+    ChildProcess.make(
+      tar,
+      [
+        // t3-code-warp: no builder's user names or macOS file metadata in the entries
+        ...((yield* HostProcess.Platform) === "darwin"
+          ? ["--numeric-owner", "--no-mac-metadata", "--no-xattrs"]
+          : []),
+        "-czf",
+        tarball,
+        "-C",
+        scratch,
+        "package",
+      ],
+      {
+        stdout: "inherit",
+        stderr: "inherit",
+      },
+    ),
   );
   const exitCode = Number(yield* child.exitCode);
   if (exitCode !== 0) {
@@ -121,7 +141,7 @@ const command = Command.make(
     outputDir: Flag.String("output-dir").pipe(Flag.withDefault("npm-packages")),
   },
   buildNpmLauncher,
-).pipe(Command.withDescription("Build the t3 npm launcher package."));
+).pipe(Command.withDescription("Build the t3-code-warp npm launcher package."));
 
 if (import.meta.main) {
   Command.run(command, { version: "0.0.0" }).pipe(

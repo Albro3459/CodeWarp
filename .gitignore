@@ -1,3 +1,5 @@
 .DS_Store
 # T3 dev state in a linked worktree, seeded from a copy of the real database
 .t3/
+# Release builds, from scripts/release.mjs
+/release/

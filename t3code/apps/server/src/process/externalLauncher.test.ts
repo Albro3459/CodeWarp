@@ -61,6 +61,7 @@ const layerTest = (input: {
   readonly platform: NodeJS.Platform;
   readonly env?: Record<string, string>;
   readonly path?: Path.Path;
+  readonly fileSystem?: FileSystem.FileSystem;
   readonly resolveExecutable?: (command: string) => string | undefined;
   readonly onSpawn?: (command: ChildProcess.StandardCommand) => void;
   readonly onUnref?: () => void;
@@ -92,6 +93,7 @@ const layerTest = (input: {
           NodeServices.layer,
           layerSpawner,
           input.path ? Layer.succeed(Path.Path, input.path) : Layer.empty,
+          input.fileSystem ? Layer.succeed(FileSystem.FileSystem, input.fileSystem) : Layer.empty,
         ),
       ),
     ),
@@ -1120,6 +1122,15 @@ it.effect("keeps the macOS VS Code Insiders bundle out of stable VS Code", () =>
         layerTest({
           platform: "darwin",
           env: { HOME: home, PATH: path.join(home, "empty") },
+          fileSystem: {
+            ...fs,
+            readDirectory: (directory, options) =>
+              directory === "/Applications"
+                ? Effect.succeed([])
+                : fs.readDirectory(directory, options),
+            stat: (file) =>
+              fs.stat(file.startsWith(`${home}${path.sep}`) ? file : path.join(home, "missing")),
+          },
           onSpawn: (command) => {
             spawned = command;
           },

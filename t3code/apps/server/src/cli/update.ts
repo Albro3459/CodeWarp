@@ -1,5 +1,6 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
+  CLI_NPM_PACKAGE_NAME,
   CLI_RELEASE_BASE_URL_ENV,
   CLI_RELEASE_CHANNELS,
   cliReleaseIndexPageUrl,
@@ -9,6 +10,7 @@ import {
   updateFeedFileName,
   type CliReleaseChannel,
 } from "@t3tools/shared/cliRelease";
+import { isWarpCliVersion } from "@t3tools/shared/semver";
 import * as Console from "effect/Console";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -252,7 +254,7 @@ const updateFlags = {
 
 const versionArgument = Argument.String("version").pipe(
   Argument.withDescription(
-    "Exact version to install. Defaults to the newest release on the channel.",
+    "Exact t3-code-warp version (MAJOR.MINOR.PATCH-warp.N). Defaults to the newest release on the channel.",
   ),
   Argument.optional,
 );
@@ -364,11 +366,6 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   if (refusal !== undefined) {
     return yield* new CliUpdateError({ reason: refusal });
   }
-  if (input.requestedVersion !== undefined && !isExactServiceVersion(input.requestedVersion)) {
-    return yield* new CliUpdateError({
-      reason: `'${input.requestedVersion}' is not an exact t3 version.`,
-    });
-  }
   const progress = createUpdateProgress();
   progress.status("Checking for updates...");
   const targetVersion = yield* (
@@ -378,6 +375,11 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
         ? resolveNewestVersion(channel)
         : resolveMirrorVersion(mirror, channel)
   ).pipe(Effect.ensuring(Effect.sync(progress.finish)));
+  if (!isWarpCliVersion(targetVersion)) {
+    return yield* new CliUpdateError({
+      reason: `Expected a t3-code-warp version in MAJOR.MINOR.PATCH-warp.N form, got '${targetVersion}'.`,
+    });
+  }
   const targetChannel = cliReleaseChannelOf(targetVersion);
 
   const currentChannel = cliReleaseChannelOf(currentVersion);
@@ -574,14 +576,24 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
 
   // A handed-off service install rewrites the unit later, while the old launcher may be stopped.
   if (servicePlan?.handedOff !== true) {
-    // A stopped service's unit still names the launcher runtime it will start.
-    const unit = yield* fs
-      .readFile(status.unitPath)
-      .pipe(Effect.map(decodeServiceUnit), Effect.option);
+    // A stopped service's unit still names the launcher runtime it will start. t3-code-warp's
+    // BootService reports no unit, so read upstream T3's unit, whose runtime must stay
+    const unitPath = yield* BootService.bootServiceUnitPath();
+    const unit =
+      unitPath === undefined
+        ? Option.none<string>()
+        : yield* fs.readFile(unitPath).pipe(Effect.map(decodeServiceUnit), Effect.option);
+    const program = Option.flatMapNullishOr(unit, BootService.bootServiceProgramOf);
     yield* prunePinnedRuntimes({
       baseDir: input.baseDir,
       keep: [currentVersion, targetVersion],
-      references: Option.toArray(Option.flatMapNullishOr(unit, BootService.bootServiceProgramOf)),
+      // The unit may name it through another spelling of a symlinked T3 home.
+      references: Option.isNone(program)
+        ? []
+        : [
+            program.value,
+            yield* fs.realPath(program.value).pipe(Effect.orElseSucceed(() => program.value)),
+          ],
     });
   }
 
@@ -589,7 +601,10 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   if (Option.isSome(repointed)) {
     yield* Console.log("  Run t3 to get started.\n");
   } else {
-    yield* Console.log(`  Run ${runtime.entryPath}\n`);
+    // npm's launcher runs its package's version, and finds this runtime already downloaded.
+    yield* Console.log(
+      `  Run ${runtime.entryPath}, or for an npm install: npm install -g ${CLI_NPM_PACKAGE_NAME}@${targetVersion}\n`,
+    );
   }
   if (servicePlan?.handedOff === true) {
     yield* Console.log(

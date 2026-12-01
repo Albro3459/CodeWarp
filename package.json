@@ -1,0 +1,12 @@
+{
+  "name": "t3-code-warp",
+  "version": "0.1.11-warp.1",
+  "private": true,
+  "description": "T3 Code with Warp's terminal, unofficial. The npm package is built by scripts/release.mjs",
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "version:update": "node scripts/release.mjs version",
+    "build:release": "node scripts/release.mjs build",
+    "deploy": "node scripts/release.mjs deploy"
+  }
+}

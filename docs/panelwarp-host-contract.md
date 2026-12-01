@@ -276,15 +276,15 @@ Runtime needs outside VS Code: `node-pty` 1.1.0 (native, prebuilds for darwin-ar
 
 ```
 node ~/GitHub/panelwarp/server.js <bundle dir>
-# env: PTY_PORT (3030), STATIC_PORT (8080), WARP_PANEL_TOKEN (optional), WARP_PANEL_DEBUG (optional)
-# prints: open http://127.0.0.1:8080/#pty_url=ws://127.0.0.1:3030/create?shell=zsh
+# env: PTY_PORT (3030), STATIC_PORT (8080), WARP_PANEL_TOKEN (random when unset), WARP_PANEL_DEBUG (optional)
+# prints: open http://127.0.0.1:8080/#pty_url=ws://127.0.0.1:3030/create?token=<token>&shell=zsh
 ```
 
-`~/GitHub/panelwarp/server.js:627`. The bundle dir must contain `wasm/warp.js`. A browser test with the wasm-fast bundle served this way passed on Nov 6 (`~/GitHub/panelwarp/TODO/settings-and-keybindings-files.md:25`). It runs in-process (no daemon), so shells end when the process ends. Without a token, it relies on the WebSocket `Origin` check. With `WARP_PANEL_TOKEN` set, the printed URL carries `?token=`.
+`~/GitHub/panelwarp/server.js:639`. The bundle dir must contain `wasm/warp.js`. A browser test with the wasm-fast bundle served this way passed on Nov 6 (`~/GitHub/panelwarp/TODO/settings-and-keybindings-files.md:25`). It runs in-process (no daemon), so shells end when the process ends. It always has a token, `WARP_PANEL_TOKEN` or a random one, and the printed URL carries it. Only code that calls `startServer` without a token falls back to the WebSocket `Origin` check.
 
-Compared to the extension, standalone mode lacks: the daemon and its reload survival across server restarts, `shell_path` and `default_cwd` (the printed URL only has `shell`, so new tabs start in the server's `$HOME`), every bridge feature listed in section 3, and settings files.
+Compared to the extension, standalone mode lacks: the daemon and its reload survival across server restarts, `shell_path` and `default_cwd` (the printed URL only has `token` and `shell`, so new tabs start in the server's `$HOME`), every bridge feature listed in section 3, and settings files.
 
-Opened as a top-level tab (not embedded), host.html starts at once with no bridge:
+Opened as a top-level tab (not embedded), host.html starts at once with no bridge. Either way the terminal needs the token-bearing URL `node server.js` prints. The bare `http://127.0.0.1:8080/` can't open a shell:
 
 | Feature | Top-level tab | Inside an iframe whose parent does nothing |
 | --- | --- | --- |
@@ -323,7 +323,7 @@ Effort: the minimum (storage snapshot, clipboard, links, focus, notify) is small
 
 ### Security note for embedding
 
-In no-token mode, any website can frame `http://127.0.0.1:8080/`. The framed page's own origin passes the PTY `Origin` check (`~/GitHub/panelwarp/server.js:245`), and host.html accepts `warp-paste` and `warp-send-key` from any parent without an origin check (`~/GitHub/panelwarp/media/host.html:460`). Warp accepts synthetic paste and key events. Together that looks like a path for a web page to type and run a command in a local shell while the dev server runs. The end-to-end exploit is unverified, and Chrome's local network access rules may block the public-to-localhost frame (unverified). The VS Code path is not affected because it always uses a token. For T3: always run with a token, send `Content-Security-Policy: frame-ancestors http://127.0.0.1:3773` (or the T3 origin) from the static server, and check `e.origin` in host.html's message handlers. host.html also posts API keys and settings to `'*'` (`~/GitHub/panelwarp/media/host.html:213`), which a framing page would receive.
+T3, the VS Code extension and `node server.js` always run the PTY host with a token. T3 and the extension pass one, and `node server.js` makes a random one when `WARP_PANEL_TOKEN` isn't set and prints it in the page URL. Only code that calls `startServer` itself without a token falls back to the WebSocket `Origin` check. Without the token, a page that frames `http://127.0.0.1:8080/` can't open a shell, even though host.html takes `warp-paste` and `warp-send-key` from any parent. It does still get what host.html posts to its parent with target `'*'`, such as settings changes, including a provider key typed into that frame. T3 doesn't use this static page. It serves its own `t3-host.html`, which checks the parent's origin and can only be framed by T3 (`frame-ancestors 'self'`).
 
 ## 6. Wasm embed constraints
 

@@ -16,7 +16,6 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { afterEach, vi } from "vite-plus/test";
 
-import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
 import { SERVICE_LAUNCHER_PROTOCOL } from "../cloud/serviceProtocol.ts";
 import {
@@ -58,7 +57,7 @@ it.effect("authenticates each release page until the requested channel is found"
     const httpClient = HttpClient.make((request) => {
       const url = new URL(request.url);
       assert.equal(url.origin, "https://api.github.com");
-      assert.equal(url.pathname, "/repos/pingdotgg/t3code/releases");
+      assert.equal(url.pathname, "/repos/Albro3459/t3-code-warp/releases");
       assert.equal(request.headers.accept, "application/vnd.github+json");
       assert.equal(request.headers.authorization, "Bearer gh-token");
       const page = url.searchParams.get("page") ?? "";
@@ -198,6 +197,19 @@ it.layer(NodeServices.layer)("t3 update under a managed policy", (it) => {
       assert.deepStrictEqual(requested, ["https://updates.example.com"]);
     }),
   );
+
+  it.effect("refuses an upstream version offered by the mirror", () =>
+    Effect.gen(function* () {
+      const error = yield* runWithPolicy(
+        { mode: "auto", feedUrl: "https://updates.example.com/t3code" },
+        {},
+        HttpClient.make((request) =>
+          Effect.succeed(HttpClientResponse.fromWeb(request, new Response("version: 0.1.11\n"))),
+        ),
+      );
+      assert.include(error.message, "-warp.N");
+    }),
+  );
 });
 
 it.layer(NodeServices.layer)("t3 update launcher", (it) => {
@@ -315,7 +327,7 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
       const path = yield* Path.Path;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
       yield* TestClock.setTime(Duration.toMillis(Duration.days(1)));
-      for (const version of ["1.0.0", "2.0.0"]) {
+      for (const version of ["1.0.0-warp.1", "2.0.0-warp.1"]) {
         const directory = path.join(root, "runtime/versions", version);
         yield* fs.makeDirectory(directory, { recursive: true });
         yield* fs.writeFileString(path.join(directory, "t3"), "");
@@ -327,13 +339,13 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
       }
       // A launcher in the T3 home itself, which neither PATH nor the default bin dir reaches.
       const launcher = path.join(root, "t3");
-      yield* fs.symlink(path.join(root, "runtime/versions/1.0.0/t3"), launcher);
+      yield* fs.symlink(path.join(root, "runtime/versions/1.0.0-warp.1/t3"), launcher);
 
       const launchersFile = path.join(root, "runtime/launchers");
       yield* repointLauncher({
         launchedAs: launcher,
         baseDir: root,
-        targetEntryPath: path.join(root, "runtime/versions/2.0.0/t3"),
+        targetEntryPath: path.join(root, "runtime/versions/2.0.0-warp.1/t3"),
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, {
           ...fs,
@@ -357,10 +369,10 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
         Effect.provideService(HostProcess.HomeDirectory, root),
       );
 
-      assert.deepStrictEqual(removed, ["1.0.0"]);
+      assert.deepStrictEqual(removed, ["1.0.0-warp.1"]);
       assert.equal(
         yield* readPosixLauncherTarget(launcher),
-        path.join(root, "runtime/versions/2.0.0/t3"),
+        path.join(root, "runtime/versions/2.0.0-warp.1/t3"),
       );
     }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );
@@ -543,7 +555,7 @@ it.layer(NodeServices.layer)("t3 update with a background service", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
-      const version = packageJson.version;
+      const version = "99.0.0-warp.1";
       const runtime = pinnedRuntimePaths(path, baseDir, version, "linux");
       yield* fs.makeDirectory(runtime.versionDir, { recursive: true });
       yield* fs.writeFileString(runtime.entryPath, "");
@@ -629,50 +641,61 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
     stdoutInvalidUtf8: false,
     stderrInvalidUtf8: false,
   });
-  const blockedReason = "This database has migrations that t3@0.1.8 does not know: 79_example.";
+  const blockedReason =
+    "This database has migrations that t3@0.1.8-warp.1 does not know: 79_example.";
 
   it.effect.each([
     {
       name: "installs an older target that accepts this database",
-      targetVersion: "0.1.8",
+      targetVersion: "0.1.8-warp.1",
       launcherProtocol: 3,
       preflight: preflightOutput(
-        JSON.stringify({ status: "ready", version: "0.1.8", launcherProtocol: 3 }),
+        JSON.stringify({ status: "ready", version: "0.1.8-warp.1", launcherProtocol: 3 }),
       ),
       failure: undefined,
     },
     {
       name: "refuses an older target the database is too new for",
-      targetVersion: "0.1.8",
+      targetVersion: "0.1.8-warp.1",
       launcherProtocol: 3,
       preflight: preflightOutput(
-        JSON.stringify({ status: "blocked", version: "0.1.8", reason: blockedReason }),
+        JSON.stringify({ status: "blocked", version: "0.1.8-warp.1", reason: blockedReason }),
       ),
       failure: blockedReason,
     },
     {
       name: "refuses an older target too old to check the database",
-      targetVersion: "0.1.8",
+      targetVersion: "0.1.8-warp.1",
       launcherProtocol: 3,
       preflight: preflightOutput("", 1),
       failure:
-        "t3@0.1.8 could not confirm it supports this database (its check exited with code 1), so t3 did not switch to it.",
+        "t3@0.1.8-warp.1 could not confirm it supports this database (its check exited with code 1), so t3 did not switch to it.",
     },
     {
       // Newer builds keep accepting the current launcher protocol, which may drop 3.
       name: "checks a newer target with the current launcher protocol",
-      targetVersion: "99.0.0",
+      targetVersion: "99.0.0-warp.1",
       launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
       preflight: preflightOutput(
         JSON.stringify({
           status: "ready",
-          version: "99.0.0",
+          version: "99.0.0-warp.1",
           launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
         }),
       ),
       failure: undefined,
     },
-  ])("$name", ({ targetVersion, launcherProtocol, preflight, failure }) =>
+    {
+      name: "refuses a cached upstream release before preflight",
+      targetVersion: "0.1.10",
+      launcherProtocol: 3,
+      preflight: preflightOutput(
+        JSON.stringify({ status: "ready", version: "0.1.10", launcherProtocol: 3 }),
+      ),
+      failure: "Expected a t3-code-warp version in MAJOR.MINOR.PATCH-warp.N form, got '0.1.10'.",
+      skipPreflight: true,
+    },
+  ])("$name", ({ targetVersion, launcherProtocol, preflight, failure, skipPreflight }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -733,15 +756,14 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
       const error = Option.getOrUndefined(Exit.findErrorOption(exit));
       assert.equal(error?.message, failure);
       assert.equal(Exit.isSuccess(exit), failure === undefined);
-      assert.deepEqual(preflightArgs, [
-        [
-          "__service-preflight",
-          "--database-path",
-          databasePath,
-          "--launcher-protocol",
-          String(launcherProtocol),
-        ],
-      ]);
+      const expectedPreflight = [
+        "__service-preflight",
+        "--database-path",
+        databasePath,
+        "--launcher-protocol",
+        String(launcherProtocol),
+      ];
+      assert.deepEqual(preflightArgs, skipPreflight ? [] : [expectedPreflight]);
     }).pipe(
       Effect.provideService(HostProcess.Platform, "linux"),
       Effect.provideService(HostProcess.Environment, { PATH: "" }),

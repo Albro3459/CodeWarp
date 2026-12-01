@@ -18,7 +18,13 @@ import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as References from "effect/References";
 import * as Tracer from "effect/Tracer";
-import { HttpClient, HttpClientRequest, HttpRouter, HttpServerResponse } from "effect/http";
+import {
+  HttpClient,
+  HttpClientRequest,
+  HttpRouter,
+  HttpServerRequest,
+  HttpServerResponse,
+} from "effect/http";
 import { ASSET_ROUTE_PREFIX } from "./assets/AssetAccess.ts";
 import { ATTACHMENT_UPLOAD_ROUTE_PREFIX } from "./assets/AttachmentUpload.ts";
 import { openMediaFile } from "./assets/MediaFile.ts";
@@ -217,6 +223,61 @@ describe("browser API CORS", () => {
       expect(allowedHeaders.has(ORCHESTRATION_PROTOCOL_HEADER)).toBe(true);
       expect(allowedHeaders.has("authorization")).toBe(true);
       expect(allowedHeaders.has("dpop")).toBe(true);
+    } finally {
+      await dispose();
+    }
+  });
+
+  it("lets a previewed page load its fonts and scripts but not read its folder", async () => {
+    const layerRoute = Layer.effectDiscard(
+      Effect.gen(function* () {
+        const router = yield* HttpRouter.HttpRouter;
+        yield* router.add(
+          "GET",
+          "/preview/*",
+          Effect.gen(function* () {
+            const request = yield* HttpServerRequest.HttpServerRequest;
+            yield* ServerHttp.appendFilePreviewCors(request.url);
+            return HttpServerResponse.empty({ headers: { vary: "Accept-Encoding" } });
+          }),
+        );
+      }),
+    );
+    const layerApp = Layer.merge(layerRoute, ServerHttp.layerBrowserApiCors).pipe(
+      Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "http-cors-test-" })),
+      Layer.provide(NodeServices.layer),
+    );
+    const { handler, dispose } = HttpRouter.toWebHandler(layerApp, { disableLogger: true });
+    const allowOrigin = async (file: string, headers: Record<string, string>) => {
+      const response = await handler(
+        new Request(`https://backend.example/preview/${file}`, { headers }),
+      );
+      expect(response.headers.get("vary")).toBe("Accept-Encoding, Origin");
+      return response.headers.get("access-control-allow-origin");
+    };
+
+    try {
+      expect(await allowOrigin("report.pdf", { origin: "null", "sec-fetch-dest": "empty" })).toBe(
+        null,
+      );
+      expect(await allowOrigin("photo.png", { origin: "null", "sec-fetch-dest": "image" })).toBe(
+        null,
+      );
+      expect(await allowOrigin("photo.png", { "sec-fetch-dest": "image" })).toBe(null);
+      expect(await allowOrigin("report.pdf", { origin: "null", "sec-fetch-dest": "script" })).toBe(
+        null,
+      );
+      // Plain HTTP on a LAN address gets no Sec-Fetch-* headers
+      expect(await allowOrigin("app.mjs", { origin: "null" })).toBe("*");
+      expect(await allowOrigin("style.css", { origin: "null", "sec-fetch-dest": "style" })).toBe(
+        "*",
+      );
+      expect(await allowOrigin("font.woff2", { origin: "null", "sec-fetch-dest": "font" })).toBe(
+        "*",
+      );
+      expect(
+        await allowOrigin("report.html", { origin: "t3code://app", "sec-fetch-dest": "empty" }),
+      ).toBe("*");
     } finally {
       await dispose();
     }

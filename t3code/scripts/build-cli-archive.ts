@@ -131,6 +131,87 @@ const requireInput = Effect.fn("requireInput")(function* (inputPath: string, hin
   }
 });
 
+// t3-code-warp: panelwarp's files the T3 server and the PTY daemon load
+const PANELWARP_RUNTIME_FILES = [
+  "package.json",
+  "package-lock.json",
+  "LICENSE",
+  "NOTICE.md",
+  "ptyHost.js",
+  "daemon.js",
+  "server.js",
+  "shellRecorder.js",
+  "settingsStore.js",
+  "media/host.html",
+  "media/t3-host.html",
+  "media/settings-map.json",
+];
+
+/** t3-code-warp: Warp's bundle and panelwarp go beside the executable, where WarpHost looks. */
+const stageWarp = Effect.fn("stageWarp")(function* (input: {
+  readonly repoRoot: string;
+  readonly contentDir: string;
+  readonly warpBundleDir: string;
+  readonly panelwarpDir: string;
+  readonly platformKey: string;
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  // cp keeps the bundle's relative font links, and its mtimes, which decide when a .br copy is served
+  yield* runCommand(
+    ChildProcess.make("cp", [
+      "-Rp",
+      `${yield* fs.realPath(input.warpBundleDir)}/`,
+      path.join(input.contentDir, "warp"),
+    ]),
+    "cp (Warp bundle)",
+  );
+
+  const panelwarp = path.join(input.contentDir, "panelwarp");
+  for (const file of PANELWARP_RUNTIME_FILES) {
+    yield* fs.makeDirectory(path.dirname(path.join(panelwarp, file)), { recursive: true });
+    yield* fs.copyFile(path.join(input.panelwarpDir, file), path.join(panelwarp, file));
+  }
+  // node-pty ships prebuilt binaries, so its install script has nothing to build
+  yield* runCommand(
+    ChildProcess.make("npm", ["ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"], {
+      cwd: panelwarp,
+    }),
+    "npm ci (panelwarp)",
+  );
+  const nodePty = path.join(panelwarp, "node_modules/node-pty");
+  const foreignPrebuilds = (yield* fs.readDirectory(path.join(nodePty, "prebuilds"))).filter(
+    (entry) => entry !== input.platformKey,
+  );
+  for (const entry of [
+    ...foreignPrebuilds.map((entry) => `prebuilds/${entry}`),
+    "src",
+    "deps",
+    "scripts",
+    "typings",
+  ]) {
+    yield* fs.remove(path.join(nodePty, entry), { recursive: true, force: true });
+  }
+  yield* fs.remove(path.join(panelwarp, "package-lock.json"));
+  // Some npm installs drop the helper's execute bit, and every shell then fails to start
+  yield* fs.chmod(path.join(nodePty, "prebuilds", input.platformKey, "spawn-helper"), 0o755);
+
+  const outerRoot = path.dirname(input.repoRoot);
+  for (const [from, to] of [
+    ["LICENSE", "LICENSE"],
+    ["NOTICE.md", "NOTICE.md"],
+    ["t3code/LICENSE", "LICENSE-T3CODE"],
+    ["warp/LICENSE-MIT", "warp/LICENSE-MIT"],
+  ] as const) {
+    yield* fs.copyFile(path.join(outerRoot, from), path.join(input.contentDir, to));
+  }
+  // Files copied from a checkout keep the mode it was made with, which can be owner-only
+  yield* runCommand(
+    ChildProcess.make("chmod", ["-R", "u+rwX,go+rX", input.contentDir]),
+    "chmod (archive contents)",
+  );
+});
+
 /** Installed runtimes cannot rely on pnpm's store layout surviving archival. */
 const stageRuntimeExternals = Effect.fn("stageRuntimeExternals")(function* (input: {
   readonly repoRoot: string;
@@ -590,6 +671,8 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   readonly version: string;
   readonly outputDir: string;
   readonly resourceMonitorDir: Option.Option<string>;
+  readonly warpBundleDir: Option.Option<string>;
+  readonly panelwarpDir: Option.Option<string>;
   readonly notarySubmissionFile: Option.Option<string>;
 }) {
   const fs = yield* FileSystem.FileSystem;
@@ -643,6 +726,15 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
     arch: input.arch,
     version: input.version,
   });
+  if (Option.isSome(input.warpBundleDir) && Option.isSome(input.panelwarpDir)) {
+    yield* stageWarp({
+      repoRoot,
+      contentDir,
+      warpBundleDir: input.warpBundleDir.value,
+      panelwarpDir: input.panelwarpDir.value,
+      platformKey: targetKey,
+    });
+  }
 
   const executablePath = path.join(contentDir, executableName);
   if (input.platform === "linux") {
@@ -696,6 +788,10 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
     yield* runCommand(
       ChildProcess.make("tar", [
         ...(input.platform === "linux" ? ["--hard-dereference"] : []),
+        // t3-code-warp: no builder's user names or macOS file metadata in the entries
+        ...(input.platform === "mac"
+          ? ["--numeric-owner", "--no-mac-metadata", "--no-xattrs"]
+          : []),
         "-czf",
         archivePath,
         "-C",
@@ -723,6 +819,16 @@ const command = Command.make(
       Flag.withDescription(
         "Directory laid out like dist/resource-monitor (defaults to apps/server/dist/resource-monitor).",
       ),
+      Flag.optional,
+    ),
+    warpBundleDir: Flag.String("warp-bundle-dir").pipe(
+      Flag.withDescription(
+        "t3-code-warp: Warp's T3 bundle, from panelwarp/scripts/build-warp.sh --t3.",
+      ),
+      Flag.optional,
+    ),
+    panelwarpDir: Flag.String("panelwarp-dir").pipe(
+      Flag.withDescription("t3-code-warp: the panelwarp folder. Needs --warp-bundle-dir."),
       Flag.optional,
     ),
     notarySubmissionFile: Flag.String("notary-submission-file").pipe(

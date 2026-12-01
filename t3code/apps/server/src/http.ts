@@ -33,6 +33,7 @@ import {
   HttpServerRespondable,
 } from "effect/http";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
+import * as HttpEffect from "effect/http/HttpEffect";
 import { OtlpTracer, OtlpSerialization } from "effect/observability";
 
 import * as ServerConfig from "./config.ts";
@@ -374,6 +375,27 @@ export const sshAssetResponse = Effect.fn("sshAssetResponse")(function* (
   );
 });
 
+// A previewed page has an opaque origin, so its requests carry `Origin: null` or none. Fonts and
+// module scripts need CORS to load, so its script can read CSS, scripts and fonts under its folder
+// grant. Nothing else, so images and media loaded with `crossorigin` don't load
+const FILE_PREVIEW_CORS_EXTENSIONS = [".css", ".js", ".mjs", ".otf", ".ttf", ".woff", ".woff2"];
+
+export const appendFilePreviewCors = (filePath: string) =>
+  HttpEffect.appendPreResponseHandler((request, response) => {
+    const vary = response.headers.vary;
+    const varied =
+      vary === "*"
+        ? response
+        : HttpServerResponse.setHeader(response, "vary", vary ? `${vary}, Origin` : "Origin");
+    const origin = request.headers.origin;
+    return Effect.succeed(
+      (origin !== undefined && origin !== "null") ||
+        FILE_PREVIEW_CORS_EXTENSIONS.some((extension) => filePath.toLowerCase().endsWith(extension))
+        ? varied
+        : HttpServerResponse.removeHeader(varied, "access-control-allow-origin"),
+    );
+  });
+
 export const layerHttpCompression = HttpRouter.middleware(HttpMiddleware.compression(), {
   global: true,
 });
@@ -608,6 +630,9 @@ export const layerAssetRoute = HttpRouter.add(
           }),
         ),
       );
+    }
+    if ("renderIntent" in asset && asset.renderIntent === "file-preview") {
+      yield* appendFilePreviewCors(asset.path);
     }
     const method = request.method === "HEAD" ? "HEAD" : "GET";
     if (asset.kind === "ssh-file") {
