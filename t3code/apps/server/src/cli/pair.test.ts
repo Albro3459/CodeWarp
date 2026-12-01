@@ -303,7 +303,10 @@ describe("t3 pair", () => {
         assert.include(output, `Pairing URL: ${origin}/pair#token=`);
         assert.isTrue(output.includes("█") || output.includes("▀") || output.includes("▄"));
         assert.include(output, "only reachable from this machine");
-        assert.include(output, "restart the server with --lan and no T3CODE_HOST, then pair again");
+        assert.include(
+          output,
+          "restart the server with --lan and without --host or T3CODE_HOST, then pair again",
+        );
 
         const token = /#token=([A-Z2-9]+)/.exec(output)?.[1];
         assert.isString(token);

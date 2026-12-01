@@ -561,7 +561,7 @@ export const statusCommand = Command.make("status", {
       yield* Console.log(
         setup.service.otherBaseDir !== undefined
           ? `This machine\n${formatSetup(setup, hints)}`
-          : `This machine\n${formatSetup(setup, hints)}\n\nFor your local network and tailnet, start it with \`${hints.lan}\`.`,
+          : `This machine\n${formatSetup(setup, hints)}\n\nFor your local network and tailnet, start it with \`${hints.lan}\`, without --host or T3CODE_HOST.`,
       );
     }),
   ),

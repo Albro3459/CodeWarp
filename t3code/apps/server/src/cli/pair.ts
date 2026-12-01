@@ -582,7 +582,7 @@ export const pairCommand = Command.make("pair", {
         pairingBaseUrl = resolveDirectPairingBaseUrl(target.state, yield* HostProcess.Platform);
         if (isLoopbackHost(new URL(pairingBaseUrl).hostname)) {
           notes.push(
-            "This URL is only reachable from this machine. To reach it from your other devices, restart the server with --lan and no T3CODE_HOST, then pair again, or re-run with --tailscale.",
+            "This URL is only reachable from this machine. To reach it from your other devices, restart the server with --lan and without --host or T3CODE_HOST, then pair again, or re-run with --tailscale.",
           );
         } else if (target.state.privateNetworkOnly) {
           notes.push(
