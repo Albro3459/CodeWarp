@@ -39,9 +39,9 @@ To reach it from a phone or another computer, start it with `--lan` on a private
 
 ### T3 Connect
 
-T3 Connect is T3 Tools' service. Release builds include its public settings, the same ones T3's own builds use, so publishing activity works: run `codewarp connect publish` and sign in, and T3's iOS app, signed in to the same T3 Connect account, notifies you about threads on this server.
+T3 Connect is T3 Tools' service. Release builds carry the same public T3 Connect settings as T3's own builds, so CodeWarp can publish agent activity to T3's mobile app. Run `codewarp connect login`, then `codewarp connect publish`, and restart CodeWarp. T3's guide to [mobile notifications](t3code/docs/user/mobile-notifications.md) covers the app's side.
 
-Remote access through T3 Connect isn't supported. Its hosted app at app.t3.codes serves T3's own client, which has no Warp terminal.
+Remote access through T3 Connect isn't supported, since its hosted app at app.t3.codes serves T3's own client, which has no Warp terminal. `codewarp connect` and `codewarp connect link` without `--publish-only` set it up anyway, so don't run them.
 
 ## What's in this repo
 

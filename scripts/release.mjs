@@ -135,8 +135,7 @@ function build(allowDirty) {
       .map((name) => path.join(root, dir, name)),
   );
   if (allowDirty && envFiles.length > 0) fail(`move these aside for the build: ${envFiles.join(", ")}`);
-  // T3's own release reads T3 Connect's production settings from .env.example too, so they follow
-  // upstream merges
+  // .env.example holds the T3 Connect settings T3's official builds use, and follows upstream merges
   const envExample = fs.readFileSync(path.join(root, "t3code/.env.example"), "utf8");
   const connectSettings = Object.fromEntries(
     CONNECT_KEYS.map((key) => {
