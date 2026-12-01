@@ -6,10 +6,10 @@ import { InlineButton } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
-// The AGPL asks that everyone using t3-code-warp over a network can get its source
+// The AGPL asks that everyone using CodeWarp over a network can get its source
 const SOURCE_URL = APP_VERSION.includes("-warp.")
-  ? `https://github.com/Albro3459/t3-code-warp/tree/v${APP_VERSION}`
-  : "https://github.com/Albro3459/t3-code-warp";
+  ? `https://github.com/Albro3459/CodeWarp/tree/v${APP_VERSION}`
+  : "https://github.com/Albro3459/CodeWarp";
 
 export function AboutVersionTitle() {
   const gt = useGT();
