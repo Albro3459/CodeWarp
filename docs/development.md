@@ -209,6 +209,6 @@ WARP_BUNDLE=<bundle dir> node ../bench/run.mjs check
 
 ## Notes
 
-- Warp tracks four files with Git LFS (`crates/input_classifier/models/onnx/`). They are imported as the small pointer files git stores. The wasm builds so far worked with the pointers
+- Warp tracks seven files with Git LFS: the input classifier's ONNX models and the Windows PDBs. This repo keeps them as the small pointer files git stores, since their contents were never uploaded to its LFS storage, and `warp/.gitattributes` leaves them out of the LFS filter so a clone with git-lfs installed doesn't fail downloading them. The wasm builds work with the pointers
 - `panelwarp/scripts/build-warp.sh --t3` with `WARP_SRC` at `warp/` builds T3's bundle from this checkout. Without `--t3`, it and `package.sh` regenerate the patch files from a separate Warp clone, which doesn't fit this layout
 - T3's resource monitor needs rustc 1.95 (`sysinfo@0.39.3`), so dev on Warp's 1.92 runs without process telemetry

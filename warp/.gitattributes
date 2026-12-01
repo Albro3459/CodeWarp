@@ -1,3 +1,5 @@
-*.pdb filter=lfs diff=lfs merge=lfs -text
-crates/input_classifier/models/** filter=lfs diff=lfs merge=lfs -text
+# t3-code-warp keeps these LFS files as pointers, since their contents aren't in its LFS storage.
+# Without the LFS filter, a clone with git-lfs installed doesn't fail trying to download them
+*.pdb -text
+crates/input_classifier/models/** -text
 crates/input_classifier/models/**/*tokenizer.json -filter -diff -merge text linguist-generated=true
