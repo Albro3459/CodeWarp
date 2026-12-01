@@ -238,6 +238,19 @@ export function listFolders(
   );
 }
 
+/** Whether each path is a file, a folder or missing, in order */
+export function statPaths(
+  environmentId: EnvironmentId,
+  host: FileHostId,
+  paths: ReadonlyArray<string>,
+) {
+  return executeAtomQuery(
+    appAtomRegistry,
+    filesEnvironment.stat({ environmentId, input: { host, paths } }),
+    { refresh: true, reportFailure: false, reportDefect: false },
+  );
+}
+
 /** One folder's entries, for menus. `revision` re-reads it, as a workspace mutation id does */
 export function useFolderListing(
   environmentId: EnvironmentId,

@@ -310,12 +310,11 @@ export function RightPanelSurfaceContent(props: {
                 label,
               })
             }
-            onNavigateFolder={(folder, folderTrail, keepSource) =>
-              useRightPanelStore.getState().navigateFile(threadRef, surface.id, folder, {
-                isFolder: true,
-                folderTrail,
-                keepSource,
-              })
+            onFolderIsFile={() =>
+              useRightPanelStore.getState().dropFileSurfaceFolder(threadRef, surface.id)
+            }
+            onNavigate={(target, options) =>
+              useRightPanelStore.getState().navigateFile(threadRef, surface.id, target, options)
             }
             onSearchInFolder={(folder) =>
               dispatchCommandPalette({

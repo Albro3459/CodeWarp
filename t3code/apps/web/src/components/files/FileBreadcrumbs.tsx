@@ -41,7 +41,8 @@ interface FileBreadcrumbsProps {
   readonly host: FileHostId;
   /** The SSH host's `user@hostname`, shown at `/` and in each crumb's tooltip */
   readonly hostLabel: string | undefined;
-  readonly onNavigateFolder: (path: string) => void;
+  /** False for a crumb that can be a file, so the path's read decides */
+  readonly onNavigate: (path: string, isFolder: boolean) => void;
   readonly onOpenFile: (file: FileRef) => void;
   /** The file or folder shown */
   readonly path: string;
@@ -267,12 +268,12 @@ function FolderContentsMenu(props: FileBreadcrumbsProps & { readonly crumb: File
   );
 }
 
-function FolderBreadcrumb(props: {
+function PathBreadcrumb(props: {
   readonly crumb: FileBreadcrumb;
   readonly pathLabel: string;
   /** Whether this crumb is below the current folder. */
   readonly descendant: boolean;
-  readonly onNavigate: (path: string) => void;
+  readonly onNavigate: (path: string, isFolder: boolean) => void;
 }) {
   return (
     <Tooltip>
@@ -280,7 +281,7 @@ function FolderBreadcrumb(props: {
         render={
           <button
             type="button"
-            onClick={() => props.onNavigate(props.crumb.path)}
+            onClick={() => props.onNavigate(props.crumb.path, props.crumb.isFolder === true)}
             className={cn(
               "relative block max-w-40 cursor-pointer rounded-sm px-0.5 text-left outline-none pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-3 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
               props.descendant ? "text-muted-foreground/70" : "text-muted-foreground",
@@ -318,11 +319,11 @@ export function FileBreadcrumbs(props: FileBreadcrumbsProps) {
                   <BreadcrumbLabel current label={crumb.label} pathLabel={pathLabel(crumb.path)} />
                 </span>
               ) : (
-                <FolderBreadcrumb
+                <PathBreadcrumb
                   crumb={crumb}
                   pathLabel={pathLabel(crumb.path)}
                   descendant={index > currentIndex}
-                  onNavigate={props.onNavigateFolder}
+                  onNavigate={props.onNavigate}
                 />
               )}
               {index === breadcrumbs.length - 1 ? null : (

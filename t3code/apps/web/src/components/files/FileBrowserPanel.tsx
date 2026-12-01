@@ -68,6 +68,8 @@ interface FileBrowserPanelProps {
   hostLabel?: string | undefined;
   /** Offered once the SSH session ends, when the tree is the tab's contents */
   onReopenOnHost?: ((host: FileHost) => void) | undefined;
+  /** Retry after the root's listing found nothing, as when a folder tab's path is a file */
+  onRetryMissingRoot?: (() => void) | undefined;
   answersPanelFind?: boolean;
 }
 
@@ -175,6 +177,7 @@ export default function FileBrowserPanel({
   workspaceMutationId,
   hostLabel,
   onReopenOnHost,
+  onRetryMissingRoot,
   answersPanelFind = false,
 }: FileBrowserPanelProps) {
   const gt = useGT();
@@ -194,6 +197,7 @@ export default function FileBrowserPanel({
     refresh,
     ready,
     error,
+    rootMissing,
     isPending,
     loadingDirectories,
     hostEnded,
@@ -304,6 +308,10 @@ export default function FileBrowserPanel({
     },
   );
 
+  // Pierre keeps the handlers the tree was made with, so they open files through the latest props
+  const openTreeFile = useStableCallback((relativePath: string) =>
+    onOpenFile(panelRef(relativePath)),
+  );
   const loadingDirectoriesRef = useRef(loadingDirectories);
   const dragMention = createFileTreeDragMentionController({ mentionPath: mentionOf });
   const { model } = useFileTree({
@@ -331,7 +339,7 @@ export default function FileBrowserPanel({
       const selectedPath = selectedPaths.at(-1)?.replace(/\/$/, "");
       if (selectedPath && entryKindsRef.current.get(selectedPath) === "file") {
         treeSelectionPathRef.current = selectedPath;
-        onOpenFile(panelRef(selectedPath));
+        openTreeFile(selectedPath);
       }
     },
     paths: [],
@@ -446,6 +454,30 @@ export default function FileBrowserPanel({
   }, [load, selectedPath]);
   const stopFollowingReveal = () => {
     followedRevealRef.current = null;
+  };
+  // Pierre reports no change for the selected row, so activating it opens its file here, before
+  // Pierre sees the event. A folder tab selects the file it was walked up from
+  const openSelectedRow = (event: {
+    nativeEvent: Event;
+    altKey: boolean;
+    ctrlKey: boolean;
+    metaKey: boolean;
+    shiftKey: boolean;
+  }) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (dragMention.isDragInProgress()) return;
+    const path = event.nativeEvent
+      .composedPath()
+      .find(
+        (node): node is Element =>
+          node instanceof Element && node.matches('[role="treeitem"][data-item-path]'),
+      )
+      ?.getAttribute("data-item-path");
+    if (!path || entryKindsRef.current.get(path) !== "file") return;
+    const selectedPaths = model.getSelectedPaths();
+    if (selectedPaths.length !== 1 || selectedPaths[0] !== path) return;
+    treeSelectionPathRef.current = path;
+    openTreeFile(path);
   };
   const handleSearchValueChange = (value: string) => {
     setQuery(value);
@@ -592,6 +624,11 @@ export default function FileBrowserPanel({
       // Capture dragstart before the tree selects the row so selection sees the drag flag.
       onDragStartCapture={(event) => dragMention.handleDragStart(event.nativeEvent)}
       onDragEnd={() => dragMention.handleDragEnd((path) => model.getItem(path)?.deselect())}
+      onClickCapture={openSelectedRow}
+      // In a search, Pierre takes Enter itself and the row gets no click
+      onKeyDownCapture={(event) => {
+        if (event.key === "Enter" && model.isSearchOpen()) openSelectedRow(event);
+      }}
       onWheel={stopFollowingReveal}
       onPointerDown={stopFollowingReveal}
       onTouchStart={stopFollowingReveal}
@@ -659,7 +696,10 @@ export default function FileBrowserPanel({
       ) : error || pathSearch.error ? (
         <button
           type="button"
-          onClick={handleRefresh}
+          onClick={() => {
+            if (rootMissing) onRetryMissingRoot?.();
+            handleRefresh();
+          }}
           className="p-4 text-left text-xs leading-relaxed text-destructive"
         >
           {gt("{error} Click to retry.", { error: error ?? pathSearch.error })}

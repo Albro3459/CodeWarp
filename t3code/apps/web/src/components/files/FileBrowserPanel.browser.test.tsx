@@ -20,7 +20,8 @@ const directory: {
   load: () => Promise<void>;
   refresh: () => void;
   ready: boolean;
-  error: null;
+  error: string | null;
+  rootMissing: boolean;
   isPending: boolean;
   loadingDirectories: ReadonlySet<string>;
 } = {
@@ -29,6 +30,7 @@ const directory: {
   refresh: () => {},
   ready: true,
   error: null,
+  rootMissing: false,
   isPending: false,
   loadingDirectories,
 };
@@ -324,6 +326,124 @@ describe("FileBrowserPanel", () => {
     // Search results are under the root, so the parent row steps aside
     await userEvent.fill(page.getByRole("searchbox", { name: "Search logs files" }), "read");
     await expect.element(parent).not.toBeInTheDocument();
+  });
+
+  it("opens files through the handler it was given last", async () => {
+    const first = vi.fn();
+    const latest = vi.fn();
+    const panel = (onOpenFile: typeof first) => (
+      <FileBrowserPanel
+        environmentId={EnvironmentId.make("env-files")}
+        root={{ host: "local", path: "/repo" }}
+        workspaceRoot="/repo"
+        selectedPath={null}
+        selectedPathRevealId={0}
+        onOpenFile={onOpenFile}
+        workspaceMutationId={null}
+      />
+    );
+    await using screen = await render(panel(first));
+    await vi.waitFor(() => expect(findTreeRow("README.md")).not.toBeNull());
+
+    // A file tab keeps its tree as it moves between files, and its handler knows the file shown
+    await screen.rerender(panel(latest));
+    findTreeRow("README.md")!.click();
+    await vi.waitFor(() =>
+      expect(latest).toHaveBeenCalledWith({ host: "local", path: "/repo/README.md" }),
+    );
+    expect(first).not.toHaveBeenCalled();
+  });
+
+  it("opens the selected file again when its row is clicked or activated", async () => {
+    const onOpenFile = vi.fn();
+    using _listing = withDirectoryListing([...entries, { path: "notes.md", kind: "file" }]);
+    // A folder tab selects the file it was walked up from
+    await using _screen = await render(
+      <FileBrowserPanel
+        environmentId={EnvironmentId.make("env-files")}
+        root={{ host: "local", path: "/repo" }}
+        workspaceRoot="/repo"
+        selectedPath="README.md"
+        selectedPathRevealId={1}
+        onOpenFile={onOpenFile}
+        workspaceMutationId={null}
+      />,
+    );
+    await vi.waitFor(() =>
+      expect(findTreeRow("README.md")?.getAttribute("aria-selected")).toBe("true"),
+    );
+    expect(onOpenFile).not.toHaveBeenCalled();
+
+    findTreeRow("README.md")!.click();
+    await vi.waitFor(() =>
+      expect(onOpenFile).toHaveBeenCalledWith({ host: "local", path: "/repo/README.md" }),
+    );
+    expect(onOpenFile).toHaveBeenCalledTimes(1);
+
+    // A click that changes the selection opens once, and the row it selected opens again
+    findTreeRow("notes.md")!.click();
+    await vi.waitFor(() => expect(onOpenFile).toHaveBeenCalledTimes(2));
+    expect(onOpenFile).toHaveBeenLastCalledWith({ host: "local", path: "/repo/notes.md" });
+    findTreeRow("notes.md")!.focus();
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(onOpenFile).toHaveBeenCalledTimes(3));
+    expect(onOpenFile).toHaveBeenLastCalledWith({ host: "local", path: "/repo/notes.md" });
+
+    // In a search Pierre takes Enter itself, with no row click
+    await userEvent.fill(page.getByRole("searchbox", { name: "Search repo files" }), "notes");
+    findTreeRow("notes.md")!.focus();
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(onOpenFile).toHaveBeenCalledTimes(4));
+    expect(onOpenFile).toHaveBeenLastCalledWith({ host: "local", path: "/repo/notes.md" });
+
+    // Cmd+click on the selected row only deselects it
+    findTreeRow("notes.md")!.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, composed: true, metaKey: true }),
+    );
+    await vi.waitFor(() =>
+      expect(findTreeRow("notes.md")?.getAttribute("aria-selected")).not.toBe("true"),
+    );
+    expect(onOpenFile).toHaveBeenCalledTimes(4);
+  });
+
+  it("asks its caller to look at the root again when Retry follows a missing root", async () => {
+    const onRetryMissingRoot = vi.fn();
+    using refresh = vi.spyOn(directory, "refresh");
+    directory.ready = false;
+    directory.error = "This folder doesn't exist.";
+    directory.rootMissing = true;
+    using _failure = {
+      [Symbol.dispose]: () => {
+        directory.ready = true;
+        directory.error = null;
+        directory.rootMissing = false;
+      },
+    };
+    const panel = () => (
+      <FileBrowserPanel
+        environmentId={EnvironmentId.make("env-files")}
+        root={{ host: "local", path: "/repo/README.md" }}
+        workspaceRoot="/repo"
+        selectedPath={null}
+        selectedPathRevealId={0}
+        onOpenFile={() => {}}
+        onRetryMissingRoot={onRetryMissingRoot}
+        workspaceMutationId={null}
+      />
+    );
+    await using screen = await render(panel());
+    const retry = page.getByRole("button", { name: "This folder doesn't exist. Click to retry." });
+    await userEvent.click(retry);
+    expect(onRetryMissingRoot).toHaveBeenCalledTimes(1);
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    // Any other failure only lists again
+    directory.error = "Permission denied.";
+    directory.rootMissing = false;
+    await screen.rerender(panel());
+    await userEvent.click(page.getByRole("button", { name: "Permission denied. Click to retry." }));
+    expect(onRetryMissingRoot).toHaveBeenCalledTimes(1);
+    expect(refresh).toHaveBeenCalledTimes(2);
   });
 
   it("keeps expanded folders when the panel remounts", async () => {

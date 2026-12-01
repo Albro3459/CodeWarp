@@ -233,6 +233,7 @@ export function useDirectoryEntries(environmentId: EnvironmentId, root: FileRef)
     loadingDirectories,
     ready: directories.has(""),
     error: [...errors].find(([path]) => reachableDirectories.has(path))?.[1].message ?? null,
+    rootMissing: errors.get("")?.reason === "missing",
     hostEnded: [...errors.values()].some((error) => error.reason === "host-ended"),
   };
 }
