@@ -1,7 +1,7 @@
 import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts";
 
 const FALLBACK_TRIAGE_COMMAND = "npx t3 triage";
-const DOWNLOAD_URL = "https://t3.codes/download";
+const DOWNLOAD_URL = "https://github.com/Albro3459/CodeWarp/releases";
 // CodeWarp has no triage, so failures go to its own issues
 const ISSUE_URL = "https://github.com/Albro3459/CodeWarp/issues/new";
 const LAST_FAILURE_KEY = "t3code:boot-failed-at";
@@ -229,7 +229,7 @@ function mountUpdateButton(
           : undefined;
     run?.then(
       (result) => render(result.state),
-      (error: unknown) => console.warn("Could not update T3 Code.", error),
+      (error: unknown) => console.warn("Could not update CodeWarp.", error),
     );
   });
   // A pushed state is newer than the initial read, so the read must not overwrite it.
@@ -328,7 +328,7 @@ export function showBootError(error: unknown) {
             nightly ? `${DOWNLOAD_URL}?channel=nightly` : DOWNLOAD_URL,
             nightly
               ? "Download and reinstall the latest nightly build"
-              : "Download and reinstall T3 Code",
+              : "Download and reinstall CodeWarp",
           ),
         ]
       : []),
