@@ -18,6 +18,10 @@ const CARGO_ABOUT_VERSION = "0.8.4";
 const WARP_T3_FEATURES = "remote_tty,terminal_only";
 // sysinfo in T3's resource monitor needs a newer Rust than the one Warp pins
 const RESOURCE_MONITOR_TOOLCHAIN = "1.95.0";
+// T3 Connect's public settings, which phone notifications publish through. The server needs these,
+// and the web client also needs the JWT template
+const CONNECT_SERVER_KEYS = ["T3CODE_RELAY_URL", "T3CODE_CLERK_PUBLISHABLE_KEY", "T3CODE_CLERK_CLI_OAUTH_CLIENT_ID"];
+const CONNECT_KEYS = [...CONNECT_SERVER_KEYS, "T3CODE_CLERK_JWT_TEMPLATE"];
 
 const root = path.resolve(import.meta.dirname, "..");
 const packagePath = path.join(root, "package.json");
@@ -122,7 +126,8 @@ function build(allowDirty) {
   // A clean build comes from a fresh worktree of HEAD at a neutral path: edits made during the
   // build can't reach it, ignored files like .env.local aren't there, and the binaries don't
   // carry this checkout's path
-  // Env files can hold T3 Connect keys or dev origins, which a build bakes in. A worktree has none
+  // Env files can hold dev origins or another T3 Connect deployment, which a build bakes in. A
+  // worktree has none
   const envFiles = ["t3code", "t3code/apps/web", "t3code/apps/server"].flatMap((dir) =>
     fs
       .readdirSync(path.join(root, dir))
@@ -130,6 +135,16 @@ function build(allowDirty) {
       .map((name) => path.join(root, dir, name)),
   );
   if (allowDirty && envFiles.length > 0) fail(`move these aside for the build: ${envFiles.join(", ")}`);
+  // T3's own release reads T3 Connect's production settings from .env.example too, so they follow
+  // upstream merges
+  const envExample = fs.readFileSync(path.join(root, "t3code/.env.example"), "utf8");
+  const connectSettings = Object.fromEntries(
+    CONNECT_KEYS.map((key) => {
+      const value = envExample.match(new RegExp(`^${key}=(.+)$`, "m"))?.[1].trim();
+      if (!value) fail(`t3code/.env.example has no ${key}`);
+      return [key, value];
+    }),
+  );
   const src = allowDirty ? root : fs.mkdtempSync(path.join(os.tmpdir(), "codewarp-build-"));
 
   // Files in the archive are readable by everyone, as in upstream's CI builds, whatever this shell uses
@@ -138,6 +153,7 @@ function build(allowDirty) {
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !/^(T3CODE_|VITE_|EXPO_PUBLIC_)/.test(key)),
   );
+  Object.assign(env, connectSettings);
   env.APP_VERSION = version;
   // No ._ files for macOS metadata in the archives
   env.COPYFILE_DISABLE = "1";
@@ -270,6 +286,10 @@ function buildFrom(src, env) {
   );
 
   run("node", ["apps/server/scripts/cli.ts", "build-exe"], { cwd: t3, env });
+  // Without these, publishing activity fails only once someone turns it on
+  const executable = fs.readFileSync(path.join(t3, "apps/server/dist-exe/t3"));
+  const missing = CONNECT_SERVER_KEYS.filter((key) => !executable.includes(env[key]));
+  if (missing.length > 0) fail(`the executable is missing T3 Connect's ${missing.join(", ")}`);
   run(
     "node",
     [

@@ -39,9 +39,9 @@ To reach it from a phone or another computer, start it with `--lan` on a private
 
 ### T3 Connect
 
-T3 Connect is T3 Tools' service. Release builds include none of its settings, and this project doesn't provide them or support remote access through it.
+T3 Connect is T3 Tools' service. Release builds include its public settings, the same ones T3's own builds use, so publishing activity works: run `codewarp connect publish` and sign in, and T3's iOS app, signed in to the same T3 Connect account, notifies you about threads on this server.
 
-If you set `T3CODE_RELAY_URL`, `T3CODE_CLERK_PUBLISHABLE_KEY` and `T3CODE_CLERK_CLI_OAUTH_CLIENT_ID` yourself and sign in, publishing activity still works: T3's iOS app, signed in to the same T3 Connect account, notifies you about threads on this server.
+Remote access through T3 Connect isn't supported. Its hosted app at app.t3.codes serves T3's own client, which has no Warp terminal.
 
 ## What's in this repo
 
