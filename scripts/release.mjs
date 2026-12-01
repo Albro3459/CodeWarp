@@ -110,6 +110,10 @@ function build(allowDirty) {
   if (cargoAbout !== `cargo-about ${CARGO_ABOUT_VERSION}`) {
     fail(`expected cargo-about ${CARGO_ABOUT_VERSION}, found ${cargoAbout ?? "no working cargo-about"}. Run: cargo install cargo-about --version ${CARGO_ABOUT_VERSION} --locked`);
   }
+  // The archive ships the license of the Node that builds the executable
+  if (!fs.existsSync(path.join(path.dirname(path.dirname(process.execPath)), "LICENSE"))) {
+    fail(`no LICENSE in the Node install at ${process.execPath}. Use an official Node build, such as fnm's`);
+  }
   if (!succeeds("cargo", [`+${RESOURCE_MONITOR_TOOLCHAIN}`, "--version"])) {
     fail(`install Rust ${RESOURCE_MONITOR_TOOLCHAIN}: rustup toolchain install ${RESOURCE_MONITOR_TOOLCHAIN} --profile minimal`);
   }
@@ -180,7 +184,7 @@ function generateRustLicenses(src, env, warpBundle, monitorDir) {
   // Match the defaults in warp/script/wasm/bundle plus the features passed by this release
   const features = `release_bundle,gui,${WARP_T3_FEATURES}`;
   run("cargo", [
-    "about", "generate", "--locked", "--target", "wasm32-unknown-unknown",
+    "about", "generate", "--locked", "--fail", "--target", "wasm32-unknown-unknown",
     "--features", features, "--manifest-path", "app/Cargo.toml",
     "--config", config, "--output-file", warpLicenses, template,
   ], { cwd: warp, env });
@@ -206,19 +210,19 @@ function generateRustLicenses(src, env, warpBundle, monitorDir) {
   for (const pkg of metadata.packages) {
     if (!pkg.source?.startsWith("git+") || pkg.publish?.length !== 0) continue;
     let dir = path.dirname(pkg.manifest_path);
-    let file;
+    let files;
     for (;;) {
-      file = fs.readdirSync(dir).find((name) => /^(LICENSE|COPYING)/i.test(name));
-      if (file || fs.existsSync(path.join(dir, ".cargo-ok")) || dir === path.dirname(dir)) break;
+      files = fs.readdirSync(dir).filter((name) => /^(LICENSE|COPYING|NOTICE)/i.test(name)).sort();
+      if (files.length > 0 || fs.existsSync(path.join(dir, ".cargo-ok")) || dir === path.dirname(dir)) break;
       dir = path.dirname(dir);
     }
-    if (!file) fail(`no license file for ${pkg.name} from ${pkg.source}`);
-    const licensePath = path.join(dir, file);
-    // Named without the manifest's license, which can differ from the file's
-    gitLicenses.set(licensePath, [...(gitLicenses.get(licensePath) ?? []), pkg.name]);
+    if (files.length === 0) fail(`no license file for ${pkg.name} from ${pkg.source}`);
+    // Named without the manifest's license, which can differ from the files'
+    gitLicenses.set(dir, { files, crates: [...(gitLicenses.get(dir)?.crates ?? []), pkg.name] });
   }
-  for (const [licensePath, crates] of gitLicenses) {
-    fs.appendFileSync(warpLicenses, `\n${crates.join(", ")}\n${"-".repeat(80)}\n${fs.readFileSync(licensePath, "utf8")}\n`);
+  for (const [dir, { files, crates }] of gitLicenses) {
+    const text = files.map((name) => fs.readFileSync(path.join(dir, name), "utf8")).join("\n");
+    fs.appendFileSync(warpLicenses, `\n${crates.join(", ")}\n${"-".repeat(80)}\n${text}\n`);
   }
 
   run("cargo", [
