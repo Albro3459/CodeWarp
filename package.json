@@ -1,8 +1,8 @@
 {
-  "name": "t3-code-warp",
+  "name": "codewarp",
   "version": "0.1.11-warp.1",
   "private": true,
-  "description": "T3 Code with Warp's terminal, unofficial. The npm package is built by scripts/release.mjs",
+  "description": "CodeWarp, an unofficial fork based on the T3 Code source code, with Warp's terminal. The npm package is built by scripts/release.mjs",
   "license": "AGPL-3.0-only",
   "scripts": {
     "version:update": "node scripts/release.mjs version",

@@ -1,8 +1,8 @@
 # How T3 guards Warp's routes and files
 
-t3-code-warp keeps T3 Code's trust model, in [`t3code/SECURITY.md`](../t3code/SECURITY.md). T3 runs as your OS user, and a full-scope session, which pairing gives by default, can do anything you can, since it can open a terminal. So what matters is who can pair and reach the server:
+CodeWarp keeps T3 Code's trust model, in [`t3code/SECURITY.md`](../t3code/SECURITY.md). T3 runs as your OS user, and a full-scope session, which pairing gives by default, can do anything you can, since it can open a terminal. So what matters is who can pair and reach the server:
 
-- **Loopback by default.** `t3` listens on `127.0.0.1`. Your threads, files and terminals need a session, loopback included. A session comes from a one-time pairing code or from `t3 auth session issue` on the server. An MCP sign-in you approve gives an outside agent a session that works only on `/mcp`, within the access you granted. Links a session makes, such as signed file links and guest shares, carry their own credential. `SECURITY.md` lists what's open without a session.
+- **Loopback by default.** `codewarp` listens on `127.0.0.1`. Your threads, files and terminals need a session, loopback included. A session comes from a one-time pairing code or from `codewarp auth session issue` on the server. An MCP sign-in you approve gives an outside agent a session that works only on `/mcp`, within the access you granted. Links a session makes, such as signed file links and guest shares, carry their own credential. `SECURITY.md` lists what's open without a session.
 - **Your own network.** `--lan` serves plain HTTP to your LAN, Tailscale or other VPN. That's your call, the same as in T3: anyone who can watch that traffic can take a session, so use it on networks you trust.
 - **Through a tunnel.** Cloudflare Tunnel with Cloudflare Access in front, locked to your own login, adds a sign-in before anyone reaches T3's pairing.
 
