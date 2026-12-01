@@ -64,16 +64,17 @@ test('symlinked state and runtime paths cannot escape the sandbox', () => {
 
 test('reused T3 helper accepts runner userdata and refuses a different proxy origin', async () => {
   const { run, runFile } = fixtureRun();
-  const env = { BENCH_STAGE2_RUN_FILE: runFile, BENCH_T3_STATE_DIR: run.stateDir, BENCH_T3_ORIGIN: run.proxyOrigin };
+  const home = path.join(run.sandbox, 'home');
+  const env = { HOME: home, BENCH_STAGE2_RUN_FILE: runFile, BENCH_T3_STATE_DIR: run.stateDir, BENCH_T3_ORIGIN: run.proxyOrigin };
   const source = `const t3 = await import(${JSON.stringify(new URL('./t3.mjs', import.meta.url).href)}); console.log(t3.t3ServerPid())`;
   const exec = promisify(execFile);
   assert.equal((await exec(process.execPath, ['--input-type=module', '-e', source], { env })).stdout.trim(), String(process.pid));
   await assert.rejects(exec(process.execPath, ['--input-type=module', '-e', source], { env: { ...env, BENCH_T3_ORIGIN: run.serverOrigin } }), /do not match the runner/);
   const legacySource = `const t3 = await import(${JSON.stringify(new URL('./t3.mjs', import.meta.url).href)}); console.log(t3.T3_STATE_DIR)`;
-  const legacyDev = canonical(path.join(os.homedir(), '.t3/dev'));
-  await assert.rejects(exec(process.execPath, ['--input-type=module', '-e', legacySource], { env: { BENCH_STAGE2_SANDBOX: run.sandbox } }), /requires its runner manifest/);
-  assert.equal((await exec(process.execPath, ['--input-type=module', '-e', legacySource], { env: { BENCH_T3_STATE_DIR: legacyDev } })).stdout.trim(), legacyDev);
-  await assert.rejects(exec(process.execPath, ['--input-type=module', '-e', legacySource], { env: { BENCH_T3_STATE_DIR: path.join(os.homedir(), '.t3/userdata') } }), /real T3 home/);
+  const legacyDev = canonical(path.join(home, '.t3/dev'));
+  await assert.rejects(exec(process.execPath, ['--input-type=module', '-e', legacySource], { env: { HOME: home, BENCH_STAGE2_SANDBOX: run.sandbox } }), /requires its runner manifest/);
+  assert.equal((await exec(process.execPath, ['--input-type=module', '-e', legacySource], { env: { HOME: home, BENCH_T3_STATE_DIR: legacyDev } })).stdout.trim(), legacyDev);
+  await assert.rejects(exec(process.execPath, ['--input-type=module', '-e', legacySource], { env: { HOME: home, BENCH_T3_STATE_DIR: path.join(home, '.t3/userdata') } }), /real T3 home/);
 });
 
 async function fixtureProxy(t) {
