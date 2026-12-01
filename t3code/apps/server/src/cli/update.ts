@@ -1,5 +1,6 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
+  CLI_NPM_PACKAGE_NAME,
   CLI_RELEASE_BASE_URL_ENV,
   CLI_RELEASE_CHANNELS,
   cliReleaseIndexPageUrl,
@@ -600,7 +601,10 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   if (Option.isSome(repointed)) {
     yield* Console.log("  Run t3 to get started.\n");
   } else {
-    yield* Console.log(`  Run ${runtime.entryPath}\n`);
+    // npm's launcher runs its package's version, and finds this runtime already downloaded.
+    yield* Console.log(
+      `  Run ${runtime.entryPath}, or for an npm install: npm install -g ${CLI_NPM_PACKAGE_NAME}@${targetVersion}\n`,
+    );
   }
   if (servicePlan?.handedOff === true) {
     yield* Console.log(
