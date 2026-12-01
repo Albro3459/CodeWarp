@@ -61,12 +61,13 @@ const runExecutable = Effect.fn("runExecutable")(function* (
 const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
   readonly archive: string;
   readonly expectVersion: string;
+  readonly expectWarp: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const scratch = yield* fs.makeTempDirectory({ prefix: "t3-cli-smoke-" });
+  const scratch = yield* fs.makeTempDirectory({ prefix: "codewarp-cli-smoke-" });
   // Windows can briefly retain executable locks; cleanup retries but must not fail a successful smoke check.
   yield* Effect.addFinalizer(() =>
     fs.remove(scratch, { recursive: true }).pipe(
@@ -102,6 +103,16 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
     executable,
     path.join(contentDir, "client/index.html"),
     ...(platform === "linux" ? [bundledLibatomic, `${bundledLibatomic}.LICENSE`] : []),
+    ...(input.expectWarp
+      ? [
+          "LICENSE-NODE",
+          "warp/assets/client/wasm/warp_bg.wasm",
+          "warp/LICENSE-AGPL",
+          "warp/LICENSE-MIT",
+          "warp/THIRD_PARTY_LICENSES.txt",
+          "resource-monitor/THIRD_PARTY_LICENSES.txt",
+        ].map((entry) => path.join(contentDir, entry))
+      : []),
   ]) {
     if (!(yield* fs.exists(required))) {
       return yield* new CliArchiveSmokeError({
@@ -210,6 +221,9 @@ const command = Command.make(
   {
     archive: Flag.String("archive"),
     expectVersion: Flag.String("expect-version"),
+    expectWarp: Flag.Boolean("expect-warp").pipe(
+      Flag.withDescription("Check for the Warp bundle and Rust license notices."),
+    ),
   },
   (input) => smokeCliArchive(input).pipe(Effect.scoped),
 ).pipe(Command.withDescription("Extract a CLI archive and run its executable."));

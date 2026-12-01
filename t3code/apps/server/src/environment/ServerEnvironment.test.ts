@@ -80,17 +80,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
       const fs = yield* FileSystem.FileSystem;
       const baseDir = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
       const prefix = `${baseDir}/node`;
-      const entry = `${prefix}/lib/node_modules/@albro3459/t3-code-warp/dist/bin.mjs`;
-      yield* fs.makeDirectory(`${prefix}/lib/node_modules/@albro3459/t3-code-warp/dist`, {
+      const entry = `${prefix}/lib/node_modules/@albro3459/codewarp/dist/bin.mjs`;
+      yield* fs.makeDirectory(`${prefix}/lib/node_modules/@albro3459/codewarp/dist`, {
         recursive: true,
       });
       yield* fs.makeDirectory(`${prefix}/bin`, { recursive: true });
       yield* fs.writeFileString(entry, "");
       yield* fs.writeFileString(
-        `${prefix}/lib/node_modules/@albro3459/t3-code-warp/package.json`,
-        '{"name":"@albro3459/t3-code-warp","version":"0.0.45","bin":{"t3-code-warp":"./dist/bin.mjs"}}',
+        `${prefix}/lib/node_modules/@albro3459/codewarp/package.json`,
+        '{"name":"@albro3459/codewarp","version":"0.0.45","bin":{"codewarp":"./dist/bin.mjs"}}',
       );
-      yield* fs.symlink(entry, `${prefix}/bin/t3-code-warp`);
+      yield* fs.symlink(entry, `${prefix}/bin/codewarp`);
       const config = yield* makeServerConfig(baseDir);
       yield* fs.makeDirectory(config.stateDir, { recursive: true });
       for (const mode of ["web", "desktop"] as const) {

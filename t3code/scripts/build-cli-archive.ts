@@ -16,6 +16,7 @@ import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { CLI_NPM_BIN_NAME } from "@t3tools/shared/cliRelease";
 import { fromYaml } from "@t3tools/shared/schemaYaml";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import rootPackageJson from "../package.json" with { type: "json" };
@@ -96,12 +97,13 @@ export function cliArchivePlatformKey(platform: BuildPlatform, arch: BuildArch):
 }
 
 export function cliArchiveStem(version: string, platform: BuildPlatform, arch: BuildArch): string {
+  // The desktop builder expects this directory inside the archive
   return `t3-${version}-${cliArchivePlatformKey(platform, arch)}`;
 }
 
 export function cliArchiveFileName(version: string, platform: BuildPlatform, arch: BuildArch) {
   // Minimal hosts may lack xz, but tar and Node zlib handle gzip without it.
-  return `${cliArchiveStem(version, platform, arch)}.${platform === "win" ? "zip" : "tar.gz"}`;
+  return `${CLI_NPM_BIN_NAME}-${version}-${cliArchivePlatformKey(platform, arch)}.${platform === "win" ? "zip" : "tar.gz"}`;
 }
 
 const runCommand = Effect.fn("runCommand")(function* (
@@ -131,7 +133,7 @@ const requireInput = Effect.fn("requireInput")(function* (inputPath: string, hin
   }
 });
 
-// t3-code-warp: panelwarp's files the T3 server and the PTY daemon load
+// CodeWarp: panelwarp's files the server and the PTY daemon load
 const PANELWARP_RUNTIME_FILES = [
   "package.json",
   "package-lock.json",
@@ -147,7 +149,7 @@ const PANELWARP_RUNTIME_FILES = [
   "media/settings-map.json",
 ];
 
-/** t3-code-warp: Warp's bundle and panelwarp go beside the executable, where WarpHost looks. */
+// CodeWarp: Warp's bundle and panelwarp go beside the executable, where WarpHost looks
 const stageWarp = Effect.fn("stageWarp")(function* (input: {
   readonly repoRoot: string;
   readonly contentDir: string;
@@ -201,10 +203,14 @@ const stageWarp = Effect.fn("stageWarp")(function* (input: {
     ["LICENSE", "LICENSE"],
     ["NOTICE.md", "NOTICE.md"],
     ["t3code/LICENSE", "LICENSE-T3CODE"],
+    ["warp/LICENSE-AGPL", "warp/LICENSE-AGPL"],
     ["warp/LICENSE-MIT", "warp/LICENSE-MIT"],
   ] as const) {
     yield* fs.copyFile(path.join(outerRoot, from), path.join(input.contentDir, to));
   }
+  // CodeWarp: the executable embeds the Node that runs this build, and its LICENSE covers the libraries Node bundles
+  const nodeHome = path.dirname(path.dirname(yield* HostProcess.ExecutablePath));
+  yield* fs.copyFile(path.join(nodeHome, "LICENSE"), path.join(input.contentDir, "LICENSE-NODE"));
   // Files copied from a checkout keep the mode it was made with, which can be owner-only
   yield* runCommand(
     ChildProcess.make("chmod", ["-R", "u+rwX,go+rX", input.contentDir]),
@@ -711,7 +717,7 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   );
 
   const stem = cliArchiveStem(input.version, input.platform, input.arch);
-  const stageRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cli-archive-" });
+  const stageRoot = yield* fs.makeTempDirectoryScoped({ prefix: "codewarp-cli-archive-" });
   const contentDir = path.join(stageRoot, stem);
   yield* fs.makeDirectory(contentDir, { recursive: true });
 
@@ -788,7 +794,7 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
     yield* runCommand(
       ChildProcess.make("tar", [
         ...(input.platform === "linux" ? ["--hard-dereference"] : []),
-        // t3-code-warp: no builder's user names or macOS file metadata in the entries
+        // CodeWarp: no builder's user names or macOS file metadata in the entries
         ...(input.platform === "mac"
           ? ["--numeric-owner", "--no-mac-metadata", "--no-xattrs"]
           : []),
@@ -822,13 +828,11 @@ const command = Command.make(
       Flag.optional,
     ),
     warpBundleDir: Flag.String("warp-bundle-dir").pipe(
-      Flag.withDescription(
-        "t3-code-warp: Warp's T3 bundle, from panelwarp/scripts/build-warp.sh --t3.",
-      ),
+      Flag.withDescription("Warp bundle for CodeWarp, from panelwarp/scripts/build-warp.sh --t3."),
       Flag.optional,
     ),
     panelwarpDir: Flag.String("panelwarp-dir").pipe(
-      Flag.withDescription("t3-code-warp: the panelwarp folder. Needs --warp-bundle-dir."),
+      Flag.withDescription("The panelwarp folder. Needs --warp-bundle-dir."),
       Flag.optional,
     ),
     notarySubmissionFile: Flag.String("notary-submission-file").pipe(

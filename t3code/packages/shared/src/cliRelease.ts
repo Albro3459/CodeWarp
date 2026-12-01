@@ -3,10 +3,10 @@ import * as Schema from "effect/Schema";
 
 import { compareSemverVersions } from "./semver.ts";
 
-// t3-code-warp publishes its own releases and npm launcher, apart from upstream's `t3`
-const CLI_RELEASE_REPOSITORY = "Albro3459/t3-code-warp";
-export const CLI_NPM_PACKAGE_NAME = "@albro3459/t3-code-warp";
-export const CLI_NPM_BIN_NAME = "t3-code-warp";
+// CodeWarp publishes its own releases and npm launcher, apart from upstream's `t3`
+const CLI_RELEASE_REPOSITORY = "Albro3459/CodeWarp";
+export const CLI_NPM_PACKAGE_NAME = "@albro3459/codewarp";
+export const CLI_NPM_BIN_NAME = "codewarp";
 export const CLI_RELEASES_PAGE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases`;
 export const CLI_RELEASE_CHECKSUMS_FILE = "SHA256SUMS";
 export const CLI_RELEASE_BASE_URL_ENV = "T3CODE_RELEASE_BASE_URL";
@@ -42,7 +42,7 @@ export function cliArchiveTarCommand(
 }
 
 export function cliArchiveFileName(version: string, platformKey: CliArchivePlatformKey): string {
-  return `t3-${version}-${platformKey}.${platformKey.startsWith("win32") ? "zip" : "tar.gz"}`;
+  return `${CLI_NPM_BIN_NAME}-${version}-${platformKey}.${platformKey.startsWith("win32") ? "zip" : "tar.gz"}`;
 }
 
 const CLI_RELEASE_DEFAULT_BASE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases/download`;

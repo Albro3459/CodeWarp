@@ -1,5 +1,6 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
+  CLI_NPM_BIN_NAME,
   CLI_NPM_PACKAGE_NAME,
   CLI_RELEASE_BASE_URL_ENV,
   CLI_RELEASE_CHANNELS,
@@ -235,7 +236,7 @@ const updateFlags = {
   ...projectLocationFlags,
   channel: Flag.Literals("channel", CLI_RELEASE_CHANNELS).pipe(
     Flag.withDescription(
-      "Release channel to follow. Defaults to the channel this t3 was published on.",
+      "Release channel to follow. Defaults to the channel this CodeWarp was published on.",
     ),
     Flag.optional,
   ),
@@ -254,7 +255,7 @@ const updateFlags = {
 
 const versionArgument = Argument.String("version").pipe(
   Argument.withDescription(
-    "Exact t3-code-warp version (MAJOR.MINOR.PATCH-warp.N). Defaults to the newest release on the channel.",
+    "Exact CodeWarp version (MAJOR.MINOR.PATCH-warp.N). Defaults to the newest release on the channel.",
   ),
   Argument.optional,
 );
@@ -264,7 +265,7 @@ export const updateCommand = Command.make("update", {
   version: versionArgument,
 }).pipe(
   Command.withDescription(
-    "Download a newer t3 and switch this machine to it, including the background service when one is installed.",
+    "Download a newer CodeWarp and switch this machine to it, including the background service when one is installed.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -377,7 +378,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   ).pipe(Effect.ensuring(Effect.sync(progress.finish)));
   if (!isWarpCliVersion(targetVersion)) {
     return yield* new CliUpdateError({
-      reason: `Expected a t3-code-warp version in MAJOR.MINOR.PATCH-warp.N form, got '${targetVersion}'.`,
+      reason: `Expected a CodeWarp version in MAJOR.MINOR.PATCH-warp.N form, got '${targetVersion}'.`,
     });
   }
   const targetChannel = cliReleaseChannelOf(targetVersion);
@@ -389,7 +390,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
         `t3@${targetVersion} is a preview build.`,
         "  Preview builds are cut by maintainers from unreleased branches to exercise the release",
         "  pipeline. They can be broken, receive no fixes, and are never offered as updates; you",
-        `  will have to switch back to ${currentChannel} yourself with \`t3 update --channel ${currentChannel} --allow-downgrade\`.`,
+        `  will have to switch back to ${currentChannel} yourself with \`${CLI_NPM_BIN_NAME} update --channel ${currentChannel} --allow-downgrade\`.`,
       ].join("\n"),
     );
     if (!(process.stdin.isTTY && process.stdout.isTTY)) {
@@ -576,7 +577,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
 
   // A handed-off service install rewrites the unit later, while the old launcher may be stopped.
   if (servicePlan?.handedOff !== true) {
-    // A stopped service's unit still names the launcher runtime it will start. t3-code-warp's
+    // A stopped service's unit still names the launcher runtime it will start. CodeWarp's
     // BootService reports no unit, so read upstream T3's unit, whose runtime must stay
     const unitPath = yield* BootService.bootServiceUnitPath();
     const unit =
@@ -599,7 +600,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
 
   progress.success(`Installed T3 Code ${targetVersion}`);
   if (Option.isSome(repointed)) {
-    yield* Console.log("  Run t3 to get started.\n");
+    yield* Console.log(`  Run ${CLI_NPM_BIN_NAME} to get started.\n`);
   } else {
     // npm's launcher runs its package's version, and finds this runtime already downloaded.
     yield* Console.log(

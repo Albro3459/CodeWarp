@@ -477,39 +477,44 @@ describe("t3 pair", () => {
 
   // regression: #15492 an older CLI minted into a V1 database the protocol 2
   // server never reads, so pairing must refuse before opening the database.
-  it.effect("rejects a server on another protocol before opening its database", () =>
-    withDescriptorServer(
-      (origin) =>
-        Effect.gen(function* () {
-          const baseDir = NodeFS.mkdtempSync(
-            NodePath.join(NodeOS.tmpdir(), "t3-pair-protocol-test-"),
-          );
-          yield* persistServerRuntimeState({
-            path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
-            state: yield* makePersistedServerRuntimeState({
-              config: { host: "127.0.0.1", devUrl: undefined },
-              port: Number(new URL(origin).port),
-            }),
-          });
-
-          const exit = yield* provideCliTestLayers(
-            runCli(["pair", "--base-dir", baseDir]).pipe(Effect.exit),
-          );
-
-          assert.deepEqual(NodeFS.readdirSync(NodePath.join(baseDir, "userdata")), [
-            "server-runtime.json",
-          ]);
-          assert.isTrue(Exit.isFailure(exit));
-          if (Exit.isFailure(exit)) {
-            assert.include(
-              String(Cause.squash(exit.cause)),
-              `t3@0.0.45 pair --base-dir ${baseDir}`,
+  it.effect.each([
+    { version: "0.0.45", packageName: "t3" },
+    { version: "0.0.45-warp.1", packageName: "@albro3459/codewarp" },
+  ])(
+    "rejects a $version server on another protocol before opening its database",
+    ({ version, packageName }) =>
+      withDescriptorServer(
+        (origin) =>
+          Effect.gen(function* () {
+            const baseDir = NodeFS.mkdtempSync(
+              NodePath.join(NodeOS.tmpdir(), "t3-pair-protocol-test-"),
             );
-          }
-        }),
-      "127.0.0.1",
-      { ...testDescriptor, serverVersion: "0.0.45", orchestrationProtocolVersion: 1 },
-    ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+            yield* persistServerRuntimeState({
+              path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
+              state: yield* makePersistedServerRuntimeState({
+                config: { host: "127.0.0.1", devUrl: undefined },
+                port: Number(new URL(origin).port),
+              }),
+            });
+
+            const exit = yield* provideCliTestLayers(
+              runCli(["pair", "--base-dir", baseDir]).pipe(Effect.exit),
+            );
+
+            assert.deepEqual(NodeFS.readdirSync(NodePath.join(baseDir, "userdata")), [
+              "server-runtime.json",
+            ]);
+            assert.isTrue(Exit.isFailure(exit));
+            if (Exit.isFailure(exit)) {
+              assert.include(
+                String(Cause.squash(exit.cause)),
+                `npx ${packageName}@${version} pair --base-dir ${baseDir}`,
+              );
+            }
+          }),
+        "127.0.0.1",
+        { ...testDescriptor, serverVersion: version, orchestrationProtocolVersion: 1 },
+      ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
   // Without the capability `tailscale serve` blocks on an enablement URL, so
@@ -898,7 +903,7 @@ describe("auth scope options", () => {
       if (!CliError.isCliError(error) || error._tag !== "ShowHelp") {
         assert.fail(`Expected ShowHelp, got ${String(error)}`);
       }
-      assert.deepEqual(error.commandPath, ["t3", ...command]);
+      assert.deepEqual(error.commandPath, ["codewarp", ...command]);
       const scopeError = error.errors[0];
       if (scopeError?._tag !== "InvalidValue") {
         assert.fail(`Expected InvalidValue, got ${String(scopeError?._tag)}`);

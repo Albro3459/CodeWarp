@@ -10,6 +10,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 import { FetchHttpClient } from "effect/http";
 import { vi } from "vite-plus/test";
@@ -50,11 +51,18 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("CLI deferred imp
   it.effect("runs commands that do not need them without loading them", () =>
     Effect.gen(function* () {
       hooks.importsAttempted.length = 0;
-      for (const args of [["--version"], ["--help"], ["project", "--help"], ["thread", "--help"]]) {
+      yield* runCli(["--version"]);
+      assert.deepEqual(yield* TestConsole.logLines, ["codewarp v0.0.0"]);
+      yield* runCli(["--help"]);
+      assert.match(String((yield* TestConsole.logLines).at(-1)), /USAGE\n  codewarp\b/);
+      for (const args of [
+        ["project", "--help"],
+        ["thread", "--help"],
+      ]) {
         yield* runCli(args);
       }
       assert.deepEqual(hooks.importsAttempted, []);
-    }),
+    }).pipe(Effect.provide(TestConsole.layer)),
   );
 
   it.effect("fails a server start on a broken import before resolving config", () =>

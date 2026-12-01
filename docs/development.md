@@ -1,4 +1,4 @@
-# Working on t3-code-warp
+# Working on CodeWarp
 
 How this repo is put together, how to pull upstream changes, and how to build and test from source. The [README](../README.md) covers installing a release.
 
@@ -10,7 +10,7 @@ File paths inside `docs/` still point at the old separate checkouts.
 
 | Remote | Repo |
 | --- | --- |
-| `origin` | `Albro3459/t3-code-warp` |
+| `origin` | `Albro3459/CodeWarp` |
 | `upstream-t3` | `pingdotgg/t3code` |
 | `upstream-warp` | `warpdotdev/warp` |
 | `upstream-panelwarp` | `Albro3459/panelwarp` |
@@ -20,8 +20,8 @@ The upstream remotes and the `git fetch --all` skip live in `.gitconfig` at the 
 ## Setting up a clone
 
 ```sh
-git clone git@github.com:Albro3459/t3-code-warp.git
-cd t3-code-warp
+git clone git@github.com:Albro3459/CodeWarp.git
+cd CodeWarp
 git config --local include.path ../.gitconfig
 ```
 
@@ -158,9 +158,9 @@ Test against `~/.t3/dev`, never `~/.t3/userdata`.
 
 ## Releases
 
-A release is a macOS arm64 archive on GitHub, `t3-<version>-darwin-arm64.tar.gz`, and the `@albro3459/t3-code-warp` npm launcher that downloads it. The archive holds T3's single executable with Warp's bundle in `warp/` and panelwarp's PTY host in `panelwarp/`, which T3 finds beside the executable. The version in the root `package.json` is T3 Code's plus `-warp.N`, and the app reports it too.
+A release is a macOS arm64 archive on GitHub, `codewarp-<version>-darwin-arm64.tar.gz`, and the `@albro3459/codewarp` npm launcher that downloads it. The archive holds T3's single executable with Warp's bundle in `warp/` and panelwarp's PTY host in `panelwarp/`, which T3 finds beside the executable. The version in the root `package.json` is T3 Code's plus `-warp.N`, and the app reports it too.
 
-It needs the tools from [Running Warp in T3](#running-warp-in-t3), Rust 1.95.0 for T3's resource monitor (`rustup toolchain install 1.95.0 --profile minimal`), and `gh` and `npm` signed in. The build runs on Node 26.13.1:
+It needs the tools from [Running Warp in T3](#running-warp-in-t3), Rust 1.95.0 for T3's resource monitor (`rustup toolchain install 1.95.0 --profile minimal`), `cargo-about` 0.8.4 for the Rust crates' license notices (`cargo install cargo-about@0.8.4 --locked`), and `gh` and `npm` signed in. The build runs on Node 26.13.1:
 
 ```sh
 npm run version:update   # -warp.N+1, or -warp.1 after a T3 Code import

@@ -1567,7 +1567,7 @@ export async function main(options: LauncherOptions = {}): Promise<void> {
       (state.update?.status === "pending" && !isWarpCliVersion(state.update.targetVersion))
     ) {
       throw new Error(
-        "The service launcher requires a t3-code-warp runtime in MAJOR.MINOR.PATCH-warp.N form.",
+        "The service launcher requires a CodeWarp runtime in MAJOR.MINOR.PATCH-warp.N form.",
       );
     }
     const serviceUnit = await serviceUnitFromEnvironment(managerEnvironment);

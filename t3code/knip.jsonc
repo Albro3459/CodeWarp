@@ -63,7 +63,7 @@
         "src/provider/testFixtures/*.mjs",
         // graphqlgen reads its config.
         "graphql.config.ts",
-        // t3-code-warp leaves triage and install out of its CLI (binCli.ts) and keeps their code
+        // CodeWarp leaves triage and install out of its CLI (binCli.ts) and keeps their code
         // as upstream has it
         "src/cli/triage.ts",
       ],

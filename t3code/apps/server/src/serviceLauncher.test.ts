@@ -779,7 +779,7 @@ process.exit(0);
 
       yield* Effect.promise(() =>
         expect(main({ baseDir: root })).rejects.toThrow(
-          "The service launcher requires a t3-code-warp runtime in MAJOR.MINOR.PATCH-warp.N form.",
+          "The service launcher requires a CodeWarp runtime in MAJOR.MINOR.PATCH-warp.N form.",
         ),
       );
       assert.equal(yield* fs.readFileString(statePath), contents);
