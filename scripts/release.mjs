@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Builds and publishes a t3-code-warp release: a macOS arm64 archive on GitHub, and the npm
-// launcher that downloads it. The version is package.json's, T3 Code's version plus -warp.N.
+// Builds and publishes a CodeWarp release: a macOS arm64 archive on GitHub, and the npm
+// launcher that downloads it. The version is package.json's, T3 Code's version plus -warp.N
 //   version  bumps -warp.N, or starts at -warp.1 after a T3 Code import
 //   build    builds and smoke-tests everything into release/<version>/, from a fresh worktree of
 //            HEAD. --allow-dirty builds this checkout as it is, for testing, and deploy refuses it
@@ -12,8 +12,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-const REPO = "Albro3459/t3-code-warp";
-const NPM_PACKAGE = "@albro3459/t3-code-warp";
+const REPO = "Albro3459/CodeWarp";
+const NPM_PACKAGE = "@albro3459/codewarp";
+const CARGO_ABOUT_VERSION = "0.8.4";
+const WARP_T3_FEATURES = "remote_tty,terminal_only";
 // sysinfo in T3's resource monitor needs a newer Rust than the one Warp pins
 const RESOURCE_MONITOR_TOOLCHAIN = "1.95.0";
 
@@ -23,9 +25,9 @@ const manifest = JSON.parse(fs.readFileSync(packagePath, "utf8"));
 const { version } = manifest;
 const tag = `v${version}`;
 const out = path.join(root, "release", version);
-const archive = path.join(out, `t3-${version}-darwin-arm64.tar.gz`);
+const archive = path.join(out, `codewarp-${version}-darwin-arm64.tar.gz`);
 const sums = path.join(out, "SHA256SUMS");
-const launcher = path.join(out, "npm", "t3-code-warp.tgz");
+const launcher = path.join(out, "npm", "codewarp.tgz");
 const buildFile = path.join(out, "BUILD.json");
 
 // Throws, so `finally` blocks still clean up; the entry point prints it
@@ -70,7 +72,7 @@ function bumpVersion() {
 
 /** Files under the release that mention this machine's home folder, user or hostname, which must stay private */
 function findPersonalDetails() {
-  const scan = fs.mkdtempSync(path.join(os.tmpdir(), "t3-code-warp-scan-"));
+  const scan = fs.mkdtempSync(path.join(os.tmpdir(), "codewarp-scan-"));
   try {
     run("tar", ["-xzf", archive, "-C", scan]);
     run("tar", ["-xzf", launcher, "-C", scan]);
@@ -104,6 +106,10 @@ function build(allowDirty) {
     fail(`T3 Code builds with Node ${nodeVersion}. Run: fnm exec --using ${nodeVersion} npm run build:release`);
   }
   if (!allowDirty && isDirty()) fail("commit or stash changes first, or pass --allow-dirty to test");
+  const cargoAbout = tryRead("cargo", ["about", "--version"]);
+  if (cargoAbout !== `cargo-about ${CARGO_ABOUT_VERSION}`) {
+    fail(`expected cargo-about ${CARGO_ABOUT_VERSION}, found ${cargoAbout ?? "no working cargo-about"}. Run: cargo install cargo-about --version ${CARGO_ABOUT_VERSION} --locked`);
+  }
   if (!succeeds("cargo", [`+${RESOURCE_MONITOR_TOOLCHAIN}`, "--version"])) {
     fail(`install Rust ${RESOURCE_MONITOR_TOOLCHAIN}: rustup toolchain install ${RESOURCE_MONITOR_TOOLCHAIN} --profile minimal`);
   }
@@ -120,7 +126,7 @@ function build(allowDirty) {
       .map((name) => path.join(root, dir, name)),
   );
   if (allowDirty && envFiles.length > 0) fail(`move these aside for the build: ${envFiles.join(", ")}`);
-  const src = allowDirty ? root : fs.mkdtempSync(path.join(os.tmpdir(), "t3-code-warp-build-"));
+  const src = allowDirty ? root : fs.mkdtempSync(path.join(os.tmpdir(), "codewarp-build-"));
 
   // Files in the archive are readable by everyone, as in upstream's CI builds, whatever this shell uses
   process.umask(0o022);
@@ -161,10 +167,77 @@ function build(allowDirty) {
   console.log(`\nBuilt ${version} from ${commit}${allowDirty ? " with uncommitted changes" : ""} into ${out}`);
 }
 
+function generateRustLicenses(src, env, warpBundle, monitorDir) {
+  const warp = path.join(src, "warp");
+  const t3 = path.join(src, "t3code");
+  const warpLicenses = path.join(warpBundle, "THIRD_PARTY_LICENSES.txt");
+  const monitorLicenses = path.join(monitorDir, "THIRD_PARTY_LICENSES.txt");
+  const config = path.join(warp, "about.toml");
+  const template = path.join(warp, "about.hbs");
+
+  fs.mkdirSync(warpBundle, { recursive: true });
+  fs.mkdirSync(monitorDir, { recursive: true });
+  // Match the defaults in warp/script/wasm/bundle plus the features passed by this release
+  const features = `release_bundle,gui,${WARP_T3_FEATURES}`;
+  run("cargo", [
+    "about", "generate", "--locked", "--target", "wasm32-unknown-unknown",
+    "--features", features, "--manifest-path", "app/Cargo.toml",
+    "--config", config, "--output-file", warpLicenses, template,
+  ], { cwd: warp, env });
+
+  const prepareScript = fs.readFileSync(path.join(warp, "script/prepare_bundled_resources"), "utf8");
+  const additionalLicenses = prepareScript.match(/^ADDITIONAL_LICENSES=\(\n([\s\S]+?)^\)$/m)?.[1];
+  if (!additionalLicenses) fail("couldn't find Warp's ADDITIONAL_LICENSES in prepare_bundled_resources");
+  for (const line of additionalLicenses.trim().split("\n")) {
+    const entry = line.trim().match(/^"([^|"]+)\|([^|"]+)\|([^|"]+)"$/);
+    if (!entry) fail(`invalid entry in Warp's ADDITIONAL_LICENSES: ${line.trim()}`);
+    const [, name, license, file] = entry;
+    const text = fs.readFileSync(path.join(warp, file), "utf8");
+    fs.appendFileSync(warpLicenses, `\n${name} (${license})\n${"-".repeat(80)}\n${text}\n`);
+  }
+
+  // about.toml skips crates that aren't on crates.io, so Warp's git dependencies go in here. Some
+  // carry other authors' notices. A git checkout's root holds .cargo-ok
+  const metadata = JSON.parse(read("cargo", [
+    "metadata", "--format-version", "1", "--locked", "--filter-platform", "wasm32-unknown-unknown",
+    "--features", features, "--manifest-path", "app/Cargo.toml",
+  ], { cwd: warp, env, maxBuffer: 256 * 1024 * 1024 }));
+  const gitLicenses = new Map();
+  for (const pkg of metadata.packages) {
+    if (!pkg.source?.startsWith("git+") || pkg.publish?.length !== 0) continue;
+    let dir = path.dirname(pkg.manifest_path);
+    let file;
+    for (;;) {
+      file = fs.readdirSync(dir).find((name) => /^(LICENSE|COPYING)/i.test(name));
+      if (file || fs.existsSync(path.join(dir, ".cargo-ok")) || dir === path.dirname(dir)) break;
+      dir = path.dirname(dir);
+    }
+    if (!file) fail(`no license file for ${pkg.name} from ${pkg.source}`);
+    const licensePath = path.join(dir, file);
+    // Named without the manifest's license, which can differ from the file's
+    gitLicenses.set(licensePath, [...(gitLicenses.get(licensePath) ?? []), pkg.name]);
+  }
+  for (const [licensePath, crates] of gitLicenses) {
+    fs.appendFileSync(warpLicenses, `\n${crates.join(", ")}\n${"-".repeat(80)}\n${fs.readFileSync(licensePath, "utf8")}\n`);
+  }
+
+  run("cargo", [
+    `+${RESOURCE_MONITOR_TOOLCHAIN}`, "about", "generate", "--locked", "--fail",
+    "--target", "aarch64-apple-darwin", "--manifest-path", "native/resource-monitor/Cargo.toml",
+    "--config", config, "--output-file", monitorLicenses, template,
+  ], { cwd: t3, env });
+  const monitorText = fs.readFileSync(monitorLicenses, "utf8")
+    .replace("Third-Party Licenses for Warp", "Third-Party Licenses for the CodeWarp Resource Monitor")
+    .replace("in the Warp distribution.", "in the CodeWarp resource monitor.");
+  fs.writeFileSync(monitorLicenses, monitorText);
+}
+
 function buildFrom(src, env) {
   const t3 = path.join(src, "t3code");
   const warpBundle = path.join(out, "warp-bundle");
-  run(path.join(src, "panelwarp/scripts/build-warp.sh"), ["--release", "--t3", warpBundle], {
+  const monitorDir = path.join(out, "resource-monitor");
+  generateRustLicenses(src, env, warpBundle, monitorDir);
+  run(path.join(src, "panelwarp/scripts/build-warp.sh"), ["--release", "--t3", warpBundle, "--features", WARP_T3_FEATURES], {
     cwd: src,
     env: {
       ...env,
@@ -186,7 +259,6 @@ function buildFrom(src, env) {
     // Its panic messages name dependency sources under ~/.cargo
     { cwd: t3, env: { ...env, RUSTFLAGS: `--remap-path-prefix=${os.homedir()}=~` } },
   );
-  const monitorDir = path.join(out, "resource-monitor");
   fs.mkdirSync(path.join(monitorDir, "darwin-arm64"), { recursive: true });
   fs.copyFileSync(
     path.join(t3, "native/resource-monitor/target/release/t3-resource-monitor"),
@@ -208,7 +280,7 @@ function buildFrom(src, env) {
     ],
     { cwd: t3, env },
   );
-  run("node", ["scripts/smoke-cli-archive.ts", "--archive", archive, "--expect-version", version], { cwd: t3, env });
+  run("node", ["scripts/smoke-cli-archive.ts", "--archive", archive, "--expect-version", version, "--expect-warp"], { cwd: t3, env });
   fs.writeFileSync(sums, `${fileHash(archive, "sha256")}  ${path.basename(archive)}\n`);
   run("node", ["scripts/build-npm-launcher.ts", "--version", version, "--output-dir", path.join(out, "npm")], {
     cwd: t3,
@@ -267,7 +339,7 @@ function deploy() {
     const [release] = releases;
     const uploaded = new Set(release.assets.filter((asset) => asset.state === "uploaded").map((asset) => asset.name));
     // Check every finished file first, so a mismatch stops before anything is added
-    const download = fs.mkdtempSync(path.join(os.tmpdir(), "t3-code-warp-deploy-"));
+    const download = fs.mkdtempSync(path.join(os.tmpdir(), "codewarp-deploy-"));
     try {
       for (const file of [archive, sums]) {
         const name = path.basename(file);
