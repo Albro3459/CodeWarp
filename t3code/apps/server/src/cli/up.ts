@@ -135,7 +135,7 @@ const resolveHints = Effect.fn("cli.up.resolve_hints")(function* (baseDir: Optio
     Effect.map(resolveHostCliCommand(subcommand, [...baseDirArgs, ...args]), (r) => r.command);
   return {
     run: yield* command(""),
-    lan: yield* command("", ["--lan"]),
+    lan: yield* command("", ["--mode", "web", "--lan"]),
     pair: yield* command("pair"),
     up: yield* command("up"),
     upNoLan: yield* command("up", ["--no-lan"]),
@@ -561,7 +561,7 @@ export const statusCommand = Command.make("status", {
       yield* Console.log(
         setup.service.otherBaseDir !== undefined
           ? `This machine\n${formatSetup(setup, hints)}`
-          : `This machine\n${formatSetup(setup, hints)}\n\nFor your local network and tailnet, start it with \`${hints.lan}\`, without --host or T3CODE_HOST.`,
+          : `This machine\n${formatSetup(setup, hints)}\n\nFor access from your local network and tailnet, unset T3CODE_HOST and start it with \`${hints.lan}\`.`,
       );
     }),
   ),

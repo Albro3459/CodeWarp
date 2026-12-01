@@ -305,7 +305,7 @@ describe("t3 pair", () => {
         assert.include(output, "only reachable from this machine");
         assert.include(
           output,
-          "restart the server with --lan and without --host or T3CODE_HOST, then pair again",
+          "unset T3CODE_HOST, restart with --mode web --lan and no --host, then pair again",
         );
 
         const token = /#token=([A-Z2-9]+)/.exec(output)?.[1];

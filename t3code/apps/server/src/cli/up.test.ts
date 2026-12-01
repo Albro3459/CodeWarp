@@ -291,7 +291,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
       reportStatus: true,
       prints: [
         "Turn it off: `t3 up --base-dir <baseDir> --no-lan`.",
-        "For your local network and tailnet, start it with `t3 --base-dir <baseDir> --lan`, without --host or T3CODE_HOST.",
+        "For access from your local network and tailnet, unset T3CODE_HOST and start it with `t3 --base-dir <baseDir> --mode web --lan`.",
       ],
       env: "",
       args: [],
