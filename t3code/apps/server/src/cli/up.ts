@@ -135,6 +135,7 @@ const resolveHints = Effect.fn("cli.up.resolve_hints")(function* (baseDir: Optio
     Effect.map(resolveHostCliCommand(subcommand, [...baseDirArgs, ...args]), (r) => r.command);
   return {
     run: yield* command(""),
+    lan: yield* command("", ["--lan"]),
     pair: yield* command("pair"),
     up: yield* command("up"),
     upNoLan: yield* command("up", ["--no-lan"]),
@@ -556,10 +557,11 @@ export const statusCommand = Command.make("status", {
       );
       if (flags.json) return yield* Console.log(setupJson(setup));
       const hints = yield* resolveHints(flags.baseDir);
+      // t3-code-warp has no `up`, so --lan at startup is how to change access.
       yield* Console.log(
         setup.service.otherBaseDir !== undefined
           ? `This machine\n${formatSetup(setup, hints)}`
-          : `This machine\n${formatSetup(setup, hints)}\n\nChange access: \`${hints.up}\`.`,
+          : `This machine\n${formatSetup(setup, hints)}\n\nFor your local network and tailnet, start it with \`${hints.lan}\`.`,
       );
     }),
   ),
