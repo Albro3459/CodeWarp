@@ -162,22 +162,30 @@ describe("ExpandedImageDialog", () => {
       await userEvent.keyboard("{/Control}");
     };
 
-    await userEvent.wheel(viewportLocator, { delta: { y: 120 } });
+    viewport.dispatchEvent(
+      new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 120 }),
+    );
     expect(wheels.at(-1)).toEqual({ ctrlKey: false, canceled: false });
     expect(image.getBoundingClientRect().width).toBe(fitWidth);
 
+    const scrollFinished = () =>
+      new Promise<void>((resolve) =>
+        viewport.addEventListener("scrollend", () => resolve(), { once: true }),
+      );
+    const zoomScroll = scrollFinished();
     await ctrlWheel(-100);
+    await zoomScroll;
     expect(wheels.at(-1)).toEqual({ ctrlKey: true, canceled: true });
     const zoomedWidth = image.getBoundingClientRect().width;
     expect(zoomedWidth).toBeCloseTo(fitWidth * Math.E, 0);
 
     const pan = async (delta: { x: number; y: number }) => {
       const { scrollLeft, scrollTop } = viewport;
+      const panScroll = scrollFinished();
       await userEvent.wheel(viewportLocator, { delta });
-      await vi.waitFor(() => {
-        expect(Math.sign(viewport.scrollLeft - scrollLeft)).toBe(Math.sign(delta.x));
-        expect(Math.sign(viewport.scrollTop - scrollTop)).toBe(Math.sign(delta.y));
-      });
+      await panScroll;
+      expect(Math.sign(viewport.scrollLeft - scrollLeft)).toBe(Math.sign(delta.x));
+      expect(Math.sign(viewport.scrollTop - scrollTop)).toBe(Math.sign(delta.y));
     };
     await pan({ x: 60, y: 0 });
     await pan({ x: 0, y: 60 });

@@ -604,7 +604,35 @@ const themeIconFixture = (source: Uint8Array) =>
 const iconCacheRuns = (run: ThemeIconRun) =>
   run.commands.filter(({ command }) => command === "gtk-update-icon-cache").length;
 
-it.layer(NodeServices.layer)("DesktopLinuxUrlHandler theme icons", (it) => {
+const layerThemeIconFileSystem = Layer.effect(
+  FileSystem.FileSystem,
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    // Give both Linux icon spellings separate files on a case-insensitive volume.
+    const upperIcon = "com.t3tools.T3Code.png";
+    const storedUpperIcon = "com.t3tools.T3Code.upper.png";
+    const storedPath = (path: string) =>
+      path.endsWith(upperIcon) ? path.slice(0, -upperIcon.length) + storedUpperIcon : path;
+    return {
+      ...fs,
+      exists: (path) => fs.exists(storedPath(path)),
+      readDirectory: (path, options) =>
+        fs
+          .readDirectory(path, options)
+          .pipe(
+            Effect.map((names) =>
+              names.map((name) => (name === storedUpperIcon ? upperIcon : name)),
+            ),
+          ),
+      readFile: (path) => fs.readFile(storedPath(path)),
+      stat: (path) => fs.stat(storedPath(path)),
+      utimes: (path, atime, mtime) => fs.utimes(storedPath(path), atime, mtime),
+      writeFile: (path, data, options) => fs.writeFile(storedPath(path), data, options),
+    };
+  }),
+).pipe(Layer.provideMerge(NodeServices.layer));
+
+it.layer(layerThemeIconFileSystem)("DesktopLinuxUrlHandler theme icons", (it) => {
   it.effect("installs both app id spellings without creating an icon cache", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

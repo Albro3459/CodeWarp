@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -172,33 +173,44 @@ describe("ssh command", () => {
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
-  it.live.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     "a timed-out command leaves no helper running that ignored SIGTERM",
     () =>
       Effect.gen(function* () {
         const nativeSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const proxyReady = yield* Deferred.make<void>();
         // Stands in for ssh and a ProxyCommand: ssh exits on SIGTERM, the proxy ignores it.
         const spawner = ChildProcessSpawner.make((command) =>
-          nativeSpawner.spawn(
-            ChildProcess.make(
-              process.execPath,
-              [
-                "-e",
-                `const proxy = require("node:child_process").spawn("sh", ["-c", "trap '' TERM; exec sleep 60"], { stdio: "ignore" });
-              process.stdout.write(proxy.pid + "\\n");
-              setInterval(() => {}, 1000);`,
-              ],
-              command._tag === "StandardCommand" ? command.options : {},
+          nativeSpawner
+            .spawn(
+              ChildProcess.make(
+                "sh",
+                ["-c", `sh -c 'trap "" TERM; printf "%s\\n" "$$"; exec sleep 60' & wait`],
+                command._tag === "StandardCommand" ? command.options : {},
+              ),
+            )
+            .pipe(
+              Effect.map((child) =>
+                ChildProcessSpawner.makeHandle({
+                  ...child,
+                  stdout: child.stdout.pipe(
+                    Stream.tap(() => Deferred.succeed(proxyReady, undefined)),
+                  ),
+                }),
+              ),
             ),
-          ),
         );
-        const failure = yield* runSshCommand(
+        const fiber = yield* runSshCommand(
           { alias: "synthetic-fixture", hostname: "synthetic-fixture", username: null, port: null },
           { timeoutMs: 1_000, keepErrorOutputTail: true },
         ).pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           Effect.flip,
+          Effect.forkChild,
         );
+        yield* Deferred.await(proxyReady);
+        yield* TestClock.adjust("1 second");
+        const failure = yield* Fiber.join(fiber);
         assert.instanceOf(failure, SshCommandError);
         assert.equal(failure.message, "SSH command timed out after 1000ms.");
         const proxyPid = Number(failure.stdout?.trim());

@@ -1471,7 +1471,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         // A symlinked executable is rejected and startup does not chmod its target.
         if (hostPlatform !== "win32") {
           const outsideTarget = path.join(baseDir, "outside-target");
-          yield* fs.writeFileString(outsideTarget, serverContents, { mode: 0o755 });
+          yield* fs.writeFileString(outsideTarget, serverContents);
+          yield* fs.chmod(outsideTarget, 0o755);
           yield* fs.remove(installed.executablePath);
           yield* fs.symlink(outsideTarget, installed.executablePath);
           const symlinked = yield* makeHarness({ baseDir, native: true });
@@ -1633,7 +1634,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           const outsideReleaseDir = path.join(outsideVersions, path.basename(releaseDir));
           const outsideBinary = path.join(outsideReleaseDir, executableName);
           yield* fs.makeDirectory(outsideReleaseDir, { recursive: true });
-          yield* fs.writeFileString(outsideBinary, serverContents, { mode: 0o755 });
+          yield* fs.writeFileString(outsideBinary, serverContents);
+          yield* fs.chmod(outsideBinary, 0o755);
           yield* fs.writeFileString(
             path.join(outsideReleaseDir, ".install-complete.json"),
             encodeJsonString({

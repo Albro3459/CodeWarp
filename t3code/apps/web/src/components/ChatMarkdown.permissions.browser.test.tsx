@@ -156,12 +156,13 @@ async function renderMarkdown(text: string) {
   const anchor = () => screen.container.querySelector("a")!;
   return Object.assign(screen, {
     anchor,
-    openContextMenu: () =>
+    openContextMenu: (button = 2) =>
       act(async () => {
         anchor().dispatchEvent(
-          new MouseEvent("contextmenu", {
+          new PointerEvent("contextmenu", {
             bubbles: true,
             cancelable: true,
+            button,
             clientX: 10,
             clientY: 10,
           }),
@@ -201,8 +202,13 @@ it.each(["[Docs](https://example.com/docs)", "[Readme](docs/readme.md)"])(
   async (text) => {
     using _setup = setup();
     await using screen = await renderMarkdown(text);
-    screen.anchor().focus();
-    await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+    // Chromium on macOS does not dispatch a contextmenu event for Shift+F10.
+    if (navigator.userAgent.includes("Macintosh")) {
+      await screen.openContextMenu(-1);
+    } else {
+      screen.anchor().focus();
+      await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+    }
     await vi.waitFor(() => expect(state.choose.mock.lastCall?.[2]).toBe("keyboard"));
     await userEvent.click(screen.anchor(), { button: "right" });
     await vi.waitFor(() => expect(state.choose.mock.lastCall?.[2]).toBe("mouse"));
