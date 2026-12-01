@@ -25,6 +25,8 @@ Before starting a thread, install and sign in to a provider such as Codex or Cla
 
 It keeps its data in `~/.t3`, the same folder as T3 Code, so you see the same threads and settings. Run one of them at a time. A newer T3 Code can upgrade the database past what this release knows, and this release may not open it after that.
 
+Upstream `t3` can clean up this fork's downloaded runtime when it is idle. The next launch of the fork downloads it again.
+
 Compared to T3 Code's `t3` command:
 
 - It has no `up`, `service`, `install`, `uninstall` or `triage`. Those install T3 Code itself, share its background service or file bugs with T3 Tools.

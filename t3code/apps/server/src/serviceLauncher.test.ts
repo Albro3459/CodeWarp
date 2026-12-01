@@ -494,23 +494,23 @@ setInterval(() => {}, 1_000);
       const render = (version: string) =>
         renderBootServicePlist(unitPlan(root, version), { homeDir: home, environmentPath: "" });
       yield* fs.makeDirectory(path.dirname(unitPath), { recursive: true });
-      yield* fs.writeFileString(unitPath, render("1.0.0"));
+      yield* fs.writeFileString(unitPath, render("1.0.0-warp.1"));
       // The server may run with another HOME; the launch agent still lives in the manager's.
       yield* fs.writeFileString(path.join(root, SERVICE_ENV_FILE), "HOME=/elsewhere\n");
       yield* writeFakeRuntime(
         fs,
         path,
-        path.join(root, "runtime", "versions", "1.1.0"),
+        path.join(root, "runtime", "versions", "1.1.0-warp.1"),
         "process.exit(0);\n",
       );
       yield* Effect.promise(() =>
         writeServiceState(path.join(root, "runtime", "service-state.json"), {
           protocol: SERVICE_LAUNCHER_PROTOCOL,
-          activeVersion: "1.1.0",
+          activeVersion: "1.1.0-warp.1",
           update: {
             id: "update-1",
-            fromVersion: "1.0.0",
-            targetVersion: "1.1.0",
+            fromVersion: "1.0.0-warp.1",
+            targetVersion: "1.1.0-warp.1",
             status: "committed",
           },
         }),
@@ -522,7 +522,7 @@ setInterval(() => {}, 1_000);
         expect(runLauncher(root)).rejects.toThrow("Active child exited unexpectedly (0)."),
       );
 
-      assert.equal(yield* fs.readFileString(unitPath), render("1.1.0"));
+      assert.equal(yield* fs.readFileString(unitPath), render("1.1.0-warp.1"));
     }),
   );
 
@@ -539,7 +539,7 @@ setInterval(() => {}, 1_000);
         const render = (version: string) =>
           renderBootServiceUnit({ ...unitPlan(root, version), unitPath });
         yield* fs.makeDirectory(managerUnitDir, { recursive: true });
-        yield* fs.writeFileString(unitPath, render("1.0.0"));
+        yield* fs.writeFileString(unitPath, render("1.0.0-warp.1"));
         // Fake manager: busctl reports the unit search path, systemctl reloads.
         const bin = path.join(root, "bin");
         yield* fs.makeDirectory(bin, { recursive: true });
@@ -560,17 +560,17 @@ setInterval(() => {}, 1_000);
         yield* writeFakeRuntime(
           fs,
           path,
-          path.join(root, "runtime", "versions", "1.1.0"),
+          path.join(root, "runtime", "versions", "1.1.0-warp.1"),
           "process.exit(0);\n",
         );
         yield* Effect.promise(() =>
           writeServiceState(path.join(root, "runtime", "service-state.json"), {
             protocol: SERVICE_LAUNCHER_PROTOCOL,
-            activeVersion: "1.1.0",
+            activeVersion: "1.1.0-warp.1",
             update: {
               id: "update-1",
-              fromVersion: "1.0.0",
-              targetVersion: "1.1.0",
+              fromVersion: "1.0.0-warp.1",
+              targetVersion: "1.1.0-warp.1",
               status: "committed",
             },
           }),
@@ -585,7 +585,7 @@ setInterval(() => {}, 1_000);
           expect(runLauncher(root)).rejects.toThrow("Active child exited unexpectedly (0)."),
         );
 
-        assert.equal(yield* fs.readFileString(unitPath), render("1.1.0"));
+        assert.equal(yield* fs.readFileString(unitPath), render("1.1.0-warp.1"));
         assert.equal(yield* fs.readFileString(path.join(root, "reloads")), "reload\n");
       }),
   );
@@ -597,7 +597,7 @@ setInterval(() => {}, 1_000);
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-launcher-log-" });
       const home = path.join(root, "home");
       const unitPath = path.join(home, "Library", "LaunchAgents", "t3code.plist");
-      const plan = unitPlan(root, "1.0.0");
+      const plan = unitPlan(root, "1.0.0-warp.1");
       yield* fs.makeDirectory(path.dirname(unitPath), { recursive: true });
       yield* fs.writeFileString(
         unitPath,
@@ -610,13 +610,13 @@ setInterval(() => {}, 1_000);
       yield* writeFakeRuntime(
         fs,
         path,
-        path.join(root, "runtime", "versions", "1.0.0"),
+        path.join(root, "runtime", "versions", "1.0.0-warp.1"),
         "process.exit(0);\n",
       );
       yield* Effect.promise(() =>
         writeServiceState(path.join(root, "runtime", "service-state.json"), {
           protocol: SERVICE_LAUNCHER_PROTOCOL,
-          activeVersion: "1.0.0",
+          activeVersion: "1.0.0-warp.1",
         }),
       );
       vi.stubEnv("HOME", home);
@@ -637,7 +637,7 @@ setInterval(() => {}, 1_000);
       const path = yield* Path.Path;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-launcher-migrate-" });
       const statePath = path.join(root, "runtime", "service-state.json");
-      const activeVersion = "0.0.43-nightly.20260919.1962+build.1";
+      const activeVersion = "0.0.43-warp.1";
       const versionDir = path.join(root, "runtime", "versions", activeVersion);
       yield* writeFakeRuntime(
         fs,
@@ -670,7 +670,7 @@ process.exit(0);
       const path = yield* Path.Path;
       const parent = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-launcher-space-" });
       const root = path.join(parent, "T3 data ");
-      const versionDir = path.join(root, "runtime", "versions", "1.0.0");
+      const versionDir = path.join(root, "runtime", "versions", "1.0.0-warp.1");
       yield* writeFakeRuntime(
         fs,
         path,
@@ -683,7 +683,7 @@ process.exit(0);
       );
       yield* fs.writeFileString(
         path.join(root, "runtime", "service-state.json"),
-        JSON.stringify({ protocol: 4, activeVersion: "1.0.0" }),
+        JSON.stringify({ protocol: 4, activeVersion: "1.0.0-warp.1" }),
       );
 
       yield* Effect.promise(() =>
@@ -742,14 +742,44 @@ process.exit(0);
       const path = yield* Path.Path;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-launcher-layout-" });
       const statePath = path.join(root, "runtime", "service-state.json");
-      const contents = '{ "protocol": 2, "activeVersion": "1.0.0" }';
+      const contents = '{ "protocol": 2, "activeVersion": "1.0.0-warp.1" }';
       yield* fs.makeDirectory(path.dirname(statePath), { recursive: true });
       yield* fs.writeFileString(statePath, contents);
       const childCount = spawnedChildren.length;
 
       yield* Effect.promise(() =>
         expect(runLauncher(root)).rejects.toThrow(
-          "Selected t3@1.0.0 runtime is missing or incomplete.",
+          "Selected t3@1.0.0-warp.1 runtime is missing or incomplete.",
+        ),
+      );
+      assert.equal(yield* fs.readFileString(statePath), contents);
+      assert.equal(spawnedChildren.length, childCount);
+    }),
+  );
+
+  it.effect("refuses a service selection for an upstream runtime", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-launcher-upstream-" });
+      const version = "1.1.0";
+      const statePath = path.join(root, "runtime", "service-state.json");
+      yield* writeFakeRuntime(
+        fs,
+        path,
+        path.join(root, "runtime", "versions", version),
+        "process.exit(0);\n",
+      );
+      const contents = JSON.stringify({
+        protocol: SERVICE_LAUNCHER_PROTOCOL,
+        activeVersion: version,
+      });
+      yield* fs.writeFileString(statePath, contents);
+      const childCount = spawnedChildren.length;
+
+      yield* Effect.promise(() =>
+        expect(main({ baseDir: root })).rejects.toThrow(
+          "The service launcher requires a t3-code-warp runtime in MAJOR.MINOR.PATCH-warp.N form.",
         ),
       );
       assert.equal(yield* fs.readFileString(statePath), contents);

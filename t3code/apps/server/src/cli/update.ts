@@ -9,6 +9,7 @@ import {
   updateFeedFileName,
   type CliReleaseChannel,
 } from "@t3tools/shared/cliRelease";
+import { isWarpCliVersion } from "@t3tools/shared/semver";
 import * as Console from "effect/Console";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -252,7 +253,7 @@ const updateFlags = {
 
 const versionArgument = Argument.String("version").pipe(
   Argument.withDescription(
-    "Exact version to install. Defaults to the newest release on the channel.",
+    "Exact t3-code-warp version (MAJOR.MINOR.PATCH-warp.N). Defaults to the newest release on the channel.",
   ),
   Argument.optional,
 );
@@ -364,11 +365,6 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   if (refusal !== undefined) {
     return yield* new CliUpdateError({ reason: refusal });
   }
-  if (input.requestedVersion !== undefined && !isExactServiceVersion(input.requestedVersion)) {
-    return yield* new CliUpdateError({
-      reason: `'${input.requestedVersion}' is not an exact t3 version.`,
-    });
-  }
   const progress = createUpdateProgress();
   progress.status("Checking for updates...");
   const targetVersion = yield* (
@@ -378,6 +374,11 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
         ? resolveNewestVersion(channel)
         : resolveMirrorVersion(mirror, channel)
   ).pipe(Effect.ensuring(Effect.sync(progress.finish)));
+  if (!isWarpCliVersion(targetVersion)) {
+    return yield* new CliUpdateError({
+      reason: `Expected a t3-code-warp version in MAJOR.MINOR.PATCH-warp.N form, got '${targetVersion}'.`,
+    });
+  }
   const targetChannel = cliReleaseChannelOf(targetVersion);
 
   const currentChannel = cliReleaseChannelOf(currentVersion);

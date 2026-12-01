@@ -7,6 +7,7 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
+import { isWarpCliVersion } from "@t3tools/shared/semver";
 import { acquireServiceSelectionLock } from "./cloud/serviceSelectionLock.ts";
 import { isNoCopyOnWrite, markNoCopyOnWrite } from "./noCopyOnWrite.ts";
 
@@ -1560,6 +1561,14 @@ export async function main(options: LauncherOptions = {}): Promise<void> {
       if (!(await runtimeExists(baseDir, state.activeVersion))) {
         throw new Error(`Selected t3@${state.activeVersion} runtime is missing or incomplete.`);
       }
+    }
+    if (
+      !isWarpCliVersion(state.activeVersion) ||
+      (state.update?.status === "pending" && !isWarpCliVersion(state.update.targetVersion))
+    ) {
+      throw new Error(
+        "The service launcher requires a t3-code-warp runtime in MAJOR.MINOR.PATCH-warp.N form.",
+      );
     }
     const serviceUnit = await serviceUnitFromEnvironment(managerEnvironment);
     const logPath = await serviceLogPath(options, serviceUnit);
