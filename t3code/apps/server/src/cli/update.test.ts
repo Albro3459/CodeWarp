@@ -57,7 +57,7 @@ it.effect("authenticates each release page until the requested channel is found"
     const httpClient = HttpClient.make((request) => {
       const url = new URL(request.url);
       assert.equal(url.origin, "https://api.github.com");
-      assert.equal(url.pathname, "/repos/Albro3459/t3-code-warp/releases");
+      assert.equal(url.pathname, "/repos/Albro3459/CodeWarp/releases");
       assert.equal(request.headers.accept, "application/vnd.github+json");
       assert.equal(request.headers.authorization, "Bearer gh-token");
       const page = url.searchParams.get("page") ?? "";
@@ -692,7 +692,7 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
       preflight: preflightOutput(
         JSON.stringify({ status: "ready", version: "0.1.10", launcherProtocol: 3 }),
       ),
-      failure: "Expected a t3-code-warp version in MAJOR.MINOR.PATCH-warp.N form, got '0.1.10'.",
+      failure: "Expected a CodeWarp version in MAJOR.MINOR.PATCH-warp.N form, got '0.1.10'.",
       skipPreflight: true,
     },
   ])("$name", ({ targetVersion, launcherProtocol, preflight, failure, skipPreflight }) =>

@@ -497,7 +497,7 @@ export const connectCommand = Command.make("connect", {
   ...projectLocationFlags,
   headless: headlessFlag,
 }).pipe(
-  Command.withDescription("Set up T3 Connect for this machine. Same as `t3 up --connect`."),
+  Command.withDescription("Set up T3 Connect for this machine."),
   Command.withHandler((flags) =>
     runCloudCommand(
       flags,
@@ -539,8 +539,8 @@ export const statusCommand = Command.make("status", {
 }).pipe(
   Command.withDescription("Show service setup and remote access settings."),
   Command.withExamples([
-    { command: "t3 status", description: "Show the settings." },
-    { command: "t3 status --json", description: "Print them for scripts and agents." },
+    { command: "codewarp status", description: "Show the settings." },
+    { command: "codewarp status --json", description: "Print them for scripts and agents." },
   ]),
   Command.withHandler(
     Effect.fn("cli.status")(function* (flags) {
@@ -557,7 +557,7 @@ export const statusCommand = Command.make("status", {
       );
       if (flags.json) return yield* Console.log(setupJson(setup));
       const hints = yield* resolveHints(flags.baseDir);
-      // t3-code-warp has no `up`, so --lan at startup is how to change access.
+      // CodeWarp has no `up`, so --lan at startup is how to change access
       yield* Console.log(
         setup.service.otherBaseDir !== undefined
           ? `This machine\n${formatSetup(setup, hints)}`

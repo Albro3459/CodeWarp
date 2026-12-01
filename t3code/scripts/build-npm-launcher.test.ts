@@ -60,7 +60,7 @@ exit 7
   const path = yield* Path.Path;
   const key = `${yield* HostProcess.Platform}-${yield* HostProcess.Architecture}`;
   const stem = `t3-${VERSION}-${key}`;
-  const archiveName = `${stem}.tar.gz`;
+  const archiveName = `codewarp-${VERSION}-${key}.tar.gz`;
   yield* fs.makeDirectory(path.join(root, "release", stem, "node_modules/native"), {
     recursive: true,
   });
@@ -129,9 +129,9 @@ it.layer(NodeServices.layer)("build-npm-launcher", (it) => {
         const manifest = yield* decodeManifest(
           yield* fs.readFileString(path.join(output.packageDir, "package.json")),
         );
-        assert.equal(manifest.name, "@albro3459/t3-code-warp");
+        assert.equal(manifest.name, "@albro3459/codewarp");
         assert.equal(manifest.version, VERSION);
-        assert.deepStrictEqual(manifest.bin, { "t3-code-warp": "./bin/t3.mjs" });
+        assert.deepStrictEqual(manifest.bin, { codewarp: "./bin/t3.mjs" });
         assert.isUndefined(manifest.dependencies);
         assert.isUndefined(manifest.optionalDependencies);
         assert.isAbove(npmReleaseDatabaseMigration(manifest) ?? 0, 0);

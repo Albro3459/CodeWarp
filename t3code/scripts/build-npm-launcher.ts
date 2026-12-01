@@ -18,7 +18,7 @@ import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
 import { windowsSystemTar } from "./lib/windows-tar.ts";
 
 // The output file names; the published name is CLI_NPM_PACKAGE_NAME
-export const NPM_LAUNCHER_PACKAGE_NAME = "t3-code-warp";
+export const NPM_LAUNCHER_PACKAGE_NAME = "codewarp";
 
 const encodePackageJson = Schema.encodeEffect(fromJsonStringPretty(Schema.Unknown));
 
@@ -37,10 +37,10 @@ export function npmLauncherPackageManifest(version: string, databaseMigration: n
     name: CLI_NPM_PACKAGE_NAME,
     version,
     description:
-      "T3 Code with Warp's terminal, unofficial. Downloads the self-contained executable, AGPL-3.0, from the GitHub Release.",
+      "CodeWarp, an unofficial fork based on the T3 Code source code, with Warp's terminal. Downloads the self-contained executable, AGPL-3.0, from the GitHub Release.",
     // The launcher is T3 Code's MIT code. The archive it downloads is AGPL, as its NOTICE.md says
     license: "MIT",
-    repository: { type: "git", url: "https://github.com/Albro3459/t3-code-warp" },
+    repository: { type: "git", url: "https://github.com/Albro3459/CodeWarp" },
     bin: { [CLI_NPM_BIN_NAME]: "./bin/t3.mjs" },
     files: ["bin", "dist"],
     engines: { node: ">=20.11" },
@@ -92,7 +92,8 @@ export const buildNpmLauncher = Effect.fn("buildNpmLauncher")(function* (input: 
   for (const [from, to] of [
     ["t3code/LICENSE", "LICENSE"],
     ["README.md", "README.md"],
-    ["NOTICE.md", "NOTICE.md"],
+    // The repo's NOTICE.md describes the AGPL archive, which this package doesn't contain
+    ["t3code/scripts/npm-launcher/NOTICE.md", "NOTICE.md"],
   ] as const) {
     yield* fs.copyFile(path.join(repoRoot, from), path.join(stageDir, to));
   }
@@ -106,7 +107,7 @@ export const buildNpmLauncher = Effect.fn("buildNpmLauncher")(function* (input: 
     ChildProcess.make(
       tar,
       [
-        // t3-code-warp: no builder's user names or macOS file metadata in the entries
+        // CodeWarp: no builder's user names or macOS file metadata in the entries
         ...((yield* HostProcess.Platform) === "darwin"
           ? ["--numeric-owner", "--no-mac-metadata", "--no-xattrs"]
           : []),
@@ -141,7 +142,7 @@ const command = Command.make(
     outputDir: Flag.String("output-dir").pipe(Flag.withDefault("npm-packages")),
   },
   buildNpmLauncher,
-).pipe(Command.withDescription("Build the t3-code-warp npm launcher package."));
+).pipe(Command.withDescription("Build the CodeWarp npm launcher package."));
 
 if (import.meta.main) {
   Command.run(command, { version: "0.0.0" }).pipe(

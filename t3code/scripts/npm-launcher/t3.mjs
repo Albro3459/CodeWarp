@@ -10,7 +10,7 @@ const { version } = JSON.parse(
   fs.readFileSync(path.join(import.meta.dirname, "../package.json"), "utf8"),
 );
 
-// t3-code-warp builds macOS on Apple silicon only
+// CodeWarp builds macOS on Apple silicon only
 const SUPPORTED = ["darwin-arm64"];
 // Well inside launchd's 20 s ExitTimeOut, which SIGKILLs only the launcher and orphans the runtime.
 const TERMINATE_GRACE_MS = 5_000;
@@ -65,7 +65,7 @@ async function download(url, file) {
         shown = step;
         const percent = total ? ` ${step}%` : "";
         process.stderr.write(
-          `\r\x1b[2Kt3-code-warp: downloading ${version}${percent} (${(received / 1048576).toFixed(1)} MB)`,
+          `\r\x1b[2Kcodewarp: downloading ${version}${percent} (${(received / 1048576).toFixed(1)} MB)`,
         );
       }
     }
@@ -77,10 +77,9 @@ async function download(url, file) {
 }
 
 async function install(dir, key) {
-  const archive = `t3-${version}-${key}.${process.platform === "win32" ? "zip" : "tar.gz"}`;
+  const archive = `codewarp-${version}-${key}.${process.platform === "win32" ? "zip" : "tar.gz"}`;
   const base = (
-    process.env.T3CODE_RELEASE_BASE_URL ||
-    "https://github.com/Albro3459/t3-code-warp/releases/download"
+    process.env.T3CODE_RELEASE_BASE_URL || "https://github.com/Albro3459/CodeWarp/releases/download"
   ).replace(/\/+$/, "");
   const sums = await (await get(`${base}/v${version}/SHA256SUMS`)).text();
   const expected = /^([0-9a-f]{64})\s+\*?(.+)$/im;
@@ -154,7 +153,7 @@ function publish(staging, dir) {
   } catch (error) {
     if (error.code !== "EEXIST") throw error;
     throw new Error(
-      `another t3 is installing ${version}. If none is running, delete ${lock} and try again.`,
+      `another CodeWarp launcher is installing ${version}. If none is running, delete ${lock} and try again.`,
       { cause: error },
     );
   }
@@ -180,7 +179,7 @@ async function main() {
   const key = `${process.platform}-${process.arch}`;
   if (!SUPPORTED.includes(key)) {
     throw new Error(
-      `no t3-code-warp build is available for ${key} (supported: ${SUPPORTED.join(", ")}).`,
+      `no CodeWarp build is available for ${key} (supported: ${SUPPORTED.join(", ")}).`,
     );
   }
   const dir = path.join(t3Home(), "runtime", "versions", version);
@@ -241,7 +240,7 @@ function killTree(child) {
 
 function executableError(key, detail) {
   return new Error(
-    `could not run t3-code-warp ${version} for ${key}: ${detail}` +
+    `could not run CodeWarp ${version} for ${key}: ${detail}` +
       (process.platform === "linux"
         ? "\nThe Linux release requires glibc; musl-based systems such as Alpine are not supported. Use a glibc-based Linux environment."
         : ""),
@@ -249,7 +248,7 @@ function executableError(key, detail) {
 }
 
 function fail(error) {
-  process.stderr.write(`t3-code-warp: ${error.message}\n`);
+  process.stderr.write(`codewarp: ${error.message}\n`);
   process.exit(1);
 }
 

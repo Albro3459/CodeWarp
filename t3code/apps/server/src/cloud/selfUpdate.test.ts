@@ -49,7 +49,7 @@ const releaseHttpClient = (order: string[], urls: string[], beforeDownload?: Eff
         ).join("");
         return HttpClientResponse.fromWeb(
           request,
-          new Response(`${hex}  t3-1.1.0-warp.1-linux-x64.tar.gz\n`),
+          new Response(`${hex}  codewarp-1.1.0-warp.1-linux-x64.tar.gz\n`),
         );
       }
       if (beforeDownload) yield* beforeDownload;
@@ -250,10 +250,10 @@ it.layer(NodeServices.layer)("server self update", (it) => {
       const web = yield* makeHarness();
       expect(
         (yield* web.selfUpdate.update({ targetVersion: "latest" }).pipe(Effect.flip)).reason,
-      ).toBe("Expected a t3-code-warp version in MAJOR.MINOR.PATCH-warp.N form, got 'latest'.");
+      ).toBe("Expected a CodeWarp version in MAJOR.MINOR.PATCH-warp.N form, got 'latest'.");
       expect(
         (yield* web.selfUpdate.update({ targetVersion: "1.1.0" }).pipe(Effect.flip)).reason,
-      ).toBe("Expected a t3-code-warp version in MAJOR.MINOR.PATCH-warp.N form, got '1.1.0'.");
+      ).toBe("Expected a CodeWarp version in MAJOR.MINOR.PATCH-warp.N form, got '1.1.0'.");
       expect(web.urls).toEqual([]);
       const desktop = yield* makeHarness({ mode: "desktop" });
       expect(

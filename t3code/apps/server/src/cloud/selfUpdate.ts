@@ -206,7 +206,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     const targetVersion = input.targetVersion.trim();
     if (!isWarpCliVersion(targetVersion)) {
       return yield* failWith(
-        `Expected a t3-code-warp version in MAJOR.MINOR.PATCH-warp.N form, got '${targetVersion}'.`,
+        `Expected a CodeWarp version in MAJOR.MINOR.PATCH-warp.N form, got '${targetVersion}'.`,
       );
     }
     const unsafeCrossing = crossesTrackUnsafely(input);

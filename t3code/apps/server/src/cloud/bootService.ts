@@ -1604,7 +1604,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
 });
 
 /**
- * t3-code-warp shares upstream T3's service name and T3 home, so it reports no background service:
+ * CodeWarp shares upstream T3's service name and T3 home, so it reports no background service:
  * `update`, `up` and `connect` then leave an installed upstream service alone. Tests use `make`.
  */
 export const layer = (_input: {
