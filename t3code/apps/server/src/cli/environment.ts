@@ -304,7 +304,9 @@ const environmentUnlinkCommand = Command.make("unlink", {
 );
 
 export const environmentCommand = Command.make("environment").pipe(
-  Command.withDescription("Link other T3 Code environments, so agents here can work there."),
+  Command.withDescription(
+    "Link other CodeWarp or T3 Code environments, so agents here can work there.",
+  ),
   Command.withSubcommands([
     environmentLinkCommand,
     environmentListCommand,

@@ -2507,9 +2507,10 @@ export function AboutSettingsPanel() {
       <SettingsSection id="legal" title={gt("Legal")}>
         <SettingsRow
           {...setting("privacy-policy")}
+          // CodeWarp turns usage data off, so only a managed policy's message is left to show
           description={
             telemetryOff === undefined
-              ? gt("How we handle your data, including the anonymous usage data T3 Code collects.")
+              ? undefined
               : gt("How we handle your data. {telemetryOff}", { telemetryOff })
           }
           control={

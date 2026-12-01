@@ -377,7 +377,7 @@ export const waitForReachability = Effect.fn("cloud.cli.wait_for_reachability")(
   yield* Console.error(
     formatAlertBox(
       last === null
-        ? "✕ Could not check T3 Connect\n  The T3 server on this machine did not answer.\n  Fix: run `t3 service status`, then `codewarp connect status`."
+        ? "✕ Could not check T3 Connect\n  The CodeWarp server on this machine did not answer.\n  Fix: start CodeWarp, then run `codewarp connect status`."
         : formatReachabilityFailure(last),
     ),
   );
