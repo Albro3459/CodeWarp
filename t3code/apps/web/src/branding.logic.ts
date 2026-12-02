@@ -4,7 +4,8 @@ export function formatAppDisplayName(input: {
   readonly baseName: string;
   readonly stageLabel: string;
 }): string {
-  if (input.stageLabel.trim().toLowerCase() === "latest") {
+  // CodeWarp's release builds show no stage. Dev and Nightly stay visible
+  if (["latest", "beta", "alpha"].includes(input.stageLabel.trim().toLowerCase())) {
     return input.baseName;
   }
 
