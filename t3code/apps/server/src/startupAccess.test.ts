@@ -238,7 +238,7 @@ describe("headlessServeOutput", () => {
       expect(text).not.toContain("oken");
       expect(text).toBe(
         [
-          "CodeWarp server is ready.",
+          "T3 Code server is ready.",
           "Connection string: http://127.0.0.1:3773",
           "Run `codewarp pair` on this machine to connect a device.",
           "",

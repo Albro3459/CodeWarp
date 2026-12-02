@@ -186,6 +186,7 @@ npm run deploy
 - `deploy` checks the files against `BUILD.json`, tags the built commit `v<version>` and pushes the tag, creates the GitHub release with the archive and `SHA256SUMS`, then publishes the launcher with `npm publish --tag latest`. npm needs the tag for a prerelease version. The launcher downloads from the release, so npm goes last. After a failure, run it again: it skips the steps that finished, once it has checked they match this build
 - The tag is the release's complete source, which the AGPL requires the project to offer
 - A release runs on the real data in `~/.t3`, through `npx` or [CodeLaunch](https://github.com/Albro3459/CodeLaunch)'s `T3_PACKAGE`. One whose T3 version adds database migrations upgrades that database on its first run, and an older T3 may not open it after that
+- CodeLaunch knows the server is up when its log prints `T3 Code server is ready.`, so CodeWarp keeps that line as T3 has it
 - `T3CODE_RELEASE_BASE_URL` points the launcher at another copy of the release files, such as a local folder served over HTTP
 
 ## Building and testing
