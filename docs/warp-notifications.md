@@ -2,7 +2,7 @@
 
 The goal: a command runs in Warp, the user closes the Warp panel or moves to another thread, and T3 tells them when it finishes or needs input. The notification follows T3's notification setting and browser permission, counts toward the favicon badge, and a click opens the thread with the Warp panel on the right tab and pane.
 
-Research only, nothing here is built yet. Line numbers are from `main` at `18e24ecb6`.
+Line numbers are from `main` at `18e24ecb6`.
 
 ## Where it stands
 
@@ -20,6 +20,8 @@ Most of the pieces exist, and they go around T3.
 - A click finds the pane's thread (`focus_notified_pane`, `warp/app/src/workspace/view/tab_sets.rs:296`) and posts `warp-open-thread`. T3 opens the thread with Warp in the right panel (`t3code/apps/web/src/components/warp/warpOpenThread.ts:45`), and Warp focuses the pane once it shows the thread
 
 So with Warp's switch on and permission granted, a command that finishes behind a closed panel should already notify, and the click lands on its pane. T3's notification mode, sound, toasts and badge play no part.
+
+The 0.1.13-warp.2 release confirms it in headless Chrome, with notification permission granted and a 3 second threshold. Warp built a notification and Chrome fired `show` after the panel closed, after a click into T3's composer, and after the page lost focus to another tab. With Warp's canvas focused it sent nothing. Headless Chrome keeps a background tab visible, so throttling in a hidden tab wasn't covered. The closed panel holds Warp's animation frames, though, so Warp doesn't need them to notify.
 
 ## What gets in the way
 
@@ -44,7 +46,7 @@ Warp reports each event with its thread and pane, and T3 decides whether and how
   | Field | Value |
   | --- | --- |
   | `threadKey` | `tab_sets.shown_key`, or `hidden_key_of` the pane group |
-  | `paneId` | `session_uuid()` in hex. It survives reloads, and `warpPanelSaveBlock` already uses it (`warp/app/src/pane_group/pane/terminal_pane.rs:1078`) |
+  | `pane` | `session_uuid()` in hex. It survives reloads, and `warpPanelSaveBlock` already uses it (`warp/app/src/pane_group/pane/terminal_pane.rs:1078`) |
   | `kind` | `long-running`, `needs-attention` or `shell` (OSC 9/777) |
   | `title`, `body` | As Warp builds them today |
   | `paneShown` | Whether the pane is in the active tab of the shown thread |
@@ -80,9 +82,8 @@ A `window.Notification` shim in the host page, like VS Code's in `panelwarp/medi
 
 | Situation | T3 shows |
 | --- | --- |
-| Looking at the thread, with Warp shown on it and the pane in its active tab | Nothing, not even the sound |
-| Looking at the thread with the Warp panel closed | A toast with an action that opens Warp on the pane, when in-app notifications are on |
-| Looking at another thread | A toast, as for agent events |
+| Looking, with Warp shown on the thread and the pane in its active tab | Nothing, not even the sound |
+| Looking at anything else: the panel closed, another surface or thread, or the pane in another Warp tab | A toast that opens Warp on the pane when in-app notifications are on, otherwise a system notification |
 | Not looking | A system notification when the mode and permission allow it, plus the badge |
 
 T3's agent events play their sound even while the user looks at the thread. Warp events skip it, since the output is on screen.
@@ -94,12 +95,14 @@ T3's agent events play their sound even while the user looks at the thread. Warp
 3. Focusing a pane by UUID, for clicks after an unload or reload
 4. Settings: start Warp's switch on, hide the agent toggle, and update T3's description. Optionally a Warp dot in the sidebar row next to the terminal icon (`t3code/apps/web/src/components/sidebar/SidebarThreadRow.tsx:760`)
 
-## Open questions
+## Decisions
 
-- Should Warp events follow T3's notification mode alone, or get a T3 setting of their own?
-- Should T3 show anything when the user looks at the thread with Warp shown, and the pane is in another Warp tab?
-- Do snoozed threads skip Warp events?
-- Is it worth teaching the PTY host to spot command boundaries, so unloaded threads and closed tabs can notify?
+- Warp events follow T3's notification mode, in-app setting, permission and sound. Warp's own switch and per-event toggles decide which events count, and the switch starts on in CodeWarp
+- They notify when the panel is closed, on another right panel surface, on another thread, in another browser tab or app, and when the pane is in another Warp tab. Nothing shows while the page has focus and the pane is on screen
+- While the page has focus, a Warp event shows a toast when in-app notifications are on, and a system notification when they're off. T3's agent events stay as they are
+- Snoozed threads drop finished commands but still get password prompts
+- Each pane gets its own notification. There's no sidebar dot
+- Unloaded threads and closed browser tabs don't notify
 
 ## Not checked in a browser
 
