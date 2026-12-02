@@ -252,7 +252,7 @@ export const make = Effect.fn("WarpHost.make")(function* (
     // relative result would break every tab
     const configuredShell = processEnv.T3CODE_TERMINAL_SHELL?.trim();
     const resolvedShell = configuredShell
-      ? resolveExecutable(configuredShell, platform, processEnv)
+      ? yield* Effect.promise(async () => resolveExecutable(configuredShell, platform, processEnv))
       : undefined;
     const config = hostPageConfig(
       resolvedShell && path.isAbsolute(resolvedShell) ? resolvedShell : undefined,

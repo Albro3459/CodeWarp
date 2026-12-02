@@ -305,8 +305,7 @@ it.live.skipIf(HostProcess.Platform.defaultValue() === "win32")(
         }),
       );
 
-      yield* Command.runWith(cli, { version: "0.0.0" })([
-        "triage",
+      yield* Command.runWith(triageCommand, { version: "0.0.0" })([
         "--agent",
         "codex",
         "--base-dir",
