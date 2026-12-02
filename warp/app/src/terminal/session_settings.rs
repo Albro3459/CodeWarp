@@ -97,6 +97,10 @@ pub struct NotificationsSettings {
 impl Default for NotificationsSettings {
     fn default() -> Self {
         Self {
+            // On in T3's build, where T3 decides which notifications to show
+            #[cfg(all(target_family = "wasm", feature = "terminal_only"))]
+            mode: NotificationsMode::Enabled,
+            #[cfg(not(all(target_family = "wasm", feature = "terminal_only")))]
             mode: NotificationsMode::Unset,
             is_long_running_enabled: true,
             long_running_threshold: *DEFAULT_THRESHOLD_FOR_LONG_RUNNING_NOTIFICATION,

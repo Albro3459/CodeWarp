@@ -257,6 +257,34 @@
       window.warpPanelOpenThread = (key) => {
         if (typeof key === 'string' && key) toParent({ type: 'warp-open-thread', key });
       };
+      // Warp sends each notification here instead of showing it, with its thread and pane
+      // (send_notification_to_host in app/src/workspace/view/tab_sets.rs), and T3 decides whether
+      // to show it. Bundles without it show their own and call warpPanelOpenThread on a click
+      window.warpPanelNotify = (json) => {
+        const { threadKey, pane, kind, title, body, paneShown } = JSON.parse(json);
+        toParent({ type: 'warp-notify', key: threadKey, pane, kind, title, body, paneShown });
+      };
+    }
+
+    // T3 sends warp-focus-pane on a click on one of Warp's notifications. Our Warp build sets
+    // window.warpPanelFocusPane once it runs, and the latest request waits until then. Warp focuses
+    // the pane now if it shows the pane's thread, otherwise once it does
+    let focusPaneHook;
+    let paneToFocus = null;
+    Object.defineProperty(window, 'warpPanelFocusPane', {
+      configurable: true,
+      get: () => focusPaneHook,
+      set(hook) {
+        focusPaneHook = hook;
+        queueMicrotask(focusPane);
+      },
+    });
+
+    function focusPane() {
+      if (!paneToFocus || typeof focusPaneHook !== 'function') return;
+      const { key, pane } = paneToFocus;
+      paneToFocus = null;
+      focusPaneHook(key, pane);
     }
 
     // Finished blocks of the panes, as Warp reads them (`{ "<pane>": [block, ...] }`), or null when
@@ -1166,6 +1194,10 @@
           pauseNewThreadWait(msg.hidden === true);
         } else if (msg.type === 'warp-focus') {
           canvas?.focus();
+        } else if (msg.type === 'warp-focus-pane') {
+          if (typeof msg.key !== 'string' || typeof msg.pane !== 'string') return;
+          paneToFocus = { key: msg.key, pane: msg.pane };
+          focusPane();
         } else if (msg.type === 'warp-routed-keys') {
           routedKeys = msg.keys.map(parseSpec);
         } else if (msg.type === 'warp-send-key' && canvas && !keyHolds.size) {

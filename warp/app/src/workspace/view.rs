@@ -16533,6 +16533,10 @@ impl Workspace {
                 notification,
                 pane_id,
             } => {
+                #[cfg(all(target_family = "wasm", feature = "remote_tty"))]
+                if self.send_notification_to_host(&pane_group, *pane_id, notification, ctx) {
+                    return;
+                }
                 // Right now, all notifications are block-specific, but in the future,
                 // we might want to serialize a block-agnostic notification context.
                 let window_id = ctx.window_id();

@@ -2278,6 +2278,13 @@ impl PaneGroup {
             .map(|pane| pane.id())
     }
 
+    /// The persistent UUID of a terminal pane, the reverse of `find_terminal_pane_by_session_uuid`.
+    #[cfg(all(target_family = "wasm", feature = "remote_tty"))]
+    pub(crate) fn terminal_session_uuid(&self, pane_id: PaneId) -> Option<Vec<u8>> {
+        self.terminal_session_by_id(pane_id)
+            .map(TerminalPane::session_uuid)
+    }
+
     /// Iterate over the code editors in this pane group.
     pub fn code_panes<'a>(
         &'a self,

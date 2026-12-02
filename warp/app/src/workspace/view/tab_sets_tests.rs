@@ -741,6 +741,7 @@ fn test_hidden_set_notification_shows_and_its_click_leaves_shown_tabs_alone() {
                 notification: BlockNotification {
                     title: "Password".to_string(),
                     body: "sudo is waiting".to_string(),
+                    trigger: None,
                 },
                 pane_id,
             });
