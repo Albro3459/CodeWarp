@@ -1372,12 +1372,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
           {children}
         </a>
       );
-      return (
-        <Tooltip>
-          <TooltipTrigger render={link} />
-          <TooltipPopup>{sshFileLinkHover(href, environmentId)}</TooltipPopup>
-        </Tooltip>
-      );
+      return <SharedTooltipTrigger render={link} label={sshFileLinkHover(href, environmentId)} />;
     }
     const normalizedHref = href ? normalizeMarkdownLinkHrefKey(href) : "";
     const fileLinkMeta = normalizedHref

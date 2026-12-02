@@ -523,6 +523,26 @@ it("keeps local editor file links but not other schemes through the shared Markd
   ]);
 });
 
+it("keeps links and images to files on a Warp SSH host through the shared Markdown sanitizer", () => {
+  const processor = unified()
+    .use(remarkParse)
+    .use(CHAT_MARKDOWN_REMARK_PLUGINS)
+    .use(remarkRehype, { allowDangerousHtml: true })
+    .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
+  type Node = { tagName?: string; properties?: object; children?: Node[] };
+  const elements = (node: Node): Node[] => [
+    ...(node.tagName === "a" || node.tagName === "img" ? [node] : []),
+    ...(node.children ?? []).flatMap(elements),
+  ];
+  const link = "t3-ssh://ubuntu@test-host/etc/nginx/my%20site.conf?host=ssh-3f9a2c41d0e87b55";
+  const image = "t3-ssh://ubuntu@test-host/srv/chart.png?host=ssh-3f9a2c41d0e87b55";
+  const tree = processor.runSync(processor.parse(`[site](${link})\n\n![chart](${image})`)) as Node;
+  expect(elements(tree).map((node) => node.properties)).toEqual([
+    { href: link },
+    { src: image, alt: "chart", dataStandalone: true },
+  ]);
+});
+
 it("keeps mixed-case local editor file links by lowercasing the scheme before sanitizing", () => {
   const processor = unified()
     .use(remarkParse)

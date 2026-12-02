@@ -117,7 +117,13 @@ export function rehypePreserveImageSourceMeta() {
   };
 }
 
-const IMAGE_SRC_PROTOCOLS = [...(defaultSchema.protocols?.src ?? []), "file", "t3-context"];
+// `t3-ssh` names a file on a Warp SSH host, which opens in the file panel
+const IMAGE_SRC_PROTOCOLS = [
+  ...(defaultSchema.protocols?.src ?? []),
+  "file",
+  "t3-context",
+  "t3-ssh",
+];
 
 // The sanitizer compares schemes case-sensitively, so lowercase accepted file link schemes first.
 function normalizeLocalFileHref(href: string): string {
@@ -181,6 +187,7 @@ export const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
       "sandbox",
       "t3-citation",
       "t3-context",
+      "t3-ssh",
       THREAD_LINK_PROTOCOL,
       // Scheme only: the renderer's URL transform checks the rest of the link shape.
       ...LOCAL_FILE_LINK_SCHEMES,

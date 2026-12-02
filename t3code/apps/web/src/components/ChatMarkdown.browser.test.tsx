@@ -611,7 +611,7 @@ describe("ChatMarkdown workspace file opens", () => {
     const scratchThread = { ...threadRef, threadId: ThreadId.make("scratch-thread") };
     threadWorktrees.set(scratchThread.threadId, "/scratch/thread");
     filesystemMetadata.mockResolvedValue(AsyncResult.success({ entries: [{ kind: "file" }] }));
-    using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile");
+    openFile.mockClear();
     await using screen = await renderText("[State](packages/state/filesystem.ts)", {
       cwd: "/repo-a",
       threadRef: scratchThread,
