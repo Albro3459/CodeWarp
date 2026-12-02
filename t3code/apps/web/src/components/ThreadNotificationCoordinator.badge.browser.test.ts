@@ -82,7 +82,6 @@ vi.mock(import("../threadNotifications"), async (original) => ({
   ...(await original()),
   playNotificationSound: state.sound,
   unlockNotificationAudio: state.unlock,
-  setNotificationBadge: state.badge,
 }));
 
 import { startThreadNotifications } from "./ThreadNotificationCoordinator";
@@ -245,6 +244,13 @@ it.each(["hasPendingApprovals", "hasPendingUserInput"] as const)(
   "badges %s and clears when notifications are disabled",
   async (flag) => {
     await using app = setup();
+    // The badge goes through the bridge, since the shared tracker sets it inside its own module
+    using _bridge = stubGlobal("desktopBridge", {
+      getClientPlatform: () => "darwin",
+      setNotificationBadge: async ({ count }: { count: number }) => state.badge(count),
+      onNotificationBadgeClear: () => () => {},
+      revealWindow: async () => {},
+    });
     app.start();
     state.shells.set("one", shell({ [flag]: true }));
     expect(state.badge).toHaveBeenLastCalledWith(1);
@@ -295,7 +301,12 @@ it("presents completion notifications and sound as soon as the shell completes",
 });
 
 it.each([
-  { client: "desktop app", when: "at startup", bridge: {}, beforeGesture: 1 },
+  {
+    client: "desktop app",
+    when: "at startup",
+    bridge: { getClientPlatform: () => "darwin", setNotificationBadge: async () => {} },
+    beforeGesture: 1,
+  },
   { client: "browser", when: "on the first gesture", bridge: undefined, beforeGesture: 0 },
 ])("readies notification sound in the $client $when", async ({ bridge, beforeGesture }) => {
   await using app = setup();

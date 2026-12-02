@@ -137,6 +137,7 @@ describe("Warp drafts on the host page", () => {
       },
       listed: () => [...drafts.useWarpDraftList.getState().threadIds],
       threadPosts: () => posted.filter((message) => message.type === "warp-thread"),
+      posts: () => posted,
       send: (data: object) => onMessage({ source: contentWindow, origin: ORIGIN, data }),
       frame,
       /** A click or key on T3's page, aimed at `target` */
@@ -167,6 +168,44 @@ describe("Warp drafts on the host page", () => {
     page.send({ type: "warp-open-thread", key: "thread-hidden" });
     page.send({ type: "warp-open-thread", key: 7 });
     expect(opened).toEqual(["thread-hidden"]);
+  });
+
+  it("hands a valid warp-notify to its handler, and a click opens the thread on the pane", async () => {
+    const page = await loadPage();
+    const opened: string[] = [];
+    const notified: Array<{ key: string; paneId: string }> = [];
+    page.host.setWarpOpenThreadHandler((key) => opened.push(key));
+    page.host.setWarpNotifyHandler((event) => notified.push(event));
+    const notify = {
+      type: "warp-notify",
+      key: "thread-a",
+      pane: "0a1b",
+      kind: "needs-attention",
+      title: "sudo",
+      body: "Password:",
+      paneShown: true,
+    };
+
+    page.send(notify);
+    page.send({ ...notify, kind: "agent" });
+    expect(notified).toEqual([
+      {
+        key: "thread-a",
+        paneId: "0a1b",
+        kind: "needs-attention",
+        title: "sudo",
+        body: "Password:",
+        paneShown: true,
+      },
+    ]);
+
+    page.host.openWarpPane("thread-a", "0a1b");
+    expect(opened).toEqual(["thread-a"]);
+    expect(page.posts().at(-1)).toEqual({
+      type: "warp-focus-pane",
+      key: "thread-a",
+      pane: "0a1b",
+    });
   });
 
   it("focuses Warp for a thread only once it's told that thread", async () => {

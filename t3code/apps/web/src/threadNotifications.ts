@@ -25,15 +25,58 @@ const TAG_HASH_OFFSET_BASIS = 0xcbf29ce484222325n;
 const TAG_HASH_PRIME = 0x100000001b3n;
 const TAG_HASH_MASK = 0xffffffffffffffffn;
 
-/** Windows drops toast notifications with the 73-character environment/thread tag. */
-export function threadNotificationTag(environmentId: EnvironmentId, threadId: ThreadId): string {
-  const key = `${environmentId}:${threadId}`;
+function hashTag(key: string): string {
   let hash = TAG_HASH_OFFSET_BASIS;
   for (let index = 0; index < key.length; index += 1) {
     hash ^= BigInt(key.charCodeAt(index));
     hash = (hash * TAG_HASH_PRIME) & TAG_HASH_MASK;
   }
   return hash.toString(16).padStart(16, "0");
+}
+
+/** Windows drops toast notifications with the 73-character environment/thread tag. */
+export function threadNotificationTag(environmentId: EnvironmentId, threadId: ThreadId): string {
+  return hashTag(`${environmentId}:${threadId}`);
+}
+
+/** One tag per Warp pane, so it never replaces the thread's agent notification. */
+export function warpNotificationTag(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  paneId: string,
+): string {
+  return hashTag(`warp:${environmentId}:${threadId}:${paneId}`);
+}
+
+export type PendingNotification = {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly notification: Notification;
+};
+
+// Unread system notifications by tag, from agents and Warp, behind the favicon and dock badge
+const pending = new Map<string, PendingNotification>();
+
+export function trackNotification(entry: PendingNotification) {
+  pending.get(entry.notification.tag)?.notification.close();
+  pending.set(entry.notification.tag, entry);
+  setNotificationBadge(pending.size);
+}
+
+export function closePendingNotifications(shouldClose: (entry: PendingNotification) => boolean) {
+  const count = pending.size;
+  for (const [tag, entry] of pending) {
+    if (!shouldClose(entry)) continue;
+    entry.notification.close();
+    pending.delete(tag);
+  }
+  if (count !== pending.size) setNotificationBadge(pending.size);
+}
+
+export function clearPendingNotifications() {
+  for (const { notification } of pending.values()) notification.close();
+  pending.clear();
+  setNotificationBadge(0);
 }
 
 let originalFavicon: HTMLLinkElement | undefined;
