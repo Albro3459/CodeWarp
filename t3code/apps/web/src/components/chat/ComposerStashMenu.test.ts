@@ -29,4 +29,32 @@ describe("stashEntrySnippet", () => {
     });
     expect(stashEntrySnippet(entry(`Summarize ${file} please`))).toBe("Summarize README.md please");
   });
+
+  it("uses the filename from a previously stashed SSH comment", () => {
+    const contextId = toComposerContextId("comment");
+    const label = "notes%20draft.txt?host=ssh-example L2";
+    const comment = formatComposerContextReference({ kind: "review-comment", contextId, label });
+
+    expect(
+      stashEntrySnippet({
+        ...entry(`Check ${comment} please`),
+        records: [
+          {
+            version: 1,
+            kind: "review-comment",
+            contextId,
+            label,
+            sectionId: "file",
+            sectionTitle: "File comment",
+            filePath: "t3-ssh://ssh-example/notes%20draft.txt?host=ssh-example",
+            startIndex: 1,
+            endIndex: 1,
+            rangeLabel: "L2",
+            text: "Check this line",
+            diff: "",
+          },
+        ],
+      }),
+    ).toBe("Check notes draft.txt L2 please");
+  });
 });

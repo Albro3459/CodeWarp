@@ -6,6 +6,12 @@ How this repo is put together, how to pull upstream changes, and how to build an
 
 File paths inside `docs/` still point at the old separate checkouts.
 
+## Naming
+
+What a user sees in the web UI says CodeWarp. [T3's trademark policy](../t3code/TRADEMARK.md) asks forks to use their own branding, and CodeWarp shouldn't look like an official T3 Code build.
+
+Everything else keeps T3 Code's names. That includes the server and its output, what agents and subagents are told, `T3CODE_*` variables and `~/.t3`. They're reliable as they are, and upstream imports conflict less. [CodeLaunch](https://github.com/Albro3459/CodeLaunch) runs CodeWarp the same way it runs T3, with only a different `T3_PACKAGE`, and it waits for the server's `T3 Code server is ready.` line, so that line stays. A hint that names a command says `codewarp`, since that's what the user types.
+
 ## Remotes
 
 | Remote | Repo |
@@ -70,6 +76,8 @@ npm run version:update
 
 A single `vX.Y.Z` tag at this repo's HEAD overrides the manifest version in T3 builds when the release manifests are clean. Rebuild T3's Warp bundle (step 2 of [Running Warp in T3](#running-warp-in-t3)), so Warp's About page shows the new version. Update `vp` too when the import moves `vite-plus` in `t3code/pnpm-workspace.yaml` (`vp upgrade`).
 
+The `ws` pin in `t3code/pnpm-workspace.yaml`'s catalog is ahead of T3 v0.1.13's 8.22.0, for GHSA-37g9-w4hg-h9qr. When an import conflicts on that line, keep the newer version.
+
 CodeWarp's UI strings have keys in T3's translation catalogs (`t3code/apps/{web,mobile}/src/i18n/translations/*.json`). When those files conflict, or `i18n:check` says they don't match the source, take upstream's copies and regenerate them, which adds CodeWarp's keys back in English. Then copy CodeWarp's translations back from the commit before the merge, which is `HEAD` until the merge is committed:
 
 ```sh
@@ -86,6 +94,8 @@ Warp, to a newer upstream commit. Fetching a commit takes its full hash, and eac
 git fetch --depth 1 upstream-warp <full hash>:refs/upstream/warp/<short hash>
 git subtree merge --prefix=warp --squash refs/upstream/warp/<short hash>
 ```
+
+`warp/Cargo.lock` takes `url`, `anyhow`, `crossbeam-epoch` and `event-listener` from Warp's #17015 for their security fixes, ahead of `f2ca97a`. A pull that reaches #17015 brings the same versions, so keep the newer side of any conflict there.
 
 When a Warp pull changes the pin in `warp/rust-toolchain.toml`, install that toolchain and make it the default. rustup does not download a missing toolchain on its own here, so the build fails until this is done:
 

@@ -452,6 +452,13 @@ describe("reviewCommentContextLabel", () => {
     expect(reviewCommentContextLabel(selection("pull-request:42"))).toBe("#42 page.tsx L12 to L18");
     expect(reviewCommentContextLabel(selection("turn-diff"))).toBe("page.tsx L12 to L18");
   });
+
+  it("uses the filename in an SSH line comment label", () => {
+    const filePath = "t3-ssh://ssh-example/notes%20draft.txt?host=ssh-example";
+    const record = reviewCommentContextRecord({ ...selection("file"), filePath, rangeLabel: "L2" });
+
+    expect(record).toMatchObject({ filePath, label: "notes draft.txt L2" });
+  });
 });
 
 describe("producer ids that do not fit the grammar", () => {
