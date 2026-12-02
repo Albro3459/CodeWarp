@@ -179,10 +179,58 @@ it("lists every folder asked for in the same task in one request", async () => {
   expect(state.calls[1]!.paths).toEqual(folders.map((folder) => folder.path));
   await act(async () => state.calls[1]!.resolve({}));
 
-  await act(async () => state.view.refresh());
+  // A refresh reads the root, and the folders on screen as their rows revalidate them
+  await act(async () => {
+    state.view.refresh();
+    for (const folder of folders) state.view.revalidate(folder.path);
+  });
   expect(state.calls).toHaveLength(3);
   expect(state.calls[2]!.paths).toEqual(["", ...folders.map((folder) => folder.path)]);
   await act(async () => state.calls[2]!.resolve({ "": folders }));
+
+  // Folders read since the refresh are not stale, and a refresh alone reads only the root
+  await act(async () => {
+    for (const folder of folders) state.view.revalidate(folder.path);
+  });
+  expect(state.calls).toHaveLength(3);
+  await act(async () => state.view.refresh());
+  expect(state.calls).toHaveLength(4);
+  expect(state.calls[3]!.paths).toEqual([""]);
+  await act(async () => state.calls[3]!.resolve({ "": folders }));
+  expect(state.view.isPending).toBe(false);
+});
+
+it("refreshes the root, and another folder only once one of its rows is on screen", async () => {
+  const state = setup();
+  // The hook probe does not navigate.
+  await using _screen = await render(<state.Probe />, { router: false });
+  const folders = ["src", "src/ui", "docs"].map((path) => ({ path, kind: "directory" as const }));
+  const listing = (path: string) =>
+    folders.filter((folder) => folder.path.slice(0, folder.path.lastIndexOf("/") + 1) === path);
+  await state.settle(0, listing(""));
+  await act(async () => {
+    for (const folder of folders) void state.view.load(folder.path);
+  });
+  await state.settle(1, listing("src/"));
+  await state.settle(2);
+  await state.settle(3);
+
+  await act(async () => {
+    state.view.refresh();
+    state.view.refresh();
+  });
+  expect(state.calls.slice(4).map((call) => call.path)).toEqual([""]);
+  await act(async () => {
+    state.view.revalidate("src/ui");
+    state.view.revalidate("src/ui");
+  });
+  expect(state.calls.slice(4).map((call) => call.path)).toEqual(["", "src/ui", "src"]);
+  await state.settle(4, listing(""));
+  await state.settle(5);
+  await state.settle(6, listing("src/"));
+  await state.settle(7, listing(""));
+  expect(state.calls).toHaveLength(8); // The second refresh reads the root once more; `docs` is never read.
+  expect(state.view.entries.map((entry) => entry.path)).toEqual(["src", "src/ui", "docs"]);
   expect(state.view.isPending).toBe(false);
 });
 

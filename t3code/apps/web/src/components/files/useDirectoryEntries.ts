@@ -44,6 +44,8 @@ export function useDirectoryEntries(environmentId: EnvironmentId, root: FileRef)
   const followUpRefreshes = useRef(new Map<string, Promise<void>>());
   const loaded = useRef(new Set<string>());
   const requested = useRef(new Set<string>());
+  // Listed folders a refresh has not read again yet. `revalidate` reads one once it is on screen.
+  const stale = useRef(new Set<string>());
   const active = useRef(true);
   const queued = useRef(new Map<string, (answer: FolderAnswer) => void>());
 
@@ -140,6 +142,7 @@ export function useDirectoryEntries(environmentId: EnvironmentId, root: FileRef)
   const startRequest = (directoryPath: string, refresh: boolean): Promise<void> => {
     loaded.current.add(directoryPath);
     requested.current.add(directoryPath);
+    stale.current.delete(directoryPath);
     const request = list(directoryPath)
       .then((answer) => {
         // A request is dropped from `requests` when its folder disappears, so its read is stale.
@@ -217,11 +220,24 @@ export function useDirectoryEntries(environmentId: EnvironmentId, root: FileRef)
     ...entries.filter((entry) => entry.kind === "directory").map((entry) => entry.path),
   ]);
 
+  // Reads the root again and leaves every other listed folder to `revalidate`, so a refresh costs
+  // what is on screen rather than every folder the tree has listed.
   const refresh = () => {
-    const paths = [...requested.current].filter((path) => reachableDirectories.has(path));
-    for (const path of paths) {
-      if (!active.current) break;
-      void load(path, true);
+    if (!active.current) return;
+    for (const path of requested.current) if (path !== "") stale.current.add(path);
+    void load("", true);
+  };
+
+  /** Reads again the stale listings that put a row on screen: `directoryPath` and its ancestors. */
+  const revalidate = (directoryPath: string) => {
+    if (!active.current) return;
+    for (
+      let end = directoryPath.length;
+      end > 0 && stale.current.size > 0;
+      end = directoryPath.lastIndexOf("/", end - 1)
+    ) {
+      const path = directoryPath.slice(0, end);
+      if (stale.current.delete(path)) void load(path, true);
     }
   };
 
@@ -229,6 +245,7 @@ export function useDirectoryEntries(environmentId: EnvironmentId, root: FileRef)
     entries,
     load,
     refresh,
+    revalidate,
     isPending: pending > 0,
     loadingDirectories,
     ready: directories.has(""),

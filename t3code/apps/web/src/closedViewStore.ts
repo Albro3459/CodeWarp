@@ -9,10 +9,11 @@ import * as Schema from "effect/Schema";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
+import { decodeLinkedThreadSurface } from "./linkedThreadSurface";
 import { resolveStorage } from "./lib/storage";
 import { randomUUID } from "./lib/utils";
 import { legacyFileSurface } from "./components/files/fileSurfaces.logic";
-import { type RightPanelSurface } from "./rightPanelStore";
+import { decodeThreadSurface, type RightPanelSurface } from "./rightPanelStore";
 
 export type ClosedView =
   | {
@@ -88,8 +89,13 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
             typeof surface.target.name === "string" &&
             (surface.target.platform === "ios" || surface.target.platform === "android")))
       );
-    case "side-chat":
-      return typeof surface.threadId === "string" && surface.id === `side-chat:${surface.threadId}`;
+    case "thread":
+      return typeof surface.threadId === "string" && surface.id === `thread:${surface.threadId}`;
+    case "linked-thread":
+      return (
+        (surface.title === null || typeof surface.title === "string") &&
+        decodeLinkedThreadSurface(surface)?.id === surface.id
+      );
     case "pull-request":
       return (
         typeof surface.projectId === "string" &&
@@ -113,6 +119,13 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
     default:
       return false;
   }
+};
+
+/** A closed side chat tab saved before its surface became `thread`. */
+const renamedSideChatTab = (entry: unknown): unknown => {
+  const view = entry as { kind?: unknown; surface?: { kind?: unknown } | null } | null;
+  if (view?.kind !== "panel-tab" || view.surface?.kind !== "side-chat") return entry;
+  return { ...view, surface: decodeThreadSurface(view.surface) };
 };
 
 export const useClosedViewStore = create<ClosedViewStoreState>()(
@@ -144,7 +157,7 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
       storage: createJSONStorage(() =>
         resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
       ),
-      version: 3,
+      version: 4,
       migrate: (persisted) => {
         const entries = (persisted as Partial<Pick<ClosedViewStoreState, "entries">> | null)
           ?.entries;
@@ -169,6 +182,7 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
                         },
                       };
                 })
+                .map(renamedSideChatTab)
                 .filter(isClosedViewEntry)
                 .filter(isPersistentView)
             : [],

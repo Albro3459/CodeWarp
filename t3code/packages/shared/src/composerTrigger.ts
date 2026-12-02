@@ -1,3 +1,4 @@
+import { parseMarkdownFileLink } from "./markdownLinks.ts";
 import { isSshFileLink, readSshFileLink } from "./sshFileLink.ts";
 
 export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
@@ -20,26 +21,52 @@ export function composerFileLinkBasename(path: string): string {
   return separatorIndex >= 0 ? path.slice(separatorIndex + 1) : path;
 }
 
-// Emphasis markers too: `__init__.py` would otherwise render as bold "init.py",
-// which no longer matches the path, so the label shows beside the chip.
+// Numeric bracket entities avoid TeX `\[…\]` math delimiters; emphasis and tildes stay escaped.
 function escapeMarkdownLinkLabel(label: string): string {
-  return label.replace(/[\\[\]*_]/g, "\\$&");
+  return label.replace(/[\\[\]*_~&]/g, (char) =>
+    char === "[" ? "&#91;" : char === "]" ? "&#93;" : `\\${char}`,
+  );
 }
 
 function encodeMarkdownLinkDestination(path: string): string {
   return encodeURI(path)
     .replaceAll("(", "%28")
     .replaceAll(")", "%29")
+    .replaceAll("&", "%26")
     .replaceAll("#", "%23")
     .replaceAll("?", "%3F")
     .replaceAll("\\", "%5C");
 }
 
-/** `[name](path)`. A `t3-ssh://` link goes in as is, since it's already encoded */
+const DRIVE_OR_ROOTED_PATH_PATTERN = /^(?:[a-z]:[\\/]|[\\/])/i;
+const URI_SCHEME_PREFIX_PATTERN = /^[a-z][a-z\d+.-]*:/i;
+
+// Relative paths need `./` when the parser rejects them or reads their prefix as a URI scheme.
+function needsDotSlashPrefix(path: string): boolean {
+  return (
+    path.length > 0 &&
+    !DRIVE_OR_ROOTED_PATH_PATTERN.test(path) &&
+    (URI_SCHEME_PREFIX_PATTERN.test(path) ||
+      !parseMarkdownFileLink(encodeMarkdownLinkDestination(path)))
+  );
+}
+
+/** `[name](path)`. A `t3-ssh://` link goes in as is, since it's already encoded and its scheme would get a `./` */
 export function serializeComposerFileLink(path: string): string {
   const label = escapeMarkdownLinkLabel(composerFileLinkBasename(path));
-  const destination = isSshFileLink(path) ? path : encodeMarkdownLinkDestination(path);
-  return `[${label}](${destination})`;
+  if (isSshFileLink(path)) return `[${label}](${path})`;
+  const destination = encodeMarkdownLinkDestination(path);
+  return `[${label}](${needsDotSlashPrefix(path) ? `./${destination}` : destination})`;
+}
+
+/** The file a composer link names. Drops only the `./` serializeComposerFileLink adds, not one the author wrote. */
+export function composerFileLinkPath(encodedDestination: string, decodedPath: string): string {
+  if (!encodedDestination.startsWith("./")) return decodedPath;
+  const bare = decodedPath.slice(2);
+  return needsDotSlashPrefix(bare) &&
+    encodeMarkdownLinkDestination(bare) === encodedDestination.slice(2)
+    ? bare
+    : decodedPath;
 }
 
 function clampCursor(text: string, cursor: number): number {
@@ -48,7 +75,7 @@ function clampCursor(text: string, cursor: number): number {
 }
 
 function isWhitespace(char: string): boolean {
-  return char === " " || char === "\n" || char === "\t" || char === "\r";
+  return /\s/.test(char);
 }
 
 /** A second slash or backslash makes the whole word a path, even when the caret precedes it. */
@@ -144,6 +171,14 @@ export function replaceTextRange(
   const safeEnd = Math.max(safeStart, Math.min(text.length, rangeEnd));
   const nextText = `${text.slice(0, safeStart)}${replacement}${text.slice(safeEnd)}`;
   return { text: nextText, cursor: safeStart + replacement.length };
+}
+
+/** A message that only invokes a slash command, such as `/context all`, not a path like `/src/a.ts`. */
+export function isSlashCommand(message: {
+  readonly text: string;
+  readonly attachments: ReadonlyArray<unknown>;
+}): boolean {
+  return message.attachments.length === 0 && /^\/[\w:-]+(?:\s|$)/u.test(message.text.trim());
 }
 
 /** `/clear` as the whole message arms a fresh session instead of sending. */

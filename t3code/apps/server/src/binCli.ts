@@ -22,6 +22,7 @@ import { extendConnectionAttemptTimeout, keepOutboundFetchOnHttp1 } from "./outb
 import { sharedServerCommandFlags } from "./cli/config.ts";
 import { projectCommand } from "./cli/project.ts";
 import { threadCommand } from "./cli/thread.ts";
+import { workflowCommand } from "./cli/workflow.ts";
 import { runDefaultServerCommand, serveCommand, startCommand } from "./cli/server.ts";
 import { updateCommand } from "./cli/update.ts";
 import { runServiceLauncherCli } from "./cli/serviceLauncher.ts";
@@ -83,8 +84,9 @@ export const makeCli = ({ cloudEnabled = hasCloudPublicConfig } = {}) =>
       browserCommand,
       projectCommand,
       threadCommand,
-      // CodeWarp leaves out up, service, install, uninstall and triage: they install upstream T3,
-      // share its launchd service or report to it
+      // CodeWarp leaves out up, service, install, uninstall, triage and feedback: they install
+      // upstream T3, share its launchd service or report to it
+      workflowCommand,
       statusCommand,
       updateCommand,
       // bin.ts runs the bare service invocation; this keeps flags and help working like other commands.
