@@ -70,11 +70,12 @@ npm run version:update
 
 A single `vX.Y.Z` tag at this repo's HEAD overrides the manifest version in T3 builds when the release manifests are clean. Rebuild T3's Warp bundle (step 2 of [Running Warp in T3](#running-warp-in-t3)), so Warp's About page shows the new version. Update `vp` too when the import moves `vite-plus` in `t3code/pnpm-workspace.yaml` (`vp upgrade`).
 
-CodeWarp's UI strings have keys in T3's translation catalogs (`t3code/apps/{web,mobile}/src/i18n/translations/*.json`). When those files conflict, take upstream's copies and regenerate them, which adds CodeWarp's keys back in English. Then copy CodeWarp's translations back from the commit before the merge, which is `HEAD` until the merge is committed:
+CodeWarp's UI strings have keys in T3's translation catalogs (`t3code/apps/{web,mobile}/src/i18n/translations/*.json`). When those files conflict, or `i18n:check` says they don't match the source, take upstream's copies and regenerate them, which adds CodeWarp's keys back in English. Then copy CodeWarp's translations back from the commit before the merge, which is `HEAD` until the merge is committed:
 
 ```sh
-git checkout --theirs -- t3code/apps/web/src/i18n/translations
+git checkout --theirs -- t3code/apps/web/src/i18n/translations t3code/apps/mobile/src/i18n/translations
 (cd t3code/apps/web && vp run i18n:generate)
+(cd t3code/apps/mobile && vp run i18n:generate)
 node scripts/restore-translations.mjs HEAD
 (cd t3code && vp run i18n:check)
 ```
