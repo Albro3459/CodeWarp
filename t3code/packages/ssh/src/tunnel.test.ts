@@ -284,6 +284,13 @@ describe("ssh tunnel scripts", () => {
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
+  it("stages downloads apart from upstream T3's, which shares the versions folder", () => {
+    assert.include(
+      SshTunnel.buildRemoteT3RunnerScript(ARCHIVE),
+      '"$HOME/.t3/runtime/versions/.staging-warp-XXXXXX"',
+    );
+  });
+
   it("rejects archive versions that are not a single exact version segment", () => {
     for (const archiveVersion of [
       "../other",

@@ -760,22 +760,27 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const { baseDir } = yield* setup(["1.0.0", "1.1.0"]);
+      const { baseDir } = yield* setup(["1.0.0-warp.1", "1.1.0-warp.1"]);
       yield* fs.writeFileString(
         path.join(baseDir, "runtime", "service-state.json"),
         JSON.stringify({
           protocol: SERVICE_LAUNCHER_PROTOCOL,
-          activeVersion: "1.1.0",
-          update: { id: "u", fromVersion: "1.0.0", targetVersion: "1.1.0", status: "committed" },
+          activeVersion: "1.1.0-warp.1",
+          update: {
+            id: "u",
+            fromVersion: "1.0.0-warp.1",
+            targetVersion: "1.1.0-warp.1",
+            status: "committed",
+          },
         }),
       );
 
-      const removed = yield* prunePinnedRuntimes({ baseDir, keep: ["1.1.0"] }).pipe(
+      const removed = yield* prunePinnedRuntimes({ baseDir, keep: ["1.1.0-warp.1"] }).pipe(
         Effect.provideService(ProcessRunner.ProcessRunner, lsofRunner("p1\nftxt\nn/bin/sh\n")),
         Effect.provideService(HostProcess.Platform, "darwin"),
         Effect.provideService(HostProcess.Environment, {}),
       );
-      assert.deepEqual(removed, ["1.0.0"]);
+      assert.deepEqual(removed, ["1.0.0-warp.1"]);
     }),
   );
 
@@ -784,15 +789,21 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const { baseDir, versionsDir, install } = yield* setup(["1.0.0"]);
-      yield* install(".staging-abc", "never");
-      yield* fs.utimes(path.join(versionsDir, ".staging-abc"), 0, 0);
+      // Upstream T3 shares the folder, so only CodeWarp's own staging directory goes.
+      for (const staging of [".staging-warp-abc", ".staging-abc"]) {
+        yield* install(staging, "never");
+        yield* fs.utimes(path.join(versionsDir, staging), 0, 0);
+      }
 
       yield* prunePinnedRuntimes({ baseDir, keep: ["1.0.0"] }).pipe(
         Effect.provideService(ProcessRunner.ProcessRunner, lsofRunner("p1\nftxt\nn/bin/sh\n")),
         Effect.provideService(HostProcess.Platform, "darwin"),
         Effect.provideService(HostProcess.Environment, {}),
       );
-      assert.deepEqual(yield* fs.readDirectory(versionsDir), ["1.0.0"]);
+      assert.deepEqual((yield* fs.readDirectory(versionsDir)).toSorted(), [
+        ".staging-abc",
+        "1.0.0",
+      ]);
     }),
   );
 
