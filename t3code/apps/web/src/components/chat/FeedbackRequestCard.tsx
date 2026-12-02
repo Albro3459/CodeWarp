@@ -23,6 +23,7 @@ import { CheckIcon, ChevronDownIcon, LockIcon, MessageSquareIcon, MinusIcon } fr
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
 
+import { useServerConfigs } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
@@ -38,6 +39,9 @@ export function FeedbackRequestCard(props: {
   readonly visibility: OrchestrationV2ProjectedTurnItem["visibility"];
 }) {
   const m = useMessages();
+  const supported =
+    useServerConfigs().get(props.environmentId)?.environment.capabilities.agentFeedback === true;
+  if (!supported) return null;
   const { item } = props;
   const display = feedbackRequestDisplay(item, props.visibility, m);
   if (display.kind !== "pending") {

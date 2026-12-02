@@ -307,7 +307,8 @@ export const make = Effect.gen(function* () {
       mcpHostedApproval: true,
       shellThreadFamilies: true,
       shellOlderSettled: true,
-      agentFeedback: true,
+      // CodeWarp hides agent feedback: its reports go to upstream T3
+      agentFeedback: false,
     },
   };
 

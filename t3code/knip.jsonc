@@ -68,9 +68,10 @@
         "src/provider/testFixtures/*.mjs",
         // graphqlgen reads its config.
         "graphql.config.ts",
-        // CodeWarp leaves triage and install out of its CLI (binCli.ts) and keeps their code
-        // as upstream has it
+        // CodeWarp leaves triage, feedback and install out of its CLI (binCli.ts) and keeps their
+        // code as upstream has it
         "src/cli/triage.ts",
+        "src/cli/feedback.ts",
       ],
       "ignoreIssues": {
         // The generated operations export every selection's class.

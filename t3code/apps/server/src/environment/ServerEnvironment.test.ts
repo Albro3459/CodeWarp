@@ -123,6 +123,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
           worktreesDirectory: true,
           threadAutoSettlementScope: true,
         });
+        // CodeWarp hides what reports to upstream T3
+        expect(descriptor.capabilities).toMatchObject({ triage: false, agentFeedback: false });
       }
     }),
   );
