@@ -27,7 +27,8 @@ What each request needs, and how T3 keeps SSH requests on the right host, are in
 
 ## Known limits
 
-- A file over 1 MiB opens read-only, as upstream does.
+- A file over 1 MiB opens read-only, in full, on T3's machine and over SSH. An open one on an SSH host downloads again after each turn and each refresh.
+- Copy path, in the tree or on a tab, gives `user@hostname:/path` for an SSH file. For a local file, the tree gives the full path and a tab gives the path inside the thread's folder.
 - A save compares versions just before it writes, not atomically.
 - The web app asks before a reload or close while edits are unsaved. The desktop app doesn't yet, since its window doesn't handle Electron's `will-prevent-unload`.
 - Remote shells are tested under bash, zsh, dash, ksh, csh and tcsh. BusyBox and fish aren't tested.

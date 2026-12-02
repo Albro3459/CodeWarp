@@ -58,17 +58,25 @@ T3 Code, to a new release tag:
 
 ```sh
 git fetch --depth 1 upstream-t3 refs/tags/vX.Y.Z:refs/upstream/t3code/vX.Y.Z
-git subtree merge --prefix=t3code --squash refs/upstream/t3code/vX.Y.Z
-(cd t3code && node scripts/update-release-package-versions.ts X.Y.Z)
+git subtree merge --prefix=t3code --squash -m "Update T3 Code under t3code to vX.Y.Z" refs/upstream/t3code/vX.Y.Z
 ```
 
-Replace `X.Y.Z` with the version you are importing. Upstream tags still carry the previous version in the package manifests, so update them after the merge. Keep the upstream tag under `refs/upstream/`. A single `vX.Y.Z` tag at this repo's HEAD overrides the manifest version in T3 builds when the release manifests are clean. Then rebuild T3's Warp bundle (step 2 of [Running Warp in T3](#running-warp-in-t3)), so Warp's About page shows the new version.
-
-Warp's UI strings have keys in T3's translation catalogs (`t3code/apps/web/src/i18n/translations/*.json`). When those files conflict, take upstream's copies and regenerate them, which adds the Warp keys back with English values:
+Replace `X.Y.Z` with the version you are importing, and keep the upstream tag under `refs/upstream/`. Resolve the conflicts first, then set T3's package manifests to the version and install. Upstream tags still carry the previous version in the manifests, and the merge can bring it in without a conflict, so this step runs on every import. Then set CodeWarp's version, which restarts at `-warp.1`:
 
 ```sh
-git checkout --theirs -- t3code/apps/web/src/i18n/translations
+(cd t3code && node .github/scripts/set-release-version.cjs X.Y.Z && vp i)
+npm run version:update
+```
+
+A single `vX.Y.Z` tag at this repo's HEAD overrides the manifest version in T3 builds when the release manifests are clean. Rebuild T3's Warp bundle (step 2 of [Running Warp in T3](#running-warp-in-t3)), so Warp's About page shows the new version. Update `vp` too when the import moves `vite-plus` in `t3code/pnpm-workspace.yaml` (`vp upgrade`).
+
+CodeWarp's UI strings have keys in T3's translation catalogs (`t3code/apps/{web,mobile}/src/i18n/translations/*.json`). When those files conflict, or `i18n:check` says they don't match the source, take upstream's copies and regenerate them, which adds CodeWarp's keys back in English. Then copy CodeWarp's translations back from the commit before the merge, which is `HEAD` until the merge is committed:
+
+```sh
+git checkout --theirs -- t3code/apps/web/src/i18n/translations t3code/apps/mobile/src/i18n/translations
 (cd t3code/apps/web && vp run i18n:generate)
+(cd t3code/apps/mobile && vp run i18n:generate)
+node scripts/restore-translations.mjs HEAD
 (cd t3code && vp run i18n:check)
 ```
 
@@ -160,11 +168,11 @@ Test against `~/.t3/dev`, never `~/.t3/userdata`.
 
 A release is a macOS arm64 archive on GitHub, `codewarp-<version>-darwin-arm64.tar.gz`, and the `@albro3459/codewarp` npm launcher that downloads it. The archive holds T3's single executable with Warp's bundle in `warp/` and panelwarp's PTY host in `panelwarp/`, which T3 finds beside the executable. The version in the root `package.json` is T3 Code's plus `-warp.N`, and the app reports it too.
 
-It needs the tools from [Running Warp in T3](#running-warp-in-t3), Rust 1.95.0 for T3's resource monitor (`rustup toolchain install 1.95.0 --profile minimal`), `cargo-about` 0.8.4 for the Rust crates' license notices (`cargo install cargo-about@0.8.4 --locked`), and `gh` and `npm` signed in. The build runs on Node 26.13.1:
+It needs the tools from [Running Warp in T3](#running-warp-in-t3), Rust 1.95.0 for T3's resource monitor (`rustup toolchain install 1.95.0 --profile minimal`) and Xcode's command line tools for its C file (`xcode-select --install`), `cargo-about` 0.8.4 for the Rust crates' license notices (`cargo install cargo-about@0.8.4 --locked`), and `gh` and `npm` signed in. The build runs on Node 26.13.1:
 
 ```sh
-npm run version:update   # -warp.N+1, or -warp.1 after a T3 Code import
-git commit -am "<version>"
+npm run version:update      # -warp.N+1 after a release. After an import, its PR set it already
+git commit -am "<version>"   # when the version changed
 fnm exec --using 26.13.1 npm run build:release
 npm run deploy
 ```

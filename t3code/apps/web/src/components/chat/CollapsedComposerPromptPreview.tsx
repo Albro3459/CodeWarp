@@ -3,6 +3,8 @@ import type { ServerProviderSkill } from "@t3tools/contracts";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import { composerFileLinkBasename } from "@t3tools/shared/composerTrigger";
+import { fileDisplayName } from "@t3tools/shared/path";
+import { isSshFileLink } from "@t3tools/shared/sshFileLink";
 import {
   CircleDashedIcon,
   ImageIcon,
@@ -95,7 +97,11 @@ export function CollapsedComposerPromptPreview(props: {
                 theme={props.theme}
               />
             }
-            label={composerFileLinkBasename(segment.path)}
+            label={
+              isSshFileLink(segment.path)
+                ? composerFileLinkBasename(segment.path)
+                : fileDisplayName(segment.path)
+            }
           />
         );
       case "context-reference": {

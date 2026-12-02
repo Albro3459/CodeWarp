@@ -20,8 +20,14 @@ it("executes CLI help and local status with optional public config and a fresh b
   temporaryDirectories.push(fixture);
   const scripts = NodePath.join(fixture, "scripts");
   NodeFS.mkdirSync(NodePath.join(scripts, "lib"), { recursive: true });
-  NodeFS.cpSync(NodePath.join(repoRoot, "scripts/warp-cli.ts"), NodePath.join(scripts, "warp-cli.ts"));
-  NodeFS.cpSync(NodePath.join(repoRoot, "scripts/lib/public-config.ts"), NodePath.join(scripts, "lib/public-config.ts"));
+  NodeFS.cpSync(
+    NodePath.join(repoRoot, "scripts/warp-cli.ts"),
+    NodePath.join(scripts, "warp-cli.ts"),
+  );
+  NodeFS.cpSync(
+    NodePath.join(repoRoot, "scripts/lib/public-config.ts"),
+    NodePath.join(scripts, "lib/public-config.ts"),
+  );
   NodeFS.writeFileSync(NodePath.join(fixture, "package.json"), '{"type":"module"}');
   NodeFS.symlinkSync(NodePath.join(repoRoot, "apps"), NodePath.join(fixture, "apps"));
   const env = {
@@ -31,11 +37,12 @@ it("executes CLI help and local status with optional public config and a fresh b
     NODE_COMPILE_CACHE: NodePath.join(fixture, "node-cache"),
     NO_COLOR: "1",
   };
-  const run = (args: string[], base: string) => NodeChildProcess.spawnSync(
-    process.execPath,
-    [NodePath.join(scripts, "warp-cli.ts"), ...args, "--base-dir", NodePath.join(fixture, base)],
-    { cwd: fixture, env, encoding: "utf8", timeout: 30_000 },
-  );
+  const run = (args: string[], base: string) =>
+    NodeChildProcess.spawnSync(
+      process.execPath,
+      [NodePath.join(scripts, "warp-cli.ts"), ...args, "--base-dir", NodePath.join(fixture, base)],
+      { cwd: fixture, env, encoding: "utf8", timeout: 30_000 },
+    );
 
   const help = run(["--help"], "help-home");
   expect(help.status, help.stderr).toBe(0);
@@ -44,7 +51,10 @@ it("executes CLI help and local status with optional public config and a fresh b
   expect(local.status, local.stderr).toBe(0);
   expect(JSON.parse(local.stdout)).toMatchObject({ connect: null });
 
-  NodeFS.writeFileSync(NodePath.join(fixture, ".env"), "T3CODE_RELAY_URL=https://root.example.test\n");
+  NodeFS.writeFileSync(
+    NodePath.join(fixture, ".env"),
+    "T3CODE_RELAY_URL=https://root.example.test\n",
+  );
   NodeFS.writeFileSync(
     NodePath.join(fixture, ".env.local"),
     "VITE_T3CODE_RELAY_URL=https://local.example.test\nVITE_CLERK_PUBLISHABLE_KEY=pk_test_Zml4dHVyZS5leGFtcGxlLnRlc3Qk\nVITE_CLERK_CLI_OAUTH_CLIENT_ID=fixture-client\n",

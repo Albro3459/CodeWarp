@@ -58,7 +58,13 @@ describe("closedViewStore", () => {
       id: "bad",
       kind: "panel-tab",
       threadRef: refA,
-      surface: { kind: "side-chat", id: "side-chat:x" },
+      surface: { kind: "thread", id: "thread:x" },
+    },
+    {
+      id: "bad",
+      kind: "panel-tab",
+      threadRef: refA,
+      surface: { kind: "linked-thread", id: "linked-thread:x", viaEnvironmentId: "env-1" },
     },
   ])("discards incomplete saved views %j while retaining valid history", async (entry) => {
     const id = useClosedViewStore.getState().remember(diff(refA));
@@ -94,7 +100,8 @@ describe("closedViewStore", () => {
     const sideChatId = store.remember({
       kind: "panel-tab",
       threadRef: refA,
-      surface: { id: "side-chat:side", kind: "side-chat", threadId: ThreadId.make("side") },
+      // Saved before a side chat's tab became a `thread` surface.
+      surface: { id: "side-chat:side", kind: "side-chat", threadId: "side" } as never,
     });
     const publicId = store.remember(diff(refA));
     const browserId = store.remember({
@@ -128,6 +135,9 @@ describe("closedViewStore", () => {
       publicId,
       sideChatId,
     ]);
+    expect(useClosedViewStore.getState().entries.at(-1)).toMatchObject({
+      surface: { id: "thread:side", kind: "thread", threadId: "side" },
+    });
     const saved = JSON.stringify(await storage!.getItem(name!));
     expect(saved).not.toContain("private.example");
     expect(saved).not.toContain("Private page");
@@ -200,6 +210,58 @@ describe("closedViewStore", () => {
         ref: { host: "local", path: "/tmp/notes.md" },
         revealLine: null,
         revealRequestId: 1,
+      },
+    ]);
+  });
+
+  it("renames CodeWarp's version 3 side chat tabs and converts legacy file tabs", async () => {
+    const { storage, name } = useClosedViewStore.persist.getOptions();
+    await storage!.setItem(name!, {
+      state: {
+        entries: [
+          {
+            id: "side-chat",
+            kind: "panel-tab",
+            threadRef: refA,
+            surface: { id: "side-chat:thread-B", kind: "side-chat", threadId: "thread-B" },
+          },
+          {
+            id: "file",
+            kind: "panel-tab",
+            threadRef: refA,
+            surface: { id: "file:src/app.ts", kind: "file", relativePath: "src/app.ts" },
+          },
+          {
+            id: "folder",
+            kind: "panel-tab",
+            threadRef: refA,
+            surface: { id: "files", kind: "files" },
+          },
+        ] as unknown as ClosedViewEntry[],
+      },
+      version: 3,
+    });
+    await useClosedViewStore.persist.rehydrate();
+    expect(
+      useClosedViewStore
+        .getState()
+        .entries.map((entry) => entry.kind === "panel-tab" && entry.surface),
+    ).toEqual([
+      { id: "thread:thread-B", kind: "thread", threadId: ThreadId.make("thread-B") },
+      {
+        id: "file:local:src/app.ts",
+        kind: "file",
+        ref: { host: "local", path: "src/app.ts" },
+        revealLine: null,
+        revealRequestId: 0,
+      },
+      {
+        id: "file:local:",
+        kind: "file",
+        ref: { host: "local", path: "" },
+        isFolder: true,
+        revealLine: null,
+        revealRequestId: 0,
       },
     ]);
   });
