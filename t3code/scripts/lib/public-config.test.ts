@@ -57,7 +57,10 @@ describe("loadRepoEnv", () => {
 
   it("prefers the canonical alias within a source and ignores blank public values", () => {
     const repoRoot = makeTemporaryDirectory();
-    NodeFS.writeFileSync(NodePath.join(repoRoot, ".env"), "VITE_T3CODE_RELAY_URL=https://root.example.test\n");
+    NodeFS.writeFileSync(
+      NodePath.join(repoRoot, ".env"),
+      "VITE_T3CODE_RELAY_URL=https://root.example.test\n",
+    );
     expect(
       loadRepoEnv({
         repoRoot,
@@ -67,7 +70,9 @@ describe("loadRepoEnv", () => {
         },
       }).VITE_T3CODE_RELAY_URL,
     ).toBe("https://canonical.example.test");
-    expect(loadRepoEnv({ repoRoot, baseEnv: { T3CODE_RELAY_URL: " " } }).T3CODE_RELAY_URL).toBe("https://root.example.test");
+    expect(loadRepoEnv({ repoRoot, baseEnv: { T3CODE_RELAY_URL: " " } }).T3CODE_RELAY_URL).toBe(
+      "https://root.example.test",
+    );
   });
 
   it("applies process, root local, and root precedence in that order", () => {
