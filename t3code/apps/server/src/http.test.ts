@@ -147,10 +147,56 @@ describe("workspace page preview responses", () => {
         expect(response.headers.get("content-length")).toBe(
           String(new TextEncoder().encode(html + FILE_PREVIEW_SCROLL_SCRIPT).byteLength),
         );
+        expect(response.headers.get("content-type")).toBe("text/html; charset=utf-8");
+        expect(response.headers.get("content-security-policy")).toBe(
+          "sandbox allow-scripts allow-forms allow-popups allow-downloads",
+        );
+        expect(response.headers.get("cache-control")).toBe("private, no-cache");
         expect(yield* Effect.promise(() => response.text())).toBe(
           method === "HEAD" ? "" : html + FILE_PREVIEW_SCROLL_SCRIPT,
         );
       }
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("SSH downloads are sandboxed attachments that never render", () =>
+    Effect.gen(function* () {
+      const bytes = new TextEncoder().encode("<svg onload=alert(1)>");
+      const response = HttpServerResponse.toWeb(
+        yield* ServerHttp.sshAssetResponse(
+          {
+            kind: "ssh-file",
+            host: "ssh-test",
+            path: "/site/logo.svg",
+            mimeType: "application/octet-stream",
+            download: true,
+            fileName: "logo.svg",
+          },
+          {},
+          "GET",
+        ).pipe(
+          Effect.provide(
+            Layer.mock(Files)({
+              readBytes: () =>
+                Effect.succeed({
+                  _tag: "bytes" as const,
+                  size: bytes.byteLength,
+                  start: 0,
+                  count: bytes.byteLength,
+                  version: "v1",
+                  body: Stream.succeed(bytes),
+                }),
+            }),
+          ),
+        ),
+      );
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toBe("application/octet-stream");
+      expect(response.headers.get("content-disposition")).toBe('attachment; filename="logo.svg"');
+      expect(response.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
+      expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(response.headers.get("cache-control")).toBe("private, no-cache");
+      expect(response.headers.get("etag")).toBe('W/"v1"');
     }).pipe(Effect.scoped),
   );
 

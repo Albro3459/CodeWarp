@@ -358,10 +358,6 @@ export const sshAssetResponse = Effect.fn("sshAssetResponse")(function* (
   }
   const etag = etagOf(read.version);
   if (etag !== undefined) headers.ETag = etag;
-  headers["Content-Type"] ??= Option.getOrElse(
-    Mime.getType(asset.path),
-    () => "application/octet-stream",
-  );
   const script =
     htmlPreview && read.count <= MCP_APP_MAX_HTML_BYTES + 128 * 1024
       ? new TextEncoder().encode(FILE_PREVIEW_SCROLL_SCRIPT)
