@@ -35,6 +35,7 @@ import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { SidebarProvider } from "./ui/sidebar";
+import { useWarpDraftList } from "./warp/warpDrafts";
 
 vi.mock(import("../state/olderSettledShelf"), async (original) => {
   const actual = await original();
@@ -195,10 +196,14 @@ describe("sidebar project folder new thread", () => {
 
 // regression: #38623 unsent drafts are listed above threads but mod+1..9 skipped them
 describe("sidebar numbered jumps", () => {
-  it("numbers the unsent draft at the top before the threads below it", async () => {
+  it.each([
+    ["an unsent prompt", false],
+    ["only Warp shells", true],
+  ])("numbers the draft with %s at the top before the threads below it", async (_, warp) => {
     const initial = useComposerDraftStore.getState();
     using stack = new DisposableStack();
     stack.defer(() => useComposerDraftStore.setState(initial, true));
+    stack.defer(() => useWarpDraftList.setState({ threadIds: new Set() }));
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
     __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
@@ -219,11 +224,13 @@ describe("sidebar numbered jumps", () => {
       routeThreadRef: threadRef,
     });
     const draftId = DraftId.make("unsent-draft");
+    const draftThreadId = ThreadId.make("unsent-draft-thread");
     initial.setProjectDraftThreadId(scopeProjectRef(web.environmentId, web.id), draftId, {
-      threadId: ThreadId.make("unsent-draft-thread"),
+      threadId: draftThreadId,
       createdAt: "2026-01-02T00:00:00.000Z",
     });
-    initial.setPrompt(draftId, "Unsent prompt");
+    if (warp) useWarpDraftList.setState({ threadIds: new Set([draftThreadId]) });
+    else initial.setPrompt(draftId, "Unsent prompt");
 
     await using screen = await render(
       <SidebarProvider>

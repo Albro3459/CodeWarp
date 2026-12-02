@@ -214,7 +214,8 @@ function listedDraftComposer(draftId: string | null): ComposerThreadDraftState |
 
 /**
  * Unsent drafts listed above the threads, newest first. The open draft keeps the
- * row it had on arrival (frozen content), so its row and jump number stay put.
+ * row its content had on arrival, so its row and jump number stay put. Terminals
+ * and Warp shells keep it listed while they're open.
  */
 export function useSidebarDrafts(
   scopedProjectKeys: ReadonlySet<string> | null,
