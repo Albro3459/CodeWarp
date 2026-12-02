@@ -4,9 +4,11 @@ import { memo, useEffect, useEffectEvent, useRef, useState, type RefObject } fro
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
+import { isSshFileLink } from "@t3tools/shared/sshFileLink";
 
 import { RelativeTime } from "../RelativeTime";
 import { m, type MessageResolver } from "~/i18n/messages";
+import { asKnownContextRecord, reviewCommentContextLabel } from "~/lib/composerContextRecords";
 import { cn } from "~/lib/utils";
 import { type PromptStashEntry } from "../../promptStashStore";
 import { ComposerBanner } from "./ComposerBanner";
@@ -20,7 +22,15 @@ function missingImageCount(entry: PromptStashEntry): number {
 export function stashEntrySnippet(entry: PromptStashEntry, resolve: MessageResolver = m): string {
   const trimmed = assistantCitationsToPlainText(
     composerFileLinksToPlainText(
-      replaceComposerContextReferences(entry.prompt, (reference) => reference.label),
+      replaceComposerContextReferences(entry.prompt, (reference) => {
+        if (reference.kind !== "review-comment") return reference.label;
+        const record = asKnownContextRecord(
+          entry.records?.find((record) => record.contextId === reference.contextId),
+        );
+        return record?.kind === "review-comment" && isSshFileLink(record.filePath)
+          ? reviewCommentContextLabel(record, resolve)
+          : reference.label;
+      }),
     ),
   )
     .trim()

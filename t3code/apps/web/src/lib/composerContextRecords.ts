@@ -36,6 +36,7 @@ import {
   sanitizeComposerContextLabel,
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
+import { composerFileLinkBasename } from "@t3tools/shared/composerTrigger";
 
 import {
   type ComposerContextReference,
@@ -69,10 +70,6 @@ function clampContextText(value: string, max: number): string {
 }
 
 type ReviewCommentPresentation = ReviewCommentContext | ReviewCommentContextRecord;
-
-function basename(filePath: string): string {
-  return filePath.split(/[\\/]/).at(-1) ?? filePath;
-}
 
 function diffRangeLabel(
   start: string,
@@ -113,7 +110,7 @@ export function reviewCommentContextLabel(
     : comment.rangeLabel;
   const sectionPullRequest = /^pull-request:(\d+)$/u.exec(comment.sectionId)?.[1];
   const prefix = sectionPullRequest === undefined ? "" : `#${sectionPullRequest} `;
-  return `${prefix}${basename(comment.filePath)} ${rangeLabel}`;
+  return `${prefix}${composerFileLinkBasename(comment.filePath)} ${rangeLabel}`;
 }
 
 const REVIEW_SECTION_TITLES: ReadonlyMap<string, string> = new Map([
