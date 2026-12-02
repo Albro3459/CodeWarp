@@ -296,7 +296,12 @@ function filePreview(
     <FilePreviewPanel
       environmentId={environmentId}
       workspaceRoot="/workspace"
-      file={ssh?.file ?? { host: "local", path: `/workspace/${relativePath}` }}
+      file={
+        ssh?.file ?? {
+          host: "local",
+          path: relativePath.startsWith("/") ? relativePath : `/workspace/${relativePath}`,
+        }
+      }
       hostLabel={ssh?.label}
       isFolder={tab?.isFolder ?? false}
       threadRef={threadRef}
@@ -524,13 +529,18 @@ describe("source file scroll", () => {
       (_, i) =>
         `Line ${i + 1}. ${"Notes that wrap across the preview. ".repeat(2 + ((i * 7) % 9))}`,
     ).join("\n");
-    // A file outside the workspace is read-only, which CodeView renders.
+    // A file the server won't let this caller save is read-only, which CodeView renders.
     const hostFile = (reveal: { line: number; requestId: number } | null) => {
-      const relativePath = "/outside/notes.txt";
-      state.file = { relativePath, contents, byteLength: contents.length, truncated: false };
+      state.file = {
+        contents,
+        version: "v1",
+        byteLength: contents.length,
+        truncated: false,
+        writable: false,
+      };
       return (
         <div style={{ height: 400, width: 500, display: "flex", flexDirection: "column" }}>
-          {filePreview(relativePath, null, reveal)}
+          {filePreview("notes.txt", null, undefined, reveal ? { reveal } : undefined)}
         </div>
       );
     };
@@ -607,10 +617,11 @@ describe("source file scroll", () => {
       const lines = Array.from({ length: 400 }, (_, index) => `line ${index + 1} markdown content`);
       const contents = `${lines.join("\n")}\n`;
       state.file = {
-        relativePath: "notes.md",
         contents,
+        version: "v1",
         byteLength: contents.length,
         truncated: false,
+        writable: true,
       };
 
       await using screen = await render(
@@ -719,10 +730,11 @@ describe("source file scroll", () => {
     );
     const contents = lines.join("\n");
     state.file = {
-      relativePath: "wrapped.ts",
       contents,
+      version: "v1",
       byteLength: contents.length,
       truncated: false,
+      writable: true,
     };
     const scroller = () => document.querySelector<HTMLElement>(".file-preview-virtualizer");
 
@@ -782,6 +794,41 @@ describe("rendered Markdown task saves", () => {
     await act(async () => checkbox.click());
     expect(state.optimistic).toBeNull();
     expect(state.writeFile).not.toHaveBeenCalled();
+  });
+
+  it("loads the whole of a truncated SSH read from its host", async () => {
+    using _settings = setup();
+    const file: FileRef = { host: "ssh-0000000000000001", path: "/srv/docs/tasks.md" };
+    state.file = {
+      contents: "- [ ] Keep the rest of this file\n",
+      version: "v1",
+      byteLength: 1_200_000,
+      truncated: true,
+      writable: true,
+    };
+    state.assetUrl = { _tag: "Success", url: "/assets/ssh-tasks.md", expiresAt: 0 };
+    const realFetch = globalThis.fetch;
+    using _fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation((input, init) =>
+        new URL(String(input), location.href).pathname === "/assets/ssh-tasks.md"
+          ? Promise.resolve(
+              new Response("- [ ] Keep the rest of this file\n\nPast the first megabyte\n"),
+            )
+          : realFetch(input, init),
+      );
+    await using screen = await render(
+      filePreview("tasks.md", null, { file, label: "ubuntu@test-host", onReopenOnHost: vi.fn() }),
+    );
+    await expect.element(screen.getByText("Past the first megabyte")).toBeVisible();
+    expect(state.assetResources).toContainEqual({
+      _tag: "host-file",
+      host: "ssh-0000000000000001",
+      path: "/srv/docs/tasks.md",
+      disposition: "attachment",
+    });
+    const checkbox = screen.container.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(checkbox?.disabled).toBe(true);
   });
 
   it("still toggles and saves tasks from a complete read", async () => {
@@ -1023,6 +1070,29 @@ describe("rendered Markdown relative images", () => {
     await vi.waitFor(() => expect(state.assetResources).not.toHaveLength(0));
     expect(state.assetResources).toContainEqual(
       expect.objectContaining({ _tag: "media-file", path: expectedPath }),
+    );
+  });
+
+  it("loads an SSH file's relative images from its host", async () => {
+    using _settings = setup();
+    const file: FileRef = { host: "ssh-0000000000000001", path: "/srv/docs/README.md" };
+    state.file = {
+      contents: "![diagram](diagram.png)\n",
+      version: "v1",
+      byteLength: 24,
+      truncated: false,
+      writable: true,
+    };
+    await using _screen = await render(
+      filePreview("README.md", null, { file, label: "ubuntu@test-host", onReopenOnHost: vi.fn() }),
+    );
+    await vi.waitFor(() => expect(state.assetResources).not.toHaveLength(0));
+    expect(state.assetResources).toContainEqual(
+      expect.objectContaining({
+        _tag: "host-file",
+        host: "ssh-0000000000000001",
+        path: "/srv/docs/diagram.png",
+      }),
     );
   });
 });

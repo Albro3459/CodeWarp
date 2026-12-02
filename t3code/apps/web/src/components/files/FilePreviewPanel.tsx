@@ -110,7 +110,8 @@ import {
   retainedBreadcrumbTrail,
   trailChildOf,
 } from "./filePath";
-import { FileMarkdownPreview } from "./FileMarkdownPreview";
+import { ChunkedMarkdown } from "./ChunkedMarkdown";
+import { splitMarkdown } from "@t3tools/shared/markdownChunks";
 import {
   type FileCommentAnnotationEntry,
   type FileCommentAnnotationGroup,
@@ -304,6 +305,7 @@ const htmlPreviewFrame = (
 export function WorkspaceBrowserPreview(props: {
   readonly environmentId: EnvironmentId;
   readonly file: FileRef;
+  readonly threadRef: ScopedThreadRef;
   readonly title: string;
   readonly workspaceMutationId: string | null;
 }) {
@@ -369,12 +371,12 @@ export function WorkspaceBrowserPreview(props: {
       </div>
     );
   }
-  const documentId = `${props.environmentId}:${resource._tag}:${props.threadRef.threadId}:${props.absolutePath}`;
+  const documentId = `${props.environmentId}:${props.file.host}:${props.file.path}`;
   return (
     <BrowserDocumentFrame
-      src={`${assetUrl.url}${revisionSuffix}`}
-      documentKey={`${props.environmentId}:${props.file.host}:${props.file.path}:${revision}`}
-      documentId={`${props.environmentId}:${props.file.host}:${props.file.path}`}
+      src={`${url}${revisionSuffix}`}
+      documentKey={`${documentId}:${revision}${pdf ? "" : `:${frame?.renewAt}`}`}
+      documentId={documentId}
       title={props.title}
       pdf={pdf}
       threadRef={props.threadRef}
@@ -1199,30 +1201,36 @@ function RenderedMarkdownSurface({
   const saveTarget = { environmentId, ref: file };
   useFileSaveSession(saveTarget);
 
+  const onTaskListChange = readOnly
+    ? undefined
+    : ({ markerOffset, checked }: { readonly markerOffset: number; readonly checked: boolean }) => {
+        const currentContents = getFileData(environmentId, file)?.contents ?? contents;
+        const nextContents = setMarkdownTaskChecked(currentContents, markerOffset, checked);
+        if (nextContents === currentContents) return;
+        changeFile(saveTarget, nextContents, currentContents);
+      };
+
   return (
-    <ScrollArea className="min-h-0 flex-1" onKeyDown={selectRenderedContentOnSelectAll}>
-      <FileMarkdownPreview
-        text={contents}
-        cwd={
-          (file.host === "local" ? workspaceRoot : null) ?? parentFilePath(file.path) ?? file.path
-        }
-        relativePath={file.path}
-        fileHost={file.host === "local" ? undefined : { host: file.host, label: hostLabel }}
-        threadRef={threadRef}
-        workspaceMutationId={workspaceMutationId}
-        onTaskListChange={
-          readOnly
-            ? undefined
-            : ({ markerOffset, checked }) => {
-                const currentContents = getFileData(environmentId, file)?.contents ?? contents;
-                const nextContents = setMarkdownTaskChecked(currentContents, markerOffset, checked);
-                if (nextContents === currentContents) return;
-                changeFile(saveTarget, nextContents, currentContents);
-              }
-        }
-      />
-    </ScrollArea>
+    <ChunkedMarkdown
+      {...splitMarkdown(contents)}
+      cwd={markdownCwd(file, workspaceRoot)}
+      relativePath={file.path}
+      fileHost={markdownFileHost(file, hostLabel)}
+      threadRef={threadRef}
+      workspaceMutationId={workspaceMutationId}
+      onKeyDown={selectRenderedContentOnSelectAll}
+      onTaskListChange={onTaskListChange}
+    />
   );
+}
+
+/** Links in a local file resolve against the workspace, and in an SSH file beside it */
+function markdownCwd(file: FileRef, workspaceRoot: string | null): string {
+  return (file.host === "local" ? workspaceRoot : null) ?? parentFilePath(file.path) ?? file.path;
+}
+
+function markdownFileHost(file: FileRef, hostLabel: string | undefined) {
+  return file.host === "local" ? undefined : { host: file.host, label: hostLabel };
 }
 
 function renderedToggleLabel(
@@ -1365,12 +1373,12 @@ export default function FilePreviewPanel({
     }
     onReopenOnHost(moved, host.label);
   };
-  // A chat-linked folder reads as a file until its read settles, and revealing a
-  // folder selects it in its parent instead of opening it, so reveal waits.
-  const revealsInFileManager =
-    !isFolder &&
-    (file.data !== null || file.error !== null) &&
-    serverConfig?.shellRevealInFileManager === true;
+  // A chat-linked folder reads as a file until its read settles, and a trail only implies a folder.
+  const fileManagerAction = fileManagerActionForPath({
+    isFolder: knownFolder || file.isNotFile,
+    isSettled: file.data !== null || file.error !== null,
+    canReveal: serverConfig?.shellRevealInFileManager === true,
+  });
   // Everything preview-related keys off previewPath; a folder has no preview.
   const previewPath = isFolder ? null : displayPath;
   const [explorerOpen, setExplorerOpen] = useState(initialExplorerOpen);
@@ -1416,7 +1424,8 @@ export default function FilePreviewPanel({
   const revealHandled =
     revealLine === null ||
     (handledReveal?.path === path && handledReveal.requestId === revealRequestId);
-  const renderMarkdown = isMarkdown && renderMarkdownPreferred && revealHandled;
+  const markdownRenderable = isMarkdown && (file.data?.byteLength ?? 0) <= FULL_TEXT_MAX_BYTES;
+  const renderMarkdown = markdownRenderable && renderMarkdownPreferred && revealHandled;
   const renderMermaid = isMermaid && renderMermaidPreferred && revealHandled;
   const renderBrowserFile = isPdf || (isHtml && renderBrowserFilePreferred && revealHandled);
   const renderTable = tableDelimiter !== null && renderTablePreferred && revealHandled;
@@ -1570,7 +1579,7 @@ export default function FilePreviewPanel({
     });
   };
   const explorerParent = explorerRoot === null ? null : parentFilePath(explorerRoot.path);
-  const onFilePostRender = useFileLineReveal(path, revealLine, revealRequestId);
+  const fileLineReveal = useFileLineReveal(path, revealLine, revealRequestId);
   const fileQuery = fileRef === null ? null : fileQueryAtom(environmentId, fileRef);
   // Mounting the file read under the workspace mutation id refetches it after each mutation.
   useAtomMount(
@@ -1754,13 +1763,11 @@ export default function FilePreviewPanel({
               {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
             </FileSurfaceAction>
           ) : null}
-          {showsLargeText && absolutePath && relativePath ? (
+          {showsLargeText && fileRef ? (
             <LargeFileActions
               environmentId={environmentId}
-              threadRef={threadRef}
-              absolutePath={absolutePath}
-              draftCwd={draft ? cwd : null}
-              name={relativePath}
+              file={fileRef}
+              name={previewPath}
               copyContents={copyLargeText}
             />
           ) : null}
@@ -1815,7 +1822,7 @@ export default function FilePreviewPanel({
       !isMedia &&
       !renderBrowserFile &&
       file.data?.truncated &&
-      (isMarkdown || isMermaid || isHtml) ? (
+      renderMermaid ? (
         <div className="shrink-0 border-b border-warning/20 bg-warning-surface px-3 py-1.5 text-2xs text-warning-foreground">
           {gt(
             "{count, plural, one {Preview limited to the first 1 MB of a {formatted} byte file.} other {Preview limited to the first 1 MB of a {formatted} byte file.}}",
@@ -1887,17 +1894,20 @@ export default function FilePreviewPanel({
               key={`${fileRef.host}:${fileRef.path}`}
               environmentId={environmentId}
               file={fileRef}
+              threadRef={threadRef}
               title={previewPath}
               workspaceMutationId={workspaceMutationId}
             />
-          ) : file.data?.truncated && !isDocument && !isMarkdown && !isMermaid && !isHtml ? (
+          ) : showsLargeText ? (
             <WorkspaceLargeTextPreview
-              key={`${fileRef.host}:${fileRef.path}:${renderTable}:${fileRefreshRevision}`}
+              key={`${fileRef.host}:${fileRef.path}:${renderTable}:${renderMarkdown}:${fileRefreshRevision}`}
               environmentId={environmentId}
               file={fileRef}
+              threadRef={threadRef}
               name={previewPath}
               delimiter={renderTable ? tableDelimiter : null}
-              markdownCwd={renderMarkdown ? cwd : null}
+              markdownCwd={renderMarkdown ? markdownCwd(fileRef, workspaceRoot) : null}
+              fileHost={markdownFileHost(fileRef, hostLabel)}
               copyContents={copyLargeText}
               preview={file.data?.contents ?? ""}
               sizeBytes={file.data?.byteLength ?? 0}
@@ -1972,7 +1982,7 @@ export default function FilePreviewPanel({
               name={previewPath}
               text={file.data.contents}
               cacheKey={projectFileCacheKey(fileRef.host, fileRef.path, file.data.contents)}
-              onPostRender={onFilePostRender}
+              onPostRender={fileLineReveal("codeView")}
               wordWrap={wordWrap}
             />
           ) : (
@@ -1989,7 +1999,7 @@ export default function FilePreviewPanel({
                 resolvedTheme={resolvedTheme}
                 revealRequestId={revealRequestId}
                 wordWrap={wordWrap}
-                onPostRender={onFilePostRender}
+                onPostRender={fileLineReveal("virtualizer")}
                 onEditorChange={handleEditorChangeStable}
               />
             </DiffWorkerPoolProvider>
@@ -2044,33 +2054,10 @@ export default function FilePreviewPanel({
   );
 }
 
-// A draft has no thread yet, so its download is scoped to the draft's workspace instead.
-function largeFileResource(
-  threadRef: ScopedThreadRef,
-  absolutePath: string,
-  draftCwd: string | null,
-): AssetResource {
-  return draftCwd === null
-    ? {
-        _tag: "media-file",
-        threadId: threadRef.threadId,
-        path: absolutePath,
-        disposition: "attachment",
-      }
-    : {
-        _tag: "draft-workspace-file",
-        cwd: draftCwd,
-        path: absolutePath,
-        disposition: "attachment",
-      };
-}
-
 /** Copy and save for a file past the 1 MB preview, which the panel holds only in its viewer. */
 function LargeFileActions(props: {
   environmentId: EnvironmentId;
-  threadRef: ScopedThreadRef;
-  absolutePath: string;
-  draftCwd: string | null;
+  file: FileRef;
   name: string;
   copyContents: RefObject<(() => Promise<string>) | null>;
 }) {
@@ -2081,7 +2068,7 @@ function LargeFileActions(props: {
   const [saving, setSaving] = useState(false);
   const refreshAssetUrl = useAssetUrlRefresh(
     props.environmentId,
-    largeFileResource(props.threadRef, props.absolutePath, props.draftCwd),
+    hostFileResource(props.file, true),
   );
   const showError = (cause: unknown) => {
     toastManager.add({
@@ -2134,10 +2121,12 @@ function LargeFileActions(props: {
 export function WorkspaceLargeTextPreview(props: {
   environmentId: EnvironmentId;
   file: FileRef;
+  threadRef: ScopedThreadRef;
   name: string;
   delimiter: "," | "\t" | null;
   /** Renders the file as Markdown resolving links against this workspace; null shows source. */
   markdownCwd: string | null;
+  fileHost?: ComponentProps<typeof LargeFilePreview>["fileHost"];
   copyContents: RefObject<(() => Promise<string>) | null>;
   /** The first megabyte already read, shown until the whole file arrives. */
   preview: string;
@@ -2148,13 +2137,8 @@ export function WorkspaceLargeTextPreview(props: {
   revealRequestId: number;
   wordWrap: boolean;
 }) {
-  const gt = useGT();
   const resource = hostFileResource(props.file, true);
-  const copyContents = useRef<(() => Promise<string>) | null>(null);
-  const { copyToClipboard, isCopied } = useCopyToClipboard({
-    target: namedClipboardTarget(props.name),
-  });
-  const [saving, setSaving] = useState(false);
+  const gt = useGT();
   const [revision, setRevision] = useState(0);
   const showError = (cause: unknown) => {
     toastManager.add({
@@ -2206,6 +2190,7 @@ export function WorkspaceLargeTextPreview(props: {
       sizeBytes={props.sizeBytes}
       delimiter={props.delimiter}
       markdownCwd={props.markdownCwd}
+      fileHost={props.fileHost}
       threadRef={props.threadRef}
       workspaceMutationId={props.workspaceMutationId}
       copyContents={props.copyContents}

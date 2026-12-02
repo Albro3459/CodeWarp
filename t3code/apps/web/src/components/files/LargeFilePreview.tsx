@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { FileHostId, ScopedThreadRef } from "@t3tools/contracts";
 import { DEFAULT_TOKENIZE_MAX_LENGTH } from "@pierre/diffs";
 import type { FileOptions } from "@pierre/diffs/react";
 import { useGT } from "gt-react";
@@ -25,6 +25,7 @@ export default function LargeFilePreview(props: {
   readonly delimiter: "," | "\t" | null;
   /** Renders the file as Markdown resolving links against this workspace; null shows source. */
   readonly markdownCwd: string | null;
+  readonly fileHost?: { readonly host: FileHostId; readonly label: string | undefined } | undefined;
   readonly threadRef: ScopedThreadRef;
   readonly workspaceMutationId: string | null;
   readonly copyContents: RefObject<(() => Promise<string>) | null>;
@@ -84,6 +85,7 @@ function MarkdownText(
       loading={!props.file.done}
       cwd={props.markdownCwd}
       relativePath={props.name}
+      fileHost={props.fileHost}
       threadRef={props.threadRef}
       workspaceMutationId={props.workspaceMutationId}
     />

@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { FileHostId, ScopedThreadRef } from "@t3tools/contracts";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { useRef, type KeyboardEventHandler } from "react";
 
@@ -31,6 +31,7 @@ export function ChunkedMarkdown(props: {
   readonly loading?: boolean;
   readonly cwd: string;
   readonly relativePath: string;
+  readonly fileHost?: { readonly host: FileHostId; readonly label: string | undefined } | undefined;
   readonly threadRef: ScopedThreadRef;
   readonly workspaceMutationId: string | null;
   readonly onKeyDown?: KeyboardEventHandler<HTMLDivElement>;
@@ -51,6 +52,7 @@ export function ChunkedMarkdown(props: {
   const positionKey = JSON.stringify([
     props.threadRef.environmentId,
     props.threadRef.threadId,
+    props.fileHost?.host ?? "local",
     props.cwd,
     props.relativePath,
   ]);
@@ -120,6 +122,7 @@ export function ChunkedMarkdown(props: {
                 text={withMarkdownDefinitions(item.chunk.text, props.definitions)}
                 cwd={props.cwd}
                 relativePath={props.relativePath}
+                fileHost={props.fileHost}
                 threadRef={props.threadRef}
                 workspaceMutationId={props.workspaceMutationId}
                 className="mx-auto max-w-4xl px-6"

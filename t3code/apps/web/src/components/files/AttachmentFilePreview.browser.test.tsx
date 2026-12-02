@@ -651,6 +651,7 @@ describe("large text preview recovery", () => {
           key={key}
           environmentId={EnvironmentId.make("test")}
           file={{ host: "local", path: "/repo/large.txt" }}
+          threadRef={{ environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("test") }}
           name="large.txt"
           delimiter={null}
           markdownCwd={null}
@@ -1727,6 +1728,7 @@ it("keeps a workspace PDF open across URL renewals and reloads it when the file 
     <WorkspaceBrowserPreview
       environmentId={EnvironmentId.make("test")}
       file={{ host: "local", path: "/repo/planning.pdf" }}
+      threadRef={{ environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("test") }}
       title="Planning PDF"
       workspaceMutationId={mutation}
     />
@@ -1788,6 +1790,7 @@ it("loads an edited HTML file outside the workspace from a renewed URL", async (
     <WorkspaceBrowserPreview
       environmentId={EnvironmentId.make("test")}
       file={{ host: "local", path: "/tmp/report.html" }}
+      threadRef={{ environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("test") }}
       title="Report"
       workspaceMutationId={mutation}
     />
@@ -1819,10 +1822,8 @@ it("keeps an unchanged workspace HTML page loaded across commands and renews its
   const preview = (mutation: string) => (
     <WorkspaceBrowserPreview
       environmentId={EnvironmentId.make("test")}
+      file={{ host: "local", path: "/repo/report.html" }}
       threadRef={{ environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("test") }}
-      draft={false}
-      workspaceRoot="/repo"
-      absolutePath="/repo/report.html"
       title="Report"
       workspaceMutationId={mutation}
     />
@@ -1933,6 +1934,7 @@ it("keeps a workspace PDF's page, offset and zoom when a new revision reloads it
           // A fresh environment per run keeps the viewer's saved place from an earlier run
           environmentId={EnvironmentId.make(original)}
           file={{ host: "local", path }}
+          threadRef={{ environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("test") }}
           title="Planning PDF"
           workspaceMutationId={mutation}
         />
