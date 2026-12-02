@@ -327,10 +327,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         );
 
         const printed = (yield* TestConsole.logLines).join("\n");
-        const restart = yield* resolveHostCliCommand("service restart", ["--base-dir", baseDir]);
         const serve = yield* resolveHostCliCommand("serve", ["--base-dir", baseDir]);
         assert.include(printed, "✓ Authorized as user@example.com");
-        assert.include(printed, `\`${restart.command}\``);
+        // CodeWarp has no background service to restart
+        assert.include(printed, "A CodeWarp server is already running. Stop it and start it again");
+        assert.notInclude(printed, "service restart");
         assert.notInclude(printed, `\`${serve.command}\``);
       }).pipe(
         Effect.scoped,
