@@ -211,27 +211,44 @@ it("refreshes the root, and another folder only once one of its rows is on scree
   await act(async () => {
     for (const folder of folders) void state.view.load(folder.path);
   });
-  await state.settle(1, listing("src/"));
-  await state.settle(2);
-  await state.settle(3);
+  await act(async () => state.calls[1]!.resolve({ src: listing("src/") }));
 
   await act(async () => {
     state.view.refresh();
     state.view.refresh();
   });
-  expect(state.calls.slice(4).map((call) => call.path)).toEqual([""]);
+  expect(state.calls.slice(2).map((call) => call.paths)).toEqual([[""]]);
   await act(async () => {
     state.view.revalidate("src/ui");
     state.view.revalidate("src/ui");
   });
-  expect(state.calls.slice(4).map((call) => call.path)).toEqual(["", "src/ui", "src"]);
+  expect(state.calls.slice(2).map((call) => call.paths)).toEqual([[""], ["src/ui", "src"]]);
+  await state.settle(2, listing(""));
+  await act(async () => state.calls[3]!.resolve({ src: listing("src/") }));
   await state.settle(4, listing(""));
-  await state.settle(5);
-  await state.settle(6, listing("src/"));
-  await state.settle(7, listing(""));
-  expect(state.calls).toHaveLength(8); // The second refresh reads the root once more; `docs` is never read.
+  expect(state.calls).toHaveLength(5); // The second refresh reads the root once more; `docs` is never read.
   expect(state.view.entries.map((entry) => entry.path)).toEqual(["src", "src/ui", "docs"]);
   expect(state.view.isPending).toBe(false);
+});
+
+it("forgets that a removed folder was stale", async () => {
+  const state = setup();
+  // The hook probe does not navigate.
+  await using _screen = await render(<state.Probe />, { router: false });
+  const folder = { path: "src", kind: "directory" } as const;
+  await state.settle(0, [folder]);
+  await act(async () => {
+    void state.view.load("src");
+  });
+  await state.settle(1);
+
+  await act(async () => state.view.refresh());
+  await state.settle(2);
+  await act(async () => state.view.refresh());
+  await state.settle(3, [folder]);
+  // The folder came back unopened, so its row on screen has nothing to read again.
+  await act(async () => state.view.revalidate("src"));
+  expect(state.calls).toHaveLength(4);
 });
 
 it("does not start a queued follow-up after unmount", async () => {
@@ -283,7 +300,10 @@ it("drops a removed folder's answer and lists it again when it reappears", async
   });
   await state.settle(1, [{ path: "src/old.ts", kind: "file" }]);
 
-  await act(async () => state.view.refresh());
+  await act(async () => {
+    state.view.refresh();
+    state.view.revalidate("src");
+  });
   expect(state.calls[2]!.paths).toEqual(["", "src"]);
   await act(async () =>
     state.calls[2]!.resolve({ "": [], src: [{ path: "src/old.ts", kind: "file" }] }),

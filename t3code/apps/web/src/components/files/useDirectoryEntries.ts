@@ -108,6 +108,7 @@ export function useDirectoryEntries(environmentId: EnvironmentId, root: FileRef)
       kind: entry.kind,
       ...(entry.ignored ? { ignored: true } : {}),
     }));
+    const listed = listings.current.get(directoryPath);
     const next = new Map(listings.current).set(directoryPath, children);
     const childDirectories = new Set(
       children.filter((entry) => entry.kind === "directory").map((entry) => entry.path),
@@ -121,11 +122,24 @@ export function useDirectoryEntries(environmentId: EnvironmentId, root: FileRef)
       next.delete(path);
       loaded.current.delete(path);
       requested.current.delete(path);
+      stale.current.delete(path);
       requests.current.delete(path);
       followUpRefreshes.current.delete(path);
     }
-    listings.current = next;
-    setDirectories(next);
+    // A refresh that finds a folder as it was publishes nothing, so the tree is not rebuilt.
+    const unchanged =
+      removed.length === 0 &&
+      listed?.length === children.length &&
+      children.every((entry, index) => {
+        const known = listed[index]!;
+        return (
+          entry.path === known.path && entry.kind === known.kind && entry.ignored === known.ignored
+        );
+      });
+    if (!unchanged) {
+      listings.current = next;
+      setDirectories(next);
+    }
     if (removed.length > 0)
       setLoadingDirectories((previous) => {
         const remaining = new Set(previous);
@@ -133,8 +147,10 @@ export function useDirectoryEntries(environmentId: EnvironmentId, root: FileRef)
         return remaining;
       });
     setErrors((previous) => {
+      const cleared = [directoryPath, ...removed].filter((path) => previous.has(path));
+      if (cleared.length === 0) return previous;
       const remaining = new Map(previous);
-      for (const path of [directoryPath, ...removed]) remaining.delete(path);
+      for (const path of cleared) remaining.delete(path);
       return remaining;
     });
   };

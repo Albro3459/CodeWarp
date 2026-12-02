@@ -150,6 +150,30 @@ describe("FileBrowserPanel", () => {
     await vi.waitFor(() => expect((row.getRootNode() as ShadowRoot).activeElement).toBe(row));
   });
 
+  it("copies an SSH path with its host", async () => {
+    await using _screen = await render(
+      <FileBrowserPanel
+        environmentId={EnvironmentId.make("env-files")}
+        root={{ host: "ssh-0000000000000001", path: "/srv/app" }}
+        workspaceRoot="/repo"
+        hostLabel="ubuntu@test-host"
+        selectedPath={null}
+        selectedPathRevealId={0}
+        onOpenFile={() => {}}
+        workspaceMutationId={null}
+      />,
+    );
+    using _menu = { [Symbol.dispose]: () => dismissContextMenu() };
+    using clipboard = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+
+    await vi.waitFor(() => expect(findTreeRow("src/")).not.toBeNull());
+    findTreeRow("src/")!.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true, composed: true, button: 2 }),
+    );
+    await userEvent.click(page.getByRole("menuitem", { name: "Copy path", exact: true }));
+    await vi.waitFor(() => expect(clipboard).toHaveBeenCalledWith("ubuntu@test-host:/srv/app/src"));
+  });
+
   it("dragging a file row carries a composer mention without opening it, and dragend releases it", async () => {
     const onOpenFile = vi.fn();
     await using _screen = await render(
@@ -554,8 +578,8 @@ describe("FileBrowserPanel", () => {
     const panel = () => (
       <FileBrowserPanel
         environmentId={EnvironmentId.make("env-files")}
-        cwd="/repo-single-folder-chain"
-        projectName="repo"
+        root={{ host: "local", path: "/repo-single-folder-chain" }}
+        workspaceRoot="/repo-single-folder-chain"
         selectedPath={null}
         selectedPathRevealId={0}
         onOpenFile={() => {}}
