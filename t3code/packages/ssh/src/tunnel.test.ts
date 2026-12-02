@@ -338,7 +338,8 @@ describe("ssh tunnel scripts", () => {
         NodeFS.writeFileSync(runner, SshTunnel.buildRemoteT3RunnerScript(ARCHIVE));
         const result = NodeChildProcess.spawnSync("sh", [runner, "--version"], {
           encoding: "utf8",
-          env: { HOME: NodePath.join(root, "home"), PATH: `${bin}:${process.env.PATH ?? ""}` },
+          // A codewarp on the developer's PATH would run here and download its own runtime.
+          env: { HOME: NodePath.join(root, "home"), PATH: `${bin}:/usr/bin:/bin` },
         });
         assert.notEqual(result.status, 0);
         if (downloads) {

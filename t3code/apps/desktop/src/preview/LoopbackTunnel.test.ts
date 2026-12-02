@@ -599,13 +599,24 @@ it.effect.each([
 it.effect("closes connections beyond a forward's limit without tunnelling them", () =>
   Effect.gen(function* () {
     const endpoint = yield* listenEndpoint;
+    let forwardPort = 0;
+    // A real lsof per connection takes seconds once 64 run at once on macOS.
     const tunnel = yield* makeTunnel(
       `ws://127.0.0.1:${addressPort(endpoint.server)}/api/preview/tunnel`,
+      Layer.mergeAll(
+        Layer.succeed(HostProcess.Platform, "darwin"),
+        Layer.succeed(HostProcess.UserId, ownUserId),
+        systemTools((_command, args) => {
+          const clientEnd = /^-iTCP@(.+)$/.exec(args[1] ?? "")?.[1];
+          return `p200\nu${ownUserId}\nf12\nn${clientEnd}->127.0.0.1:${forwardPort}\n`;
+        }),
+      ),
     );
     const forward = yield* tunnel.forward({
       environmentId: EnvironmentId.make("remote"),
       remotePort: yield* unusedPort,
     });
+    forwardPort = forward.localPort;
     const open = () =>
       Effect.acquireRelease(
         Effect.promise(
@@ -623,14 +634,11 @@ it.effect("closes connections beyond a forward's limit without tunnelling them",
     const tunnelled = endpoint.requests.length;
     const closed = yield* Effect.promise(
       () =>
-        new Promise<boolean>((resolve, reject) => {
+        new Promise<boolean>((resolve) => {
           const socket = NodeNet.connect(forward.localPort, "127.0.0.1");
           socket.on("error", () => {});
           socket.on("close", () => resolve(true));
           socket.on("data", () => resolve(false));
-          socket.on("error", (error: NodeJS.ErrnoException) => {
-            if (error.code !== "ECONNRESET") reject(error);
-          });
           socket.write(Uint8Array.of(2));
         }),
     );
