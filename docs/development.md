@@ -6,6 +6,12 @@ How this repo is put together, how to pull upstream changes, and how to build an
 
 File paths inside `docs/` still point at the old separate checkouts.
 
+## Naming
+
+What a user sees in the web UI says CodeWarp. [T3's trademark policy](../t3code/TRADEMARK.md) asks forks to use their own branding, and CodeWarp shouldn't look like an official T3 Code build.
+
+Everything else keeps T3 Code's names. That includes the server and its output, what agents and subagents are told, `T3CODE_*` variables and `~/.t3`. They're reliable as they are, and upstream imports conflict less. [CodeLaunch](https://github.com/Albro3459/CodeLaunch) runs CodeWarp the same way it runs T3, with only a different `T3_PACKAGE`, and it waits for the server's `T3 Code server is ready.` line, so that line stays. A hint that names a command says `codewarp`, since that's what the user types.
+
 ## Remotes
 
 | Remote | Repo |
@@ -186,7 +192,6 @@ npm run deploy
 - `deploy` checks the files against `BUILD.json`, tags the built commit `v<version>` and pushes the tag, creates the GitHub release with the archive and `SHA256SUMS`, then publishes the launcher with `npm publish --tag latest`. npm needs the tag for a prerelease version. The launcher downloads from the release, so npm goes last. After a failure, run it again: it skips the steps that finished, once it has checked they match this build
 - The tag is the release's complete source, which the AGPL requires the project to offer
 - A release runs on the real data in `~/.t3`, through `npx` or [CodeLaunch](https://github.com/Albro3459/CodeLaunch)'s `T3_PACKAGE`. One whose T3 version adds database migrations upgrades that database on its first run, and an older T3 may not open it after that
-- CodeLaunch knows the server is up when its log prints `T3 Code server is ready.`, so CodeWarp keeps that line as T3 has it
 - `T3CODE_RELEASE_BASE_URL` points the launcher at another copy of the release files, such as a local folder served over HTTP
 
 ## Building and testing
