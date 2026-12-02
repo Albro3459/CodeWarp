@@ -388,4 +388,11 @@ describe("composerFileLinksToPlainText", () => {
       "See [WIP and app.ts please",
     );
   });
+
+  it("shows a file on an SSH host by its name, without the host", () => {
+    const link = "t3-ssh://ubuntu@test-host/etc/my%20site.conf?host=ssh-3f9a2c41d0e87b55";
+    expect(composerFileLinksToPlainText(`Fix ${serializeComposerFileLink(link)}`)).toBe(
+      "Fix my site.conf",
+    );
+  });
 });

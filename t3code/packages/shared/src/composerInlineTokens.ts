@@ -209,7 +209,11 @@ export function composerFileLinksToPlainText(text: string): string {
   // The composer reads a link as a mention only before whitespace, so one may end the text.
   for (const token of collectMentionTokens(`${text} `)) {
     if (!token.source.startsWith("[")) continue;
-    result += text.slice(cursor, token.start) + fileBasename(token.value);
+    result +=
+      text.slice(cursor, token.start) +
+      (isSshFileLink(token.value)
+        ? composerFileLinkBasename(token.value)
+        : fileBasename(token.value));
     cursor = token.end;
   }
   return result + text.slice(cursor);
