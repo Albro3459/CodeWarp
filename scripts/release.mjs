@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Builds and publishes a CodeWarp release: a macOS arm64 archive on GitHub, and the npm
 // launcher that downloads it. The version is package.json's, T3 Code's version plus -warp.N
-//   version  bumps -warp.N, or starts at -warp.1 after a T3 Code import
+//   version  starts at -warp.1 after a T3 Code import, bumps -warp.N once v<version> is tagged,
+//            and otherwise leaves an unreleased version alone
 //   build    builds and smoke-tests everything into release/<version>/, from a fresh worktree of
 //            HEAD. --allow-dirty builds this checkout as it is, for testing, and deploy refuses it
 //   deploy   tags the built commit, pushes the tag, creates the GitHub release, then publishes to
@@ -62,6 +63,9 @@ const isDirty = () => read("git", ["status", "--porcelain"]) !== "";
 const fileHash = (file, algorithm, encoding = "hex") =>
   crypto.createHash(algorithm).update(fs.readFileSync(file)).digest(encoding);
 
+// A T3 Code import starts at -warp.1, and a release after a tagged one bumps -warp.N. An untagged
+// version hasn't been released yet, so it stays, which lets an import's PR set the version and the
+// release run this again safely
 function bumpVersion() {
   const t3Version = JSON.parse(
     fs.readFileSync(path.join(root, "t3code/apps/server/package.json"), "utf8"),
@@ -69,7 +73,14 @@ function bumpVersion() {
   const build = version.startsWith(`${t3Version}-warp.`)
     ? Number(version.slice(t3Version.length + 6))
     : 0;
-  const next = `${t3Version}-warp.${Number.isInteger(build) ? build + 1 : 1}`;
+  let next;
+  if (!Number.isInteger(build) || build < 1) next = `${t3Version}-warp.1`;
+  else if (succeeds("git", ["rev-parse", "--quiet", "--verify", `refs/tags/${tag}`])) {
+    next = `${t3Version}-warp.${build + 1}`;
+  } else {
+    console.log(`${version} isn't tagged yet, so it stays`);
+    return;
+  }
   fs.writeFileSync(packagePath, `${JSON.stringify({ ...manifest, version: next }, null, 2)}\n`);
   console.log(`${version} -> ${next}`);
 }
