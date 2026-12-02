@@ -213,4 +213,56 @@ describe("closedViewStore", () => {
       },
     ]);
   });
+
+  it("renames CodeWarp's version 3 side chat tabs and converts legacy file tabs", async () => {
+    const { storage, name } = useClosedViewStore.persist.getOptions();
+    await storage!.setItem(name!, {
+      state: {
+        entries: [
+          {
+            id: "side-chat",
+            kind: "panel-tab",
+            threadRef: refA,
+            surface: { id: "side-chat:thread-B", kind: "side-chat", threadId: "thread-B" },
+          },
+          {
+            id: "file",
+            kind: "panel-tab",
+            threadRef: refA,
+            surface: { id: "file:src/app.ts", kind: "file", relativePath: "src/app.ts" },
+          },
+          {
+            id: "folder",
+            kind: "panel-tab",
+            threadRef: refA,
+            surface: { id: "files", kind: "files" },
+          },
+        ] as unknown as ClosedViewEntry[],
+      },
+      version: 3,
+    });
+    await useClosedViewStore.persist.rehydrate();
+    expect(
+      useClosedViewStore
+        .getState()
+        .entries.map((entry) => entry.kind === "panel-tab" && entry.surface),
+    ).toEqual([
+      { id: "thread:thread-B", kind: "thread", threadId: ThreadId.make("thread-B") },
+      {
+        id: "file:local:src/app.ts",
+        kind: "file",
+        ref: { host: "local", path: "src/app.ts" },
+        revealLine: null,
+        revealRequestId: 0,
+      },
+      {
+        id: "file:local:",
+        kind: "file",
+        ref: { host: "local", path: "" },
+        isFolder: true,
+        revealLine: null,
+        revealRequestId: 0,
+      },
+    ]);
+  });
 });

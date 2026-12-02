@@ -138,6 +138,43 @@ describe("rightPanelStore", () => {
     },
   );
 
+  it("rehydrates CodeWarp's version 16 side chat, folder and Warp tabs", async () => {
+    const { storage, name } = useRightPanelStore.persist.getOptions();
+    await storage!.setItem(name!, {
+      state: {
+        byThreadKey: {
+          [threadKey(refA)]: {
+            isOpen: true,
+            activeSurfaceId: "side-chat:thread-B",
+            surfaces: [
+              { id: "files", kind: "files" },
+              { id: "side-chat:thread-B", kind: "side-chat", threadId: "thread-B" },
+              { id: "warp", kind: "warp" },
+            ],
+            fileRoot: ROOT,
+          },
+        },
+      },
+      version: 16,
+    });
+    await useRightPanelStore.persist.rehydrate();
+    useRightPanelStore.getState().reconcileFileSurfaces(refA, ROOT);
+    const state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(state.surfaces).toEqual([
+      {
+        id: fileId(""),
+        kind: "file",
+        ref: local(""),
+        isFolder: true,
+        revealLine: null,
+        revealRequestId: 0,
+      },
+      { id: "thread:thread-B", kind: "thread", threadId: ThreadId.make("thread-B") },
+      { id: "warp", kind: "warp" },
+    ]);
+    expect(state.activeSurfaceId).toBe("thread:thread-B");
+  });
+
   it("opens a hosted side chat's panel actions in its parent's panel until unhosted", () => {
     const unhost = hostRightPanel(refB, refA);
     openFile(refB, "src/app.ts");

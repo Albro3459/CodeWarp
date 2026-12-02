@@ -691,7 +691,12 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                       return decoded === null ? [] : [decoded];
                     }
                     // Also drops kinds this build does not know, such as one a newer build saved.
-                    if (!(RIGHT_PANEL_KINDS as ReadonlyArray<unknown>).includes(kind)) return [];
+                    // A `files` tab from before `FileRef` becomes a folder tab below.
+                    if (
+                      kind !== "files" &&
+                      !(RIGHT_PANEL_KINDS as ReadonlyArray<unknown>).includes(kind)
+                    )
+                      return [];
                     if (surface.kind === "linked-thread") {
                       const decoded = decodeLinkedThreadSurface(surface);
                       return decoded === null ? [] : [decoded];
