@@ -43,6 +43,9 @@ pub(super) struct TabSets {
     /// A hidden pane the user asked to see, as by clicking its notification, with its thread's
     /// key. The host shows the thread, and the next switch focuses the pane if it goes there.
     pane_to_focus: Option<(String, PaneViewLocator)>,
+    /// A pane the host asked to focus by its session UUID, with its thread's key, kept until that
+    /// thread is shown. The UUID still finds the pane after an unload or a page reload.
+    pane_uuid_to_focus: Option<(String, Vec<u8>)>,
 }
 
 impl TabSets {
@@ -185,6 +188,140 @@ impl Workspace {
         Ok(())
     }
 
+    /// Focuses the pane with session UUID `uuid` in the thread `key` once that thread is shown.
+    /// Hands them back when no Workspace exists yet, as while the page starts.
+    #[cfg_attr(
+        not(all(target_family = "wasm", feature = "remote_tty")),
+        allow(dead_code)
+    )]
+    pub(crate) fn focus_thread_pane(
+        key: String,
+        uuid: Vec<u8>,
+        ctx: &mut AppContext,
+    ) -> Result<(), (String, Vec<u8>)> {
+        let Some((_, workspace)) = WorkspaceRegistry::as_ref(ctx)
+            .all_workspaces(ctx)
+            .into_iter()
+            .next()
+        else {
+            return Err((key, uuid));
+        };
+        workspace.update(ctx, |workspace, ctx| {
+            // Newer than any click Warp handled itself
+            workspace.tab_sets.pane_to_focus = None;
+            if workspace.tab_sets.shown_key.as_deref() == Some(key.as_str()) {
+                workspace.tab_sets.pane_uuid_to_focus = None;
+                workspace.focus_pane_by_uuid(&uuid, ctx);
+            } else {
+                workspace.tab_sets.pane_uuid_to_focus = Some((key, uuid));
+            }
+        });
+        Ok(())
+    }
+
+    /// Focuses the pane the host asked for if it's in the thread `key`, which was just shown.
+    fn focus_requested_pane(&mut self, key: &str, ctx: &mut ViewContext<Self>) {
+        if self
+            .tab_sets
+            .pane_uuid_to_focus
+            .as_ref()
+            .is_some_and(|(pane_key, _)| pane_key == key)
+            && let Some((_, uuid)) = self.tab_sets.pane_uuid_to_focus.take()
+        {
+            self.focus_pane_by_uuid(&uuid, ctx);
+        }
+    }
+
+    /// Focuses a shown pane by its session UUID. A pane closed since is gone, and nothing happens.
+    fn focus_pane_by_uuid(&mut self, uuid: &[u8], ctx: &mut ViewContext<Self>) {
+        let locator = self.tabs.iter().find_map(|tab| {
+            tab.pane_group
+                .as_ref(ctx)
+                .find_terminal_pane_by_session_uuid(uuid)
+                .map(|pane_id| PaneViewLocator {
+                    pane_group_id: tab.pane_group.id(),
+                    pane_id,
+                })
+        });
+        if let Some(locator) = locator {
+            self.focus_pane(locator, ctx);
+        }
+    }
+
+    /// Sends a pane's notification to a host that takes them, with its thread and pane, so the
+    /// host decides whether to show it. Returns false when the host doesn't take notifications,
+    /// and the caller sends it as usual. A pane with no thread notifies nobody.
+    #[cfg(all(target_family = "wasm", feature = "remote_tty"))]
+    pub(super) fn send_notification_to_host(
+        &self,
+        pane_group: &ViewHandle<PaneGroup>,
+        pane_id: PaneId,
+        notification: &crate::terminal::view::BlockNotification,
+        ctx: &AppContext,
+    ) -> bool {
+        use crate::platform::wasm::host_threads;
+
+        if !host_threads::takes_notifications() {
+            return false;
+        }
+        if let Some(json) = self.host_notification(pane_group, pane_id, notification, ctx) {
+            host_threads::notify(&json);
+        }
+        true
+    }
+
+    #[cfg(all(target_family = "wasm", feature = "remote_tty"))]
+    fn host_notification(
+        &self,
+        pane_group: &ViewHandle<PaneGroup>,
+        pane_id: PaneId,
+        notification: &crate::terminal::view::BlockNotification,
+        ctx: &AppContext,
+    ) -> Option<String> {
+        use crate::terminal::view::NotificationsTrigger;
+
+        let pane_group_id = pane_group.id();
+        let shown_index = self
+            .tabs
+            .iter()
+            .position(|tab| tab.pane_group.id() == pane_group_id);
+        let thread_key = match shown_index {
+            Some(_) => self.tab_sets.shown_key(),
+            None => self.tab_sets.hidden_key_of(pane_group_id).or_else(|| {
+                self.tab_sets
+                    .unloaded_pane_groups
+                    .get(&pane_group_id)
+                    .map(String::as_str)
+            }),
+        }?;
+        let group = pane_group.as_ref(ctx);
+        let pane_uuid = group.terminal_session_uuid(pane_id)?;
+        // A maximized pane covers the rest of its tab
+        let pane_shown = shown_index == Some(self.active_tab_index)
+            && !group.is_pane_hidden_for_close(pane_id)
+            && (!group.is_focused_pane_maximized(ctx) || group.focused_pane_id(ctx) == pane_id);
+        let kind = match notification.trigger {
+            None => "shell",
+            Some(NotificationsTrigger::NeedsAttention | NotificationsTrigger::PasswordPrompt) => {
+                "needs-attention"
+            }
+            // Agent tasks can't finish under `terminal_only`, which the host builds with
+            Some(
+                NotificationsTrigger::LongRunningCommand(..)
+                | NotificationsTrigger::AgentTaskCompleted(..),
+            ) => "long-running",
+        };
+        let json = serde_json::json!({
+            "threadKey": thread_key,
+            "pane": hex::encode(pane_uuid),
+            "kind": kind,
+            "title": notification.title,
+            "body": notification.body,
+            "paneShown": pane_shown,
+        });
+        Some(json.to_string())
+    }
+
     /// Takes the threads read from the host's saved layout, so the startup tabs belong to the
     /// shown thread and showing it again changes nothing.
     pub(super) fn take_startup_tab_sets(&mut self, ctx: &mut ViewContext<Self>) {
@@ -236,9 +373,11 @@ impl Workspace {
             stack.set_shown_tab_set(Some(key.clone()));
         });
         let Some(shown_key) = previous_key else {
+            self.focus_requested_pane(&key, ctx);
             return;
         };
         if shown_key == key {
+            self.focus_requested_pane(&key, ctx);
             return;
         }
 
@@ -286,6 +425,7 @@ impl Workspace {
         {
             self.focus_pane(locator, ctx);
         }
+        self.focus_requested_pane(&key, ctx);
         ctx.dispatch_global_action("workspace:save_app", ());
     }
 
@@ -298,6 +438,7 @@ impl Workspace {
         locator: PaneViewLocator,
         ctx: &mut ViewContext<Self>,
     ) {
+        self.tab_sets.pane_uuid_to_focus = None;
         let hidden_key = self
             .tab_sets
             .hidden_key_of(locator.pane_group_id)

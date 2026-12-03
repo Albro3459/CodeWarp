@@ -134,6 +134,10 @@ mod ffi {
         #[cfg(feature = "remote_tty")]
         #[wasm_bindgen(js_name = "warpPanelOpenThread", catch)]
         pub fn open_thread(key: &str) -> Result<(), JsValue>;
+
+        #[cfg(feature = "remote_tty")]
+        #[wasm_bindgen(js_name = "warpPanelNotify", catch)]
+        pub fn notify(json: &str) -> Result<(), JsValue>;
     }
 }
 
@@ -827,6 +831,8 @@ pub mod host_settings {
 /// Shows a host thread's own tabs when the host calls `window.warpPanelShowThread(key, blocks?)`.
 /// `blocks` is a JSON string like the startup blocks, `{ "<pane hex>": [block, ...] }`, for an
 /// unloaded thread's panes. Hosts that never call it keep one tab list.
+/// `window.warpPanelFocusPane(key, paneHex)` focuses a thread's pane by its session UUID, now or
+/// when the thread is next shown.
 #[cfg(feature = "remote_tty")]
 pub mod host_threads {
     use std::cell::RefCell;
@@ -848,10 +854,24 @@ pub mod host_threads {
         super::ffi::open_thread(key).is_ok()
     }
 
+    /// Whether the host takes Warp's notifications through `window.warpPanelNotify(json)` and
+    /// decides itself whether to show them.
+    pub fn takes_notifications() -> bool {
+        super::host_has_function("warpPanelNotify")
+    }
+
+    /// Sends a notification to the host. A host without `window.warpPanelNotify` drops it.
+    pub fn notify(json: &str) {
+        let _ = super::ffi::notify(json);
+    }
+
     pub struct ShowThread {
         /// The latest key not shown yet, with its blocks. Calls made before the switch runs only
         /// keep the last one, so they don't each open a set with a new shell.
         latest: Rc<RefCell<Option<(String, BlockLists)>>>,
+        /// The latest pane to focus not handed to the Workspace yet, as a thread key and session
+        /// UUID.
+        pane_to_focus: Rc<RefCell<Option<(String, Vec<u8>)>>>,
         /// Whether a retry timer is already waiting, so early calls don't each start one.
         retry_pending: bool,
     }
@@ -862,6 +882,7 @@ pub mod host_threads {
             let (tx, rx) = futures::channel::mpsc::unbounded::<()>();
             let show = Closure::<dyn Fn(String, Option<String>)>::new({
                 let latest = latest.clone();
+                let tx = tx.clone();
                 move |key, blocks: Option<String>| {
                     let blocks = match blocks.as_deref().map(host_layout::block_lists) {
                         Some(Ok(blocks)) => blocks,
@@ -875,39 +896,64 @@ pub mod host_threads {
                     let _ = tx.unbounded_send(());
                 }
             });
-            let _ = js_sys::Reflect::set(
-                &gloo::utils::window(),
-                &"warpPanelShowThread".into(),
-                show.as_ref(),
-            );
-            // The hook lives for the lifetime of the page.
+            let pane_to_focus = Rc::new(RefCell::new(None));
+            let focus = Closure::<dyn Fn(String, String)>::new({
+                let pane_to_focus = pane_to_focus.clone();
+                move |key, pane_hex: String| match hex::decode(&pane_hex) {
+                    Ok(uuid) => {
+                        *pane_to_focus.borrow_mut() = Some((key, uuid));
+                        let _ = tx.unbounded_send(());
+                    }
+                    Err(err) => log::warn!("Not focusing pane {pane_hex}: {err}"),
+                }
+            });
+            let window = gloo::utils::window();
+            let _ = js_sys::Reflect::set(&window, &"warpPanelShowThread".into(), show.as_ref());
+            let _ = js_sys::Reflect::set(&window, &"warpPanelFocusPane".into(), focus.as_ref());
+            // The hooks live for the lifetime of the page.
             show.forget();
+            focus.forget();
             ctx.spawn_stream_local(rx, |me, (), ctx| me.show_latest(ctx), |_, _| {});
             Self {
                 latest,
+                pane_to_focus,
                 retry_pending: false,
             }
         }
 
         fn show_latest(&mut self, ctx: &mut warpui::ModelContext<Self>) {
-            let Some((key, blocks)) = self.latest.borrow_mut().take() else {
-                return;
-            };
-            // The host page can call the hook before the window opens. Losing that first key
+            // The host page can call the hooks before the window opens. Losing that first key
             // would file the startup tabs under the next thread's key
-            if let Err(pending) = Workspace::show_thread(key, blocks, ctx) {
+            let latest = self.latest.borrow_mut().take();
+            if let Some((key, blocks)) = latest
+                && let Err(pending) = Workspace::show_thread(key, blocks, ctx)
+            {
                 self.latest.borrow_mut().get_or_insert(pending);
-                if !self.retry_pending {
-                    self.retry_pending = true;
-                    ctx.spawn(
-                        warpui::r#async::Timer::after(RETRY_INTERVAL),
-                        |me, _, ctx| {
-                            me.retry_pending = false;
-                            me.show_latest(ctx);
-                        },
-                    );
-                }
+                // A focus waits too, so it finds the thread it came after
+                self.retry_later(ctx);
+                return;
             }
+            let pane_to_focus = self.pane_to_focus.borrow_mut().take();
+            if let Some((key, uuid)) = pane_to_focus
+                && let Err(pending) = Workspace::focus_thread_pane(key, uuid, ctx)
+            {
+                self.pane_to_focus.borrow_mut().get_or_insert(pending);
+                self.retry_later(ctx);
+            }
+        }
+
+        fn retry_later(&mut self, ctx: &mut warpui::ModelContext<Self>) {
+            if self.retry_pending {
+                return;
+            }
+            self.retry_pending = true;
+            ctx.spawn(
+                warpui::r#async::Timer::after(RETRY_INTERVAL),
+                |me, _, ctx| {
+                    me.retry_pending = false;
+                    me.show_latest(ctx);
+                },
+            );
         }
     }
 

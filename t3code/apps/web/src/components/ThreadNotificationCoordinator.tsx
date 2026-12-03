@@ -26,11 +26,13 @@ import { environmentSummaries } from "../state/presentation";
 import { environmentShell } from "../state/shell";
 import { environmentThreadShells } from "../state/threads";
 import {
+  clearPendingNotifications,
+  closePendingNotifications,
   hasDesktopNotifications,
   hasNotificationSound,
   playNotificationSound,
-  setNotificationBadge,
   threadNotificationTag,
+  trackNotification,
   unlockNotificationAudio,
 } from "../threadNotifications";
 import { resolveBackgroundThreadRequest } from "./backgroundThreadAnnouncement";
@@ -67,21 +69,8 @@ export function startThreadNotifications(
   registry: AtomRegistry.AtomRegistry,
   router: AnyRouter,
 ): () => void {
-  const pending = new Map<
-    string,
-    { environmentId: EnvironmentId; threadId: ThreadId; notification: Notification }
-  >();
   const watched = new Map<EnvironmentId, WatchedEnvironment>();
 
-  const trackNotification = (
-    environmentId: EnvironmentId,
-    threadId: ThreadId,
-    notification: Notification,
-  ) => {
-    pending.get(notification.tag)?.notification.close();
-    pending.set(notification.tag, { environmentId, threadId, notification });
-    setNotificationBadge(pending.size);
-  };
   // Toast ids by thread key, so hiding or opening a thread, or removing its environment, closes them.
   const openToasts = new Map<string, Array<ToastId>>();
   const forgetToast = (key: string, toastId: ToastId) => {
@@ -116,18 +105,9 @@ export function startThreadNotifications(
       : null;
     const shouldClose = (key: string) => hidden.has(key) || (live !== null && !live.has(key));
     closeToasts(shouldClose);
-    const count = pending.size;
-    for (const [tag, entry] of pending) {
-      if (!shouldClose(threadKey(entry))) continue;
-      entry.notification.close();
-      pending.delete(tag);
-    }
-    if (count !== pending.size) setNotificationBadge(pending.size);
-  };
-  const clearPending = () => {
-    for (const { notification } of pending.values()) notification.close();
-    pending.clear();
-    setNotificationBadge(0);
+    closePendingNotifications((entry) =>
+      entry.isDraft ? hidden.has(threadKey(entry)) : shouldClose(threadKey(entry)),
+    );
   };
 
   const present = (
@@ -217,7 +197,7 @@ export function startThreadNotifications(
         // Windows drops clicks after a toast moves into Notification Center.
         requireInteraction: kind === "completion" && isWindowsPlatform(navigator.platform),
       });
-      trackNotification(environmentId, thread.id, notification);
+      trackNotification({ environmentId, threadId: thread.id, notification });
       notification.addEventListener("click", () => {
         notification.close();
         window.focus();
@@ -379,13 +359,7 @@ export function startThreadNotifications(
   const pruneRemovedEnvironments = () => {
     const activeIds = new Set(registry.get(environmentSummaries.environmentIdsAtom));
     closeToasts((key) => !activeIds.has(parseThreadKey(key).environmentId));
-    const count = pending.size;
-    for (const [tag, entry] of pending) {
-      if (activeIds.has(entry.environmentId)) continue;
-      entry.notification.close();
-      pending.delete(tag);
-    }
-    if (count !== pending.size) setNotificationBadge(pending.size);
+    closePendingNotifications((entry) => !activeIds.has(entry.environmentId));
   };
 
   // Listeners that only exist for some notification modes, rebuilt when the mode changes.
@@ -396,15 +370,16 @@ export function startThreadNotifications(
     if (nextMode === appliedMode) return;
     appliedMode = nextMode;
     stopModeListeners();
-    clearPending();
+    clearPendingNotifications();
     const stops: Array<() => void> = [];
     if (hasDesktopNotifications(nextMode)) {
-      const unsubscribeBadgeClear = window.desktopBridge?.onNotificationBadgeClear(clearPending);
-      window.addEventListener("focus", clearPending);
+      const unsubscribeBadgeClear =
+        window.desktopBridge?.onNotificationBadgeClear(clearPendingNotifications);
+      window.addEventListener("focus", clearPendingNotifications);
       stops.push(() => {
         unsubscribeBadgeClear?.();
-        window.removeEventListener("focus", clearPending);
-        clearPending();
+        window.removeEventListener("focus", clearPendingNotifications);
+        clearPendingNotifications();
       });
     }
     if (hasNotificationSound(nextMode)) {

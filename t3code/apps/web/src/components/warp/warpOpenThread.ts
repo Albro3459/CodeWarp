@@ -41,17 +41,21 @@ export function resolveWarpThread(input: {
   return draft ? { kind: "draft", threadRef, draftId: DraftId.make(draft[0]) } : null;
 }
 
+export function resolveWarpKey(key: string): WarpThreadTarget | null {
+  return resolveWarpThread({
+    key,
+    primaryEnvironmentId: appAtomRegistry.get(primaryEnvironmentIdAtom),
+    readThread: readThreadShell,
+    draftSessions: useComposerDraftStore.getState().draftThreadsByThreadKey,
+    isListedDraft: isWarpDraft,
+  });
+}
+
 /** Opens the thread of a clicked Warp notification, with Warp shown in the right panel and focused. */
 export function startWarpOpenThread(router: AnyRouter): () => void {
   setWarpOpenThreadHandler((key) => {
-    const target = resolveWarpThread({
-      key,
-      primaryEnvironmentId: appAtomRegistry.get(primaryEnvironmentIdAtom),
-      readThread: readThreadShell,
-      draftSessions: useComposerDraftStore.getState().draftThreadsByThreadKey,
-      isListedDraft: isWarpDraft,
-    });
-    if (!target) return;
+    const target = resolveWarpKey(key);
+    if (!target) return false;
     const route =
       target.kind === "server"
         ? ({
@@ -66,6 +70,7 @@ export function startWarpOpenThread(router: AnyRouter): () => void {
     requestWarpFocusForThread(key);
     void window.desktopBridge?.revealWindow().catch(() => undefined);
     if (opensRoute) void router.navigate(route);
+    return true;
   });
   return () => setWarpOpenThreadHandler(null);
 }

@@ -9172,7 +9172,7 @@
       "c": "En savoir plus"
     }
   ],
-  "78196d04f05923d0": "Alertes système quand un fil se termine, échoue ou attend une réponse ou une approbation. S’applique à cet appareil tant que T3 Code est ouvert.",
+  "91a1f37aabc1d933": "Alertes système quand un fil se termine, échoue ou attend une réponse ou une approbation, et quand une commande Warp se termine ou attend un mot de passe. S’applique à cet appareil tant que T3 Code est ouvert.",
   "24a0ac9e7e55975c": "Les notifications nécessitent un navigateur compatible via HTTPS, ou l’app de bureau. Le son seul reste disponible.",
   "6b0b1dd4d399d3c6": "Les notifications ne sont pas disponibles dans ce navigateur. Le son seul reste disponible.",
   "42983a4d32f489cc": "Autorisez les notifications dans les paramètres de votre navigateur ou de votre système, puis choisissez à nouveau cette option. Le son seul reste disponible.",

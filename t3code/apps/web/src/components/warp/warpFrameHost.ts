@@ -8,6 +8,7 @@ import { parseWarpSettingsFiles, warpSettingsFileNameOf } from "./warpSettingsFi
 import { hasDraftSession, listWarpDraft, reportWarpTabId } from "./warpDraftCleanup";
 import type { ResolvedFileTarget } from "../files/openFile";
 import { warpFileTarget, warpRemoteFileTarget, warpRoutedKeyEvent } from "./warpSurface.logic";
+import { type WarpNotifyEvent, warpNotifyEvent } from "./warpNotifications.logic";
 
 // One Warp runtime per T3 tab: a single iframe on document.body, never moved, so moving it would
 // not reload Warp. Slots report where it should sit, and only "Reload Warp" replaces it.
@@ -69,8 +70,11 @@ interface WarpFrameState {
   owners: Map<symbol, { presentation: WarpPresentation; order: number }>;
   nextOrder: number;
   listeners: Set<() => void>;
-  /** Opens the thread whose Warp tabs have the key, for a click on one of its notifications */
-  openThread: ((key: string) => void) | null;
+  /** Opens the thread whose Warp tabs have the key for a notification click. False when it can't */
+  openThread: ((key: string) => boolean) | null;
+  notify: ((event: WarpNotifyEvent) => void) | null;
+  /** Runs when the browser window gets focus back with Warp focused, which T3's window doesn't hear */
+  windowFocus: (() => void) | null;
   onMessage: ((event: MessageEvent) => void) | null;
   onBlur: (() => void) | null;
   /** Drops a waiting focus request on a click or key in T3, while one waits */
@@ -98,6 +102,8 @@ const state: WarpFrameState = ((globalThis as { [STATE_KEY]?: WarpFrameState })[
   nextOrder: 0,
   listeners: new Set(),
   openThread: null,
+  notify: null,
+  windowFocus: null,
   onMessage: null,
   onBlur: null,
   onUserInput: null,
@@ -169,6 +175,14 @@ function onMessage(event: MessageEvent) {
       break;
     case "warp-open-thread":
       if (typeof message.key === "string") state.openThread?.(message.key);
+      break;
+    case "warp-notify": {
+      const notifyEvent = warpNotifyEvent(message);
+      if (notifyEvent) state.notify?.(notifyEvent);
+      break;
+    }
+    case "warp-window-focus":
+      state.windowFocus?.();
       break;
     case "warp-loaded":
       if (document.activeElement === frame) post({ type: "warp-focus" });
@@ -365,8 +379,26 @@ export function setWarpRoutedKeys(routed: Map<string, KeybindingShortcut>) {
   postRoutedKeys();
 }
 
-export function setWarpOpenThreadHandler(openThread: ((key: string) => void) | null) {
+export function setWarpOpenThreadHandler(openThread: ((key: string) => boolean) | null) {
   state.openThread = openThread;
+}
+
+export function setWarpNotifyHandler(notify: ((event: WarpNotifyEvent) => void) | null) {
+  state.notify = notify;
+}
+
+export function setWarpWindowFocusHandler(windowFocus: (() => void) | null) {
+  state.windowFocus = windowFocus;
+}
+
+export function isWarpShowingThread(threadKey: string): boolean {
+  return !state.hidden && state.threadKey === threadKey;
+}
+
+/** Opens the thread with Warp focused, and has Warp focus the pane once it shows that thread. */
+export function openWarpPane(threadKey: string, paneId: string) {
+  if (!state.openThread?.(threadKey)) return;
+  post({ type: "warp-focus-pane", key: threadKey, pane: paneId });
 }
 
 // You moved on when you click or type in T3 before Warp shows, so the request is dropped. A focusin

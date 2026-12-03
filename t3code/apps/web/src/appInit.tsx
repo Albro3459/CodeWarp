@@ -28,6 +28,7 @@ import { startDesktopUpdateLaunchNotice } from "./components/sidebar/updateEvery
 import { startSlowRpcRequestToasts } from "./components/SlowRpcRequestToastCoordinator";
 import { startThreadNotifications } from "./components/ThreadNotificationCoordinator";
 import { startWarpDraftCleanup } from "./components/warp/warpDraftCleanup";
+import { startWarpNotifications } from "./components/warp/warpNotifications";
 import { startWarpOpenThread } from "./components/warp/warpOpenThread";
 import { startGuideRunNotifications } from "./components/pullRequest/guide/PullRequestGuideRunCoordinator";
 import { APP_BASE_NAME, APP_DISPLAY_NAME, APP_STAGE_LABEL } from "./branding";
@@ -324,6 +325,7 @@ export function startAppServices(): AppRouter {
   startGuideRunNotifications(appAtomRegistry, router);
   startWarpDraftCleanup();
   startWarpOpenThread(router);
+  startWarpNotifications();
   if (isElectron) startDesktopUpdateLaunchNotice();
 
   return router;

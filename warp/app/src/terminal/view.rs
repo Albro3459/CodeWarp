@@ -827,6 +827,8 @@ pub struct NotificationsErrorBanner {
 pub struct BlockNotification {
     pub title: String,
     pub body: String,
+    /// None for one the shell sent with OSC 9 or 777.
+    pub trigger: Option<NotificationsTrigger>,
 }
 
 /// The reason for sending/discovering the notification
@@ -969,6 +971,7 @@ impl NotificationsTrigger {
         BlockNotification {
             title: format!("{title_prefix}{title_suffix}"),
             body: format!("{body_prefix}{body_suffix}"),
+            trigger: Some(*self),
         }
     }
 }
@@ -13842,12 +13845,13 @@ impl TerminalView {
                     }
                 }
 
-                if self.is_navigated_away_from_window(ctx) {
+                if self.should_notify_as_away(ctx) {
                     let notification_title =
                         title.clone().unwrap_or_else(|| "Notification".to_string());
                     let notification = BlockNotification {
                         title: notification_title,
                         body: body.clone(),
+                        trigger: None,
                     };
                     ctx.emit(Event::SendNotification(notification));
                 } else {
@@ -16852,7 +16856,7 @@ impl TerminalView {
                     // if the banner is not yet open, but there is some trigger,
                     // we were likely waiting on the block to finish so insert it now
                     self.insert_notifications_discovery_banner(trigger, ctx);
-                } else if self.is_navigated_away_from_window(ctx)
+                } else if self.should_notify_as_away(ctx)
                     && block_duration >= *DEFAULT_THRESHOLD_FOR_LONG_RUNNING_NOTIFICATION
                 {
                     // otherwise, if the user is navigated away when the block completes
@@ -16870,7 +16874,7 @@ impl TerminalView {
                     .banner_type
                 {
                     self.insert_notifications_error_banner(ctx);
-                } else if self.is_navigated_away_from_window(ctx)
+                } else if self.should_notify_as_away(ctx)
                     && notification_settings.is_long_running_enabled
                     && block_duration >= notification_settings.long_running_threshold
                 {
@@ -22672,6 +22676,16 @@ impl TerminalView {
         Some(ctx.window_id()) != active_window
     }
 
+    /// Whether to notify as if the user were away. A host that takes notifications gets every one,
+    /// since it knows what the user can see.
+    fn should_notify_as_away(&self, ctx: &mut ViewContext<Self>) -> bool {
+        #[cfg(all(target_family = "wasm", feature = "remote_tty"))]
+        if crate::platform::wasm::host_threads::takes_notifications() {
+            return true;
+        }
+        self.is_navigated_away_from_window(ctx)
+    }
+
     fn is_block_active_and_running(&self, model: &TerminalModel, block_index: BlockIndex) -> bool {
         let active_block = model.block_list().active_block();
         active_block.index() == block_index && active_block.is_active_and_long_running()
@@ -27789,16 +27803,16 @@ impl TerminalSurface for TerminalView {
             self.propagate_password_request(ctx);
         }
 
-        // Only send the notification if the user is navigated away from the window
-        // when the password prompt appears. If they are present, don't poll again
-        // since we would then send a notification for something the user already knows.
-        let is_navigated_away_from_window = self.is_navigated_away_from_window(ctx);
+        // Only send the notification if the user is away when the password prompt appears, or a
+        // host decides. If they are present, don't poll again since we would then send a
+        // notification for something the user already knows.
+        let is_away = self.should_notify_as_away(ctx);
         let notification_settings = SessionSettings::as_ref(ctx).notifications.value().clone();
         let password_notification_setting_on =
             matches!(notification_settings.mode, NotificationsMode::Unset)
                 || (matches!(notification_settings.mode, NotificationsMode::Enabled)
                     && notification_settings.is_needs_attention_enabled);
-        if is_navigated_away_from_window
+        if is_away
             && password_notification_setting_on
             && let Some(block_index) = block_index
         {
