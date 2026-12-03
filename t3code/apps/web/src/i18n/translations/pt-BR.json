@@ -9171,7 +9171,7 @@
       "c": "Mais informações"
     }
   ],
-  "78196d04f05923d0": "Alertas do sistema quando uma thread termina, falha ou precisa de uma resposta ou aprovação. Vale para este dispositivo enquanto o T3 Code está aberto.",
+  "91a1f37aabc1d933": "Alertas do sistema quando uma thread termina, falha ou precisa de uma resposta ou aprovação, e quando um comando do Warp termina ou precisa de uma senha. Vale para este dispositivo enquanto o T3 Code está aberto.",
   "24a0ac9e7e55975c": "As notificações exigem um navegador compatível via HTTPS ou o app desktop. A opção só som continua disponível.",
   "6b0b1dd4d399d3c6": "As notificações não estão disponíveis neste navegador. A opção só som continua disponível.",
   "42983a4d32f489cc": "Permita notificações nas configurações do navegador ou do sistema e escolha esta opção novamente. A opção só som continua disponível.",

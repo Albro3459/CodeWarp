@@ -9178,7 +9178,7 @@
       "c": "Mer info"
     }
   ],
-  "78196d04f05923d0": "Systemaviseringar när en tråd blir klar, misslyckas eller behöver indata eller godkännande. Gäller den här enheten medan T3 Code är öppen.",
+  "91a1f37aabc1d933": "Systemaviseringar när en tråd blir klar, misslyckas eller behöver indata eller godkännande, och när ett Warp-kommando blir klart eller behöver ett lösenord. Gäller den här enheten medan T3 Code är öppen.",
   "24a0ac9e7e55975c": "Aviseringar kräver en webbläsare som stöds via HTTPS, eller skrivbordsappen. Endast ljud är fortfarande tillgängligt.",
   "6b0b1dd4d399d3c6": "Aviseringar är inte tillgängliga i den här webbläsaren. Endast ljud är fortfarande tillgängligt.",
   "42983a4d32f489cc": "Tillåt aviseringar i webbläsarens eller systemets inställningar och välj sedan det här alternativet igen. Endast ljud är fortfarande tillgängligt.",

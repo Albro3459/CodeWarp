@@ -54,7 +54,7 @@ Warp reports each event with its thread and pane, and T3 decides whether and how
   `pane_group::Event::SendNotification` needs `kind` and the session UUID added at `warp/app/src/pane_group/pane/terminal_pane.rs:1021`
 - When the host provides the hook, treat the user as away at the notification sites in `warp/app/src/terminal/view.rs` (lines 13845, 16855, 16873 and 27801), so every event reaches T3. Leave `is_navigated_away_from_window` alone, since link detection uses it too
 - Let the `warpPanelShowThread` hook take an optional pane UUID, so a click lands on the pane after an unload or reload. `pane_to_focus` (`warp/app/src/workspace/view/tab_sets.rs:45`) then looks it up by UUID instead of the in-memory locator
-- Keep Warp's own toggles for which events count: long-running commands and the threshold, and needs attention. Its master switch should start on in T3's build, by seeding `notifications.preferences.mode` or by treating `Unset` as on when the host hook exists. Hide the dead agent toggle
+- Keep Warp's own toggles for which events count: long-running commands and the threshold, and needs attention. Its master switch starts on in T3's build (`warp/app/src/terminal/session_settings.rs`). The agent toggle stays, though nothing fires it
 
 These touch three large upstream files (`workspace/view.rs`, `terminal_pane.rs`, `terminal/view.rs`), each with a small `cfg(all(target_family = "wasm", feature = "remote_tty"))` branch. The rest goes in files only this fork changes.
 
@@ -93,7 +93,7 @@ T3's agent events play their sound even while the user looks at the thread. Warp
 1. Warp: the hook, the payload, the away check under the host, and no browser API calls
 2. Host page and T3: `warp-notify`, the rules, and the shared badge tracker
 3. Focusing a pane by UUID, for clicks after an unload or reload
-4. Settings: start Warp's switch on, hide the agent toggle, and update T3's description. Optionally a Warp dot in the sidebar row next to the terminal icon (`t3code/apps/web/src/components/sidebar/SidebarThreadRow.tsx:760`)
+4. Settings: start Warp's switch on and update T3's description
 
 ## Decisions
 
