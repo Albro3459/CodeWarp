@@ -27803,16 +27803,16 @@ impl TerminalSurface for TerminalView {
             self.propagate_password_request(ctx);
         }
 
-        // Only send the notification if the user is navigated away from the window
-        // when the password prompt appears. If they are present, don't poll again
-        // since we would then send a notification for something the user already knows.
-        let is_navigated_away_from_window = self.should_notify_as_away(ctx);
+        // Only send the notification if the user is away when the password prompt appears, or a
+        // host decides. If they are present, don't poll again since we would then send a
+        // notification for something the user already knows.
+        let is_away = self.should_notify_as_away(ctx);
         let notification_settings = SessionSettings::as_ref(ctx).notifications.value().clone();
         let password_notification_setting_on =
             matches!(notification_settings.mode, NotificationsMode::Unset)
                 || (matches!(notification_settings.mode, NotificationsMode::Enabled)
                     && notification_settings.is_needs_attention_enabled);
-        if is_navigated_away_from_window
+        if is_away
             && password_notification_setting_on
             && let Some(block_index) = block_index
         {

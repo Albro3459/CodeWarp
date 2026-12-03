@@ -249,8 +249,8 @@ impl Workspace {
     }
 
     /// Sends a pane's notification to a host that takes them, with its thread and pane, so the
-    /// host decides whether to show it. Returns false when the host doesn't take notifications or
-    /// the pane has no thread, and the caller sends it as usual.
+    /// host decides whether to show it. Returns false when the host doesn't take notifications,
+    /// and the caller sends it as usual. A pane with no thread notifies nobody.
     #[cfg(all(target_family = "wasm", feature = "remote_tty"))]
     pub(super) fn send_notification_to_host(
         &self,
@@ -260,11 +260,26 @@ impl Workspace {
         ctx: &AppContext,
     ) -> bool {
         use crate::platform::wasm::host_threads;
-        use crate::terminal::view::NotificationsTrigger;
 
         if !host_threads::takes_notifications() {
             return false;
         }
+        if let Some(json) = self.host_notification(pane_group, pane_id, notification, ctx) {
+            host_threads::notify(&json);
+        }
+        true
+    }
+
+    #[cfg(all(target_family = "wasm", feature = "remote_tty"))]
+    fn host_notification(
+        &self,
+        pane_group: &ViewHandle<PaneGroup>,
+        pane_id: PaneId,
+        notification: &crate::terminal::view::BlockNotification,
+        ctx: &AppContext,
+    ) -> Option<String> {
+        use crate::terminal::view::NotificationsTrigger;
+
         let pane_group_id = pane_group.id();
         let shown_index = self
             .tabs
@@ -278,13 +293,13 @@ impl Workspace {
                     .get(&pane_group_id)
                     .map(String::as_str)
             }),
-        };
-        let Some(thread_key) = thread_key else {
-            return false;
-        };
-        let Some(pane_uuid) = pane_group.as_ref(ctx).terminal_session_uuid(pane_id) else {
-            return false;
-        };
+        }?;
+        let group = pane_group.as_ref(ctx);
+        let pane_uuid = group.terminal_session_uuid(pane_id)?;
+        // A maximized pane covers the rest of its tab
+        let pane_shown = shown_index == Some(self.active_tab_index)
+            && !group.is_pane_hidden_for_close(pane_id)
+            && (!group.is_focused_pane_maximized(ctx) || group.focused_pane_id(ctx) == pane_id);
         let kind = match notification.trigger {
             None => "shell",
             Some(NotificationsTrigger::NeedsAttention | NotificationsTrigger::PasswordPrompt) => {
@@ -302,9 +317,9 @@ impl Workspace {
             "kind": kind,
             "title": notification.title,
             "body": notification.body,
-            "paneShown": shown_index == Some(self.active_tab_index),
+            "paneShown": pane_shown,
         });
-        host_threads::notify(&json.to_string())
+        Some(json.to_string())
     }
 
     /// Takes the threads read from the host's saved layout, so the startup tabs belong to the

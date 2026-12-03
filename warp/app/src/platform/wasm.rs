@@ -860,10 +860,9 @@ pub mod host_threads {
         super::host_has_function("warpPanelNotify")
     }
 
-    /// Sends a notification to the host. Returns false if the host doesn't provide
-    /// `window.warpPanelNotify`.
-    pub fn notify(json: &str) -> bool {
-        super::ffi::notify(json).is_ok()
+    /// Sends a notification to the host. A host without `window.warpPanelNotify` drops it.
+    pub fn notify(json: &str) {
+        let _ = super::ffi::notify(json);
     }
 
     pub struct ShowThread {
