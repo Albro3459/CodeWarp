@@ -264,6 +264,9 @@
         const { threadKey, pane, kind, title, body, paneShown } = JSON.parse(json);
         toParent({ type: 'warp-notify', key: threadKey, pane, kind, title, body, paneShown });
       };
+      // When the browser window gets focus back with Warp focused, only this window hears it. T3
+      // clears its notification badge on window focus
+      window.addEventListener('focus', () => toParent({ type: 'warp-window-focus' }));
     }
 
     // T3 sends warp-focus-pane on a click on one of Warp's notifications. Our Warp build sets

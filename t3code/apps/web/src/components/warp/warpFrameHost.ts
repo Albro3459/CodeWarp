@@ -70,10 +70,11 @@ interface WarpFrameState {
   owners: Map<symbol, { presentation: WarpPresentation; order: number }>;
   nextOrder: number;
   listeners: Set<() => void>;
-  /** Opens the thread whose Warp tabs have the key, for a click on one of its notifications */
-  /** Opens the thread with the key, and returns false when it can't. */
+  /** Opens the thread whose Warp tabs have the key for a notification click. False when it can't */
   openThread: ((key: string) => boolean) | null;
   notify: ((event: WarpNotifyEvent) => void) | null;
+  /** Runs when the browser window gets focus back with Warp focused, which T3's window doesn't hear */
+  windowFocus: (() => void) | null;
   onMessage: ((event: MessageEvent) => void) | null;
   onBlur: (() => void) | null;
   /** Drops a waiting focus request on a click or key in T3, while one waits */
@@ -102,6 +103,7 @@ const state: WarpFrameState = ((globalThis as { [STATE_KEY]?: WarpFrameState })[
   listeners: new Set(),
   openThread: null,
   notify: null,
+  windowFocus: null,
   onMessage: null,
   onBlur: null,
   onUserInput: null,
@@ -179,6 +181,9 @@ function onMessage(event: MessageEvent) {
       if (notifyEvent) state.notify?.(notifyEvent);
       break;
     }
+    case "warp-window-focus":
+      state.windowFocus?.();
+      break;
     case "warp-loaded":
       if (document.activeElement === frame) post({ type: "warp-focus" });
       break;
@@ -380,6 +385,10 @@ export function setWarpOpenThreadHandler(openThread: ((key: string) => boolean) 
 
 export function setWarpNotifyHandler(notify: ((event: WarpNotifyEvent) => void) | null) {
   state.notify = notify;
+}
+
+export function setWarpWindowFocusHandler(windowFocus: (() => void) | null) {
+  state.windowFocus = windowFocus;
 }
 
 export function isWarpShowingThread(threadKey: string): boolean {

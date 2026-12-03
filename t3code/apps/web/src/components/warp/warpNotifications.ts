@@ -8,6 +8,7 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { readThreadShell } from "../../state/entities";
 import { environmentThreadShells } from "../../state/threads";
 import {
+  clearPendingNotifications,
   hasNotificationSound,
   playNotificationSound,
   trackNotification,
@@ -15,7 +16,12 @@ import {
 } from "../../threadNotifications";
 import { isSnoozedForNotification } from "../ThreadNotificationCoordinator.logic";
 import { toastManager } from "../ui/toast";
-import { isWarpShowingThread, openWarpPane, setWarpNotifyHandler } from "./warpFrameHost";
+import {
+  isWarpShowingThread,
+  openWarpPane,
+  setWarpNotifyHandler,
+  setWarpWindowFocusHandler,
+} from "./warpFrameHost";
 import { planWarpNotification } from "./warpNotifications.logic";
 import { resolveWarpKey } from "./warpOpenThread";
 
@@ -91,5 +97,10 @@ export function startWarpNotifications(): () => void {
       // Some browsers expose Notification but reject desktop presentation
     }
   });
-  return () => setWarpNotifyHandler(null);
+  // Like a focus on T3's own window, it means the user is back
+  setWarpWindowFocusHandler(clearPendingNotifications);
+  return () => {
+    setWarpNotifyHandler(null);
+    setWarpWindowFocusHandler(null);
+  };
 }

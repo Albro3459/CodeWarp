@@ -173,6 +173,17 @@ describe("Warp drafts on the host page", () => {
     expect(opened).toEqual(["thread-hidden"]);
   });
 
+  it("hands Warp's window focus to its handler", async () => {
+    const page = await loadPage();
+    let focused = 0;
+    page.host.setWarpWindowFocusHandler(() => {
+      focused += 1;
+    });
+
+    page.send({ type: "warp-window-focus" });
+    expect(focused).toBe(1);
+  });
+
   it("hands a valid warp-notify to its handler, and a click opens the thread on the pane", async () => {
     const page = await loadPage();
     const opened: string[] = [];
