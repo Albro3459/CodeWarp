@@ -4,6 +4,8 @@ CodeWarp is an unofficial fork based on the T3 Code source code. It adds Warp's 
 
 It is not affiliated with, endorsed by or supported by T3 Tools Inc. (T3 Code) or Denver Technologies, Inc. (Warp), so please don't send its bugs to them. See [NOTICE.md](NOTICE.md).
 
+![A demo thread in CodeWarp with two stacked Warp terminal panes](docs/codewarp-desktop.webp)
+
 ## What it adds
 
 - **Warp's terminal.** Open a thread, open the right panel and press W. CodeWarp keeps Warp's settings and keybindings with its own data, in `~/.t3/userdata/warp/settings/`.
