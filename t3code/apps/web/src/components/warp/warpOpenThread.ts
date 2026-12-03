@@ -55,7 +55,7 @@ export function resolveWarpKey(key: string): WarpThreadTarget | null {
 export function startWarpOpenThread(router: AnyRouter): () => void {
   setWarpOpenThreadHandler((key) => {
     const target = resolveWarpKey(key);
-    if (!target) return;
+    if (!target) return false;
     const route =
       target.kind === "server"
         ? ({
@@ -70,6 +70,7 @@ export function startWarpOpenThread(router: AnyRouter): () => void {
     requestWarpFocusForThread(key);
     void window.desktopBridge?.revealWindow().catch(() => undefined);
     if (opensRoute) void router.navigate(route);
+    return true;
   });
   return () => setWarpOpenThreadHandler(null);
 }

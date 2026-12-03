@@ -52,6 +52,8 @@ export type PendingNotification = {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly notification: Notification;
+  /** A draft's Warp notification. Drafts aren't in the server's thread list. */
+  readonly isDraft?: boolean;
 };
 
 // Unread system notifications by tag, from agents and Warp, behind the favicon and dock badge

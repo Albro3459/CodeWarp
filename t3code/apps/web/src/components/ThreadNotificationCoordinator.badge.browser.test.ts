@@ -1,5 +1,5 @@
 import type { AnyRouter } from "@tanstack/react-router";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
@@ -64,6 +64,12 @@ vi.mock(import("../state/threads"), async (original) => {
       get delegatedUnderParentAtom() {
         return noDelegatedAtom as never;
       },
+      get anyEnvironmentHidingAtom() {
+        return hidingAtom as never;
+      },
+      get threadRefsAtom() {
+        return threadRefsAtom as never;
+      },
     },
   };
 });
@@ -84,6 +90,7 @@ vi.mock(import("../threadNotifications"), async (original) => ({
   unlockNotificationAudio: state.unlock,
 }));
 
+import { trackNotification } from "../threadNotifications";
 import { startThreadNotifications } from "./ThreadNotificationCoordinator";
 
 let registry: AtomRegistry.AtomRegistry;
@@ -91,6 +98,8 @@ const shellAtom = Atom.family((_id: string) => Atom.make<unknown>(null));
 const environmentIdsAtom = Atom.make<ReadonlyArray<string>>([]);
 const noRequestsAtom = Atom.make(new Map());
 const noDelegatedAtom = Atom.make<ReadonlySet<string>>(new Set<string>());
+const hidingAtom = Atom.make(false);
+const threadRefsAtom = Atom.make<ReadonlyArray<unknown>>([]);
 state.shells = { set: (id, value) => registry.set(shellAtom(id), value) };
 
 class TestNotification extends EventTarget {
@@ -236,6 +245,7 @@ function setup() {
     changeSettings: () => {
       for (const listener of state.settingsListeners) listener();
     },
+    setHiding: (hiding: boolean) => testRegistry.set(hidingAtom, hiding),
     [Symbol.asyncDispose]: () => stack.disposeAsync(),
   };
 }
@@ -477,4 +487,25 @@ it("opening a thread or removing its environment closes only its in-app toasts, 
   state.inApp = false;
   app.changeSettings();
   expect(state.closeToast.mock.calls.slice(3)).toEqual([["one-other"]]);
+});
+
+it("a tag filter closes a Warp notification whose thread left the list, but not a draft's", async () => {
+  await using app = setup();
+  app.start();
+  const track = (threadId: string, isDraft: boolean) => {
+    const notification = new TestNotification("done", { tag: threadId });
+    trackNotification({
+      environmentId: EnvironmentId.make("one"),
+      threadId: ThreadId.make(threadId),
+      notification: notification as unknown as Notification,
+      isDraft,
+    });
+    return notification;
+  };
+  const server = track("archived", false);
+  const draft = track("draft", true);
+
+  app.setHiding(true);
+  expect(server.close).toHaveBeenCalled();
+  expect(draft.close).not.toHaveBeenCalled();
 });

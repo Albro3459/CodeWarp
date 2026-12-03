@@ -74,7 +74,14 @@ export function startWarpNotifications(): () => void {
           event.kind !== "needs-attention" && isWindowsPlatform(navigator.platform),
       });
       // The badge clears when the window gets focus, so one shown while looking would stay up
-      if (!looking) trackNotification({ environmentId, threadId, notification });
+      if (!looking) {
+        trackNotification({
+          environmentId,
+          threadId,
+          notification,
+          isDraft: target.kind === "draft",
+        });
+      }
       notification.addEventListener("click", () => {
         notification.close();
         window.focus();

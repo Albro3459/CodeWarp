@@ -163,7 +163,10 @@ describe("Warp drafts on the host page", () => {
   it("hands the key of a clicked hidden thread's notification to the open handler", async () => {
     const page = await loadPage();
     const opened: string[] = [];
-    page.host.setWarpOpenThreadHandler((key) => opened.push(key));
+    page.host.setWarpOpenThreadHandler((key) => {
+      opened.push(key);
+      return true;
+    });
 
     page.send({ type: "warp-open-thread", key: "thread-hidden" });
     page.send({ type: "warp-open-thread", key: 7 });
@@ -174,7 +177,10 @@ describe("Warp drafts on the host page", () => {
     const page = await loadPage();
     const opened: string[] = [];
     const notified: Array<{ key: string; paneId: string }> = [];
-    page.host.setWarpOpenThreadHandler((key) => opened.push(key));
+    page.host.setWarpOpenThreadHandler((key) => {
+      opened.push(key);
+      return true;
+    });
     page.host.setWarpNotifyHandler((event) => notified.push(event));
     const notify = {
       type: "warp-notify",
@@ -206,6 +212,11 @@ describe("Warp drafts on the host page", () => {
       key: "thread-a",
       pane: "0a1b",
     });
+
+    const posted = page.posts().length;
+    page.host.setWarpOpenThreadHandler(() => false);
+    page.host.openWarpPane("thread-gone", "0a1b");
+    expect(page.posts()).toHaveLength(posted);
   });
 
   it("focuses Warp for a thread only once it's told that thread", async () => {

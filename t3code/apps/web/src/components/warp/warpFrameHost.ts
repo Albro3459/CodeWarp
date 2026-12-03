@@ -71,7 +71,8 @@ interface WarpFrameState {
   nextOrder: number;
   listeners: Set<() => void>;
   /** Opens the thread whose Warp tabs have the key, for a click on one of its notifications */
-  openThread: ((key: string) => void) | null;
+  /** Opens the thread with the key, and returns false when it can't. */
+  openThread: ((key: string) => boolean) | null;
   notify: ((event: WarpNotifyEvent) => void) | null;
   onMessage: ((event: MessageEvent) => void) | null;
   onBlur: (() => void) | null;
@@ -373,7 +374,7 @@ export function setWarpRoutedKeys(routed: Map<string, KeybindingShortcut>) {
   postRoutedKeys();
 }
 
-export function setWarpOpenThreadHandler(openThread: ((key: string) => void) | null) {
+export function setWarpOpenThreadHandler(openThread: ((key: string) => boolean) | null) {
   state.openThread = openThread;
 }
 
@@ -387,7 +388,7 @@ export function isWarpShowingThread(threadKey: string): boolean {
 
 /** Opens the thread with Warp focused, and has Warp focus the pane once it shows that thread. */
 export function openWarpPane(threadKey: string, paneId: string) {
-  state.openThread?.(threadKey);
+  if (!state.openThread?.(threadKey)) return;
   post({ type: "warp-focus-pane", key: threadKey, pane: paneId });
 }
 

@@ -105,7 +105,9 @@ export function startThreadNotifications(
       : null;
     const shouldClose = (key: string) => hidden.has(key) || (live !== null && !live.has(key));
     closeToasts(shouldClose);
-    closePendingNotifications((entry) => shouldClose(threadKey(entry)));
+    closePendingNotifications((entry) =>
+      entry.isDraft ? hidden.has(threadKey(entry)) : shouldClose(threadKey(entry)),
+    );
   };
 
   const present = (
