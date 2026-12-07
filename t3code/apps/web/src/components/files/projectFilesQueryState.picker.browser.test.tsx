@@ -41,8 +41,10 @@ vi.mock(import("../../state/projects"), async (original) => {
   };
 });
 
+vi.mock(import("./openFile"), async (original) => ({ ...(await original()), openFile: vi.fn() }));
+
 import { render } from "../../../test/render";
-import { useRightPanelStore } from "../../rightPanelStore";
+import { openFile } from "./openFile";
 import { ProjectFilePicker } from "./ProjectFilePicker";
 
 function searchAtom(query: string) {
@@ -81,9 +83,6 @@ describe("useProjectFilePickerQuery", () => {
       </RegistryContext.Provider>,
       { router: false },
     );
-    using openFile = vi
-      .spyOn(useRightPanelStore.getState(), "openFile")
-      .mockImplementation(() => {});
 
     await vi.waitFor(() => expect(searches.requested).toContain(""));
     registry.set(initial, fileResults("src/alpha.ts", "src/beta.ts", "src/gamma.ts"));
@@ -109,7 +108,7 @@ describe("useProjectFilePickerQuery", () => {
       .toHaveAttribute("data-active", "true");
 
     await userEvent.keyboard("{Enter}");
-    expect(openFile).toHaveBeenCalledWith(activeThreadRef, "src/delta.ts");
+    expect(openFile).toHaveBeenCalledWith(activeThreadRef, "/repo/src/delta.ts");
     expect(setOpen).toHaveBeenCalledWith(false);
   });
 });
