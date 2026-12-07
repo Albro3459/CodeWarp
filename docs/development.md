@@ -108,15 +108,15 @@ rustup default <new version>
 panelwarp, after new commits on `dev`:
 
 ```sh
-git subtree pull --prefix=panelwarp upstream-panelwarp dev
+GIT_LFS_SKIP_SMUDGE=1 git subtree pull --prefix=panelwarp upstream-panelwarp dev
 ```
 
 The fetched upstream commits live under `refs/upstream/`. `git subtree` needs the last imported commit to still exist locally, so keep those refs.
 
-panelwarp keeps four of its fallback fonts in Git LFS, and this repo keeps them as plain files without panelwarp's `.gitattributes`. A pull that changes one of those fonts or `.gitattributes` conflicts. Keep the plain files, delete `panelwarp/.gitattributes` again, and copy a changed font from a panelwarp clone that has its LFS objects. A font that upstream adds to LFS arrives as a small pointer file without a conflict, so check for pointers after every pull. This should print nothing:
+panelwarp keeps four of its fallback fonts in Git LFS, and this repo keeps them as plain files without panelwarp's `.gitattributes`. A pull that changes one of those fonts or `.gitattributes` conflicts. Keep the plain files, delete `panelwarp/.gitattributes` again, and copy a changed font from a panelwarp clone that has its LFS objects. When upstream moves another font into LFS, its `.gitattributes` conflicts and the font itself arrives as a small pointer file without a conflict. Without `GIT_LFS_SKIP_SMUDGE=1`, git-lfs tries to download that font from this repo instead, and the pull stops. Check for pointers after every pull. This should print nothing:
 
 ```sh
-git grep -l 'git-lfs.github.com/spec' -- panelwarp
+git grep -l 'git-lfs.github.com/spec' -- ':/panelwarp'
 ```
 
 ## Warp changes that arrive through panelwarp
