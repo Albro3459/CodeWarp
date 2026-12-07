@@ -33,7 +33,6 @@ import {
   unsavedFileOverlays,
   writeFile,
 } from "./fileData";
-import { cachedFileHostLabel } from "./fileHosts";
 import { FileSaveCoordinator } from "./fileSaveCoordinator";
 import {
   type FileEdit,
@@ -48,6 +47,8 @@ import {
 export interface FileSaveTarget {
   readonly environmentId: EnvironmentId;
   readonly ref: FileRef;
+  /** The tab's `user@hostname` for an SSH file, which a failure after the tab closes still shows */
+  readonly hostLabel?: string | undefined;
 }
 
 export interface FileSaveSessionDeps {
@@ -217,8 +218,14 @@ const updateEdit = (key: string, event: FileEditEvent) => {
 const succeeded = (version: string): AtomCommandResult<FilesWriteResult, never> =>
   AsyncResult.success({ version });
 
-const saveError = (result: AtomCommandResult<unknown, unknown>) =>
-  result._tag === "Success" ? null : fileSaveError(Cause.squash(result.cause));
+const saveError = (result: AtomCommandResult<unknown, unknown>): FileSaveError | null => {
+  if (result._tag === "Success") return null;
+  // An interrupted write may still have landed, and Effect's message for it means nothing to a user
+  if (isAtomCommandInterrupted(result)) {
+    return { reason: "unanswered", message: m(msg("Please try again.")) };
+  }
+  return fileSaveError(Cause.squash(result.cause));
+};
 
 const putEdit = async (
   target: FileSaveTarget,
@@ -308,17 +315,14 @@ const fileSaveSessions = createFileSaveSessions({
       queueMicrotask(onDismissed);
       return () => {};
     }
-    const file = fileRefLabel(
-      target.ref,
-      cachedFileHostLabel(target.environmentId, target.ref.host),
-    );
+    const file = fileRefLabel(target.ref, target.hostLabel);
     const toastId = toastManager.add({
       type: "error",
       title: m(msg("Could not save file")),
       description:
         error.reason === "conflict"
           ? `${file}: ${m(msg("Not saved: this file changed since you started editing."))}`
-          : `${file}: ${isAtomCommandInterrupted(result) ? m(msg("Please try again.")) : error.message}`,
+          : `${file}: ${error.message}`,
       onRemove: onDismissed,
     });
     return () => toastManager.close(toastId);
@@ -340,12 +344,12 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
 
 /** Holds the file's save session while the surface is mounted; the last surface to leave flushes. */
 export function useFileSaveSession(target: FileSaveTarget) {
-  const { environmentId, ref } = target;
+  const { environmentId, ref, hostLabel } = target;
   const { host, path } = ref;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the lease is a mount-scoped external resource; React runs every unmount cleanup before mount setups, so a surface switch flushes before the next surface recovers.
   useEffect(() => {
-    return fileSaveSessions.acquire({ environmentId, ref: { host, path } });
-  }, [environmentId, host, path]);
+    return fileSaveSessions.acquire({ environmentId, ref: { host, path }, hostLabel });
+  }, [environmentId, host, path, hostLabel]);
 }
 
 /** Shows `contents` in the editor and saves them. `previous` is the text it showed before */

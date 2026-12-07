@@ -900,6 +900,7 @@ interface EditableFileSurfaceProps {
   environmentId: EnvironmentId;
   projectId?: ProjectId | undefined;
   file: FileRef;
+  hostLabel: string | undefined;
   /** The file's name for its language */
   name: string;
   /** How line comments name the file, a `t3-ssh://` link on an SSH host */
@@ -922,6 +923,7 @@ function EditableFileSurface({
   environmentId,
   projectId,
   file: fileRef,
+  hostLabel,
   name,
   commentPath,
   composerDraftTarget,
@@ -951,7 +953,7 @@ function EditableFileSurface({
   };
   const surfaceRef = useRef<HTMLDivElement>(null);
   const selectionFrameRef = useRef<number | null>(null);
-  const saveTarget = { environmentId, ref: fileRef };
+  const saveTarget = { environmentId, ref: fileRef, hostLabel };
   useFileSaveSession(saveTarget);
   // Retain file identity for echoed editor changes; only external changes replace the editor's draft.
   const [externalFile, setExternalFile] = useState(() =>
@@ -1225,7 +1227,7 @@ function RenderedMarkdownSurface({
   readOnly: boolean;
   workspaceMutationId: string | null;
 }) {
-  const saveTarget = { environmentId, ref: file };
+  const saveTarget = { environmentId, ref: file, hostLabel };
   useFileSaveSession(saveTarget);
   const math = useClientSettings((settings) => settings.mathRenderingEnabled);
 
@@ -2097,6 +2099,7 @@ function FilePreviewPanelContent({
                 environmentId={environmentId}
                 projectId={projectId}
                 file={fileRef}
+                hostLabel={hostLabel}
                 name={previewPath}
                 commentPath={fileReferencePath(fileRef, hostLabel, workspaceRoot)}
                 composerDraftTarget={composerDraftTarget}
