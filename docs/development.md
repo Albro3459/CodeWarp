@@ -113,11 +113,15 @@ git subtree pull --prefix=panelwarp upstream-panelwarp dev
 
 The fetched upstream commits live under `refs/upstream/`. `git subtree` needs the last imported commit to still exist locally, so keep those refs.
 
+panelwarp keeps four of its fallback fonts in Git LFS, and this repo keeps them as plain files without panelwarp's `.gitattributes`. A pull that changes one of those fonts or `.gitattributes` conflicts. Keep the plain files, delete `panelwarp/.gitattributes` again, and copy a changed font from a panelwarp clone that has its LFS objects. A font that upstream adds to LFS arrives as a small pointer file without a conflict, so check for pointers after every pull. This should print nothing:
+
+```sh
+git grep -l 'git-lfs.github.com/spec' -- panelwarp
+```
+
 ## Warp changes that arrive through panelwarp
 
 The folder `panelwarp/warp-patches/` is deleted here, so check for it after every panelwarp pull. A new patch comes back without a conflict, and a changed patch or `UPSTREAM_COMMIT` conflicts. Upstream rewrites every patch header on each build, so compare the patch contents to find what really changed.
-
-panelwarp keeps its fallback fonts in Git LFS, and this repo keeps them as plain files without panelwarp's `.gitattributes`. A pull that changes a font or `.gitattributes` conflicts. Keep the plain files, and copy a changed font from a panelwarp clone that has its LFS objects.
 
 Apply a new patch to `warp/`, then delete the folder again:
 
