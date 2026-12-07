@@ -64,8 +64,6 @@ export function peekT3ProjectFile(
   environmentId: EnvironmentId,
   workspaceRoot: string,
 ): T3ProjectFile | null | undefined {
-  const result = appAtomRegistry.get(
-    fileQueryAtom(environmentId, t3ProjectFileRef(workspaceRoot)),
-  );
+  const result = appAtomRegistry.get(fileQueryAtom(environmentId, t3ProjectFileRef(workspaceRoot)));
   return result.waiting ? undefined : toT3ProjectFile(environmentId, workspaceRoot);
 }
