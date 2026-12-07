@@ -1006,6 +1006,7 @@ export default function DiffPanel({
           resource={hostFileResource({ host: "local", path: absolutePath })}
           alt={filePath}
           workspaceRoot={activeCwd}
+          threadRef={panelThreadRef}
           // A binary change keeps the same diff metadata, and a draft has no mutation id: follow
           // each diff fetch so Refresh diff also re-reads the image.
           workspaceMutationId={`${workspaceMutationId ?? ""}:${branchDiffPreview.dataUpdatedAt}`}

@@ -1,5 +1,10 @@
 import { mediaFileReference, mediaUrlReference } from "@t3tools/client-runtime/media-reference";
-import type { AssetResource, EnvironmentId, SOURCE_CONTROL_MEDIA_ASSET } from "@t3tools/contracts";
+import type {
+  AssetResource,
+  EnvironmentId,
+  ScopedThreadRef,
+  SOURCE_CONTROL_MEDIA_ASSET,
+} from "@t3tools/contracts";
 import { msg, useGT, useMessages } from "gt-react";
 import { TriangleAlertIcon } from "lucide-react";
 import {
@@ -372,10 +377,14 @@ export function assetMediaActionsSource(input: {
   readonly downloadable?: boolean | undefined;
   /** The file may not exist yet: keep only actions that do not read it. */
   readonly pending?: boolean | undefined;
+  /** Where a local host file opens, as the Diff panel's images do */
+  readonly threadRef?: ScopedThreadRef | undefined;
 }): MediaActionSource {
-  const { environmentId, resource } = input;
+  const { environmentId, resource, threadRef } = input;
   const path =
-    resource._tag === "media-file" || resource._tag === "draft-workspace-file"
+    resource._tag === "media-file" ||
+    resource._tag === "draft-workspace-file" ||
+    (resource._tag === "host-file" && resource.host === "local")
       ? resource.path
       : resource._tag === "workspace-file" && input.workspaceRoot
         ? `${input.workspaceRoot.replace(/[\\/]+$/, "")}/${resource.path}`
@@ -399,6 +408,12 @@ export function assetMediaActionsSource(input: {
     (resource._tag === "media-file" || resource._tag === "workspace-file")
       ? {
           onOpenFile: () => openFile({ environmentId, threadId: resource.threadId }, relativePath),
+        }
+      : {}),
+    ...(relativePath && !input.pending && resource._tag === "host-file" && threadRef
+      ? {
+          onOpenFile: () =>
+            openFile(threadRef, { ref: { host: resource.host, path: resource.path } }),
         }
       : {}),
   };
@@ -425,6 +440,7 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
   readonly fallbackSrc?: string | undefined;
   readonly workspaceRoot?: string | undefined;
   readonly workspaceMutationId?: string | null | undefined;
+  readonly threadRef?: ScopedThreadRef | undefined;
   readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
 }) {
   const gt = useGT();
@@ -480,6 +496,7 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
     originalUrl: props.originalUrl,
     downloadable: fallbackSrc === undefined,
     pending: props.pending,
+    threadRef: props.threadRef,
   });
 
   if (props.kind === "video") {
