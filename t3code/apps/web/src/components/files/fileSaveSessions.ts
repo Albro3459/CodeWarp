@@ -3,6 +3,7 @@ import {
   type EnvironmentId,
   type FileRef,
   fileRefLabel,
+  FilesError,
   type FilesWriteResult,
 } from "@t3tools/contracts";
 import { fileRefKey } from "@t3tools/client-runtime/state/files";
@@ -76,7 +77,8 @@ export interface FileSaveSessionDeps {
 }
 
 interface FileSaveSession {
-  readonly target: FileSaveTarget;
+  /** The latest surface's target, whose host label a failure shows */
+  target: FileSaveTarget;
   readonly coordinator: FileSaveCoordinator;
   readonly unsubscribeWritable: () => void;
   leases: number;
@@ -120,7 +122,7 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
       // One visible error per file: a draft that keeps failing while the user types does not stack errors.
       onFailed: (result) => {
         if (visibleFailures.has(key)) return;
-        const dismiss = deps.reportFailure(target, result, () => {
+        const dismiss = deps.reportFailure(session.target, result, () => {
           if (visibleFailures.get(key) === dismiss) visibleFailures.delete(key);
         });
         visibleFailures.set(key, dismiss);
@@ -151,6 +153,7 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
   const acquire = (target: FileSaveTarget): (() => void) => {
     const key = fileSaveKey(target);
     const existing = sessions.get(key);
+    if (existing && target.hostLabel !== undefined) existing.target = target;
     const session = existing ?? create(key, target);
     sessions.set(key, session);
     session.leases += 1;
@@ -258,7 +261,11 @@ const persist = async (target: FileSaveTarget, contents: string) => {
   const shown = appAtomRegistry.get(errorAtom);
   // Each save would find the same change until the user picks a way out of the conflict
   if (shown?.reason === "conflict") {
-    return AsyncResult.failure<FilesWriteResult, FileSaveError>(Cause.fail(shown));
+    return AsyncResult.failure<FilesWriteResult, FilesError>(
+      Cause.fail(
+        new FilesError({ reason: "conflict", current: shown.current, version: shown.version }),
+      ),
+    );
   }
   const edit = edits.get(key);
   const version = edit?.version ?? getFileData(target.environmentId, target.ref)?.version ?? "";
