@@ -2,10 +2,14 @@ import {
   AuthFilesystemWriteScope,
   type EnvironmentId,
   type FileRef,
+  fileRefLabel,
   type FilesWriteResult,
 } from "@t3tools/contracts";
 import { fileRefKey } from "@t3tools/client-runtime/state/files";
-import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
+import {
+  type AtomCommandResult,
+  isAtomCommandInterrupted,
+} from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-react";
@@ -29,6 +33,7 @@ import {
   unsavedFileOverlays,
   writeFile,
 } from "./fileData";
+import { cachedFileHostLabel } from "./fileHosts";
 import { FileSaveCoordinator } from "./fileSaveCoordinator";
 import {
   type FileEdit,
@@ -303,11 +308,17 @@ const fileSaveSessions = createFileSaveSessions({
       queueMicrotask(onDismissed);
       return () => {};
     }
+    const file = fileRefLabel(
+      target.ref,
+      cachedFileHostLabel(target.environmentId, target.ref.host),
+    );
     const toastId = toastManager.add({
       type: "error",
       title: m(msg("Could not save file")),
       description:
-        error.reason === "conflict" ? target.ref.path : `${target.ref.path}: ${error.message}`,
+        error.reason === "conflict"
+          ? `${file}: ${m(msg("Not saved: this file changed since you started editing."))}`
+          : `${file}: ${isAtomCommandInterrupted(result) ? m(msg("Please try again.")) : error.message}`,
       onRemove: onDismissed,
     });
     return () => toastManager.close(toastId);

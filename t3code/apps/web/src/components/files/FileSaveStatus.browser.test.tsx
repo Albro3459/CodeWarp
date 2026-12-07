@@ -37,9 +37,11 @@ vi.mock(import("~/state/files"), async () => {
     }),
   );
   const optimistic = Atom.family((_key: string) => Atom.make(null));
+  const hosts = Atom.make(Result.initial());
   return {
     filesEnvironment: {
       read: () => read,
+      hosts: () => hosts,
       optimisticFile: (environmentId: string, ref: { host: string; path: string }) =>
         optimistic(`${environmentId}:${ref.host}:${ref.path}`),
       write: {},

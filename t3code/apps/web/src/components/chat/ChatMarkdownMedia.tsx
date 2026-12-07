@@ -412,8 +412,7 @@ export function assetMediaActionsSource(input: {
       : {}),
     ...(relativePath && !input.pending && resource._tag === "host-file" && threadRef
       ? {
-          onOpenFile: () =>
-            openFile(threadRef, { ref: { host: resource.host, path: resource.path } }),
+          onOpenFile: () => openFile(threadRef, resource.path),
         }
       : {}),
   };

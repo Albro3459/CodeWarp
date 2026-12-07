@@ -84,10 +84,10 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   nativeDragEnabled = true,
 }: MarkdownFileLinkProps) {
   const gt = useGT();
-  const nativeDrag = useNativeFileDrag(nativeDragEnabled ? environmentId : null, resolveDragPath);
   // An SSH link's path is on its host, which this machine's metadata can't describe
-  const isDirectory =
-    useFileMetadata(nativeDragEnabled ? environmentId : null, iconPath)?.kind === "directory";
+  const localEnvironmentId = nativeDragEnabled ? environmentId : null;
+  const nativeDrag = useNativeFileDrag(localEnvironmentId, resolveDragPath);
+  const isDirectory = useFileMetadata(localEnvironmentId, iconPath)?.kind === "directory";
   const handleOpenInEditor = () => {
     if (!onOpen) {
       return;
@@ -348,7 +348,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   const chipKind = documentChipKindForFileName(iconPath) ?? "mention";
 
   const tooltipContent = (
-    <WorkspaceEntryTooltip path={iconPath} label={targetPath} environmentId={environmentId} />
+    <WorkspaceEntryTooltip path={iconPath} label={targetPath} environmentId={localEnvironmentId} />
   );
   const sharedTooltip = useSharedTooltip({
     render: () => tooltipContent,
@@ -385,10 +385,12 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
     >
       <FileTagChipContent
         icon={
-          isAppBundle ? <AppBundleIcon environmentId={environmentId} path={iconPath} /> : undefined
+          isAppBundle ? (
+            <AppBundleIcon environmentId={localEnvironmentId} path={iconPath} />
+          ) : undefined
         }
         path={iconPath}
-        environmentId={environmentId}
+        environmentId={localEnvironmentId}
         label={label}
         theme={theme}
       />
@@ -409,10 +411,12 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
     >
       <FileTagChipContent
         icon={
-          isAppBundle ? <AppBundleIcon environmentId={environmentId} path={iconPath} /> : undefined
+          isAppBundle ? (
+            <AppBundleIcon environmentId={localEnvironmentId} path={iconPath} />
+          ) : undefined
         }
         path={iconPath}
-        environmentId={environmentId}
+        environmentId={localEnvironmentId}
         label={label}
         theme={theme}
       />
