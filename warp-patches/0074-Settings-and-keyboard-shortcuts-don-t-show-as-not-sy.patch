@@ -5,8 +5,6 @@ Subject: [PATCH 74/74] Settings and keyboard shortcuts don't show as not
  synced in embedded builds
 
 Embedded builds showed "This setting is not synced to your other devices" on every setting Warp never syncs to its cloud and on Tab key behavior, and "Keyboard shortcuts are not synced to the cloud" on the keyboard shortcuts page. The host syncs every setting and keybinding to the user's other machines, so the icon no longer shows in embedded builds. Desktop builds are unchanged.
-
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  app/src/settings_view/features_page.rs | 5 ++++-
  app/src/settings_view/keybindings.rs   | 4 +++-
