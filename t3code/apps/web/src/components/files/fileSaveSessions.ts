@@ -316,13 +316,16 @@ const fileSaveSessions = createFileSaveSessions({
       return () => {};
     }
     const file = fileRefLabel(target.ref, target.hostLabel);
+    const reason =
+      error.reason === "conflict"
+        ? m(msg("Not saved: this file changed since you started editing."))
+        : error.message;
+    const { path } = target.ref;
     const toastId = toastManager.add({
       type: "error",
       title: m(msg("Could not save file")),
-      description:
-        error.reason === "conflict"
-          ? `${file}: ${m(msg("Not saved: this file changed since you started editing."))}`
-          : `${file}: ${error.message}`,
+      // Most server errors name the file by its path alone, so the host's label goes there
+      description: reason.includes(path) ? reason.replace(path, () => file) : `${file}: ${reason}`,
       onRemove: onDismissed,
     });
     return () => toastManager.close(toastId);
