@@ -12490,10 +12490,10 @@
   "94e68b57b9d38925": "Conexão somente leitura. As edições não salvas são mantidas até o acesso de gravação voltar.",
   "fb466baa387b23b0": "Caminho tentado",
   "a184f13a49a40c35": "Não salvo: este arquivo mudou desde que você começou a editar.",
-  "77342699aab938a2": "Discard my edits",
-  "2dd9b890b1ebbec5": "Save mine over it",
+  "77342699aab938a2": "Descartar minhas alterações",
+  "2dd9b890b1ebbec5": "Sobrescrever com a minha",
   "9bf975de39361990": [
-    "Not saved: ",
+    "Não salvo: ",
     {
       "i": 1,
       "v": "v"
@@ -12642,7 +12642,7 @@
   "fda47ce4ee2554b7": ["A sessão SSH com ", ["label"], " foi encerrada."],
   "d51eed2d28f0f060": "Não salvo: este arquivo mudou desde que você começou a editar.",
   "74b9c2f02ca76be2": "Esta conexão não pode salvar este arquivo.",
-  "5a9096d8a4f56f64": "Couldn't reach the server.",
+  "5a9096d8a4f56f64": "Não foi possível acessar o servidor.",
   "ae5369a4ed8ad286": "Carregando o arquivo",
   "fe4c59f560723bf3": "Edições mantidas no caminho anterior",
   "b94de90f3829b047": "A nova pasta da conversa já tem edições não salvas nos mesmos arquivos, então suas abas permanecem no caminho anterior com suas edições.",

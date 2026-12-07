@@ -13537,10 +13537,10 @@
   "94e68b57b9d38925": "Połączenie tylko do odczytu. Niezapisane edycje są przechowywane do czasu powrotu dostępu do zapisu.",
   "fb466baa387b23b0": "Próbowana ścieżka",
   "a184f13a49a40c35": "Nie zapisano: plik zmienił się od rozpoczęcia edycji.",
-  "77342699aab938a2": "Discard my edits",
-  "2dd9b890b1ebbec5": "Save mine over it",
+  "77342699aab938a2": "Odrzuć moje zmiany",
+  "2dd9b890b1ebbec5": "Nadpisz moją wersją",
   "9bf975de39361990": [
-    "Not saved: ",
+    "Nie zapisano: ",
     {
       "i": 1,
       "v": "v"
@@ -13701,7 +13701,7 @@
   "fda47ce4ee2554b7": ["Sesja SSH z ", ["label"], " została zakończona."],
   "d51eed2d28f0f060": "Nie zapisano: plik zmienił się od rozpoczęcia edycji.",
   "74b9c2f02ca76be2": "To połączenie nie może zapisać tego pliku.",
-  "5a9096d8a4f56f64": "Couldn't reach the server.",
+  "5a9096d8a4f56f64": "Nie udało się połączyć z serwerem.",
   "ae5369a4ed8ad286": "Wczytywanie pliku",
   "fe4c59f560723bf3": "Zmiany zachowane w starej ścieżce",
   "b94de90f3829b047": "Nowy folder wątku ma już niezapisane zmiany w tych samych plikach, więc ich karty pozostają w starej ścieżce razem z Twoimi.",

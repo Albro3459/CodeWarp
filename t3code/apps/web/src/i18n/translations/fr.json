@@ -12527,11 +12527,11 @@
   "fa1583b41113bf2e": "Vérification de l’accès aux fichiers...",
   "94e68b57b9d38925": "Connexion en lecture seule. Les modifications non enregistrées sont conservées jusqu’au retour de l’accès en écriture.",
   "fb466baa387b23b0": "Chemin essayé",
-  "a184f13a49a40c35": "Non enregistré : ce fichier a changé depuis le début de votre modification.",
-  "77342699aab938a2": "Discard my edits",
-  "2dd9b890b1ebbec5": "Save mine over it",
+  "a184f13a49a40c35": "Non enregistré : ce fichier a changé depuis que vous avez commencé à le modifier.",
+  "77342699aab938a2": "Abandonner mes modifications",
+  "2dd9b890b1ebbec5": "Écraser avec ma version",
   "9bf975de39361990": [
-    "Not saved: ",
+    "Non enregistré : ",
     {
       "i": 1,
       "v": "v"
@@ -12678,9 +12678,9 @@
   "41641060bcd240e1": ["La recherche est limitée à ", ["count"], " caractères."],
   "f3f55326db9278ac": "La session SSH vers cet hôte est terminée.",
   "fda47ce4ee2554b7": ["La session SSH vers ", ["label"], " est terminée."],
-  "d51eed2d28f0f060": "Non enregistré : ce fichier a changé depuis le début de votre modification.",
+  "d51eed2d28f0f060": "Non enregistré : ce fichier a changé depuis que vous avez commencé à le modifier.",
   "74b9c2f02ca76be2": "Cette connexion ne peut pas enregistrer ce fichier.",
-  "5a9096d8a4f56f64": "Couldn't reach the server.",
+  "5a9096d8a4f56f64": "Impossible de joindre le serveur.",
   "ae5369a4ed8ad286": "Chargement du fichier",
   "fe4c59f560723bf3": "Modifications conservées à l’ancien chemin",
   "b94de90f3829b047": "Le nouveau dossier du fil contient déjà des modifications non enregistrées des mêmes fichiers. Leurs onglets restent donc à l’ancien chemin avec vos modifications.",

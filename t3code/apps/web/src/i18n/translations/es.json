@@ -12448,10 +12448,10 @@
   "94e68b57b9d38925": "Conexión de solo lectura. Las ediciones sin guardar se conservan hasta que vuelva el acceso de escritura.",
   "fb466baa387b23b0": "Ruta intentada",
   "a184f13a49a40c35": "No se guardó: este archivo cambió desde que empezaste a editarlo.",
-  "77342699aab938a2": "Discard my edits",
-  "2dd9b890b1ebbec5": "Save mine over it",
+  "77342699aab938a2": "Descartar mis cambios",
+  "2dd9b890b1ebbec5": "Sobrescribir con la mía",
   "9bf975de39361990": [
-    "Not saved: ",
+    "No se guardó: ",
     {
       "i": 1,
       "v": "v"
@@ -12600,7 +12600,7 @@
   "fda47ce4ee2554b7": ["La sesión SSH con ", ["label"], " ha finalizado."],
   "d51eed2d28f0f060": "No se guardó: este archivo cambió desde que empezaste a editarlo.",
   "74b9c2f02ca76be2": "Esta conexión no puede guardar este archivo.",
-  "5a9096d8a4f56f64": "Couldn't reach the server.",
+  "5a9096d8a4f56f64": "No se pudo acceder al servidor.",
   "ae5369a4ed8ad286": "Cargando el archivo",
   "fe4c59f560723bf3": "Se conservaron los cambios en la ruta anterior",
   "b94de90f3829b047": "La nueva carpeta del hilo ya tiene cambios sin guardar en los mismos archivos, por lo que sus pestañas permanecen en la ruta anterior con tus cambios.",

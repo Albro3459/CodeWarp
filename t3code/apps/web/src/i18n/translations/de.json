@@ -12583,10 +12583,10 @@
   "94e68b57b9d38925": "Schreibgeschützte Verbindung. Nicht gespeicherte Änderungen bleiben erhalten, bis Schreibzugriff zurückkehrt.",
   "fb466baa387b23b0": "Versuchter Pfad",
   "a184f13a49a40c35": "Nicht gespeichert: Diese Datei wurde geändert, seit du mit dem Bearbeiten begonnen hast.",
-  "77342699aab938a2": "Discard my edits",
-  "2dd9b890b1ebbec5": "Save mine over it",
+  "77342699aab938a2": "Meine Änderungen verwerfen",
+  "2dd9b890b1ebbec5": "Mit meiner Version überschreiben",
   "9bf975de39361990": [
-    "Not saved: ",
+    "Nicht gespeichert: ",
     {
       "i": 1,
       "v": "v"
@@ -12735,7 +12735,7 @@
   "fda47ce4ee2554b7": ["Die SSH-Sitzung mit ", ["label"], " wurde beendet."],
   "d51eed2d28f0f060": "Nicht gespeichert: Diese Datei wurde geändert, seit du mit dem Bearbeiten begonnen hast.",
   "74b9c2f02ca76be2": "Diese Verbindung kann diese Datei nicht speichern.",
-  "5a9096d8a4f56f64": "Couldn't reach the server.",
+  "5a9096d8a4f56f64": "Der Server ist nicht erreichbar.",
   "ae5369a4ed8ad286": "Datei wird geladen",
   "fe4c59f560723bf3": "Änderungen am alten Pfad behalten",
   "b94de90f3829b047": "Im neuen Ordner des Threads gibt es bereits ungespeicherte Änderungen an denselben Dateien. Ihre Tabs bleiben deshalb mit deinen Änderungen am alten Pfad.",
