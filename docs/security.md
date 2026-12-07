@@ -6,7 +6,7 @@ CodeWarp keeps T3 Code's trust model, in [`t3code/SECURITY.md`](../t3code/SECURI
 - **Your own network.** `--lan` serves plain HTTP to your LAN, Tailscale or other VPN. That's your call, the same as in T3: anyone who can watch that traffic can take a session, so use it on networks you trust.
 - **Through a tunnel.** Cloudflare Tunnel with Cloudflare Access in front, locked to your own login, adds a sign-in before anyone reaches T3's pairing.
 
-Everything below is about keeping Warp and the file panel inside that model. Line numbers are for T3 Code v0.1.13.
+Everything below is about keeping Warp and the file panel inside that model. Line numbers are for T3 Code v0.1.14.
 
 ## Warp's routes
 
@@ -19,7 +19,7 @@ Everything below is about keeping Warp and the file panel inside that model. Lin
     - The browser hides a subresource's response, and Warp's JSON and host page responses send `nosniff`, so they never run as a script or style.
     - A navigation only shows the user their own data. The host page replaces any `#pty_url=` hash with its own (`panelwarp/media/t3-host.html:97`), sends `cross-origin-opener-policy: same-origin` and can't be framed (`frame-ancestors 'self'`, `WarpHttp.ts:54`).
     - Opening the host page starts Warp, and Warp starts a shell, so a site that sends you to `/api/warp/` opens a terminal tab. It can't type into it or read it. Otherwise no Warp GET changes state beyond pruning old layouts and block files older than 30 days (`WarpBlocks.ts:130`).
-  - A page can't add `X-Forwarded-Host` either. Custom headers need a CORS preflight, and T3's CORS answer allows no credentials outside dev (`t3code/apps/server/src/http.ts:428-446`). This holds only while nothing in front of T3 answers preflights with credentials. Cloudflare Access can answer them itself when CORS is set up on its app, and CodeLaunch's Access setup leaves CORS off (`CodeLaunch/SETUP.md:531`). Keep it off.
+  - A page can't add `X-Forwarded-Host` either. Custom headers need a CORS preflight, and T3's CORS answer allows no credentials outside dev (`t3code/apps/server/src/http.ts:458-476`). This holds only while nothing in front of T3 answers preflights with credentials. Cloudflare Access can answer them itself when CORS is set up on its app, and CodeLaunch's Access setup leaves CORS off (`CodeLaunch/SETUP.md:531`). Keep it off.
   - `WarpOrigin.test.ts` and the bench's "another origin cannot use the session cookie" check cover every route and socket.
 - **Optional hardening:**
   - The PTY proxy forwards every param except `token`, `wsTicket` and `dpop` (`WarpHttp.ts:19`). An allow-list would be tighter.
