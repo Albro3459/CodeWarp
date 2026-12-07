@@ -77,7 +77,7 @@ export interface FileSaveSessionDeps {
 }
 
 interface FileSaveSession {
-  /** The latest surface's target, whose host label a failure shows */
+  /** The target a failure shows: the first surface's, or a later one's that has a host label */
   target: FileSaveTarget;
   readonly coordinator: FileSaveCoordinator;
   readonly unsubscribeWritable: () => void;
