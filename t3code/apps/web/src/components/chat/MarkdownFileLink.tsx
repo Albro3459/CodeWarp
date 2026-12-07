@@ -85,7 +85,9 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
 }: MarkdownFileLinkProps) {
   const gt = useGT();
   const nativeDrag = useNativeFileDrag(nativeDragEnabled ? environmentId : null, resolveDragPath);
-  const isDirectory = useFileMetadata(environmentId, iconPath)?.kind === "directory";
+  // An SSH link's path is on its host, which this machine's metadata can't describe
+  const isDirectory =
+    useFileMetadata(nativeDragEnabled ? environmentId : null, iconPath)?.kind === "directory";
   const handleOpenInEditor = () => {
     if (!onOpen) {
       return;
