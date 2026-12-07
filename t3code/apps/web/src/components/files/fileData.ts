@@ -18,14 +18,14 @@ import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useEffect, useEffectEvent } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { filesEnvironment } from "~/state/files";
 import { useFilesystemReadAccess } from "~/state/filesystem";
 import { useEnvironmentQuery } from "~/state/query";
 import { useDebouncedValue } from "~/state/queries";
-import { revisionedQuery } from "~/state/revisionedQuery";
+import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 
 import { joinFilePath } from "./filePath";
 
@@ -350,10 +350,29 @@ export function useFileContentSearch(
       : null,
     m,
   );
+  // A longer query keeps showing the last matches for the same folder and options until it answers.
+  const sourceKey = JSON.stringify([
+    environmentId,
+    root.host,
+    root.path,
+    options.caseSensitive,
+    options.wholeWord,
+    options.useRegex,
+  ]);
+  const [settled, setSettled] = useState<{
+    readonly sourceKey: string;
+    readonly data: NonNullable<typeof result.data>;
+  } | null>(null);
+  if (result.data !== null && settled?.data !== result.data) {
+    setSettled({ sourceKey, data: result.data });
+  }
+  const shownData =
+    result.data ??
+    (result.isPending && !result.error && settled?.sourceKey === sourceKey ? settled.data : null);
   return {
     canReadFiles,
     isCheckingAccess,
-    matches: result.data?.matches ?? [],
+    matches: shownData?.matches ?? [],
     error: isCheckingAccess
       ? null
       : !canReadFiles
@@ -369,8 +388,8 @@ export function useFileContentSearch(
       isCheckingAccess ||
       (canReadFiles && hasQuery && !queryTooLong && (query !== debouncedQuery || result.isPending)),
     hasQuery,
-    truncated: result.data?.truncated ?? false,
-    invalidRegex: options.useRegex && result.data?.regexFallbackError !== undefined,
+    truncated: shownData?.truncated ?? false,
+    invalidRegex: options.useRegex && shownData?.regexFallbackError !== undefined,
   };
 }
 

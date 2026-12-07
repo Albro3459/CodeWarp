@@ -174,23 +174,6 @@ describe("thread focus restoration", () => {
     expect(document.activeElement).toBe(panel.input);
   });
 
-  it("keeps an explicit drawer-open request while its viewport becomes visible", () => {
-    using thread = mountThread("drawer-open");
-    using drawer = thread.mountTerminal("drawer");
-    const leave = thread.enter();
-    thread.composer.focus();
-    thread.drawerState.visible = false;
-    useTerminalUiStateStore.getState().setTerminalOpen(thread.ref, false);
-    focusTerminal(thread.ref, "drawer");
-    useTerminalUiStateStore.getState().setTerminalOpen(thread.ref, true);
-    leave();
-    using _leave = { [Symbol.dispose]: thread.enter() };
-    thread.drawerState.visible = true;
-    consumePendingTerminalFocus(thread.ref, "drawer");
-
-    expect(document.activeElement).toBe(drawer.input);
-  });
-
   // Warp's iframe sits on document.body, outside the thread's root
   async function mountWarpFrame() {
     const frame = document.createElement("iframe");

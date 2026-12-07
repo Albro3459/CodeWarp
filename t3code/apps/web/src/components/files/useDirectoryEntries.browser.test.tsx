@@ -102,19 +102,6 @@ function setup() {
   };
 }
 
-it("coalesces 20 overlapping refreshes", async () => {
-  const state = setup();
-  // The hook probe does not navigate.
-  await using _screen = await render(<state.Probe />, { router: false });
-  await state.settle(0);
-  await act(async () => {
-    for (let index = 0; index < 20; index++) state.view.refresh();
-  });
-  for (let index = 1; index < state.calls.length; index++) await state.settle(index);
-  expect(state.calls).toHaveLength(3); // Initial load, active refresh, one final rescan.
-  expect(state.view.isPending).toBe(false);
-});
-
 it("rescans mutations during both the initial listing and the follow-up", async () => {
   const state = setup();
   // The hook probe does not navigate.

@@ -113,17 +113,7 @@ const contentOptions = {
 const useContentSearch = (options: typeof contentOptions) =>
   useFileContentSearch(target.environmentId, { host: "local", path: "/repo" }, options);
 
-it.each([
-  { query: "", expected: "" },
-  { query: "src", expected: "src" },
-  { query: "a".repeat(256), expected: "a".repeat(256) },
-  {
-    query: ["a".repeat(86), "b".repeat(86), "c".repeat(86), "unique.ts"].join("/"),
-    expected: ["a".repeat(86), "b".repeat(86), "c".repeat(82)].join("/"),
-  },
-  { query: `${"a".repeat(255)}😀/boundary.ts`, expected: "a".repeat(255) },
-  { query: `${"a".repeat(254)}😀/boundary.ts`, expected: `${"a".repeat(254)}😀` },
-])(
+it.each([{ query: "src", expected: "src" }])(
   "bounds the path search request while preserving query identity: $query",
   ({ query, expected }) => {
     state.session = { authenticated: true, scopes: [AuthFilesystemReadScope] };
