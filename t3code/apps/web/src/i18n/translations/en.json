@@ -12402,6 +12402,7 @@
   "41641060bcd240e1": ["Search is limited to ", ["count"], " characters."],
   "f3f55326db9278ac": "The SSH session to this host ended.",
   "fda47ce4ee2554b7": ["The SSH session to ", ["label"], " ended."],
+  "d51eed2d28f0f060": "Not saved: this file changed since you started editing.",
   "74b9c2f02ca76be2": "This connection can't save this file.",
   "5a9096d8a4f56f64": "Couldn't reach the server.",
   "ae5369a4ed8ad286": "Loading file",

@@ -12398,7 +12398,7 @@
   "fa1583b41113bf2e": "Kontrollerar filåtkomst...",
   "94e68b57b9d38925": "Skrivskyddad anslutning. Osparade ändringar behålls tills skrivåtkomsten är tillbaka.",
   "fb466baa387b23b0": "Försökt sökväg",
-  "a184f13a49a40c35": "Not saved: this file changed since you started editing.",
+  "a184f13a49a40c35": "Inte sparad: filen har ändrats sedan du började redigera.",
   "77342699aab938a2": "Discard my edits",
   "2dd9b890b1ebbec5": "Save mine over it",
   "9bf975de39361990": [
@@ -12549,6 +12549,7 @@
   "41641060bcd240e1": ["Sökningen är begränsad till ", ["count"], " tecken."],
   "f3f55326db9278ac": "SSH-sessionen till den här värden har avslutats.",
   "fda47ce4ee2554b7": ["SSH-sessionen till ", ["label"], " har avslutats."],
+  "d51eed2d28f0f060": "Inte sparad: filen har ändrats sedan du började redigera.",
   "74b9c2f02ca76be2": "Den här anslutningen kan inte spara filen.",
   "5a9096d8a4f56f64": "Couldn't reach the server.",
   "ae5369a4ed8ad286": "Läser in fil",

@@ -12582,7 +12582,7 @@
   "fa1583b41113bf2e": "Dateizugriff wird geprüft...",
   "94e68b57b9d38925": "Schreibgeschützte Verbindung. Nicht gespeicherte Änderungen bleiben erhalten, bis Schreibzugriff zurückkehrt.",
   "fb466baa387b23b0": "Versuchter Pfad",
-  "a184f13a49a40c35": "Not saved: this file changed since you started editing.",
+  "a184f13a49a40c35": "Nicht gespeichert: Diese Datei wurde geändert, seit du mit dem Bearbeiten begonnen hast.",
   "77342699aab938a2": "Discard my edits",
   "2dd9b890b1ebbec5": "Save mine over it",
   "9bf975de39361990": [
@@ -12733,6 +12733,7 @@
   "41641060bcd240e1": ["Die Suche ist auf ", ["count"], " Zeichen begrenzt."],
   "f3f55326db9278ac": "Die SSH-Sitzung mit diesem Host wurde beendet.",
   "fda47ce4ee2554b7": ["Die SSH-Sitzung mit ", ["label"], " wurde beendet."],
+  "d51eed2d28f0f060": "Nicht gespeichert: Diese Datei wurde geändert, seit du mit dem Bearbeiten begonnen hast.",
   "74b9c2f02ca76be2": "Diese Verbindung kann diese Datei nicht speichern.",
   "5a9096d8a4f56f64": "Couldn't reach the server.",
   "ae5369a4ed8ad286": "Datei wird geladen",

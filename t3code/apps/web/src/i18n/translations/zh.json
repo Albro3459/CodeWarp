@@ -11409,7 +11409,7 @@
   "fa1583b41113bf2e": "正在检查文件访问权限…",
   "94e68b57b9d38925": "只读连接。未保存的编辑会保留，直到恢复写入权限。",
   "fb466baa387b23b0": "尝试的路径",
-  "a184f13a49a40c35": "Not saved: this file changed since you started editing.",
+  "a184f13a49a40c35": "未保存：开始编辑后此文件已发生变化。",
   "77342699aab938a2": "Discard my edits",
   "2dd9b890b1ebbec5": "Save mine over it",
   "9bf975de39361990": [
@@ -11554,6 +11554,7 @@
   "41641060bcd240e1": ["搜索最多 ", ["count"], " 个字符。"],
   "f3f55326db9278ac": "与此主机的 SSH 会话已结束。",
   "fda47ce4ee2554b7": ["与 ", ["label"], " 的 SSH 会话已结束。"],
+  "d51eed2d28f0f060": "未保存：开始编辑后此文件已发生变化。",
   "74b9c2f02ca76be2": "此连接无法保存此文件。",
   "5a9096d8a4f56f64": "Couldn't reach the server.",
   "ae5369a4ed8ad286": "正在加载文件",

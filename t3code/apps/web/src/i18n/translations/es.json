@@ -12447,7 +12447,7 @@
   "fa1583b41113bf2e": "Comprobando el acceso a los archivos...",
   "94e68b57b9d38925": "Conexión de solo lectura. Las ediciones sin guardar se conservan hasta que vuelva el acceso de escritura.",
   "fb466baa387b23b0": "Ruta intentada",
-  "a184f13a49a40c35": "Not saved: this file changed since you started editing.",
+  "a184f13a49a40c35": "No se guardó: este archivo cambió desde que empezaste a editarlo.",
   "77342699aab938a2": "Discard my edits",
   "2dd9b890b1ebbec5": "Save mine over it",
   "9bf975de39361990": [
@@ -12598,6 +12598,7 @@
   "41641060bcd240e1": ["La búsqueda está limitada a ", ["count"], " caracteres."],
   "f3f55326db9278ac": "La sesión SSH con este host ha finalizado.",
   "fda47ce4ee2554b7": ["La sesión SSH con ", ["label"], " ha finalizado."],
+  "d51eed2d28f0f060": "No se guardó: este archivo cambió desde que empezaste a editarlo.",
   "74b9c2f02ca76be2": "Esta conexión no puede guardar este archivo.",
   "5a9096d8a4f56f64": "Couldn't reach the server.",
   "ae5369a4ed8ad286": "Cargando el archivo",
