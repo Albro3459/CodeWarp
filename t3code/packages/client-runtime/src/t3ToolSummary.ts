@@ -2604,16 +2604,22 @@ export function summarizeT3ToolCalls(
       const count = selected.length;
       label = done
         ? resolve(
-            msg(
-              "{count, plural, one {Listed SSH sessions {count} time} other {Listed SSH sessions {count} times}}",
+            msg`${plural(
               { count },
-            ),
+              {
+                one: part`Listed SSH sessions ${{ count }} time`,
+                other: part`Listed SSH sessions ${{ count }} times`,
+              },
+            )}`,
           )
         : resolve(
-            msg(
-              "{count, plural, one {Tried to list SSH sessions {count} time} other {Tried to list SSH sessions {count} times}}",
+            msg`${plural(
               { count },
-            ),
+              {
+                one: part`Tried to list SSH sessions ${{ count }} time`,
+                other: part`Tried to list SSH sessions ${{ count }} times`,
+              },
+            )}`,
           );
       break;
     }
@@ -2621,16 +2627,22 @@ export function summarizeT3ToolCalls(
       const count = selected.length;
       label = done
         ? resolve(
-            msg(
-              "{count, plural, one {Listed {count} folder over SSH} other {Listed {count} folders over SSH}}",
+            msg`${plural(
               { count },
-            ),
+              {
+                one: part`Listed ${{ count }} folder over SSH`,
+                other: part`Listed ${{ count }} folders over SSH`,
+              },
+            )}`,
           )
         : resolve(
-            msg(
-              "{count, plural, one {Tried to list {count} folder over SSH} other {Tried to list {count} folders over SSH}}",
+            msg`${plural(
               { count },
-            ),
+              {
+                one: part`Tried to list ${{ count }} folder over SSH`,
+                other: part`Tried to list ${{ count }} folders over SSH`,
+              },
+            )}`,
           );
       break;
     }
@@ -2638,16 +2650,22 @@ export function summarizeT3ToolCalls(
       const count = selected.length;
       label = done
         ? resolve(
-            msg(
-              "{count, plural, one {Read {count} file over SSH} other {Read {count} files over SSH}}",
+            msg`${plural(
               { count },
-            ),
+              {
+                one: part`Read ${{ count }} file over SSH`,
+                other: part`Read ${{ count }} files over SSH`,
+              },
+            )}`,
           )
         : resolve(
-            msg(
-              "{count, plural, one {Tried to read {count} file over SSH} other {Tried to read {count} files over SSH}}",
+            msg`${plural(
               { count },
-            ),
+              {
+                one: part`Tried to read ${{ count }} file over SSH`,
+                other: part`Tried to read ${{ count }} files over SSH`,
+              },
+            )}`,
           );
       break;
     }
@@ -2655,16 +2673,22 @@ export function summarizeT3ToolCalls(
       const count = selected.length;
       label = done
         ? resolve(
-            msg(
-              "{count, plural, one {Searched files over SSH {count} time} other {Searched files over SSH {count} times}}",
+            msg`${plural(
               { count },
-            ),
+              {
+                one: part`Searched files over SSH ${{ count }} time`,
+                other: part`Searched files over SSH ${{ count }} times`,
+              },
+            )}`,
           )
         : resolve(
-            msg(
-              "{count, plural, one {Tried to search files over SSH {count} time} other {Tried to search files over SSH {count} times}}",
+            msg`${plural(
               { count },
-            ),
+              {
+                one: part`Tried to search files over SSH ${{ count }} time`,
+                other: part`Tried to search files over SSH ${{ count }} times`,
+              },
+            )}`,
           );
       break;
     }
@@ -2672,16 +2696,22 @@ export function summarizeT3ToolCalls(
       const count = selected.length;
       label = done
         ? resolve(
-            msg(
-              "{count, plural, one {Saved {count} file over SSH} other {Saved {count} files over SSH}}",
+            msg`${plural(
               { count },
-            ),
+              {
+                one: part`Saved ${{ count }} file over SSH`,
+                other: part`Saved ${{ count }} files over SSH`,
+              },
+            )}`,
           )
         : resolve(
-            msg(
-              "{count, plural, one {Tried to save {count} file over SSH} other {Tried to save {count} files over SSH}}",
+            msg`${plural(
               { count },
-            ),
+              {
+                one: part`Tried to save ${{ count }} file over SSH`,
+                other: part`Tried to save ${{ count }} files over SSH`,
+              },
+            )}`,
           );
       break;
     }

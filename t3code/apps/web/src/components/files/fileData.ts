@@ -378,11 +378,7 @@ export function useFileContentSearch(
       : !canReadFiles
         ? (fileAccess.error ?? m(msg("This connection cannot search host files.")))
         : queryTooLong
-          ? m(
-              msg("Search is limited to {count} characters.", {
-                count: CONTENT_SEARCH_QUERY_MAX_LENGTH,
-              }),
-            )
+          ? m(msg`Search is limited to ${{ count: CONTENT_SEARCH_QUERY_MAX_LENGTH }} characters.`)
           : result.error,
     isPending:
       isCheckingAccess ||

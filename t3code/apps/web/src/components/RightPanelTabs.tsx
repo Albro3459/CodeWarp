@@ -1471,15 +1471,13 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       items.push({ id: "copy-path", label: gt`Copy path` });
     }
     if (surface.kind === "warp" && props.onReloadWarp) {
-      items.push({ id: "reload-warp", label: gt("Reload Warp") });
+      items.push({ id: "reload-warp", label: gt`Reload Warp` });
     }
     if (surface.kind === "warp" && props.onListWarpLayouts && props.onRestoreWarp) {
       for (const layout of await props.onListWarpLayouts()) {
         items.push({
           id: `restore-warp:${layout.tabId}`,
-          label: gt("Restore Warp tabs from {time}", {
-            time: SAVED_LAYOUT_TIME.format(layout.updatedAt),
-          }),
+          label: gt`Restore Warp tabs from ${{ time: SAVED_LAYOUT_TIME.format(layout.updatedAt) }}`,
         });
       }
     }

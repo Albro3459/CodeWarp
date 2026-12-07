@@ -1719,6 +1719,66 @@
       }
     ]
   ],
+  "aef5df95b3f3c660": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Serveurs MCP vérifiés ", ["count"], " fois"],
+        "other": ["Serveurs MCP vérifiés ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "888e374f90f72c5c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de vérification des serveurs MCP ", ["count"], " fois"],
+        "other": ["Tentative de vérification des serveurs MCP ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "e9b9f9db57cc859f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], " serveur MCP configuré"],
+        "other": ["", ["count"], " serveurs MCP configurés"]
+      }
+    ]
+  ],
+  "f80b4b6d124f8863": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de configuration de ", ["count"], " serveur MCP"],
+        "other": ["Tentative de configuration de ", ["count"], " serveurs MCP"]
+      }
+    ]
+  ],
+  "b4bd920198f2446f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], " serveur MCP retiré"],
+        "other": ["", ["count"], " serveurs MCP retirés"]
+      }
+    ]
+  ],
+  "b9a1b086b2f18ed6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de retrait de ", ["count"], " serveur MCP"],
+        "other": ["Tentative de retrait de ", ["count"], " serveurs MCP"]
+      }
+    ]
+  ],
   "615176df27d7c853": [
     [
       "count",
@@ -2578,6 +2638,106 @@
       }
     ]
   ],
+  "15658ef046ad6823": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sessions SSH listées ", ["count"], " fois"],
+        "other": ["Sessions SSH listées ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "1eea707fb378d222": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de lister les sessions SSH ", ["count"], " fois"],
+        "other": ["Tentative de lister les sessions SSH ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "3148ad4f88816403": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " dossier listé via SSH"],
+        "other": [["count"], " dossiers listés via SSH"]
+      }
+    ]
+  ],
+  "901d322e28877f3b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de lister ", ["count"], " dossier via SSH"],
+        "other": ["Tentative de lister ", ["count"], " dossiers via SSH"]
+      }
+    ]
+  ],
+  "d3bcf7cb61aab830": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fichier lu via SSH"],
+        "other": [["count"], " fichiers lus via SSH"]
+      }
+    ]
+  ],
+  "94f0052747c190f0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de lire ", ["count"], " fichier via SSH"],
+        "other": ["Tentative de lire ", ["count"], " fichiers via SSH"]
+      }
+    ]
+  ],
+  "a81520110d66a395": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Fichiers recherchés via SSH ", ["count"], " fois"],
+        "other": ["Fichiers recherchés via SSH ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "38658b078bf8fbca": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de rechercher des fichiers via SSH ", ["count"], " fois"],
+        "other": ["Tentative de rechercher des fichiers via SSH ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "493cd912d8658822": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fichier enregistré via SSH"],
+        "other": [["count"], " fichiers enregistrés via SSH"]
+      }
+    ]
+  ],
+  "d08da80482547712": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative d’enregistrer ", ["count"], " fichier via SSH"],
+        "other": ["Tentative d’enregistrer ", ["count"], " fichiers via SSH"]
+      }
+    ]
+  ],
   "5887433c45d03e78": "Fil copié",
   "f8dd92a3549f906f": "Échec de la copie du fil",
   "86dc00963b0c0848": "Lien de la PR copié",
@@ -2773,8 +2933,8 @@
     ["connectionId"],
     " ne sont pas disponibles."
   ],
-  "14c3786a3f156c23": [
-    "Cette adresse exécute désormais une autre installation de T3 Code (",
+  "e92d873a5db19919": [
+    "Cette adresse exécute désormais une autre installation de CodeWarp (",
     ["actual"],
     ", et non ",
     ["expected"],
@@ -5339,6 +5499,48 @@
       }
     ]
   ],
+  "51963f5d0bd9ccdf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Serveurs MCP listés",
+        "declined": "Liste des serveurs MCP refusée",
+        "failed": "Impossible de lister les serveurs MCP",
+        "inProgress": "Liste des serveurs MCP en cours",
+        "other": "Liste des serveurs MCP en cours",
+        "stopped": "Liste des serveurs MCP arrêtée"
+      }
+    ]
+  ],
+  "e6cda34a73899236": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Serveur MCP configuré",
+        "declined": "Configuration d'un serveur MCP refusée",
+        "failed": "Impossible de configurer un serveur MCP",
+        "inProgress": "Configuration d'un serveur MCP",
+        "other": "Configuration d'un serveur MCP",
+        "stopped": "Configuration d'un serveur MCP arrêtée"
+      }
+    ]
+  ],
+  "5ab61492f25b40ff": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Serveur MCP retiré",
+        "declined": "Retrait d'un serveur MCP refusé",
+        "failed": "Impossible de retirer un serveur MCP",
+        "inProgress": "Retrait d'un serveur MCP",
+        "other": "Retrait d'un serveur MCP",
+        "stopped": "Retrait d'un serveur MCP arrêté"
+      }
+    ]
+  ],
   "18b653ce619754d2": [
     [
       "status",
@@ -5768,6 +5970,9 @@
   "4dd1e2dd1d52ded5": "Mettre à jour les préférences de l’environnement",
   "ed540e076c53684e": "Lire les thèmes",
   "d2adc348f98c2ee6": "Définir le thème",
+  "97c5edf5963a188d": "Lister les serveurs MCP",
+  "eb9a5eca00ab1289": "Configurer un serveur MCP",
+  "8c543c73a3b7c3f5": "Retirer un serveur MCP",
   "5d0073f8f89c6872": "Lancer un fil de projet",
   "4409a4deca3eda41": "Lister les projets",
   "f9e808763f69d497": "Lire un projet",
@@ -6194,6 +6399,7 @@
   "42ca532c7d78db39": "Impossible de redimensionner la fenêtre d’affichage du navigateur",
   "1559aff73eae2b24": "Impossible de charger les paramètres du navigateur enregistrés.",
   "34c59c18996e6305": "Le navigateur intégré n’est pas disponible dans cet environnement d’exécution.",
+  "9dd5510c25032a03": "Le chemin du fichier n'est pas absolu.",
   "1045cbe6ba1ca0f2": "L’ouverture de liens n’est pas disponible.",
   "d59edc0d2a9000c6": [
     "localhost:",
@@ -6539,6 +6745,7 @@
   "04c97ae61f290b83": "Les discussions annexes sont disponibles après le premier message.",
   "48b6684ebd5e0190": "Disponible une fois le worktree du fil configuré.",
   "f8abce94738017ae": "Échec du compactage du contexte.",
+  "b5c3bd0f05b3cde3": "La discussion n’est pas prête à recevoir une saisie pour le moment.",
   "a4207f6bc2774754": [
     [
       "count",
@@ -6932,7 +7139,7 @@
   "2c7dd1701c1e4878": "Le fournisseur a enregistré le contenu du fichier sans diff.",
   "7af7238975f15a8f": "Chargement du code...",
   "0b9f7b7a24d4faf3": ["Machine, ", ["label"]],
-  "6d1ddb14a32cd331": "Environnement T3 Code",
+  "290a2fd30e7fac51": "Environnement CodeWarp",
   "6f06b922ea9c03e7": "Machine absente de cette app",
   "ad68fc61081a248e": "VM cloud",
   "4d1054ac404cc03d": "Linux/WSL",
@@ -7647,6 +7854,7 @@
   "1764defd1d3b1deb": "Appareil",
   "c3117cc485d775d5": "Regardez un simulateur iOS ou un émulateur Android.",
   "e00d3a5841d2ccdc": "Posez une question annexe pendant que ce fil continue de travailler.",
+  "0d7fc3a780298186": "Run your shell in Warp, in this thread's folder.",
   "39727ba5f67a4a40": ["Fil sur ", ["label"]],
   "f95dc5670367329e": "approbation requise",
   "89d8a5ccb300286d": "réponse requise",
@@ -7660,6 +7868,8 @@
   "7ce4f5a680529296": [["title"], ", ", ["state"]],
   "21eea487049664c8": "Ouvrir dans la vue principale",
   "c8f1a564df775b96": "Renommer",
+  "0a29a00d0ca513d6": "Reload Warp",
+  "272929ade361b2c9": ["Restore Warp tabs from ", ["time"]],
   "59ae8adc37d6edc8": "Dupliquer",
   "0d1065ad89bd06ba": "Fermer les onglets sélectionnés",
   "7e29158b49610cfd": "Fermer les autres",
@@ -9110,7 +9320,6 @@
   "c318521a16601632": "Cet environnement est injoignable pour le moment. Réessaie une fois qu’il est reconnecté.",
   "e08b80d1dd34d864": "Échec du chargement des refs.",
   "ee22957b5fbb641a": "Cette connexion ne peut pas rechercher dans les fichiers de l’hôte.",
-  "41641060bcd240e1": ["La recherche est limitée à ", ["count"], " caractères."],
   "78d84dfb70888176": "La requête à l’environnement a échoué.",
   "aaef714545c093db": "Initialisation du dépôt",
   "19002185afc9bed1": "Publication du dépôt",
@@ -9741,6 +9950,8 @@
   "ddb7e6f8ce99e657": "Seule une personne autorisée à exécuter des agents sur cette machine peut l'envoyer ou le refuser.",
   "03c1eb603c112f47": "Ne pas envoyer",
   "653405e4ed498d9f": "Envoyer",
+  "a2d36524ccd2b5fb": ["Lignes ", ["lineStart"], "–", ["lineEnd"]],
+  "f63fb71a692af97e": "Contenu du fichier",
   "a74ff7b09cc64019": [
     [
       "count",
@@ -9969,8 +10180,10 @@
       "v": "v"
     }
   ],
-  "03266c0790a8be16": ["Connecté à ", ["server"]],
   "247271111f0b1553": ["Se connecter à ", ["server"]],
+  "03266c0790a8be16": ["Connecté à ", ["server"]],
+  "f52e87345a345e4a": [["server"], " nécessite une connexion dans T3 Code"],
+  "40444c5493b45927": "L'agent a besoin de cette connexion pour utiliser le serveur. Vous la terminerez dans votre navigateur.",
   "8aecbd38f1facf71": "Autorisez l’accès dans votre navigateur. Il ouvre ensuite une page qui peut ne pas se charger : copiez l’adresse de cette page et collez-la ici.",
   "2281dc87b05d4a4c": "Démarrage de la connexion…",
   "f91296e641fed934": "Ouvrir la page de connexion",
@@ -10262,7 +10475,7 @@
   "0a390286be34ef82": "Enregistrement",
   "aa48b4d278b7fae5": "Modification dans la zone de saisie",
   "49414ffb9aed57ab": "Retirer de la file d’attente",
-  "de5c52c3f47ff209": "Envoyé par T3 Code",
+  "903acab7a4e60c59": "Envoyé par CodeWarp",
   "ded43a280aed9f20": "Ouvrir le fil",
   "7635dd64bbbe10ec": "Ouvrir l’automatisation",
   "6f0e108a57a89d78": "Pull requests indisponibles",
@@ -10302,7 +10515,6 @@
   "80c1884a08d542b2": "interrompu",
   "a004925201ea5f96": ["Extrait du terminal, ", ["label"]],
   "f983c86e40757526": ["Ligne ", ["lineStart"]],
-  "a2d36524ccd2b5fb": ["Lignes ", ["lineStart"], "–", ["lineEnd"]],
   "5ab46cb99970414f": "Sortie du terminal capturée",
   "557a3ede45db441c": ["Extrait du terminal, ", ["label"], ", expiré"],
   "ebd68575d384a0ee": [
@@ -11546,6 +11758,8 @@
   "4b8bc85206949238": ["Un message peut contenir au plus ", ["max"], " pièces jointes."],
   "e52142cc42fac170": "La modification précédente a été enregistrée. Relisez vos changements plus récents et enregistrez à nouveau.",
   "52174c81d384c1b8": "Impossible d’ouvrir le navigateur",
+  "657ec5b92886ac3e": "Unable to restore Warp tabs",
+  "fc2da605c925fc9f": "Try again when the server is available.",
   "8431b608a2a2db79": "La discussion annexe a été créée, mais elle n’est pas parvenue à ce client.",
   "e83195b8efce45d6": "La discussion annexe n’est plus disponible.",
   "9f2c6d51d49ab51c": "Impossible de définir le mode d’autorisation de la discussion annexe.",
@@ -12248,8 +12462,6 @@
   "1e3cfab852f4e9e7": "Chapitre",
   "8235cb84aab88fdf": "Chapitre suivant",
   "2c55e87df6e25a97": ["Chapitre ", ["page"], " sur ", ["count"]],
-  "bd3814105d61faa7": "Aucune entrée de ce dossier n’est disponible dans l’index partiel de l’espace de travail.",
-  "ba3207016a512c9f": "Ce dossier est vide.",
   "05d9f72f0ecd2ea7": ["Parcourir ", ["folder"]],
   "19a5b23d64e76959": "Chemin du fichier",
   "f51ea2facbb51ec2": [
@@ -12263,16 +12475,16 @@
   "44bbb4a5e6fbd4bb": "Réessayer de charger le dossier",
   "1156c17fac334260": "Ce dossier n’est plus disponible.",
   "8a671ec441369708": "Échec de l’actualisation. Réessayer",
-  "cc8f45525edb6ab4": "Certaines entrées de l’espace de travail ne sont pas affichées.",
+  "e96693b3a2f79224": "Certaines entrées ne sont pas affichées.",
   "b1ea9792207b9ce6": "Actualiser les fichiers de l’espace de travail",
   "56d3f4a265db57b9": "Actualisation…",
   "17b6d4a362afabc4": "Actualiser les fichiers",
   "3e7ac644de5ef747": "Rechercher des fichiers",
   "c505637f45050dc1": "Ouvrir l’aperçu",
+  "13bfe7c202f46904": "Rechercher dans le dossier",
   "9b06e8601b5b3727": "Copier la mention",
   "b0e67819483ba238": "Échec de la copie de la mention",
   "95acc5776c80a51d": "Ouvrez une discussion pour ce projet et réessayez.",
-  "b5c3bd0f05b3cde3": "La discussion n’est pas prête à recevoir une saisie pour le moment.",
   "da538f16f19de0d3": "Chargement…",
   "4a60f865b23293c1": ["Rechercher dans les fichiers de ", ["projectName"]],
   "2a318dcf1e4415f9": [["error"], " Cliquez pour réessayer."],
@@ -12282,13 +12494,22 @@
   "723d88a5fa7e2fdd": "Aucun fichier correspondant.",
   "4f35510f82831e79": "Explorateur de fichiers",
   "6e121d73fc197357": "Redimensionner l’explorateur de fichiers",
+  "dd07bb2d1e062389": "Ouvrir dans la session actuelle",
+  "efea417f0d82385b": "Recherche de sessions SSH…",
   "d4f11bddd5433567": "Mot de passe du fichier",
   "51cbb1c3dc221ce0": "Déverrouiller",
   "7cf00bd57f039338": "Fichier",
+  "d2ff358721f8dd42": "Modifications non déplacées",
+  "eefe20b19644b1bd": [
+    ["file"],
+    " contient ses propres modifications non enregistrées. Enregistrez-les ou abandonnez-les d’abord."
+  ],
   "d78cfeb7477ba03b": "Cette connexion ne peut pas lire les fichiers de l’hôte.",
   "9fff0b93f46f5dc7": "Ouvrir le fichier dans le navigateur d’aperçu",
   "66d2a0e6e11d4d16": "Masquer l’explorateur de fichiers",
   "7d27e8133c7cd702": "Afficher l’explorateur de fichiers",
+  "1d88ba36743f08af": "Lecture seule : vous ne pouvez pas enregistrer ce fichier.",
+  "a0e2b18b6c6fd245": "Lecture seule : enregistrer hors d’un projet nécessite un accès au terminal sur cette connexion.",
   "9e2ee18abaf3ec2a": [
     [
       "count",
@@ -12299,36 +12520,22 @@
       }
     ]
   ],
-  "f63fb71a692af97e": "Contenu du fichier",
   "ae286e68c57057fb": "Impossible de lire le fichier",
   "ef170ae189520528": "Impossible de charger l’aperçu du fichier.",
   "bc03e11dd5872fd5": "Impossible de charger l’image de l’espace de travail.",
   "078f2b8cc66de67c": "Impossible de charger l’aperçu du fichier.",
   "fa1583b41113bf2e": "Vérification de l’accès aux fichiers...",
   "94e68b57b9d38925": "Connexion en lecture seule. Les modifications non enregistrées sont conservées jusqu’au retour de l’accès en écriture.",
-  "4e6e18388a5ac6da": [
-    "Chemin tenté",
+  "fb466baa387b23b0": "Chemin essayé",
+  "a184f13a49a40c35": "Not saved: this file changed since you started editing.",
+  "77342699aab938a2": "Discard my edits",
+  "2dd9b890b1ebbec5": "Save mine over it",
+  "9bf975de39361990": [
+    "Not saved: ",
     {
-      "t": "code",
       "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
+      "v": "v"
     }
-  ],
-  "d7816034ced14c51": [
-    "Dossier de l’espace de travail :",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    ". Vérifiez le chemin du lien ou retrouvez le fichier dans Fichiers."
   ],
   "a88409ec4e4a99a3": "Impossible de charger la police.",
   "e57f07999371a29c": "Les aperçus de polices sont limités à 10 Mo.",
@@ -12467,13 +12674,15 @@
   "2f6d3ddf55da6c24": "Impossible de charger le décodeur d’images.",
   "a807787449ddd55c": "Impossible de décoder cette image.",
   "59543fcececb5132": ["L", ["start"], " à L", ["end"]],
-  "edd2ca03885c8c63": "Le chemin est un dossier ou un fichier spécial, pas un fichier ordinaire.",
-  "a2351e890e06560d": "Le fichier est binaire et ne peut pas être affiché comme du texte.",
-  "2926a1b785e6fa61": "Le chemin demandé est en dehors de l’espace de travail.",
-  "aaf2510c07249f3b": "Le chemin pointe vers un emplacement en dehors de l’espace de travail.",
-  "18f26fa9b4f77e2a": "Impossible d’accéder au dossier de l’espace de travail.",
-  "623482ca8f86ccef": "Impossible d’accéder au fichier ou de le lire. Il est peut-être absent ou inaccessible.",
+  "0b7b198525f901a1": "Impossible de lire le fichier.",
+  "41641060bcd240e1": ["La recherche est limitée à ", ["count"], " caractères."],
+  "f3f55326db9278ac": "La session SSH vers cet hôte est terminée.",
+  "fda47ce4ee2554b7": ["La session SSH vers ", ["label"], " est terminée."],
+  "74b9c2f02ca76be2": "Cette connexion ne peut pas enregistrer ce fichier.",
+  "5a9096d8a4f56f64": "Couldn't reach the server.",
   "ae5369a4ed8ad286": "Chargement du fichier",
+  "fe4c59f560723bf3": "Modifications conservées à l’ancien chemin",
+  "b94de90f3829b047": "Le nouveau dossier du fil contient déjà des modifications non enregistrées des mêmes fichiers. Leurs onglets restent donc à l’ancien chemin avec vos modifications.",
   "d3712f31ab236465": "Ce fichier n’est pas disponible.",
   "e08377f02017f8f7": "Ce fichier n’est pas disponible ou est trop volumineux pour l’aperçu.",
   "ff043b6f11a3c75e": "Ce fichier est trop volumineux pour l’aperçu.",
@@ -12586,9 +12795,9 @@
   "7f44e2f331919f16": "Cette orientation TIFF n’est pas prise en charge.",
   "77e51e090c81e25f": "Ce format de couleur TIFF n’est pas pris en charge.",
   "924699a1eb7a361b": "Le décodage d’image n’est pas disponible.",
-  "6040bfe66c32b5d2": "Échec de la requête sur l’espace de travail.",
-  "ba30c99f384b47e2": ["'", ["path"], "' n’existe pas."],
   "889dc706634b035f": "Impossible de charger le dossier.",
+  "b0051c5ff4be9e88": "Ce dossier n’existe pas.",
+  "1c64e9e986974d00": "Permission refusée.",
   "5b1c5de444b1e917": "Impossible de télécharger le fichier",
   "d498e8e9a32fe62b": "Impossible de joindre le serveur.",
   "0f6d03b1323bca27": "Une erreur s’est produite. Réessayez.",
@@ -13068,7 +13277,7 @@
     ]
   ],
   "e91952ce5869d80c": "maintenant",
-  "edf393ff951b533a": "Bienvenue dans T3 Code",
+  "d0787a5ce4fd3e34": "Bienvenue dans CodeWarp",
   "85e54785ad23f0a9": [
     "Configuration de",
     " ",
@@ -13084,26 +13293,6 @@
   ],
   "216ab7514aea1d61": "Commencer sans agent",
   "501ce2d99da8bfd1": "Configurez un agent pour commencer.",
-  "b089e0792d542bed": [
-    "T3 Code collecte des données d’utilisation du produit pseudonymisées pour améliorer l’app. Pour vous désinscrire, consultez la",
-    " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "politique de confidentialité"
-    },
-    "."
-  ],
-  "b33f35083757b42c": [
-    "Consultez la",
-    " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "politique de confidentialité"
-    },
-    "."
-  ],
   "f77d000c0710f066": "Activer",
   "4ed27bf946e504db": "Configurer",
   "d45aa3e45e1f98e3": [
@@ -13117,8 +13306,8 @@
   "41c978af6006ea19": "Plus d’agents dans l’ACP Registry",
   "2e2db5059c528f47": "Parcourir",
   "53d6f3510e1d2505": "Importez vos projets",
-  "01c6bbc1f4d6794d": [
-    "T3 Code peut lire votre historique de sessions ",
+  "12b7b6fa70c4deda": [
+    "CodeWarp peut lire votre historique de sessions ",
     {
       "i": 1,
       "v": "v"
@@ -15416,6 +15605,7 @@
   ],
   "3f7cc599f76d9a2b": "Vérification de l’accès aux fichiers…",
   "1dba319be363366f": "Aucun résultat trouvé.",
+  "70531eb698ecfbd0": ["Saisissez du texte pour rechercher dans ", ["folder"], "."],
   "c1e21a2592faaa88": "Tapez pour rechercher dans tout votre projet.",
   "87cdf1594c1d940e": "Recherche…",
   "131f2af2717d2232": "Expression régulière non valide",
@@ -15425,6 +15615,7 @@
   "e747678bca485d48": ["Copier la version ", ["version"]],
   "18040c4f55f3b533": "Version",
   "fd1d2853467e6195": "Copier la version",
+  "c317fa79a76d4963": "Code source",
   "9b43664a04147b5d": "L’ACP n’a pas pu être préparé.",
   "c1700d02d01e7577": "Rechercher dans l’ACP Registry",
   "63d9d513f86087ec": "Rechercher des agents…",
@@ -17362,6 +17553,8 @@
   "bb45f1f3e73b1a88": "Mixte",
   "1fdf38562bbcf86e": "Affiche un prochain message suggéré dans la zone de saisie vide après un tour Claude ou Codex. Tab l’utilise. Chaque suggestion est une requête en cache supplémentaire sur votre forfait. Nécessite Codex 0.165+. Les fils Claude se mettent à jour au redémarrage.",
   "ab8c13ed56c1c28b": "Suggérer le prochain prompt",
+  "4674823505f89562": "Les agents accèdent aux serveurs MCP HTTP via T3 Code, qui s'y connecte et garde la connexion hors de la configuration de l'agent. Les serveurs connectés ailleurs se reconnectent ici. Les fils ouverts basculent au redémarrage de leur agent.",
+  "889c35cc22f62748": "Passerelle MCP",
   "a9a30551ce8c448f": "Hôtes d’appareils Simlock",
   "852caba091be79ab": "Sur Mac, clone les nouveaux worktrees depuis une copie en cache dans le dossier T3 home au lieu d’écrire chaque fichier. Utilise le checkout Git normal quand ce n’est pas possible. La désactivation supprime le cache.",
   "eaa192350a5a77de": "Checkout rapide des worktrees",
@@ -17556,6 +17749,60 @@
   "e23483a27292247a": "T3 Code va redémarrer et exécuter à nouveau un serveur sur cet ordinateur.",
   "ad4c0dc7cb149010": "Redémarrer et désactiver",
   "6cf55bab5d92fa90": "Redémarrer et activer",
+  "46d479d1b152442f": [["server"], " enregistré"],
+  "d4a54e392cc7b9aa": [["server"], " ajouté"],
+  "f59c4eab59b5c8dd": "Ajouter un serveur MCP",
+  "d3262164682ff1f5": ["Modifier ", ["server"]],
+  "66436082d2f0231b": ["Ajouter ", ["server"], " à T3 Code"],
+  "8c7e8e15a62e2dea": "Comment T3 Code le joint",
+  "b9c4c7d3dfe7987e": "Enregistrement du client",
+  "e97d4e7821636f8b": "Enregistré. Saisissez une valeur pour le remplacer.",
+  "29dd981bf838aad1": "Seulement si le client en a un",
+  "a09e9567c6f08d66": ["T3 Code ne conserve pas ces réglages : ", ["settings"], "."],
+  "be21b2f58d2e4c60": "Nom de l’en-tête",
+  "1894118c5ac15892": "Nom de la variable",
+  "3bcdb4aa83c99ebf": "Valeur",
+  "427ae6ae4b00ea39": ["Valeur de l’en-tête ", ["name"]],
+  "9d81377ebcc1ad8c": ["Valeur de ", ["name"]],
+  "305dbd9eab931373": "Retirer l’en-tête",
+  "a8f1086a51ee475d": "Retirer la variable",
+  "6c0859dc1af3b156": "Chaque agent le reçoit de T3 Code. La configuration propre de l’agent reste inchangée.",
+  "c6441dec648218e1": "Chaque agent de cet environnement le reçoit.",
+  "dc634d8a4725cea7": "URL",
+  "4b38d6d240fa28ea": "Arguments, un par ligne",
+  "6447d18e36447191": "En-têtes",
+  "9cdd790f59a62a8e": "Variables d’environnement",
+  "c9ecf66bcd100d79": "Ajouter un en-tête",
+  "68a76cecbc1e0b6d": "Ajouter une variable",
+  "51084dc8b78ed141": [
+    "Écrivez ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "${NAME}"
+    },
+    " pour lire une valeur dans les variables de l’environnement au lieu de l’enregistrer ici."
+  ],
+  "8bc4b2121710b2ea": "Enregistrement du client",
+  "5f35cdb6701a255d": "Automatique",
+  "503855211a14e0ae": "Manuel",
+  "f119b08bc6441449": "Utilisez un client enregistré auprès du serveur, pour les serveurs comme ceux de Google qui ne laissent pas T3 Code en enregistrer un.",
+  "86e96d05466345ab": "T3 Code enregistre lui-même un client quand le serveur se connecte avec OAuth et le permet.",
+  "43c1f0f9ff920a00": "ID client",
+  "c684ff9c409fc8c0": "Secret client",
+  "2645be659a9140fb": "Émetteur, s’il n’est pas celui du serveur",
+  "7cdd2d273988c65d": "Point de terminaison des jetons, s’il n’est pas à l’adresse de l’émetteur",
+  "27b44316eab62b46": "Ajouter un serveur",
+  "47ad995f980033f7": "T3 Code a déjà un serveur portant ce nom.",
+  "d5ae1220fef464ca": "Utilisez des lettres minuscules, des chiffres, - et _, en commençant par une lettre.",
+  "b8f689eb90bde889": "Saisissez la commande qui démarre le serveur.",
+  "5997d8db800cf069": "Saisissez l’URL du serveur.",
+  "eed34bc76fe74838": "Saisissez une URL http:// ou https://.",
+  "7c9b0b2119661b39": "Saisissez l’ID client que vous avez enregistré.",
+  "c2ac0eee8da337ef": "Donnez-lui un nom sans espaces.",
+  "25a4a012dd886310": "Ce nom est déjà utilisé plus haut.",
+  "00d8e3b4b0df9b81": "Saisissez une valeur ou retirez-la.",
+  "5528dc2da8d80128": "Secret",
   "cf6dd5eb5d624b4b": "Microphones, par ordre de préférence",
   "77ed3a8ee4c895f3": ["Monter ", ["name"]],
   "efea9381e4240de0": ["Descendre ", ["name"]],
@@ -17597,7 +17844,7 @@
       "c": "En savoir plus"
     }
   ],
-  "b98758fde5f1896b": "Alertes système quand un fil se termine, échoue ou attend une réponse ou une approbation. S’applique à cet appareil tant que T3 Code est ouvert.",
+  "effaac46ba59a5f7": "Alertes système quand un fil se termine, échoue ou attend une réponse ou une approbation, et quand une commande Warp se termine ou attend un mot de passe. S’applique à cet appareil tant que T3 Code est ouvert.",
   "8f3543ce0f2efc8f": "Les notifications nécessitent un navigateur compatible via HTTPS, ou l’app de bureau. Le son seul reste disponible.",
   "ef17f1556922239b": "Les notifications ne sont pas disponibles dans ce navigateur. Le son seul reste disponible.",
   "9ee6f063bf6f5ed6": "Autorisez les notifications dans les paramètres de votre navigateur ou de votre système, puis choisissez à nouveau cette option. Le son seul reste disponible.",
@@ -17945,7 +18192,6 @@
   "35ec87449559ba42": "Configuration",
   "7785b9c923092c58": "Environnement d’exécution",
   "245c4473a9c5c88f": "Modèles",
-  "68a76cecbc1e0b6d": "Ajouter une variable",
   "e141c49816ed7a1f": "Remplacé pour ce projet",
   "efdd729d1ffcfa07": [
     "Authentifié en tant que",
@@ -19029,7 +19275,6 @@
   ],
   "f21837892a7c1322": "Voyez vos agents, importez des projets et configurez votre téléphone.",
   "4caaafb5bd6e5556": "Mentions légales",
-  "3f03f3e80b3c8c28": "Comment nous traitons vos données, y compris les données d’utilisation du produit pseudonymisées collectées par T3 Code.",
   "839480a750be0623": ["Comment nous traitons vos données. ", ["telemetryOff"]],
   "54519fa37a8ba2b2": "Mentions relatives aux dépendances, ressources et outils facultatifs utilisés par T3 Code.",
   "e39a57514be028e9": "Consulter",
@@ -19238,7 +19483,20 @@
   "df39fd80b3b9e7e7": "Résultats de la recherche dans les paramètres",
   "be82bbfef472ab44": "Aucun paramètre trouvé",
   "6dc60d2bf74253b3": "Afficher tous les éléments de navigation",
+  "4ffc7bec32e0b867": ["Éléments de navigation : ", ["enabled"], " sur ", ["total"], " activés"],
   "e164e8883d084536": "Choisissez les liens de la barre latérale. Les paramètres restent toujours visibles. Enregistré sur cet appareil.",
+  "7d79f3ae32610465": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " sur ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " activés"
+  ],
   "f9f538bd9cc68303": "Choisissez ce qu’affichent les cartes de fil de la barre latérale, et où.",
   "333f3ccf5decfe2b": "Réinitialiser les lignes de fil de la barre latérale",
   "5493cf82a84deb83": [["item"], " retiré."],
@@ -20434,21 +20692,48 @@
   "fa7d4ad3c25e571f": "Choisissez ce qu’affiche la carte des détails du fil. Sur la carte, faites un clic droit pour cette liste ou faites glisser un élément pour le déplacer.",
   "924e03e2b25540c1": "Réinitialiser les détails du fil à la valeur par défaut",
   "6376ba05eace0f70": ["Détails du fil : ", ["enabled"], " sur ", ["total"], " activés"],
-  "7d79f3ae32610465": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " sur ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " activés"
-  ],
   "101fae6e491fcc9e": "Ajouté au prompt pour les titres de fil nouveaux ou régénérés.",
   "c8d5543577ecec87": "Réinitialiser les instructions de titre des fils à la valeur par défaut",
   "4a1a459e284d0d3e": "Limiter les titres à quelques mots. Commencer par le sujet principal.",
+  "66029954dc3532cb": "Serveurs MCP",
+  "f0636125267e255b": ["Impossible de se déconnecter de ", ["server"]],
+  "7f29049c25857579": ["Déconnecté de ", ["server"]],
+  "50c4ca8304c74866": ["Impossible de retirer ", ["server"]],
+  "e63d54d19bfab6c5": [["server"], " retiré"],
+  "3945df5ce3096fc9": ["Se déconnecter de ", ["server"]],
+  "ca1bdac0c5379462": ["Revérifier ", ["server"]],
+  "4f9386d0bebc066a": ["Plus d’options pour ", ["server"]],
+  "68175de4e6df4d1d": ["Retirer ", ["server"], " ?"],
+  "ed16b7112186fcee": "Trouvés dans vos agents",
+  "ac0e43322ffe0fa7": "Afficher les serveurs de",
+  "7146ffd6532f52e0": ["Déjà dans T3 Code. Depuis ", ["agents"], "."],
+  "2df577e0378886e8": ["Utilise SSE, que T3 Code ne prend pas en charge. Depuis ", ["agents"], "."],
+  "79f1be4f3baf28e9": ["Depuis ", ["agents"], "."],
+  "d7bf7c4fdd617190": "Vérification de vos serveurs MCP…",
+  "0b5843cf39b250c2": "Impossible de vérifier vos serveurs MCP",
+  "91024f68f8908901": "Aucun serveur MCP",
+  "cdbde8a55afbeccc": "Ajoutez-en un ici, ou depuis les serveurs de vos agents ci-dessous.",
+  "ce3e67b64d87bb9c": "Déconnexion…",
+  "b8754f7527d78d38": "Les agents ne le reçoivent plus de T3 Code, et T3 Code s’y déconnecte.",
+  "e1c877654d08f0ac": "Les agents ne le reçoivent plus de T3 Code.",
+  "e9527838e38b52d1": "Désactivé dans les paramètres. T3 Code conserve sa connexion.",
+  "3c68f10b11e4853c": "Désactivé dans les paramètres.",
+  "17362e8085667426": "S'exécute sur cette machine ; les agents le lancent eux-mêmes.",
+  "03e5beb5c9f04c32": "HTTP non chiffré vers une autre machine ; T3 Code n'y enverra pas de connexion.",
+  "473f599abfbde3ca": "Connecté. Activez Labs → Passerelle MCP pour que les agents l'utilisent.",
+  "541922f7002fad01": "Activez Labs → Passerelle MCP pour vous connecter ici.",
+  "3813b5c58b2276b0": "Connecté. Chaque agent y accède via T3 Code.",
+  "b693502ec1a40dde": "Se connecte avec OAuth. Connectez-vous une fois et chaque agent pourra l’utiliser.",
+  "42c76af5160f47ba": "Impossible de le joindre pour vérifier s’il demande une connexion.",
+  "eda816c2b93ad4bc": "Utilise les en-têtes définis ici. Chaque agent le reçoit.",
+  "881e38e7ede78c94": "Aucune connexion requise. Chaque agent le reçoit.",
+  "a50daba49bf3deeb": "Serveurs que vos agents chargent depuis leur propre configuration. Ajoutez-en un à T3 Code et chaque agent le reçoit, avec une seule connexion conservée par T3 Code. La configuration propre de l’agent reste inchangée.",
+  "7d15dc75ec276b91": "Lecture des configurations de vos agents…",
+  "14f96c8b70800339": "Impossible de lire les configurations de vos agents",
+  "afa0931235ed3081": "Aucun serveur MCP trouvé",
+  "4002187b09b9de57": "Ni Claude, ni Codex, ni Grok Build, ni Kiro, ni Antigravity, ni fx n’en nomme dans sa configuration.",
+  "3a47c1420ef44a91": "Tous les agents",
+  "11d647aba8edc375": "Ajouter à T3 Code",
   "885c3f0f158e54e3": "Monospace du système",
   "fcb3d30a4941a9ff": "Réinitialiser la police de l’interface à la valeur par défaut",
   "cd06083d34011f56": "Tout ce qui est hors des blocs de code et du terminal.",
@@ -20834,6 +21119,7 @@
   "057b5e3a90013be0": "Diffs et pull requests",
   "6cc80e231e32f6d3": "Raccourcis clavier",
   "c1d65ff684515b18": "Tâches planifiées",
+  "6d094f19f872ffda": "Outils",
   "d539069ef50b4453": "Gestion de versions et tickets",
   "e3c934558953f8ae": "Partage et accès",
   "cb42df13dee0dc91": "Secrets",
@@ -20900,6 +21186,7 @@
   "250a9fc4b7e8bbda": "bêta workflow exécutions durables automatisation étapes planification webhook dossier",
   "ad9c3407cab83d7a": "workflow historique rétention supprimer anciennes exécutions ignorées webhook history retention skipped runs",
   "7e4e0b984dd8e00d": "bêta tab autocomplétion prédire prochain message claude codex texte fantôme",
+  "68cb5aca87d53d1d": "bêta mcp serveur passerelle gateway connexion oauth jeton claude codex connecteur proxy",
   "6c09c8eca7fa5da8": "Hôtes d’appareils Simlock (alpha)",
   "f64cfb78d6194173": "bêta alpha simlock callstack simulateur émulateur ios android pool bail passerelle",
   "53893f6abff70b43": "bêta rapide worktree extraction clone apfs copie sur écriture cache macos vitesse",
@@ -20986,6 +21273,8 @@
   "4789486105d5b4aa": "modèle api clé d’api openai openrouter anthropic ollama lm studio point de terminaison personnalisé url de base titres de fils messages de commit",
   "ba742ef27be1950e": "Intervalle de vérification de l’état",
   "17705d2a5c2f4986": "actualiser disponibilité versions état d’authentification modèles sondes en arrière-plan secondes désactivé",
+  "d0a704131bf21945": "outils tools mcp serveur ajouter modifier retirer connexion déconnexion oauth passerelle connecteur jeton révoquer",
+  "152ac21fae301582": "importer mcp serveurs claude codex grok cursor kiro antigravity configuration",
   "9218dce2812c9f0d": "autoriser désactiver activer ouvrir piloter aperçu outils sessions remplacement par projet",
   "81aca3de1b2118ca": "appareil hôtes ssh distant mac mini identité clé connexion eas expo cloud simlock pool passerelle simulateurs locaux",
   "13af20be1cca2a7e": "Les agents peuvent utiliser les appareils",
@@ -21110,7 +21399,7 @@
   "5d79960ab601b701": "Choisir un raccourci",
   "2fbd421139ce3c29": "Revenir en arrière",
   "c4828c33d09ed09c": "Avancer",
-  "18600b36873c0a35": "Accueil T3 Code",
+  "33807d380ac82d85": "Accueil CodeWarp",
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -21121,6 +21410,7 @@
       }
     ]
   ],
+  "a613aa7dce0ac1c1": "Empty draft",
   "edb38fdc9f7c97fa": "Brouillon non envoyé",
   "90a349d827d1dcf5": "Abandonner le brouillon",
   "849be05c37ee95a4": "Déposer des dossiers nécessite l’app de bureau",
@@ -21441,7 +21731,7 @@
   "3d9a2f6b9c114039": "Fournisseurs",
   "f4baf8deafbb227d": "Ignorés",
   "f938bb483eb3d189": "redémarre en dernier",
-  "c7a96a282279387e": "mettez à jour T3 Code sur cette machine",
+  "88ed0c94661038e0": "mettez à jour CodeWarp sur cette machine",
   "4a537961b4c9ed6d": "non connecté",
   "b65827a0bb2842d9": "nécessite une mise à jour manuelle",
   "034c3b83bc55849a": ["sur le canal ", ["channel"]],
@@ -22015,6 +22305,12 @@
   "31d67745f32ff01e": "7 jours",
   "034099202926ab1d": "30 jours",
   "c641e18bae73f231": "90 jours",
+  "efe015185be98a78": "This server has no Warp bundle configured.",
+  "427e2b303b87004d": "This session cannot open Warp. It needs terminal access.",
+  "30094e74b28c62ab": "Could not reach Warp on this server.",
+  "7cd4970c38d327d2": "Warp unavailable",
+  "b9158deddd1a4f89": "Warp runs on the machine serving this page.",
+  "3256f88f1a9c995e": "Warp needs terminal access on this environment.",
   "ce090394867122c2": "Quitter sans enregistrer ? Vos modifications de ce fichier seront perdues.",
   "b2b0196ed100a298": "Modifications non enregistrées",
   "e2c568e32501dd8e": "Enregistré et en service",
@@ -22639,211 +22935,5 @@
   "8a7fde7c3ead39fc": "Guide de revue prêt",
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
-  "4674823505f89562": "Les agents accèdent aux serveurs MCP HTTP via T3 Code, qui s'y connecte et garde la connexion hors de la configuration de l'agent. Les serveurs connectés ailleurs se reconnectent ici. Les fils ouverts basculent au redémarrage de leur agent.",
-  "889c35cc22f62748": "Passerelle MCP",
-  "68cb5aca87d53d1d": "bêta mcp serveur passerelle gateway connexion oauth jeton claude codex connecteur proxy",
-  "f0636125267e255b": ["Impossible de se déconnecter de ", ["server"]],
-  "7f29049c25857579": ["Déconnecté de ", ["server"]],
-  "3945df5ce3096fc9": ["Se déconnecter de ", ["server"]],
-  "d7bf7c4fdd617190": "Vérification de vos serveurs MCP…",
-  "0b5843cf39b250c2": "Impossible de vérifier vos serveurs MCP",
-  "91024f68f8908901": "Aucun serveur MCP",
-  "ce3e67b64d87bb9c": "Déconnexion…",
-  "17362e8085667426": "S'exécute sur cette machine ; les agents le lancent eux-mêmes.",
-  "03e5beb5c9f04c32": "HTTP non chiffré vers une autre machine ; T3 Code n'y enverra pas de connexion.",
-  "473f599abfbde3ca": "Connecté. Activez Labs → Passerelle MCP pour que les agents l'utilisent.",
-  "541922f7002fad01": "Activez Labs → Passerelle MCP pour vous connecter ici.",
-  "6d094f19f872ffda": "Outils",
-  "e9527838e38b52d1": "Désactivé dans les paramètres. T3 Code conserve sa connexion.",
-  "3c68f10b11e4853c": "Désactivé dans les paramètres.",
-  "46d479d1b152442f": [["server"], " enregistré"],
-  "d4a54e392cc7b9aa": [["server"], " ajouté"],
-  "f59c4eab59b5c8dd": "Ajouter un serveur MCP",
-  "d3262164682ff1f5": ["Modifier ", ["server"]],
-  "66436082d2f0231b": ["Ajouter ", ["server"], " à T3 Code"],
-  "8c7e8e15a62e2dea": "Comment T3 Code le joint",
-  "a09e9567c6f08d66": ["T3 Code ne conserve pas ces réglages : ", ["settings"], "."],
-  "be21b2f58d2e4c60": "Nom de l’en-tête",
-  "1894118c5ac15892": "Nom de la variable",
-  "e97d4e7821636f8b": "Enregistré. Saisissez une valeur pour le remplacer.",
-  "3bcdb4aa83c99ebf": "Valeur",
-  "427ae6ae4b00ea39": ["Valeur de l’en-tête ", ["name"]],
-  "9d81377ebcc1ad8c": ["Valeur de ", ["name"]],
-  "305dbd9eab931373": "Retirer l’en-tête",
-  "a8f1086a51ee475d": "Retirer la variable",
-  "6c0859dc1af3b156": "Chaque agent le reçoit de T3 Code. La configuration propre de l’agent reste inchangée.",
-  "c6441dec648218e1": "Chaque agent de cet environnement le reçoit.",
-  "dc634d8a4725cea7": "URL",
-  "4b38d6d240fa28ea": "Arguments, un par ligne",
-  "6447d18e36447191": "En-têtes",
-  "9cdd790f59a62a8e": "Variables d’environnement",
-  "c9ecf66bcd100d79": "Ajouter un en-tête",
-  "51084dc8b78ed141": [
-    "Écrivez ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": "${NAME}"
-    },
-    " pour lire une valeur dans les variables de l’environnement au lieu de l’enregistrer ici."
-  ],
-  "27b44316eab62b46": "Ajouter un serveur",
-  "47ad995f980033f7": "T3 Code a déjà un serveur portant ce nom.",
-  "d5ae1220fef464ca": "Utilisez des lettres minuscules, des chiffres, - et _, en commençant par une lettre.",
-  "b8f689eb90bde889": "Saisissez la commande qui démarre le serveur.",
-  "5997d8db800cf069": "Saisissez l’URL du serveur.",
-  "eed34bc76fe74838": "Saisissez une URL http:// ou https://.",
-  "c2ac0eee8da337ef": "Donnez-lui un nom sans espaces.",
-  "25a4a012dd886310": "Ce nom est déjà utilisé plus haut.",
-  "00d8e3b4b0df9b81": "Saisissez une valeur ou retirez-la.",
-  "5528dc2da8d80128": "Secret",
-  "66029954dc3532cb": "Serveurs MCP",
-  "ed16b7112186fcee": "Trouvés dans vos agents",
-  "50c4ca8304c74866": ["Impossible de retirer ", ["server"]],
-  "e63d54d19bfab6c5": [["server"], " retiré"],
-  "4f9386d0bebc066a": ["Plus d’options pour ", ["server"]],
-  "68175de4e6df4d1d": ["Retirer ", ["server"], " ?"],
-  "7146ffd6532f52e0": ["Déjà dans T3 Code. Depuis ", ["agents"], "."],
-  "2df577e0378886e8": ["Utilise SSE, que T3 Code ne prend pas en charge. Depuis ", ["agents"], "."],
-  "79f1be4f3baf28e9": ["Depuis ", ["agents"], "."],
-  "cdbde8a55afbeccc": "Ajoutez-en un ici, ou depuis les serveurs de vos agents ci-dessous.",
-  "b8754f7527d78d38": "Les agents ne le reçoivent plus de T3 Code, et T3 Code s’y déconnecte.",
-  "e1c877654d08f0ac": "Les agents ne le reçoivent plus de T3 Code.",
-  "7d15dc75ec276b91": "Lecture des configurations de vos agents…",
-  "14f96c8b70800339": "Impossible de lire les configurations de vos agents",
-  "afa0931235ed3081": "Aucun serveur MCP trouvé",
-  "4002187b09b9de57": "Ni Claude, ni Codex, ni Grok Build, ni Kiro, ni Antigravity, ni fx n’en nomme dans sa configuration.",
-  "11d647aba8edc375": "Ajouter à T3 Code",
-  "d0a704131bf21945": "outils tools mcp serveur ajouter modifier retirer connexion déconnexion oauth passerelle connecteur jeton révoquer",
-  "152ac21fae301582": "importer mcp serveurs claude codex grok cursor kiro antigravity configuration",
-  "ca1bdac0c5379462": ["Revérifier ", ["server"]],
-  "3813b5c58b2276b0": "Connecté. Chaque agent y accède via T3 Code.",
-  "b693502ec1a40dde": "Se connecte avec OAuth. Connectez-vous une fois et chaque agent pourra l’utiliser.",
-  "42c76af5160f47ba": "Impossible de le joindre pour vérifier s’il demande une connexion.",
-  "eda816c2b93ad4bc": "Utilise les en-têtes définis ici. Chaque agent le reçoit.",
-  "881e38e7ede78c94": "Aucune connexion requise. Chaque agent le reçoit.",
-  "29dd981bf838aad1": "Seulement si le client en a un",
-  "43c1f0f9ff920a00": "ID client",
-  "c684ff9c409fc8c0": "Secret client",
-  "2645be659a9140fb": "Émetteur, s’il n’est pas celui du serveur",
-  "7cdd2d273988c65d": "Point de terminaison des jetons, s’il n’est pas à l’adresse de l’émetteur",
-  "7c9b0b2119661b39": "Saisissez l’ID client que vous avez enregistré.",
-  "b9c4c7d3dfe7987e": "Enregistrement du client",
-  "8bc4b2121710b2ea": "Enregistrement du client",
-  "5f35cdb6701a255d": "Automatique",
-  "503855211a14e0ae": "Manuel",
-  "f119b08bc6441449": "Utilisez un client enregistré auprès du serveur, pour les serveurs comme ceux de Google qui ne laissent pas T3 Code en enregistrer un.",
-  "86e96d05466345ab": "T3 Code enregistre lui-même un client quand le serveur se connecte avec OAuth et le permet.",
-  "ac0e43322ffe0fa7": "Afficher les serveurs de",
-  "a50daba49bf3deeb": "Serveurs que vos agents chargent depuis leur propre configuration. Ajoutez-en un à T3 Code et chaque agent le reçoit, avec une seule connexion conservée par T3 Code. La configuration propre de l’agent reste inchangée.",
-  "3a47c1420ef44a91": "Tous les agents",
-  "40444c5493b45927": "L'agent a besoin de cette connexion pour utiliser le serveur. Vous la terminerez dans votre navigateur.",
-  "f52e87345a345e4a": [["server"], " nécessite une connexion dans T3 Code"],
-  "8c543c73a3b7c3f5": "Retirer un serveur MCP",
-  "97c5edf5963a188d": "Lister les serveurs MCP",
-  "aef5df95b3f3c660": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Serveurs MCP vérifiés ", ["count"], " fois"],
-        "other": ["Serveurs MCP vérifiés ", ["count"], " fois"]
-      }
-    ]
-  ],
-  "51963f5d0bd9ccdf": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Serveurs MCP listés",
-        "declined": "Liste des serveurs MCP refusée",
-        "failed": "Impossible de lister les serveurs MCP",
-        "inProgress": "Liste des serveurs MCP en cours",
-        "other": "Liste des serveurs MCP en cours",
-        "stopped": "Liste des serveurs MCP arrêtée"
-      }
-    ]
-  ],
-  "b4bd920198f2446f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["", ["count"], " serveur MCP retiré"],
-        "other": ["", ["count"], " serveurs MCP retirés"]
-      }
-    ]
-  ],
-  "eb9a5eca00ab1289": "Configurer un serveur MCP",
-  "e6cda34a73899236": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Serveur MCP configuré",
-        "declined": "Configuration d'un serveur MCP refusée",
-        "failed": "Impossible de configurer un serveur MCP",
-        "inProgress": "Configuration d'un serveur MCP",
-        "other": "Configuration d'un serveur MCP",
-        "stopped": "Configuration d'un serveur MCP arrêtée"
-      }
-    ]
-  ],
-  "e9b9f9db57cc859f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["", ["count"], " serveur MCP configuré"],
-        "other": ["", ["count"], " serveurs MCP configurés"]
-      }
-    ]
-  ],
-  "5ab61492f25b40ff": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Serveur MCP retiré",
-        "declined": "Retrait d'un serveur MCP refusé",
-        "failed": "Impossible de retirer un serveur MCP",
-        "inProgress": "Retrait d'un serveur MCP",
-        "other": "Retrait d'un serveur MCP",
-        "stopped": "Retrait d'un serveur MCP arrêté"
-      }
-    ]
-  ],
-  "f80b4b6d124f8863": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tentative de configuration de ", ["count"], " serveur MCP"],
-        "other": ["Tentative de configuration de ", ["count"], " serveurs MCP"]
-      }
-    ]
-  ],
-  "b9a1b086b2f18ed6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tentative de retrait de ", ["count"], " serveur MCP"],
-        "other": ["Tentative de retrait de ", ["count"], " serveurs MCP"]
-      }
-    ]
-  ],
-  "888e374f90f72c5c": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tentative de vérification des serveurs MCP ", ["count"], " fois"],
-        "other": ["Tentative de vérification des serveurs MCP ", ["count"], " fois"]
-      }
-    ]
-  ],
-  "4ffc7bec32e0b867": ["Éléments de navigation : ", ["enabled"], " sur ", ["total"], " activés"]
+  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
 }

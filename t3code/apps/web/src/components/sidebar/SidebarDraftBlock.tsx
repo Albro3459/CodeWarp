@@ -174,7 +174,7 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
                 other: part`${{ count: attachmentCount }} attachments`,
               },
             )}`
-          : gt("Empty draft");
+          : gt`Empty draft`;
   const accessibility = resolveSidebarRowAccessibility({
     title: preview,
     statusLabel: gt`Unsent draft`,

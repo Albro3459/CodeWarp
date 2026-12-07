@@ -35,7 +35,7 @@ export function FileHostPicker(props: {
             className="shrink-0"
             variant="ghost"
             size="icon-sm"
-            aria-label={gt("Choose a machine")}
+            aria-label={gt`Choose a machine`}
           />
         }
       >

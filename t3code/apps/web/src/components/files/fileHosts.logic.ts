@@ -37,7 +37,7 @@ export function fileRefreshRevision(
 export const sshSessionEndedMessage = (label: string | undefined, resolve: MessageResolver = m) =>
   label === undefined
     ? resolve(msg("The SSH session to this host ended."))
-    : resolve(msg("The SSH session to {label} ended.", { label }));
+    : resolve(msg`The SSH session to ${{ label }} ended.`);
 
 /**
  * A live session to the machine an ended one reached, matched by `user@hostname`. Two machines

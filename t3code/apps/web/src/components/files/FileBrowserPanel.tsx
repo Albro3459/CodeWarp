@@ -291,7 +291,7 @@ export default function FileBrowserPanel({
             ...(canOpenPreview ? [{ id: "open-preview", label: gt`Open preview` }] : []),
             ...fileMenuItems,
             ...(isDirectory && onSearchInFolder
-              ? [{ id: "search-in-folder", label: gt("Search in folder") }]
+              ? [{ id: "search-in-folder", label: gt`Search in folder` }]
               : []),
             ...(downloadFile && item.kind !== "directory"
               ? [{ id: "download", label: gt({ context: "verb, saves a file" })`Download` }]
@@ -753,7 +753,7 @@ export default function FileBrowserPanel({
         <FileSearchField
           ref={searchInputRef}
           name="project-files-search"
-          ariaLabel={gt("Search {projectName} files", { projectName: rootLabel })}
+          ariaLabel={gt`Search ${{ projectName: rootLabel }} files`}
           value={search.value}
           onValueChange={handleSearchValueChange}
           onClose={closeSearch}
@@ -828,7 +828,7 @@ export default function FileBrowserPanel({
         <button
           type="button"
           onClick={onNavigateUp}
-          aria-label={gt("Parent folder")}
+          aria-label={gt`Parent folder`}
           className="flex h-6 shrink-0 cursor-pointer items-center gap-1.5 px-3 text-left font-mono text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
           <CornerLeftUpIcon className="size-3.5" />
@@ -844,7 +844,7 @@ export default function FileBrowserPanel({
       ) : (
         <FileTree
           model={model}
-          aria-label={gt("{projectName} files", { projectName: rootLabel })}
+          aria-label={gt`${{ projectName: rootLabel }} files`}
           className="min-h-0 flex-1 overflow-hidden"
           style={pierreTreeStyle(resolvedTheme)}
           onPointerOver={titleClippedPierreTreeRow}

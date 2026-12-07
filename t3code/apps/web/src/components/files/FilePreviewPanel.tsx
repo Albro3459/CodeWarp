@@ -1412,10 +1412,8 @@ function FilePreviewPanelContent({
       toastManager.add(
         stackedThreadToast({
           type: "warning",
-          title: gt("Edits not moved"),
-          description: gt("{file} has unsaved edits of its own. Save or discard them first.", {
-            file: fileRefLabel(moved, host.label),
-          }),
+          title: gt`Edits not moved`,
+          description: gt`${{ file: fileRefLabel(moved, host.label) }} has unsaved edits of its own. Save or discard them first.`,
         }),
       );
       return;
@@ -1896,8 +1894,8 @@ function FilePreviewPanelContent({
         !hostEnded ? (
         <div className="shrink-0 border-b px-3 py-1.5 text-2xs text-muted-foreground">
           {canOperateTerminal || insideWorkspace
-            ? gt("Read-only: you can't save this file.")
-            : gt("Read-only: saving outside a project needs terminal access on this connection.")}
+            ? gt`Read-only: you can't save this file.`
+            : gt`Read-only: saving outside a project needs terminal access on this connection.`}
         </div>
       ) : null}
       {hostEnded && !hostEndedPane ? (

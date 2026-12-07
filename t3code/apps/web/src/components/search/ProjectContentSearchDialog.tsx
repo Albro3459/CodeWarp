@@ -188,7 +188,7 @@ function OpenContentSearchDialog(props: {
 
   return (
     <CommandPaletteContent
-      aria-label={gt("Search file contents in {project}", { project: target.label })}
+      aria-label={gt`Search file contents in ${{ project: target.label }}`}
       escapeLabel={gt`Back`}
       footerActionLabel={gt`Open file`}
       inputAccessory={
@@ -223,7 +223,7 @@ function OpenContentSearchDialog(props: {
       inputProps={{
         className: "pe-30",
         disabled: !search.canReadFiles,
-        placeholder: gt("Search in {project}", { project: target.label }),
+        placeholder: gt`Search in ${{ project: target.label }}`,
         onKeyDown: (event) => {
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key === "ArrowDown" && matches.length > 0) {
@@ -282,7 +282,7 @@ function OpenContentSearchDialog(props: {
               : search.hasQuery && !search.isPending && !search.error
                 ? gt`No results found.`
                 : target.isFolder
-                  ? gt("Type to search in {folder}.", { folder: target.label })
+                  ? gt`Type to search in ${{ folder: target.label }}.`
                   : gt`Type to search across your project.`}
         </div>
       ) : (
