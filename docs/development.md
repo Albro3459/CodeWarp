@@ -113,10 +113,20 @@ GIT_LFS_SKIP_SMUDGE=1 git subtree pull --prefix=panelwarp upstream-panelwarp dev
 
 The fetched upstream commits live under `refs/upstream/`. `git subtree` needs the last imported commit to still exist locally, so keep those refs.
 
-panelwarp keeps four of its fallback fonts in Git LFS, and this repo keeps them as plain files without panelwarp's `.gitattributes`. A pull that changes one of those fonts or `.gitattributes` conflicts. Keep the plain files, delete `panelwarp/.gitattributes` again, and copy a changed font from a panelwarp clone that has its LFS objects. When upstream moves another font into LFS, its `.gitattributes` conflicts and the font itself arrives as a small pointer file without a conflict. Without `GIT_LFS_SKIP_SMUDGE=1`, git-lfs tries to download that font from this repo instead, and the pull stops. Check for pointers after every pull. This should print nothing:
+panelwarp keeps four of its fallback fonts in Git LFS, and this repo keeps them as plain files without panelwarp's `.gitattributes`. A pull that changes one of those fonts or `.gitattributes` conflicts. Keep the plain files, delete `panelwarp/.gitattributes` again, and copy a changed font from a panelwarp clone that has its LFS objects. When upstream moves another font into LFS, its `.gitattributes` conflicts and the font itself arrives as a small pointer file without a conflict. Without `GIT_LFS_SKIP_SMUDGE=1`, git-lfs tries to download that font from this repo instead, and the pull stops. If that happened, delete `panelwarp/.gitattributes` and `git restore` the font before pulling again.
+
+Check for pointers after every pull. This should print nothing:
 
 ```sh
 git grep -l 'git-lfs.github.com/spec' -- ':/panelwarp'
+```
+
+Restore each file it prints with `git checkout HEAD -- <path>`, or copy it from a panelwarp clone if the font changed.
+
+A changed font or one newly in LFS keeps its pointer in panelwarp's history, so git-lfs and GitHub refuse the push until this repo's LFS storage has that font. Fetch it from panelwarp before pushing, and the push uploads it:
+
+```sh
+git lfs fetch upstream-panelwarp upstream-panelwarp/dev
 ```
 
 ## Warp changes that arrive through panelwarp
