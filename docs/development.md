@@ -115,7 +115,9 @@ The fetched upstream commits live under `refs/upstream/`. `git subtree` needs th
 
 ## Warp changes that arrive through panelwarp
 
-A panelwarp pull conflicts on `panelwarp/warp-patches/` when upstream changed its patches, because the folder is deleted here. Upstream rewrites every patch header on each build, so compare the patch contents to find what really changed.
+The folder `panelwarp/warp-patches/` is deleted here, so check for it after every panelwarp pull. A new patch comes back without a conflict, and a changed patch or `UPSTREAM_COMMIT` conflicts. Upstream rewrites every patch header on each build, so compare the patch contents to find what really changed.
+
+panelwarp keeps its fallback fonts in Git LFS, and this repo keeps them as plain files without panelwarp's `.gitattributes`. A pull that changes a font or `.gitattributes` conflicts. Keep the plain files, and copy a changed font from a panelwarp clone that has its LFS objects.
 
 Apply a new patch to `warp/`, then delete the folder again:
 
