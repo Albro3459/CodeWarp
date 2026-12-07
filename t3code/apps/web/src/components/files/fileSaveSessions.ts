@@ -8,9 +8,12 @@ import { fileRefKey } from "@t3tools/client-runtime/state/files";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { msg } from "gt-react";
 import { useEffect } from "react";
 
+import { toastManager } from "~/components/ui/toast";
 import { isElectron } from "~/env";
+import { m } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentSession, readEnvironmentScope, sessionHasScope } from "~/state/session";
 
@@ -288,8 +291,27 @@ const fileSaveSessions = createFileSaveSessions({
   },
   persist,
   confirm: ({ environmentId, ref }, contents) => confirmFileQueryData(environmentId, ref, contents),
-  // The file's save status shows why a save failed, so it needs no toast
-  reportFailure: () => () => {},
+  // An open tab's save status shows why a save failed, so only a file with no tab left gets a toast
+  reportFailure: (target, result, onDismissed) => {
+    const key = fileSaveKey(target);
+    const error = saveError(result);
+    if (
+      error === null ||
+      fileSaveSessions.openTargets().some((open) => fileSaveKey(open) === key)
+    ) {
+      // Nothing shows, so the failure after its tab closes still gets a toast
+      queueMicrotask(onDismissed);
+      return () => {};
+    }
+    const toastId = toastManager.add({
+      type: "error",
+      title: m(msg("Could not save file")),
+      description:
+        error.reason === "conflict" ? target.ref.path : `${target.ref.path}: ${error.message}`,
+      onRemove: onDismissed,
+    });
+    return () => toastManager.close(toastId);
+  },
   readUnsaved: ({ environmentId, ref }) => getUnsavedFileContents(environmentId, ref),
 });
 
