@@ -12065,7 +12065,7 @@
   "8b883c038d6b98a6": "Impossible de refuser la machine",
   "d87189f4efe88d9a": "Réessayez dans un instant.",
   "cd54512f1e4f9f95": "Machines en attente d'ajout",
-  "d0f0ffdbc8828415": [
+  "ead299c2f4cfadf5": [
     "Indiqué : ",
     {
       "i": 1,
@@ -12076,7 +12076,7 @@
       "i": 2,
       "v": "v"
     },
-    ", T3 Code ",
+    ", version ",
     {
       "i": 3,
       "v": "v"
@@ -18778,7 +18778,7 @@
   "172bd168010e1783": "Aucun modèle vocal ne correspond.",
   "15cf1e5f6faf65ee": "Aucune voix ne correspond.",
   "add9fe899cdbb545": "Connectez-vous à cet environnement pour le renommer.",
-  "b628f596e7e9e45d": "Mettez à jour T3 Code dans cet environnement pour le renommer.",
+  "d5ebb50daf227e32": ["Mettez à jour ", ["app"], " dans cet environnement pour le renommer."],
   "d9b307729a2ddeaf": "Nom de la machine",
   "7a5b4572ef7aeae7": "Renommer l’environnement",
   "5316e9d9a5da0eb9": [["value"], " s"],

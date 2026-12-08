@@ -11981,7 +11981,7 @@
   "8b883c038d6b98a6": "No se pudo rechazar el equipo",
   "d87189f4efe88d9a": "Inténtalo de nuevo en un momento.",
   "cd54512f1e4f9f95": "Equipos que esperan unirse",
-  "d0f0ffdbc8828415": [
+  "ead299c2f4cfadf5": [
     "Informado: ",
     {
       "i": 1,
@@ -11992,7 +11992,7 @@
       "i": 2,
       "v": "v"
     },
-    ", T3 Code ",
+    ", versión ",
     {
       "i": 3,
       "v": "v"
@@ -18684,7 +18684,7 @@
   "172bd168010e1783": "Ningún modelo de voz coincide.",
   "15cf1e5f6faf65ee": "Ninguna voz coincide.",
   "add9fe899cdbb545": "Conéctate a este entorno para cambiarle el nombre.",
-  "b628f596e7e9e45d": "Actualiza T3 Code en este entorno para cambiarle el nombre.",
+  "d5ebb50daf227e32": ["Actualiza ", ["app"], " en este entorno para cambiarle el nombre."],
   "d9b307729a2ddeaf": "Nombre del equipo",
   "7a5b4572ef7aeae7": "Cambiar nombre del entorno",
   "5316e9d9a5da0eb9": [["value"], " s"],

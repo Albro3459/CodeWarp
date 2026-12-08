@@ -13058,7 +13058,7 @@
   "8b883c038d6b98a6": "Nie udało się odrzucić komputera",
   "d87189f4efe88d9a": "Spróbuj ponownie za chwilę.",
   "cd54512f1e4f9f95": "Komputery czekające na dołączenie",
-  "d0f0ffdbc8828415": [
+  "ead299c2f4cfadf5": [
     "Zgłoszone: ",
     {
       "i": 1,
@@ -13069,7 +13069,7 @@
       "i": 2,
       "v": "v"
     },
-    ", T3 Code ",
+    ", wersja ",
     {
       "i": 3,
       "v": "v"
@@ -20124,7 +20124,7 @@
   "172bd168010e1783": "Żaden model mowy nie pasuje.",
   "15cf1e5f6faf65ee": "Żaden głos nie pasuje.",
   "add9fe899cdbb545": "Połącz się z tym środowiskiem, aby zmienić jego nazwę.",
-  "b628f596e7e9e45d": "Zaktualizuj T3 Code w tym środowisku, aby zmienić jego nazwę.",
+  "d5ebb50daf227e32": ["Zaktualizuj ", ["app"], " w tym środowisku, aby zmienić jego nazwę."],
   "d9b307729a2ddeaf": "Nazwa komputera",
   "7a5b4572ef7aeae7": "Zmień nazwę środowiska",
   "5316e9d9a5da0eb9": [["value"], "s"],

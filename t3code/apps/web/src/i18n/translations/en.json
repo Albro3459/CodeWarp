@@ -11799,7 +11799,7 @@
   "8b883c038d6b98a6": "Could not reject machine",
   "d87189f4efe88d9a": "Try again in a moment.",
   "cd54512f1e4f9f95": "Machines waiting to join",
-  "d0f0ffdbc8828415": [
+  "ead299c2f4cfadf5": [
     "Reported: ",
     {
       "i": 1,
@@ -11810,7 +11810,7 @@
       "i": 2,
       "v": "v"
     },
-    ", T3 Code",
+    ", version",
     " ",
     {
       "i": 3,
@@ -18457,7 +18457,7 @@
   "172bd168010e1783": "No speech model matches.",
   "15cf1e5f6faf65ee": "No voice matches.",
   "add9fe899cdbb545": "Connect to this environment to rename it.",
-  "b628f596e7e9e45d": "Update T3 Code on this environment to rename it.",
+  "d5ebb50daf227e32": ["Update ", ["app"], " on this environment to rename it."],
   "d9b307729a2ddeaf": "Machine name",
   "7a5b4572ef7aeae7": "Rename environment",
   "5316e9d9a5da0eb9": [["value"], "s"],

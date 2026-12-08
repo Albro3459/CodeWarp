@@ -11937,7 +11937,7 @@
   "8b883c038d6b98a6": "Det gick inte att avvisa datorn",
   "d87189f4efe88d9a": "Försök igen om en stund.",
   "cd54512f1e4f9f95": "Datorer som väntar på att ansluta",
-  "d0f0ffdbc8828415": [
+  "ead299c2f4cfadf5": [
     "Rapporterat: ",
     {
       "i": 1,
@@ -11948,7 +11948,7 @@
       "i": 2,
       "v": "v"
     },
-    ", T3 Code ",
+    ", version ",
     {
       "i": 3,
       "v": "v"
@@ -18569,7 +18569,7 @@
   "172bd168010e1783": "Ingen talmodell matchar.",
   "15cf1e5f6faf65ee": "Ingen röst matchar.",
   "add9fe899cdbb545": "Anslut till den här miljön för att byta namn på den.",
-  "b628f596e7e9e45d": "Uppdatera T3 Code i den här miljön för att byta namn på den.",
+  "d5ebb50daf227e32": ["Uppdatera ", ["app"], " i den här miljön för att byta namn på den."],
   "d9b307729a2ddeaf": "Datornamn",
   "7a5b4572ef7aeae7": "Byt namn på miljö",
   "5316e9d9a5da0eb9": [["value"], " s"],

@@ -12021,7 +12021,7 @@
   "8b883c038d6b98a6": "Não foi possível rejeitar a máquina",
   "d87189f4efe88d9a": "Tente novamente em instantes.",
   "cd54512f1e4f9f95": "Máquinas aguardando entrada",
-  "d0f0ffdbc8828415": [
+  "ead299c2f4cfadf5": [
     "Informado: ",
     {
       "i": 1,
@@ -12032,7 +12032,7 @@
       "i": 2,
       "v": "v"
     },
-    ", T3 Code ",
+    ", versão ",
     {
       "i": 3,
       "v": "v"
@@ -18710,7 +18710,7 @@
   "172bd168010e1783": "Nenhum modelo de voz corresponde.",
   "15cf1e5f6faf65ee": "Nenhuma voz corresponde.",
   "add9fe899cdbb545": "Conecte-se a este ambiente para renomeá-lo.",
-  "b628f596e7e9e45d": "Atualize o T3 Code neste ambiente para renomeá-lo.",
+  "d5ebb50daf227e32": ["Atualize o ", ["app"], " neste ambiente para renomeá-lo."],
   "d9b307729a2ddeaf": "Nome da máquina",
   "7a5b4572ef7aeae7": "Renomear ambiente",
   "5316e9d9a5da0eb9": [["value"], "s"],

@@ -12113,7 +12113,7 @@
   "8b883c038d6b98a6": "Rechner konnte nicht abgelehnt werden",
   "d87189f4efe88d9a": "Versuche es gleich noch einmal.",
   "cd54512f1e4f9f95": "Rechner, die beitreten möchten",
-  "d0f0ffdbc8828415": [
+  "ead299c2f4cfadf5": [
     "Gemeldet: ",
     {
       "i": 1,
@@ -12124,7 +12124,7 @@
       "i": 2,
       "v": "v"
     },
-    ", T3 Code ",
+    ", Version ",
     {
       "i": 3,
       "v": "v"
@@ -18765,7 +18765,7 @@
   "172bd168010e1783": "Kein Sprachmodell passt.",
   "15cf1e5f6faf65ee": "Keine Stimme passt.",
   "add9fe899cdbb545": "Verbinde dich mit dieser Umgebung, um sie umzubenennen.",
-  "b628f596e7e9e45d": "Aktualisiere T3 Code in dieser Umgebung, um sie umzubenennen.",
+  "d5ebb50daf227e32": ["Aktualisiere ", ["app"], " in dieser Umgebung, um sie umzubenennen."],
   "d9b307729a2ddeaf": "Rechnername",
   "7a5b4572ef7aeae7": "Umgebung umbenennen",
   "5316e9d9a5da0eb9": [["value"], " s"],
