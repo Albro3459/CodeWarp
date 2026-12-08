@@ -40,7 +40,8 @@ import { startWarpNotifications } from "./warpNotifications";
 class TestNotification extends EventTarget {
   static permission = "granted";
   static sent: TestNotification[] = [];
-  close = vi.fn();
+  // Browsers fire close after close() returns
+  close = vi.fn(() => queueMicrotask(() => this.dispatchEvent(new Event("close"))));
   get tag() {
     return this.options.tag ?? "";
   }
@@ -118,4 +119,16 @@ it("closes a pane's Windows notifications shown while T3 is focused", () => {
   expect(second!.close).toHaveBeenCalled();
   expect(third!.close).not.toHaveBeenCalled();
   expect(state.badge).toHaveBeenLastCalledWith(1);
+});
+
+it("still closes a pane's newest notification after an older one's close event arrives", async () => {
+  using _fixture = startFixture("Win32");
+  using _focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+
+  state.notify!(event("pane-1"));
+  state.notify!(event("pane-1"));
+  await Promise.resolve();
+  state.notify!(event("pane-1"));
+  const [, second] = TestNotification.sent;
+  expect(second!.close).toHaveBeenCalled();
 });
