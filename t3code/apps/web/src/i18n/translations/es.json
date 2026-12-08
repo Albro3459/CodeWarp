@@ -18634,7 +18634,11 @@
   "a7ed9f047a895afc": "Omitir bloques de código al leer",
   "c4bc14284dfb850e": "Vista previa",
   "327315889483ee44": "Reproduce una muestra breve con el proveedor de voz seleccionado.",
-  "184c28e16922152d": "Esto es T3 Code. La respuesta de tu agente está lista para leerse en voz alta.",
+  "83684b4621b4c9e9": [
+    "Esto es ",
+    ["app"],
+    ". La respuesta de tu agente está lista para leerse en voz alta."
+  ],
   "95be9183d2878d55": "Detener la vista previa",
   "92d17671e6a4dff8": "Reproducir vista previa",
   "41713934f94f2521": [
@@ -20912,14 +20916,25 @@
   "68175de4e6df4d1d": ["¿Quitar ", ["server"], "?"],
   "ed16b7112186fcee": "Encontrados en tus agentes",
   "ac0e43322ffe0fa7": "Mostrar servidores de",
-  "79a8700babd53540": "Ya está en T3 Code.",
-  "4d1ac47e59ac5c68": "Usa SSE, que T3 Code no admite.",
+  "7e752b1beb235636": ["Ya está en ", ["app"], "."],
+  "4e175d9d6933227f": ["Usa SSE, que ", ["app"], " no admite."],
+  "757f8031da134469": ["Añadir ", ["server"], " a ", ["app"]],
   "62f675cebd956a18": "Desactivado",
-  "e2ee6e4a9f2bcaaa": "Desactivado en la configuración. T3 Code mantiene su inicio de sesión.",
+  "dd742b6f39e3e67f": [
+    "Desactivado en la configuración. ",
+    ["app"],
+    " mantiene su inicio de sesión."
+  ],
   "0462bb0803bc46c8": "Local",
-  "cc1a9b02fe13c9a9": "Se ejecuta en esta máquina. T3 Code mantiene su inicio de sesión.",
+  "8f8c28043c115a30": ["Se ejecuta en esta máquina. ", ["app"], " mantiene su inicio de sesión."],
   "4fb23f60717d69d3": "HTTP sin cifrar",
-  "507dc2d8e54de112": "HTTP sin cifrar a otra máquina; T3 Code no le enviará un inicio de sesión. T3 Code mantiene su inicio de sesión.",
+  "8f6cd68ac4be4699": [
+    "HTTP sin cifrar a otra máquina; ",
+    ["app"],
+    " no le enviará un inicio de sesión. ",
+    ["app"],
+    " mantiene su inicio de sesión."
+  ],
   "eb18941d08cbd941": "Inaccesible",
   "56f2dbd498ad43c7": "No se pudo contactar con él para comprobar si requiere inicio de sesión.",
   "6e26e63dc5feafca": "Usa encabezados",
@@ -20927,7 +20942,11 @@
   "599789f783e8fee1": "Sin inicio de sesión",
   "9eac33b5dfe37339": "No necesita iniciar sesión. Todos los agentes lo reciben.",
   "df44fd2648fe2216": "Se ejecuta en esta máquina; los agentes lo inician ellos mismos.",
-  "9707bea3eb79cb1a": "HTTP sin cifrar a otra máquina; T3 Code no le enviará un inicio de sesión.",
+  "0aa221d85ac93802": [
+    "HTTP sin cifrar a otra máquina; ",
+    ["app"],
+    " no le enviará un inicio de sesión."
+  ],
   "87f474254f5564fe": "Desactivado en la configuración.",
   "d7bf7c4fdd617190": "Comprobando tus servidores MCP…",
   "0b5843cf39b250c2": "No se pudieron comprobar tus servidores MCP",
@@ -20944,9 +20963,35 @@
   "09699211838572a5": "Requiere inicio de sesión",
   "4cfc9c05b5b568d7": "Otros servidores",
   "ce3e67b64d87bb9c": "Cerrando sesión…",
-  "b8754f7527d78d38": "Los agentes dejan de recibirlo de T3 Code, y T3 Code cierra su sesión en él.",
-  "e1c877654d08f0ac": "Los agentes dejan de recibirlo de T3 Code.",
-  "871c4d2ef9412bb1": "Servidores de la configuración propia de tus agentes. Añadir uno lo copia a T3 Code sin cambiar sus archivos.",
+  "09bea54edff8889a": [
+    "Los agentes dejan de recibirlo de ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", y ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " cierra su sesión en él."
+  ],
+  "c1aedde65996e156": [
+    "Los agentes dejan de recibirlo de ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "62c7377642161de5": [
+    "Servidores de la configuración propia de tus agentes. Añadir uno lo copia a ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " sin cambiar sus archivos."
+  ],
   "7d15dc75ec276b91": "Leyendo las configuraciones de tus agentes…",
   "14f96c8b70800339": "No se pudieron leer las configuraciones de tus agentes",
   "afa0931235ed3081": "No se encontraron servidores MCP",

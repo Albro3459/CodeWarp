@@ -18728,7 +18728,11 @@
   "a7ed9f047a895afc": "Ignorer les blocs de code pendant la lecture",
   "c4bc14284dfb850e": "Aperçu",
   "327315889483ee44": "Lit un court extrait avec le fournisseur vocal sélectionné.",
-  "184c28e16922152d": "Voici T3 Code. La réponse de votre agent est prête à être lue à voix haute.",
+  "83684b4621b4c9e9": [
+    "Voici ",
+    ["app"],
+    ". La réponse de votre agent est prête à être lue à voix haute."
+  ],
   "95be9183d2878d55": "Arrêter l’aperçu",
   "92d17671e6a4dff8": "Lire l’aperçu",
   "41713934f94f2521": [
@@ -21035,14 +21039,21 @@
   "68175de4e6df4d1d": ["Retirer ", ["server"], " ?"],
   "ed16b7112186fcee": "Trouvés dans vos agents",
   "ac0e43322ffe0fa7": "Afficher les serveurs de",
-  "79a8700babd53540": "Déjà dans T3 Code.",
-  "4d1ac47e59ac5c68": "Utilise SSE, qui n'est pas pris en charge par T3 Code.",
+  "7e752b1beb235636": ["Déjà dans ", ["app"], "."],
+  "4e175d9d6933227f": ["Utilise SSE, qui n'est pas pris en charge par ", ["app"], "."],
+  "757f8031da134469": ["Ajouter ", ["server"], " à ", ["app"]],
   "62f675cebd956a18": "Désactivé",
-  "e2ee6e4a9f2bcaaa": "Désactivé dans les paramètres. T3 Code conserve sa connexion.",
+  "dd742b6f39e3e67f": ["Désactivé dans les paramètres. ", ["app"], " conserve sa connexion."],
   "0462bb0803bc46c8": "Local",
-  "cc1a9b02fe13c9a9": "S'exécute sur cette machine. T3 Code conserve sa connexion.",
+  "8f8c28043c115a30": ["S'exécute sur cette machine. ", ["app"], " conserve sa connexion."],
   "4fb23f60717d69d3": "HTTP simple",
-  "507dc2d8e54de112": "HTTP non chiffré vers une autre machine ; T3 Code n'y enverra pas de connexion. T3 Code conserve sa connexion.",
+  "8f6cd68ac4be4699": [
+    "HTTP non chiffré vers une autre machine ; ",
+    ["app"],
+    " n'y enverra pas de connexion. ",
+    ["app"],
+    " conserve sa connexion."
+  ],
   "eb18941d08cbd941": "Injoignable",
   "56f2dbd498ad43c7": "Impossible de le joindre pour vérifier s’il demande une connexion.",
   "6e26e63dc5feafca": "Utilise des en-têtes",
@@ -21050,7 +21061,11 @@
   "599789f783e8fee1": "Sans connexion",
   "9eac33b5dfe37339": "Aucune connexion requise. Chaque agent le reçoit.",
   "df44fd2648fe2216": "S'exécute sur cette machine ; les agents le lancent eux-mêmes.",
-  "9707bea3eb79cb1a": "HTTP non chiffré vers une autre machine ; T3 Code n'y enverra pas de connexion.",
+  "0aa221d85ac93802": [
+    "HTTP non chiffré vers une autre machine ; ",
+    ["app"],
+    " n'y enverra pas de connexion."
+  ],
   "87f474254f5564fe": "Désactivé dans les paramètres.",
   "d7bf7c4fdd617190": "Vérification de vos serveurs MCP…",
   "0b5843cf39b250c2": "Impossible de vérifier vos serveurs MCP",
@@ -21067,9 +21082,35 @@
   "09699211838572a5": "Connexion requise",
   "4cfc9c05b5b568d7": "Autres serveurs",
   "ce3e67b64d87bb9c": "Déconnexion…",
-  "b8754f7527d78d38": "Les agents ne le reçoivent plus de T3 Code, et T3 Code s’y déconnecte.",
-  "e1c877654d08f0ac": "Les agents ne le reçoivent plus de T3 Code.",
-  "871c4d2ef9412bb1": "Serveurs issus des propres configurations de vos agents. En ajouter un le copie dans T3 Code sans modifier leurs fichiers.",
+  "09bea54edff8889a": [
+    "Les agents ne le reçoivent plus de ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", et ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " s’y déconnecte."
+  ],
+  "c1aedde65996e156": [
+    "Les agents ne le reçoivent plus de ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "62c7377642161de5": [
+    "Serveurs issus des propres configurations de vos agents. En ajouter un le copie dans ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " sans modifier leurs fichiers."
+  ],
   "7d15dc75ec276b91": "Lecture des configurations de vos agents…",
   "14f96c8b70800339": "Impossible de lire les configurations de vos agents",
   "afa0931235ed3081": "Aucun serveur MCP trouvé",

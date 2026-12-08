@@ -18714,7 +18714,11 @@
   "a7ed9f047a895afc": "Codeblöcke beim Vorlesen überspringen",
   "c4bc14284dfb850e": "Vorschau",
   "327315889483ee44": "Spielt ein kurzes Beispiel mit dem ausgewählten Sprachanbieter ab.",
-  "184c28e16922152d": "Das ist T3 Code. Die Antwort Ihres Agenten kann jetzt vorgelesen werden.",
+  "83684b4621b4c9e9": [
+    "Das ist ",
+    ["app"],
+    ". Die Antwort Ihres Agenten kann jetzt vorgelesen werden."
+  ],
   "95be9183d2878d55": "Vorschau beenden",
   "92d17671e6a4dff8": "Vorschau abspielen",
   "41713934f94f2521": [
@@ -20997,14 +21001,21 @@
   "68175de4e6df4d1d": [["server"], " entfernen?"],
   "ed16b7112186fcee": "In deinen Agenten gefunden",
   "ac0e43322ffe0fa7": "Server anzeigen von",
-  "79a8700babd53540": "Bereits in T3 Code.",
-  "4d1ac47e59ac5c68": "Verwendet SSE, das T3 Code nicht unterstützt.",
+  "7e752b1beb235636": ["Bereits in ", ["app"], "."],
+  "4e175d9d6933227f": ["Verwendet SSE, das ", ["app"], " nicht unterstützt."],
+  "757f8031da134469": [["server"], " zu ", ["app"], " hinzufügen"],
   "62f675cebd956a18": "Deaktiviert",
-  "e2ee6e4a9f2bcaaa": "In den Einstellungen deaktiviert. T3 Code ist weiterhin angemeldet.",
+  "dd742b6f39e3e67f": ["In den Einstellungen deaktiviert. ", ["app"], " ist weiterhin angemeldet."],
   "0462bb0803bc46c8": "Lokal",
-  "cc1a9b02fe13c9a9": "Läuft auf diesem Rechner. T3 Code ist weiterhin angemeldet.",
+  "8f8c28043c115a30": ["Läuft auf diesem Rechner. ", ["app"], " ist weiterhin angemeldet."],
   "4fb23f60717d69d3": "Nur HTTP",
-  "507dc2d8e54de112": "Unverschlüsseltes HTTP zu einem anderen Rechner; T3 Code sendet keine Anmeldung dorthin. T3 Code ist weiterhin angemeldet.",
+  "8f6cd68ac4be4699": [
+    "Unverschlüsseltes HTTP zu einem anderen Rechner; ",
+    ["app"],
+    " sendet keine Anmeldung dorthin. ",
+    ["app"],
+    " ist weiterhin angemeldet."
+  ],
   "eb18941d08cbd941": "Nicht erreichbar",
   "56f2dbd498ad43c7": "Konnte ihn nicht erreichen, um eine Anmeldung zu prüfen.",
   "6e26e63dc5feafca": "Nutzt Header",
@@ -21012,7 +21023,11 @@
   "599789f783e8fee1": "Keine Anmeldung",
   "9eac33b5dfe37339": "Braucht keine Anmeldung. Jeder Agent erhält ihn.",
   "df44fd2648fe2216": "Läuft auf diesem Rechner; Agenten starten ihn selbst.",
-  "9707bea3eb79cb1a": "Unverschlüsseltes HTTP zu einem anderen Rechner; T3 Code sendet keine Anmeldung dorthin.",
+  "0aa221d85ac93802": [
+    "Unverschlüsseltes HTTP zu einem anderen Rechner; ",
+    ["app"],
+    " sendet keine Anmeldung dorthin."
+  ],
   "87f474254f5564fe": "In den Einstellungen deaktiviert.",
   "d7bf7c4fdd617190": "MCP-Server werden geprüft …",
   "0b5843cf39b250c2": "MCP-Server konnten nicht geprüft werden",
@@ -21029,9 +21044,35 @@
   "09699211838572a5": "Anmeldung erforderlich",
   "4cfc9c05b5b568d7": "Weitere Server",
   "ce3e67b64d87bb9c": "Wird abgemeldet …",
-  "b8754f7527d78d38": "Agenten erhalten ihn nicht mehr über T3 Code, und T3 Code meldet sich von ihm ab.",
-  "e1c877654d08f0ac": "Agenten erhalten ihn nicht mehr über T3 Code.",
-  "871c4d2ef9412bb1": "Server aus den eigenen Konfigurationen deiner Agenten. Beim Hinzufügen wird ein Eintrag nach T3 Code kopiert, ohne ihre Dateien zu ändern.",
+  "09bea54edff8889a": [
+    "Agenten erhalten ihn nicht mehr über ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", und ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " meldet sich von ihm ab."
+  ],
+  "c1aedde65996e156": [
+    "Agenten erhalten ihn nicht mehr über ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "62c7377642161de5": [
+    "Server aus den eigenen Konfigurationen deiner Agenten. Beim Hinzufügen wird ein Eintrag nach ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " kopiert, ohne ihre Dateien zu ändern."
+  ],
   "7d15dc75ec276b91": "Konfigurationen deiner Agenten werden gelesen …",
   "14f96c8b70800339": "Konfigurationen deiner Agenten konnten nicht gelesen werden",
   "afa0931235ed3081": "Keine MCP-Server gefunden",

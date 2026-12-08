@@ -31,6 +31,7 @@ import {
   useClientSettings,
   updateClientSettings,
 } from "../../hooks/useSettings";
+import { APP_BASE_NAME } from "~/branding";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useEnvironments } from "../../state/environments";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
@@ -961,7 +962,7 @@ export function ReadAloudSettingsSection() {
                     ? readAloudController.stop()
                     : void readAloudController.start(
                         "read-aloud-preview",
-                        gt`This is T3 Code. Your agent’s response is ready to read aloud.`,
+                        gt`This is ${{ app: APP_BASE_NAME }}. Your agent’s response is ready to read aloud.`,
                         settings,
                       )
                 }

@@ -20074,7 +20074,11 @@
   "a7ed9f047a895afc": "Pomijaj bloki kodu podczas czytania",
   "c4bc14284dfb850e": "Podgląd",
   "327315889483ee44": "Odtwórz krótką próbkę z użyciem wybranego dostawcy mowy.",
-  "184c28e16922152d": "To jest T3 Code. Odpowiedź Twojego agenta jest gotowa do przeczytania na głos.",
+  "83684b4621b4c9e9": [
+    "To jest ",
+    ["app"],
+    ". Odpowiedź Twojego agenta jest gotowa do przeczytania na głos."
+  ],
   "95be9183d2878d55": "Zatrzymaj podgląd",
   "92d17671e6a4dff8": "Odtwórz podgląd",
   "41713934f94f2521": [
@@ -22434,14 +22438,21 @@
   "68175de4e6df4d1d": ["Usunąć ", ["server"], "?"],
   "ed16b7112186fcee": "Znalezione u Twoich agentów",
   "ac0e43322ffe0fa7": "Pokaż serwery z",
-  "79a8700babd53540": "Już w T3 Code.",
-  "4d1ac47e59ac5c68": "Używa SSE, którego T3 Code nie obsługuje.",
+  "7e752b1beb235636": ["Już w ", ["app"], "."],
+  "4e175d9d6933227f": ["Używa SSE, którego ", ["app"], " nie obsługuje."],
+  "757f8031da134469": ["Dodaj ", ["server"], " do ", ["app"]],
   "62f675cebd956a18": "Wyłączony",
-  "e2ee6e4a9f2bcaaa": "Wyłączony w ustawieniach. T3 Code nadal przechowuje logowanie.",
+  "dd742b6f39e3e67f": ["Wyłączony w ustawieniach. ", ["app"], " nadal przechowuje logowanie."],
   "0462bb0803bc46c8": "Lokalny",
-  "cc1a9b02fe13c9a9": "Działa na tym komputerze. T3 Code nadal przechowuje logowanie.",
+  "8f8c28043c115a30": ["Działa na tym komputerze. ", ["app"], " nadal przechowuje logowanie."],
   "4fb23f60717d69d3": "Zwykłe HTTP",
-  "507dc2d8e54de112": "Nieszyfrowane HTTP do innego komputera; T3 Code nie wyśle tam logowania. T3 Code nadal przechowuje logowanie.",
+  "8f6cd68ac4be4699": [
+    "Nieszyfrowane HTTP do innego komputera; ",
+    ["app"],
+    " nie wyśle tam logowania. ",
+    ["app"],
+    " nadal przechowuje logowanie."
+  ],
   "eb18941d08cbd941": "Nieosiągalny",
   "56f2dbd498ad43c7": "Nie udało się z nim połączyć, aby sprawdzić logowanie.",
   "6e26e63dc5feafca": "Używa nagłówków",
@@ -22449,7 +22460,11 @@
   "599789f783e8fee1": "Bez logowania",
   "9eac33b5dfe37339": "Nie wymaga logowania. Każdy agent go dostaje.",
   "df44fd2648fe2216": "Działa na tym komputerze; agenci uruchamiają go sami.",
-  "9707bea3eb79cb1a": "Nieszyfrowane HTTP do innego komputera; T3 Code nie wyśle tam logowania.",
+  "0aa221d85ac93802": [
+    "Nieszyfrowane HTTP do innego komputera; ",
+    ["app"],
+    " nie wyśle tam logowania."
+  ],
   "87f474254f5564fe": "Wyłączony w ustawieniach.",
   "d7bf7c4fdd617190": "Sprawdzanie serwerów MCP…",
   "0b5843cf39b250c2": "Nie udało się sprawdzić serwerów MCP",
@@ -22466,9 +22481,35 @@
   "09699211838572a5": "Wymagają logowania",
   "4cfc9c05b5b568d7": "Inne serwery",
   "ce3e67b64d87bb9c": "Wylogowywanie…",
-  "b8754f7527d78d38": "Agenci przestają go dostawać od T3 Code, a T3 Code się z niego wylogowuje.",
-  "e1c877654d08f0ac": "Agenci przestają go dostawać od T3 Code.",
-  "871c4d2ef9412bb1": "Serwery z własnych konfiguracji Twoich agentów. Dodanie kopiuje serwer do T3 Code bez zmieniania ich plików.",
+  "09bea54edff8889a": [
+    "Agenci przestają go dostawać od ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", a ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " się z niego wylogowuje."
+  ],
+  "c1aedde65996e156": [
+    "Agenci przestają go dostawać od ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "62c7377642161de5": [
+    "Serwery z własnych konfiguracji Twoich agentów. Dodanie kopiuje serwer do ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " bez zmieniania ich plików."
+  ],
   "7d15dc75ec276b91": "Odczytywanie konfiguracji agentów…",
   "14f96c8b70800339": "Nie udało się odczytać konfiguracji agentów",
   "afa0931235ed3081": "Nie znaleziono serwerów MCP",

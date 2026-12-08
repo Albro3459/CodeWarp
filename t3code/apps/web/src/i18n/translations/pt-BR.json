@@ -18660,7 +18660,11 @@
   "a7ed9f047a895afc": "Pular blocos de código ao ler",
   "c4bc14284dfb850e": "Prévia",
   "327315889483ee44": "Reproduz uma amostra curta com o provedor de voz selecionado.",
-  "184c28e16922152d": "Este é o T3 Code. A resposta do seu agente está pronta para ser lida em voz alta.",
+  "83684b4621b4c9e9": [
+    "Este é o ",
+    ["app"],
+    ". A resposta do seu agente está pronta para ser lida em voz alta."
+  ],
   "95be9183d2878d55": "Parar prévia",
   "92d17671e6a4dff8": "Reproduzir prévia",
   "41713934f94f2521": [
@@ -20941,14 +20945,21 @@
   "68175de4e6df4d1d": ["Remover ", ["server"], "?"],
   "ed16b7112186fcee": "Encontrados nos seus agentes",
   "ac0e43322ffe0fa7": "Mostrar servidores de",
-  "79a8700babd53540": "Já está no T3 Code.",
-  "4d1ac47e59ac5c68": "Usa SSE, que o T3 Code não suporta.",
+  "7e752b1beb235636": ["Já está no ", ["app"], "."],
+  "4e175d9d6933227f": ["Usa SSE, que o ", ["app"], " não suporta."],
+  "757f8031da134469": ["Adicionar ", ["server"], " ao ", ["app"]],
   "62f675cebd956a18": "Desativado",
-  "e2ee6e4a9f2bcaaa": "Desativado nas configurações. O T3 Code ainda mantém o login.",
+  "dd742b6f39e3e67f": ["Desativado nas configurações. O ", ["app"], " ainda mantém o login."],
   "0462bb0803bc46c8": "Local",
-  "cc1a9b02fe13c9a9": "Roda nesta máquina. O T3 Code ainda mantém o login.",
+  "8f8c28043c115a30": ["Roda nesta máquina. O ", ["app"], " ainda mantém o login."],
   "4fb23f60717d69d3": "HTTP simples",
-  "507dc2d8e54de112": "HTTP sem criptografia para outra máquina; o T3 Code não envia login para ele. O T3 Code ainda mantém o login.",
+  "8f6cd68ac4be4699": [
+    "HTTP sem criptografia para outra máquina; o ",
+    ["app"],
+    " não envia login para ele. O ",
+    ["app"],
+    " ainda mantém o login."
+  ],
   "eb18941d08cbd941": "Inacessível",
   "56f2dbd498ad43c7": "Não foi possível acessá-lo para verificar se pede login.",
   "6e26e63dc5feafca": "Usa cabeçalhos",
@@ -20956,7 +20967,11 @@
   "599789f783e8fee1": "Sem login",
   "9eac33b5dfe37339": "Não precisa de login. Todo agente o recebe.",
   "df44fd2648fe2216": "Roda nesta máquina; os agentes o iniciam por conta própria.",
-  "9707bea3eb79cb1a": "HTTP sem criptografia para outra máquina; o T3 Code não envia login para ele.",
+  "0aa221d85ac93802": [
+    "HTTP sem criptografia para outra máquina; o ",
+    ["app"],
+    " não envia login para ele."
+  ],
   "87f474254f5564fe": "Desativado nas configurações.",
   "d7bf7c4fdd617190": "Verificando seus servidores MCP…",
   "0b5843cf39b250c2": "Não foi possível verificar seus servidores MCP",
@@ -20973,9 +20988,35 @@
   "09699211838572a5": "Precisa de login",
   "4cfc9c05b5b568d7": "Outros servidores",
   "ce3e67b64d87bb9c": "Saindo…",
-  "b8754f7527d78d38": "Os agentes deixam de recebê-lo do T3 Code, e o T3 Code sai da conta nele.",
-  "e1c877654d08f0ac": "Os agentes deixam de recebê-lo do T3 Code.",
-  "871c4d2ef9412bb1": "Servidores das configurações dos seus agentes. Adicionar um copia para o T3 Code sem alterar os arquivos deles.",
+  "09bea54edff8889a": [
+    "Os agentes deixam de recebê-lo do ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", e o ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " sai da conta nele."
+  ],
+  "c1aedde65996e156": [
+    "Os agentes deixam de recebê-lo do ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "62c7377642161de5": [
+    "Servidores das configurações dos seus agentes. Adicionar um copia para o ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " sem alterar os arquivos deles."
+  ],
   "7d15dc75ec276b91": "Lendo as configurações dos seus agentes…",
   "14f96c8b70800339": "Não foi possível ler as configurações dos seus agentes",
   "afa0931235ed3081": "Nenhum servidor MCP encontrado",

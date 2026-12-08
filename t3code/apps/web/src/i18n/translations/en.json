@@ -18410,7 +18410,7 @@
   "a7ed9f047a895afc": "Skip code blocks when reading",
   "c4bc14284dfb850e": "Preview",
   "327315889483ee44": "Play a short sample using the selected speech provider.",
-  "184c28e16922152d": "This is T3 Code. Your agent’s response is ready to read aloud.",
+  "83684b4621b4c9e9": ["This is ", ["app"], ". Your agent’s response is ready to read aloud."],
   "95be9183d2878d55": "Stop preview",
   "92d17671e6a4dff8": "Play preview",
   "41713934f94f2521": [
@@ -20681,14 +20681,21 @@
   "68175de4e6df4d1d": ["Remove ", ["server"], "?"],
   "ed16b7112186fcee": "Found in your agents",
   "ac0e43322ffe0fa7": "Show servers from",
-  "79a8700babd53540": "Already in T3 Code.",
-  "4d1ac47e59ac5c68": "Uses SSE, which T3 Code doesn't support.",
+  "7e752b1beb235636": ["Already in ", ["app"], "."],
+  "4e175d9d6933227f": ["Uses SSE, which ", ["app"], " doesn't support."],
+  "757f8031da134469": ["Add ", ["server"], " to ", ["app"]],
   "62f675cebd956a18": "Turned off",
-  "e2ee6e4a9f2bcaaa": "Turned off in settings. T3 Code still holds its sign-in.",
+  "dd742b6f39e3e67f": ["Turned off in settings. ", ["app"], " still holds its sign-in."],
   "0462bb0803bc46c8": "Local",
-  "cc1a9b02fe13c9a9": "Runs on this machine. T3 Code still holds its sign-in.",
+  "8f8c28043c115a30": ["Runs on this machine. ", ["app"], " still holds its sign-in."],
   "4fb23f60717d69d3": "Plain HTTP",
-  "507dc2d8e54de112": "Plain HTTP to another machine; T3 Code won't send it a sign-in. T3 Code still holds its sign-in.",
+  "8f6cd68ac4be4699": [
+    "Plain HTTP to another machine; ",
+    ["app"],
+    " won't send it a sign-in. ",
+    ["app"],
+    " still holds its sign-in."
+  ],
   "eb18941d08cbd941": "Unreachable",
   "56f2dbd498ad43c7": "Couldn't reach it to check for a sign-in.",
   "6e26e63dc5feafca": "Uses headers",
@@ -20696,7 +20703,7 @@
   "599789f783e8fee1": "No sign-in",
   "9eac33b5dfe37339": "Needs no sign-in. Every agent gets it.",
   "df44fd2648fe2216": "Runs on this machine; agents start it themselves.",
-  "9707bea3eb79cb1a": "Plain HTTP to another machine; T3 Code won't send it a sign-in.",
+  "0aa221d85ac93802": ["Plain HTTP to another machine; ", ["app"], " won't send it a sign-in."],
   "87f474254f5564fe": "Turned off in settings.",
   "d7bf7c4fdd617190": "Checking your MCP servers…",
   "0b5843cf39b250c2": "Couldn't check your MCP servers",
@@ -20713,9 +20720,37 @@
   "09699211838572a5": "Needs sign-in",
   "4cfc9c05b5b568d7": "Other servers",
   "ce3e67b64d87bb9c": "Signing out…",
-  "b8754f7527d78d38": "Agents stop getting it from T3 Code, and T3 Code signs out of it.",
-  "e1c877654d08f0ac": "Agents stop getting it from T3 Code.",
-  "871c4d2ef9412bb1": "Servers from your agents' own configs. Adding one copies it to T3 Code without changing their files.",
+  "09bea54edff8889a": [
+    "Agents stop getting it from ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", and",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " signs out of it."
+  ],
+  "c1aedde65996e156": [
+    "Agents stop getting it from ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "62c7377642161de5": [
+    "Servers from your agents' own configs. Adding one copies it to ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "without changing their files."
+  ],
   "7d15dc75ec276b91": "Reading your agents' configs…",
   "14f96c8b70800339": "Couldn't read your agents' configs",
   "afa0931235ed3081": "No MCP servers found",

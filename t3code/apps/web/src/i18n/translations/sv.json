@@ -18523,7 +18523,7 @@
   "a7ed9f047a895afc": "Hoppa över kodblock vid uppläsning",
   "c4bc14284dfb850e": "Förhandsvisning",
   "327315889483ee44": "Spelar upp ett kort exempel med den valda talleverantören.",
-  "184c28e16922152d": "Det här är T3 Code. Agentens svar är redo att läsas upp.",
+  "83684b4621b4c9e9": ["Det här är ", ["app"], ". Agentens svar är redo att läsas upp."],
   "95be9183d2878d55": "Stoppa förhandsvisningen",
   "92d17671e6a4dff8": "Spela upp förhandsvisning",
   "41713934f94f2521": [
@@ -20814,14 +20814,21 @@
   "68175de4e6df4d1d": ["Ta bort ", ["server"], "?"],
   "ed16b7112186fcee": "Hittade i dina agenter",
   "ac0e43322ffe0fa7": "Visa servrar från",
-  "79a8700babd53540": "Redan i T3 Code.",
-  "4d1ac47e59ac5c68": "Använder SSE, som T3 Code inte stöder.",
+  "7e752b1beb235636": ["Redan i ", ["app"], "."],
+  "4e175d9d6933227f": ["Använder SSE, som ", ["app"], " inte stöder."],
+  "757f8031da134469": ["Lägg till ", ["server"], " i ", ["app"]],
   "62f675cebd956a18": "Avstängd",
-  "e2ee6e4a9f2bcaaa": "Avstängd i inställningarna. T3 Code har kvar inloggningen.",
+  "dd742b6f39e3e67f": ["Avstängd i inställningarna. ", ["app"], " har kvar inloggningen."],
   "0462bb0803bc46c8": "Lokal",
-  "cc1a9b02fe13c9a9": "Körs på den här datorn. T3 Code har kvar inloggningen.",
+  "8f8c28043c115a30": ["Körs på den här datorn. ", ["app"], " har kvar inloggningen."],
   "4fb23f60717d69d3": "Okrypterad HTTP",
-  "507dc2d8e54de112": "Okrypterad HTTP till en annan dator; T3 Code skickar ingen inloggning dit. T3 Code har kvar inloggningen.",
+  "8f6cd68ac4be4699": [
+    "Okrypterad HTTP till en annan dator; ",
+    ["app"],
+    " skickar ingen inloggning dit. ",
+    ["app"],
+    " har kvar inloggningen."
+  ],
   "eb18941d08cbd941": "Nåddes inte",
   "56f2dbd498ad43c7": "Kunde inte nå den för att kontrollera inloggning.",
   "6e26e63dc5feafca": "Använder rubriker",
@@ -20829,7 +20836,11 @@
   "599789f783e8fee1": "Ingen inloggning",
   "9eac33b5dfe37339": "Behöver ingen inloggning. Alla agenter får den.",
   "df44fd2648fe2216": "Körs på den här datorn; agenter startar den själva.",
-  "9707bea3eb79cb1a": "Okrypterad HTTP till en annan dator; T3 Code skickar ingen inloggning dit.",
+  "0aa221d85ac93802": [
+    "Okrypterad HTTP till en annan dator; ",
+    ["app"],
+    " skickar ingen inloggning dit."
+  ],
   "87f474254f5564fe": "Avstängd i inställningarna.",
   "d7bf7c4fdd617190": "Kontrollerar dina MCP-servrar …",
   "0b5843cf39b250c2": "Kunde inte kontrollera dina MCP-servrar",
@@ -20846,9 +20857,35 @@
   "09699211838572a5": "Kräver inloggning",
   "4cfc9c05b5b568d7": "Andra servrar",
   "ce3e67b64d87bb9c": "Loggar ut …",
-  "b8754f7527d78d38": "Agenterna slutar få den från T3 Code, och T3 Code loggar ut från den.",
-  "e1c877654d08f0ac": "Agenterna slutar få den från T3 Code.",
-  "871c4d2ef9412bb1": "Servrar från dina agenters egna konfigurationer. När du lägger till en kopieras den till T3 Code utan att ändra deras filer.",
+  "09bea54edff8889a": [
+    "Agenterna slutar få den från ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", och ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " loggar ut från den."
+  ],
+  "c1aedde65996e156": [
+    "Agenterna slutar få den från ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "62c7377642161de5": [
+    "Servrar från dina agenters egna konfigurationer. När du lägger till en kopieras den till ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " utan att ändra deras filer."
+  ],
   "7d15dc75ec276b91": "Läser dina agenters konfigurationer …",
   "14f96c8b70800339": "Det gick inte att läsa dina agenters konfigurationer",
   "afa0931235ed3081": "Inga MCP-servrar hittades",
