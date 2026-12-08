@@ -158,7 +158,7 @@ Tools, on macOS with Apple silicon:
 
 | Tool | Install |
 | --- | --- |
-| fnm and Node 26.13.1, pinned in `.nvmrc` and `t3code/package.json` | `brew install fnm`, then `fnm install 26.13.1` |
+| fnm and Node 26.14.0, pinned in `.nvmrc` and `t3code/package.json` | `brew install fnm`, then `fnm install 26.14.0` |
 | Vite+ (`vp`, which brings its own pnpm) | `curl -fsSL https://vite.plus \| bash` |
 | rustup and the Rust pinned in `warp/rust-toolchain.toml` | `brew install rustup`, then `rustup toolchain install` and `rustup target add wasm32-unknown-unknown` in `warp/` |
 | wasm-bindgen, exactly 0.2.117 | `cargo install wasm-bindgen-cli --version 0.2.117 --locked` |
@@ -196,12 +196,12 @@ Test against `~/.t3/dev`, never `~/.t3/userdata`.
 
 A release is a macOS arm64 archive on GitHub, `codewarp-<version>-darwin-arm64.tar.gz`, and the `@albro3459/codewarp` npm launcher that downloads it. The archive holds T3's single executable with Warp's bundle in `warp/` and panelwarp's PTY host in `panelwarp/`, which T3 finds beside the executable. The version in the root `package.json` is T3 Code's plus `-warp.N`, and the app reports it too.
 
-It needs the tools from [Running Warp in T3](#running-warp-in-t3), Rust 1.95.0 for T3's resource monitor (`rustup toolchain install 1.95.0 --profile minimal`) and Xcode's command line tools for its C file (`xcode-select --install`), `cargo-about` 0.8.4 for the Rust crates' license notices (`cargo install cargo-about@0.8.4 --locked`), and `gh` and `npm` signed in. The build runs on Node 26.13.1:
+It needs the tools from [Running Warp in T3](#running-warp-in-t3), Rust 1.95.0 for T3's resource monitor (`rustup toolchain install 1.95.0 --profile minimal`) and Xcode's command line tools for its C file (`xcode-select --install`), `cargo-about` 0.8.4 for the Rust crates' license notices (`cargo install cargo-about@0.8.4 --locked`), and `gh` and `npm` signed in. The build runs on Node 26.14.0:
 
 ```sh
 npm run version:update      # -warp.N+1 after a release. After an import, its PR set it already
 git commit -am "<version>"   # when the version changed
-fnm exec --using 26.13.1 npm run build:release
+fnm exec --using 26.14.0 npm run build:release
 npm run deploy
 ```
 
