@@ -156,6 +156,9 @@ export function restoreFocusOnThreadEnter(
   navigationRequestThreadKey = null;
   enteredThreadKey = threadKey;
   const previous = lastThreadFocus.get(threadKey);
+  const isTerminalElement = (element: Element) =>
+    element.closest("[data-terminal-owner]") !== null ||
+    Array.from(focusTargets).some((target) => target.element?.contains(element));
   const remember = () => {
     const element = content.root.ownerDocument.activeElement;
     if (!element) return;
@@ -173,14 +176,55 @@ export function restoreFocusOnThreadEnter(
       lastThreadFocus.set(threadKey, "composer");
     }
   };
+  const onFocusIn = () => {
+    remember();
+    if (pendingFocus?.threadKey !== threadKey) return;
+    const element = content.root.ownerDocument.activeElement;
+    if (
+      element &&
+      content.root.contains(element) &&
+      element.closest('[data-workspace-area="composer"]')
+    ) {
+      pendingFocus = null;
+    }
+  };
+  const onPointerDown = (event: Event) => {
+    if (pendingFocus?.threadKey !== threadKey) return;
+    if (typeof Element === "undefined" || !(event.target instanceof Element)) return;
+    if (!isTerminalElement(event.target)) pendingFocus = null;
+  };
+  const onKeyDown = (event: Event) => {
+    if (pendingFocus?.threadKey !== threadKey) return;
+    if (typeof Element === "undefined" || !(event.target instanceof Element)) return;
+    const key = "key" in event && typeof event.key === "string" ? event.key : "";
+    if (key === "Shift" || key === "Control" || key === "Alt" || key === "Meta") return;
+    if (
+      (key === "Tab" && !isTerminalElement(event.target)) ||
+      (content.root.contains(event.target) &&
+        event.target.closest('[data-workspace-area="composer"]'))
+    ) {
+      pendingFocus = null;
+    }
+  };
   const view = content.root.ownerDocument.defaultView;
-  // Focus entering an iframe like Warp's fires no focusin here, only a blur on the window, before
-  // the active element changes
+  // Focus entering an iframe like Warp's fires no focusin or pointerdown here, only a blur on the
+  // window, before the active element changes
   let blurTimer: ReturnType<typeof setTimeout> | undefined;
   const rememberAfterBlur = () => {
-    blurTimer = setTimeout(remember);
+    blurTimer = setTimeout(() => {
+      remember();
+      // A terminal that mounts later must not take the focus back from Warp
+      if (
+        pendingFocus?.threadKey === threadKey &&
+        content.root.ownerDocument.activeElement?.matches("[data-warp-frame]")
+      ) {
+        pendingFocus = null;
+      }
+    });
   };
-  content.root.ownerDocument.addEventListener("focusin", remember);
+  content.root.ownerDocument.addEventListener("focusin", onFocusIn);
+  content.root.ownerDocument.addEventListener("pointerdown", onPointerDown, true);
+  content.root.ownerDocument.addEventListener("keydown", onKeyDown, true);
   view?.addEventListener("blur", rememberAfterBlur);
   if (!requestedByHandler) {
     const drawer = selectThreadTerminalUiState(
@@ -211,7 +255,9 @@ export function restoreFocusOnThreadEnter(
   }
   if (requestedByHandler) remember();
   return () => {
-    content.root.ownerDocument.removeEventListener("focusin", remember);
+    content.root.ownerDocument.removeEventListener("focusin", onFocusIn);
+    content.root.ownerDocument.removeEventListener("pointerdown", onPointerDown, true);
+    content.root.ownerDocument.removeEventListener("keydown", onKeyDown, true);
     view?.removeEventListener("blur", rememberAfterBlur);
     clearTimeout(blurTimer);
     // A handler navigating elsewhere marks its target before this cleanup runs.

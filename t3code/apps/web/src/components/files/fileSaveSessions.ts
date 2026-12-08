@@ -99,6 +99,13 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
   const sessions = new Map<string, FileSaveSession>();
   /** Dismisses each file's visible failure; it outlives the session that reported it. */
   const visibleFailures = new Map<string, () => void>();
+  const dismissFailure = (key: string) => {
+    const dismiss = visibleFailures.get(key);
+    visibleFailures.delete(key);
+    dismiss?.();
+  };
+  /** How many views show each file's save status */
+  const statusViews = new Map<string, number>();
 
   const recover = (target: FileSaveTarget, coordinator: FileSaveCoordinator) => {
     if (!deps.canPersist(target)) return;
@@ -114,9 +121,7 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
       persist: (contents) => deps.persist(target, contents),
       // A successful write means the file saves again, so an earlier failure is outdated.
       onConfirmed: (contents) => {
-        const dismissFailure = visibleFailures.get(key);
-        visibleFailures.delete(key);
-        dismissFailure?.();
+        dismissFailure(key);
         return deps.confirm(target, contents);
       },
       // One visible error per file: a draft that keeps failing while the user types does not stack errors.
@@ -187,6 +192,27 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
       return [...sessions.values()].flatMap((session) =>
         session.leases > 0 ? [session.target] : [],
       );
+    },
+    /**
+     * Counts a view that shows the file's save status until the returned release runs. The view
+     * shows a failure in place of its toast, which would cover the conflict buttons
+     */
+    showStatus(target: FileSaveTarget): () => void {
+      const key = fileSaveKey(target);
+      statusViews.set(key, (statusViews.get(key) ?? 0) + 1);
+      dismissFailure(key);
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        const views = (statusViews.get(key) ?? 1) - 1;
+        if (views > 0) statusViews.set(key, views);
+        else statusViews.delete(key);
+      };
+    },
+    /** Whether a view shows the file's save status */
+    statusShown(target: FileSaveTarget): boolean {
+      return statusViews.has(fileSaveKey(target));
     },
   };
 }
@@ -310,15 +336,11 @@ const fileSaveSessions = createFileSaveSessions({
   },
   persist,
   confirm: ({ environmentId, ref }, contents) => confirmFileQueryData(environmentId, ref, contents),
-  // An open tab's save status shows why a save failed, so only a file with no tab left gets a toast
+  // A shown save status says why a save failed, so only a file whose status isn't shown gets a toast
   reportFailure: (target, result, onDismissed) => {
-    const key = fileSaveKey(target);
     const error = saveError(result);
-    if (
-      error === null ||
-      fileSaveSessions.openTargets().some((open) => fileSaveKey(open) === key)
-    ) {
-      // Nothing shows, so the failure after its tab closes still gets a toast
+    if (error === null || fileSaveSessions.statusShown(target)) {
+      // Nothing shows, so a failure after its status goes still gets a toast
       queueMicrotask(onDismissed);
       return () => {};
     }
@@ -360,6 +382,16 @@ export function useFileSaveSession(target: FileSaveTarget) {
   useEffect(() => {
     return fileSaveSessions.acquire({ environmentId, ref: { host, path }, hostLabel });
   }, [environmentId, host, path, hostLabel]);
+}
+
+/** Marks the file's save status as shown while the view is mounted */
+export function useFileSaveStatusView({ environmentId, ref }: FileSaveTarget) {
+  const { host, path } = ref;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the count is a mount-scoped external resource that decides whether a failed save shows a toast.
+  useEffect(
+    () => fileSaveSessions.showStatus({ environmentId, ref: { host, path } }),
+    [environmentId, host, path],
+  );
 }
 
 /** Shows `contents` in the editor and saves them. `previous` is the text it showed before */

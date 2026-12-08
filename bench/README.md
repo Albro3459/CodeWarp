@@ -85,7 +85,7 @@ The probe adds a frame clock that costs about 2.5% of a core. The `idle` scenari
 
 ### Stage 2 isolated production runner
 
-Stage 2 serves the fork's built web client and server together on a custom domain through a Cloudflare Tunnel. This runner checks that setup locally, with a proxy in place of the tunnel. It starts the source CLI with the Node version in `.nvmrc` (26.13.1) and the built web client, not Vite. It creates a private fresh sandbox outside Git, an explicit `--base-dir <sandbox>/t3`, synthetic home/project, and two free high loopback ports. Results, server logs, browser pairing links and browser profile paths stay in that sandbox. It does not call CodeLaunch, cloud login, Connect setup, Tunnel or live lifecycle scripts.
+Stage 2 serves the fork's built web client and server together on a custom domain through a Cloudflare Tunnel. This runner checks that setup locally, with a proxy in place of the tunnel. It starts the source CLI with the Node version in `.nvmrc` (26.14.0) and the built web client, not Vite. It creates a private fresh sandbox outside Git, an explicit `--base-dir <sandbox>/t3`, synthetic home/project, and two free high loopback ports. Results, server logs, browser pairing links and browser profile paths stay in that sandbox. It does not call CodeLaunch, cloud login, Connect setup, Tunnel or live lifecycle scripts.
 
 The source launcher normally loads repository env files. A runner-only preload suppresses those two reads and observes lazy daemon spawns. The child gets a small explicit environment with its sandbox home, empty zsh config and telemetry disabled. No live env, credentials or real T3 data are copied. The preload captures each daemon PID and nonce at spawn, while the runner captures the source server PID directly. Cleanup signals only captured processes after identity checks. A daemon is never selected for cleanup just because its PID appeared in a state file. The runner preserves lazy startup and records `lazyBeforeUse` before any Warp request.
 
@@ -93,13 +93,13 @@ Build prerequisites, for the primary agent or operator:
 
 ```sh
 cd $HOME/GitHub/t3-code-warp/t3code
-VITE_HTTP_URL= VITE_WS_URL= fnm exec --using 26.13.1 vp run --filter @t3tools/web build
+VITE_HTTP_URL= VITE_WS_URL= fnm exec --using 26.14.0 vp run --filter @t3tools/web build
 
 # Keep both native build output and logs private and separate from the normal Warp profile
 stage2_build="$(python3 -c 'import tempfile; print(tempfile.mkdtemp(prefix="warp-stage2-build-"))')"
 WARP_SRC=$HOME/GitHub/t3-code-warp/warp \
 WARP_TARGET_DIR="$stage2_build/target" LOG="$stage2_build/build.log" \
-fnm exec --using 26.13.1 bash $HOME/GitHub/t3-code-warp/panelwarp/scripts/build-warp.sh \
+fnm exec --using 26.14.0 bash $HOME/GitHub/t3-code-warp/panelwarp/scripts/build-warp.sh \
   --release --t3 "$stage2_build/bundle"
 ```
 
@@ -109,7 +109,7 @@ Run the focused fixtures without T3 or a browser:
 
 ```sh
 cd $HOME/GitHub/t3-code-warp
-fnm exec --using 26.13.1 node --test $HOME/GitHub/t3-code-warp/bench/stage2.test.mjs
+fnm exec --using 26.14.0 node --test $HOME/GitHub/t3-code-warp/bench/stage2.test.mjs
 ```
 
 They cover canonical sandbox paths, safe `userdata`, PID/start identity, rejected live ports/home, HTTP/WS Host and Origin forwarding, forwarded HTTPS in the actual T3 request URL helper, PTY-only downstream throttling, responsive input/settings/T3 streams, controlled disconnect/reconnect, lazy spawn capture and a real node-pty shell. Only disposable local fixture servers are started. Fixture directories stay outside Git for inspection.
@@ -117,9 +117,9 @@ They cover canonical sandbox paths, safe `userdata`, PID/start identity, rejecte
 Prepare checks assets, installed dependencies and the actual loaded node-pty spawn helper without starting any runtime. It reports a narrow execute-bit repair if needed and never applies it. Serve keeps the isolated app available for the primary's Browser panel pass:
 
 ```sh
-fnm exec --using 26.13.1 node $HOME/GitHub/t3-code-warp/bench/stage2.mjs \
+fnm exec --using 26.14.0 node $HOME/GitHub/t3-code-warp/bench/stage2.mjs \
   prepare --bundle "$stage2_build/bundle"
-fnm exec --using 26.13.1 node $HOME/GitHub/t3-code-warp/bench/stage2.mjs \
+fnm exec --using 26.14.0 node $HOME/GitHub/t3-code-warp/bench/stage2.mjs \
   serve --bundle "$stage2_build/bundle" --timeout-minutes 30
 ```
 
@@ -127,9 +127,9 @@ Serve prints one JSON line containing `runFile`, `proxyOrigin`, `fixtureDir`, th
 
 ```sh
 stage2_run=/absolute/path/from/serve/run.json
-fnm exec --using 26.13.1 node $HOME/GitHub/t3-code-warp/bench/stage2.mjs \
+fnm exec --using 26.14.0 node $HOME/GitHub/t3-code-warp/bench/stage2.mjs \
   control --run-file "$stage2_run" --command status
-fnm exec --using 26.13.1 node $HOME/GitHub/t3-code-warp/bench/stage2.mjs \
+fnm exec --using 26.14.0 node $HOME/GitHub/t3-code-warp/bench/stage2.mjs \
   control --run-file "$stage2_run" --command check
 ```
 
@@ -151,11 +151,11 @@ The runtime check uses the proxy origin and its own paired session. It checks an
 Pass controls after `--command`, for example:
 
 ```sh
-fnm exec --using 26.13.1 node $HOME/GitHub/t3-code-warp/bench/stage2.mjs \
+fnm exec --using 26.14.0 node $HOME/GitHub/t3-code-warp/bench/stage2.mjs \
   control --run-file "$stage2_run" --command check --idle-ten-minutes
-fnm exec --using 26.13.1 node $HOME/GitHub/t3-code-warp/bench/stage2.mjs \
+fnm exec --using 26.14.0 node $HOME/GitHub/t3-code-warp/bench/stage2.mjs \
   control --run-file "$stage2_run" --command slow --bytes-per-second 32768 --duration-ms 15000
-fnm exec --using 26.13.1 node $HOME/GitHub/t3-code-warp/bench/stage2.mjs \
+fnm exec --using 26.14.0 node $HOME/GitHub/t3-code-warp/bench/stage2.mjs \
   control --run-file "$stage2_run" --command stop
 ```
 

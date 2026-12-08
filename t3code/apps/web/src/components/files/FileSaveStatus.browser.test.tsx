@@ -47,6 +47,7 @@ vi.mock(import("~/state/files"), async () => {
   } as never;
 });
 
+import { toastManager } from "~/components/ui/toast";
 import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
 
 import { getUnsavedFileContents, optimisticFileAtom } from "./fileData";
@@ -99,11 +100,30 @@ const writes = () =>
   });
 
 // Only the debounced saves run on fake timers: element assertions poll on real ones
-async function settleSaves(run: () => void) {
+async function settleSaves(run: () => unknown) {
   using _timers = fakeTimers();
-  run();
+  await run();
   await vi.runAllTimersAsync();
 }
+
+// A file panel shows the save status in every view, but only its editor holds a save session
+function EditingSurface({ target }: { readonly target: FileSaveTarget }) {
+  useFileSaveSession(target);
+  return null;
+}
+const FilePanel = (props: {
+  readonly target: FileSaveTarget;
+  readonly view: "editor" | "table" | "hidden";
+}) => (
+  <AppAtomRegistryProvider>
+    {props.view === "hidden" ? null : (
+      <>
+        <FileSaveStatus target={props.target} />
+        {props.view === "editor" ? <EditingSurface target={props.target} /> : null}
+      </>
+    )}
+  </AppAtomRegistryProvider>
+);
 
 const clickButton = (screen: { getByRole: typeof page.getByRole }, name: string) =>
   settleSaves(() => (screen.getByRole("button", { name }).element() as HTMLElement).click());
@@ -284,5 +304,30 @@ describe("FileSaveStatus", () => {
     expect(moveUnsavedFileEdits(environmentId, before.ref, after.ref)).toBe(false);
     expect(getUnsavedFileContents(environmentId, before.ref)).toBe("mine");
     expect(getUnsavedFileContents(environmentId, after.ref)).toBe("theirs");
+  });
+
+  it("toasts a failed save only while its status is hidden, and closes the toast once it shows", async () => {
+    using add = vi.spyOn(toastManager, "add");
+    using close = vi.spyOn(toastManager, "close");
+    const target = await editIntoConflict("/repo/views.csv");
+    await using screen = await render(<FilePanel target={target} view="editor" />, {
+      router: false, // no routes involved
+    });
+    await settleSaves(() => changeFile(target, "mine", "base"));
+    await expect.element(screen.getByRole("button", { name: "Discard my edits" })).toBeVisible();
+
+    // A CSV's table shows the conflict without an editor, so the editor's last save fails quietly
+    await settleSaves(() => screen.rerender(<FilePanel target={target} view="table" />));
+    expect(add).not.toHaveBeenCalled();
+
+    // Switching the right panel to Warp hides the status, so the failure gets a toast
+    await settleSaves(() => screen.rerender(<FilePanel target={target} view="editor" />));
+    await settleSaves(() => screen.rerender(<FilePanel target={target} view="hidden" />));
+    expect(add).toHaveBeenCalledOnce();
+
+    await settleSaves(() => screen.rerender(<FilePanel target={target} view="editor" />));
+    expect(close).toHaveBeenCalledWith(add.mock.results[0]!.value);
+    expect(add).toHaveBeenCalledOnce();
+    await expect.element(screen.getByRole("button", { name: "Discard my edits" })).toBeVisible();
   });
 });

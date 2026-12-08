@@ -14,6 +14,11 @@ import { cdp, userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../../test/render";
 import appCss from "~/index.css?inline";
 import { isMacPlatform } from "~/lib/utils";
+import {
+  isPreviewFileSurface,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+} from "~/rightPanelStore";
 import { createWorkspaceFocusController, workspaceAreaProps } from "~/lib/workspaceFocus";
 
 const state = vi.hoisted(() => ({
@@ -35,6 +40,7 @@ const state = vi.hoisted(() => ({
   statKind: "missing" as import("@t3tools/contracts").FileStatKind,
   statPaths: vi.fn(),
   diffWorkersReady: true,
+  isClientHost: false,
 }));
 
 vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
@@ -62,6 +68,15 @@ vi.mock(import("~/state/server"), async (original) => {
   return {
     ...actual,
     serverEnvironment: { ...actual.serverEnvironment, configValueAtom: (() => noConfig) as never },
+  };
+});
+vi.mock(import("~/state/clientHostEnvironment"), async (original) => {
+  const { Atom } = await import("effect/reactivity");
+  const clientHost = Atom.make(true);
+  const otherHost = Atom.make(false);
+  return {
+    ...(await original()),
+    clientHostEnvironmentAtom: (() => (state.isClientHost ? clientHost : otherHost)) as never,
   };
 });
 vi.mock(import("~/remoteOpen"), async (original) => ({
@@ -147,7 +162,7 @@ vi.mock(import("./FileBreadcrumbs"), () => ({ FileBreadcrumbs: () => <></> }));
 vi.mock(import("./FileBrowserPanel"), () => ({
   default: (props: {
     root: FileRef;
-    onOpenFile: (file: FileRef) => void;
+    onOpenFile: (file: FileRef, tabMode?: "preview" | "kept") => void;
     onRetryMissingRoot?: (() => void) | undefined;
     onRefreshSelectedFile?: (() => void) | undefined;
   }) => (
@@ -166,8 +181,11 @@ vi.mock(import("./FileBrowserPanel"), () => ({
           type="button"
           role="treeitem"
           data-item-path={name}
-          onClick={() =>
-            props.onOpenFile({ host: props.root.host, path: `${props.root.path}/${name}` })
+          onClick={(event) =>
+            props.onOpenFile(
+              { host: props.root.host, path: `${props.root.path}/${name}` },
+              event.detail >= 2 ? "kept" : "preview",
+            )
           }
         >
           {name}
@@ -251,6 +269,7 @@ function setup() {
   state.assetResources = [];
   state.openedBrowserUrls = [];
   state.diffWorkersReady = true;
+  state.isClientHost = false;
   let mints = 0;
   state.mintUrl.mockReset().mockImplementation(async () => `/assets/report.docx?mint=${++mints}`);
   state.writeFile.mockReset().mockResolvedValue(AsyncResult.success({ version: "v2" }));
@@ -295,7 +314,7 @@ function filePreview(
   },
   tab?: {
     readonly isFolder?: boolean;
-    readonly onOpenFile?: (file: FileRef) => void;
+    readonly onOpenFile?: (file: FileRef, tabMode?: "preview" | "kept") => void;
     readonly onFolderIsFile?: () => void;
     readonly reveal?: { readonly line: number; readonly requestId: number };
   },
@@ -459,6 +478,39 @@ describe("source file focus", () => {
     await vi.waitFor(() => expect(editor()?.textContent).toContain("port = 3"));
     expect(state.optimistic).toBeNull();
   });
+
+  it("drops a comment draft whose line a reload from disk removed, so lines can be commented again", async () => {
+    using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const file = (contents: string) => {
+      state.file = {
+        contents,
+        version: "v1",
+        byteLength: contents.length,
+        truncated: false,
+        writable: true,
+      };
+      return filePreview("server.ts");
+    };
+    const lineNumber = (line: number) =>
+      [...document.querySelectorAll("*")]
+        .map((element) =>
+          element.shadowRoot?.querySelector<HTMLElement>(`[data-column-number="${line}"]`),
+        )
+        .find((cell) => cell != null);
+
+    await using screen = await render(file("const a = 1;\nconst b = 2;\nconst c = 3;\n"));
+    await vi.waitFor(() => expect(lineNumber(3)).toBeDefined());
+    await userEvent.click(lineNumber(3)!);
+    await screen.getByRole("textbox", { name: "Comment on lines L3" }).fill("Unsent note");
+
+    await screen.rerender(file("const a = 1;\n"));
+    await vi.waitFor(() => expect(lineNumber(3)).toBeUndefined());
+    await userEvent.click(lineNumber(1)!);
+    await expect
+      .element(screen.getByRole("textbox", { name: "Comment on lines L1" }))
+      .toBeInTheDocument();
+  });
 });
 
 describe("file explorer", () => {
@@ -471,7 +523,27 @@ describe("file explorer", () => {
     await userEvent.click(screen.getByRole("treeitem", { name: "server.ts" }));
     expect(onOpenFile).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole("treeitem", { name: "client.ts" }));
-    expect(onOpenFile).toHaveBeenCalledWith({ host: "local", path: "/workspace/client.ts" });
+    expect(onOpenFile).toHaveBeenCalledWith(
+      { host: "local", path: "/workspace/client.ts" },
+      "preview",
+    );
+  });
+
+  it("keeps its preview tab when the file it shows is double clicked", async () => {
+    using _settings = setup();
+    localStorage.setItem("t3code.fileExplorerOpen", "true");
+    const server = { host: "local" as const, path: "/workspace/server.ts" };
+    useRightPanelStore.getState().openFileRef(threadRef, server, { tabMode: "preview" });
+    const tab = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef)
+        .surfaces[0]!;
+    expect(isPreviewFileSurface(tab())).toBe(true);
+    const onOpenFile = vi.fn();
+    await using screen = await render(filePreview("server.ts", null, undefined, { onOpenFile }));
+
+    await userEvent.dblClick(screen.getByRole("treeitem", { name: "server.ts" }));
+    expect(isPreviewFileSurface(tab())).toBe(false);
+    expect(onOpenFile).not.toHaveBeenCalled();
   });
 
   it("drops a folder tab's claim on Retry only when its path is a file", async () => {
@@ -1001,6 +1073,62 @@ describe("workspace document previews", () => {
 
     await expect.element(preview).toHaveTextContent("/assets/report.docx?mint=2");
   });
+});
+
+describe("large files when this machine runs the server", () => {
+  const sshHost = "ssh-0000000000000001";
+  const ssh = (path: string) => ({
+    file: { host: sshHost, path } satisfies FileRef,
+    label: "ubuntu@test-host",
+    onReopenOnHost: vi.fn(),
+  });
+
+  it("asks before loading the whole of a large SSH text file", async () => {
+    using _settings = setup();
+    state.isClientHost = true;
+    state.file = {
+      contents: "first megabyte\n",
+      version: "v1",
+      byteLength: 300 * 1024 * 1024,
+      truncated: true,
+      writable: true,
+    };
+    state.assetUrl = { _tag: "Success", url: "/assets/server.log", expiresAt: 0 };
+    await using screen = await render(filePreview("server.log", null, ssh("/var/log/server.log")));
+
+    await expect.element(screen.getByRole("button", { name: "Load anyway" })).toBeVisible();
+  });
+
+  it.each([
+    { host: "local" as const, asks: false },
+    { host: sshHost, asks: true },
+  ])(
+    "downloads a large document without asking only from this machine ($host)",
+    async ({ host, asks }) => {
+      using _settings = setup();
+      state.isClientHost = true;
+      state.assetUrl = { _tag: "Success", url: "/assets/archive.zip", expiresAt: 0 };
+      state.mintUrl.mockResolvedValue("/assets/archive.zip");
+      const realFetch = globalThis.fetch;
+      using _fetch = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation((input, init) =>
+          new URL(String(input), location.href).pathname === "/assets/archive.zip"
+            ? Promise.resolve(new Response(null, { status: 413 }))
+            : realFetch(input, init),
+        );
+      await using screen = await render(
+        host === "local"
+          ? filePreview("archive.zip")
+          : filePreview("archive.zip", null, ssh("/srv/archive.zip")),
+      );
+
+      await expect.element(screen.getByText("This file is too large to preview.")).toBeVisible();
+      const loadAnyway = screen.getByRole("button", { name: "Load anyway" });
+      if (asks) await expect.element(loadAnyway).toBeVisible();
+      else await expect.element(loadAnyway).not.toBeInTheDocument();
+    },
+  );
 });
 
 describe("open file in preview browser", () => {

@@ -363,7 +363,10 @@ describe("FileBrowserPanel", () => {
     await vi.waitFor(() => expect(findTreeRow("README.md")).not.toBeNull());
     findTreeRow("README.md")!.click();
     await vi.waitFor(() =>
-      expect(onOpenFile).toHaveBeenCalledWith({ host: "local", path: "/tmp/logs/README.md" }),
+      expect(onOpenFile).toHaveBeenCalledWith(
+        { host: "local", path: "/tmp/logs/README.md" },
+        "preview",
+      ),
     );
 
     const parent = page.getByRole("button", { name: "Parent folder" });
@@ -396,7 +399,7 @@ describe("FileBrowserPanel", () => {
     await screen.rerender(panel(latest));
     findTreeRow("README.md")!.click();
     await vi.waitFor(() =>
-      expect(latest).toHaveBeenCalledWith({ host: "local", path: "/repo/README.md" }),
+      expect(latest).toHaveBeenCalledWith({ host: "local", path: "/repo/README.md" }, "preview"),
     );
     expect(first).not.toHaveBeenCalled();
   });
@@ -423,25 +426,36 @@ describe("FileBrowserPanel", () => {
 
     findTreeRow("README.md")!.click();
     await vi.waitFor(() =>
-      expect(onOpenFile).toHaveBeenCalledWith({ host: "local", path: "/repo/README.md" }),
+      expect(onOpenFile).toHaveBeenCalledWith(
+        { host: "local", path: "/repo/README.md" },
+        "preview",
+      ),
     );
     expect(onOpenFile).toHaveBeenCalledTimes(1);
 
     // A click that changes the selection opens once, and the row it selected opens again
+    const notes = { host: "local", path: "/repo/notes.md" };
     findTreeRow("notes.md")!.click();
     await vi.waitFor(() => expect(onOpenFile).toHaveBeenCalledTimes(2));
-    expect(onOpenFile).toHaveBeenLastCalledWith({ host: "local", path: "/repo/notes.md" });
+    expect(onOpenFile).toHaveBeenLastCalledWith(notes, "preview");
     findTreeRow("notes.md")!.focus();
     await userEvent.keyboard("{Enter}");
     await vi.waitFor(() => expect(onOpenFile).toHaveBeenCalledTimes(3));
-    expect(onOpenFile).toHaveBeenLastCalledWith({ host: "local", path: "/repo/notes.md" });
+    expect(onOpenFile).toHaveBeenLastCalledWith(notes, "preview");
+
+    // A double click keeps the preview
+    findTreeRow("notes.md")!.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, composed: true, detail: 2 }),
+    );
+    await vi.waitFor(() => expect(onOpenFile).toHaveBeenCalledTimes(4));
+    expect(onOpenFile).toHaveBeenLastCalledWith(notes, "kept");
 
     // In a search Pierre takes Enter itself, with no row click
     await userEvent.fill(page.getByRole("searchbox", { name: "Search repo files" }), "notes");
     findTreeRow("notes.md")!.focus();
     await userEvent.keyboard("{Enter}");
-    await vi.waitFor(() => expect(onOpenFile).toHaveBeenCalledTimes(4));
-    expect(onOpenFile).toHaveBeenLastCalledWith({ host: "local", path: "/repo/notes.md" });
+    await vi.waitFor(() => expect(onOpenFile).toHaveBeenCalledTimes(5));
+    expect(onOpenFile).toHaveBeenLastCalledWith(notes, "kept");
 
     // Cmd+click on the selected row only deselects it
     findTreeRow("notes.md")!.dispatchEvent(
@@ -450,7 +464,7 @@ describe("FileBrowserPanel", () => {
     await vi.waitFor(() =>
       expect(findTreeRow("notes.md")?.getAttribute("aria-selected")).not.toBe("true"),
     );
-    expect(onOpenFile).toHaveBeenCalledTimes(4);
+    expect(onOpenFile).toHaveBeenCalledTimes(5);
   });
 
   it("asks its caller to look at the root again when Retry follows a missing root", async () => {

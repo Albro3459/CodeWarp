@@ -165,3 +165,24 @@ it("shows a previously stashed SSH comment by its filename", async () => {
     )
     .toBeVisible();
 });
+
+it("ignores Shift and Alt on Mod+Backspace while still deleting on plain Mod+Backspace", async () => {
+  await using _screen = await render(<Composer />);
+  await focus(editor().element());
+
+  for (const chord of [
+    "{Control>}{Shift>}{Backspace}{/Shift}{/Control}",
+    "{Meta>}{Alt>}{Backspace}{/Alt}{/Meta}",
+  ]) {
+    await press(chord);
+    await expect.element(stash().getByText("first prompt")).toBeVisible();
+    await expect.element(stash().getByText("second prompt")).toBeVisible();
+  }
+
+  await press("{Control>}{Backspace}{/Control}");
+  await expect.element(stash().getByText("first prompt")).not.toBeInTheDocument();
+  await expect.element(stash().getByText("second prompt")).toBeVisible();
+
+  await press("{Meta>}{Backspace}{/Meta}");
+  await expect.element(stash()).not.toBeInTheDocument();
+});

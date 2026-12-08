@@ -8,10 +8,12 @@ import {
   fileSaveKey,
   type FileSaveTarget,
   saveFileOver,
+  useFileSaveStatusView,
 } from "./fileSaveSessions";
 
 /** Why the file's last save failed, with a way out of a conflict */
 export default function FileSaveStatus({ target }: { readonly target: FileSaveTarget }) {
+  useFileSaveStatusView(target);
   const error = useAtomValue(fileSaveErrorAtom(fileSaveKey(target)));
   if (error === null) return null;
   return (

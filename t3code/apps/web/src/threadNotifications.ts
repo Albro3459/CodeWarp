@@ -54,14 +54,19 @@ export type PendingNotification = {
   readonly notification: Notification;
   /** A draft's Warp notification. Drafts aren't in the server's thread list. */
   readonly isDraft?: boolean;
+  /** Replaces the notification tracked under it. Defaults to the tag, which Windows makes unique per toast */
+  readonly key?: string;
+  /** The thread's last visit when it was shown, so a later visit from another client closes it */
+  readonly visitedAtMs?: number;
 };
 
-// Unread system notifications by tag, from agents and Warp, behind the favicon and dock badge
+// Unread system notifications by key, from agents and Warp, behind the favicon and dock badge
 const pending = new Map<string, PendingNotification>();
 
 export function trackNotification(entry: PendingNotification) {
-  pending.get(entry.notification.tag)?.notification.close();
-  pending.set(entry.notification.tag, entry);
+  const key = entry.key ?? entry.notification.tag;
+  pending.get(key)?.notification.close();
+  pending.set(key, entry);
   setNotificationBadge(pending.size);
 }
 
