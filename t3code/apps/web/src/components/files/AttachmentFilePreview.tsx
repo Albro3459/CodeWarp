@@ -138,7 +138,6 @@ export function AttachmentFilePreview(props: {
   actionsTarget?: HTMLElement | null | undefined;
 }) {
   const isClientHost = useAtomValue(clientHostEnvironmentAtom(props.asset?.environmentId ?? null));
-  const isLocalFile = !!props.file || isClientHost;
   const embedded = props.actionsTarget !== undefined;
   const kind = filePreviewKind(props);
   const officeKind = officePreviewKind(props);
@@ -200,6 +199,10 @@ export function AttachmentFilePreview(props: {
       }
     : null;
   const resource = assetResource ?? attachmentResource;
+  // Large files on this machine load without asking, as SSH files don't
+  const isLocalFile =
+    !!props.file ||
+    (isClientHost && (assetResource?._tag !== "host-file" || assetResource.host === "local"));
   const downloadResource = resource
     ? resource._tag === "draft-workspace-file"
       ? resource

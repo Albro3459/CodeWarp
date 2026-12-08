@@ -40,6 +40,7 @@ const state = vi.hoisted(() => ({
   statKind: "missing" as import("@t3tools/contracts").FileStatKind,
   statPaths: vi.fn(),
   diffWorkersReady: true,
+  isClientHost: false,
 }));
 
 vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
@@ -67,6 +68,15 @@ vi.mock(import("~/state/server"), async (original) => {
   return {
     ...actual,
     serverEnvironment: { ...actual.serverEnvironment, configValueAtom: (() => noConfig) as never },
+  };
+});
+vi.mock(import("~/state/clientHostEnvironment"), async (original) => {
+  const { Atom } = await import("effect/reactivity");
+  const clientHost = Atom.make(true);
+  const otherHost = Atom.make(false);
+  return {
+    ...(await original()),
+    clientHostEnvironmentAtom: (() => (state.isClientHost ? clientHost : otherHost)) as never,
   };
 });
 vi.mock(import("~/remoteOpen"), async (original) => ({
@@ -259,6 +269,7 @@ function setup() {
   state.assetResources = [];
   state.openedBrowserUrls = [];
   state.diffWorkersReady = true;
+  state.isClientHost = false;
   let mints = 0;
   state.mintUrl.mockReset().mockImplementation(async () => `/assets/report.docx?mint=${++mints}`);
   state.writeFile.mockReset().mockResolvedValue(AsyncResult.success({ version: "v2" }));
@@ -1062,6 +1073,62 @@ describe("workspace document previews", () => {
 
     await expect.element(preview).toHaveTextContent("/assets/report.docx?mint=2");
   });
+});
+
+describe("large files when this machine runs the server", () => {
+  const sshHost = "ssh-0000000000000001";
+  const ssh = (path: string) => ({
+    file: { host: sshHost, path } satisfies FileRef,
+    label: "ubuntu@test-host",
+    onReopenOnHost: vi.fn(),
+  });
+
+  it("asks before loading the whole of a large SSH text file", async () => {
+    using _settings = setup();
+    state.isClientHost = true;
+    state.file = {
+      contents: "first megabyte\n",
+      version: "v1",
+      byteLength: 300 * 1024 * 1024,
+      truncated: true,
+      writable: true,
+    };
+    state.assetUrl = { _tag: "Success", url: "/assets/server.log", expiresAt: 0 };
+    await using screen = await render(filePreview("server.log", null, ssh("/var/log/server.log")));
+
+    await expect.element(screen.getByRole("button", { name: "Load anyway" })).toBeVisible();
+  });
+
+  it.each([
+    { host: "local" as const, asks: false },
+    { host: sshHost, asks: true },
+  ])(
+    "downloads a large document without asking only from this machine ($host)",
+    async ({ host, asks }) => {
+      using _settings = setup();
+      state.isClientHost = true;
+      state.assetUrl = { _tag: "Success", url: "/assets/archive.zip", expiresAt: 0 };
+      state.mintUrl.mockResolvedValue("/assets/archive.zip");
+      const realFetch = globalThis.fetch;
+      using _fetch = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation((input, init) =>
+          new URL(String(input), location.href).pathname === "/assets/archive.zip"
+            ? Promise.resolve(new Response(null, { status: 413 }))
+            : realFetch(input, init),
+        );
+      await using screen = await render(
+        host === "local"
+          ? filePreview("archive.zip")
+          : filePreview("archive.zip", null, ssh("/srv/archive.zip")),
+      );
+
+      await expect.element(screen.getByText("This file is too large to preview.")).toBeVisible();
+      const loadAnyway = screen.getByRole("button", { name: "Load anyway" });
+      if (asks) await expect.element(loadAnyway).toBeVisible();
+      else await expect.element(loadAnyway).not.toBeInTheDocument();
+    },
+  );
 });
 
 describe("open file in preview browser", () => {
