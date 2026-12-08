@@ -76,7 +76,7 @@ npm run version:update
 
 A single `vX.Y.Z` tag at this repo's HEAD overrides the manifest version in T3 builds when the release manifests are clean. Rebuild T3's Warp bundle (step 2 of [Running Warp in T3](#running-warp-in-t3)), so Warp's About page shows the new version. Update `vp` too when the import moves `vite-plus` in `t3code/pnpm-workspace.yaml` (`vp upgrade`).
 
-The `ws` pin in `t3code/pnpm-workspace.yaml`'s catalog is ahead of T3 v0.1.14's 8.22.0, for GHSA-37g9-w4hg-h9qr. When an import conflicts on that line, keep the newer version.
+The `ws` pin in `t3code/pnpm-workspace.yaml`'s catalog is ahead of T3 v0.1.15's 8.22.0, for GHSA-37g9-w4hg-h9qr. When an import conflicts on that line, keep the newer version.
 
 CodeWarp saves the right panel's tabs under its own key, `codewarp:right-panel-state`, in `t3code/apps/web/src/rightPanelStore.ts`. T3 and CodeWarp share browser storage when they're served from the same address, and their saved tabs differ, so keep that key when an import changes the store.
 
