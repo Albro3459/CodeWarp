@@ -18006,7 +18006,11 @@
       "c": "Mehr Infos"
     }
   ],
-  "effaac46ba59a5f7": "Systembenachrichtigungen, wenn ein Thread fertig ist, fehlschlägt oder auf Eingabe oder Genehmigung wartet, und wenn ein Warp-Befehl fertig ist oder ein Passwort braucht. Gilt für dieses Gerät, solange T3 Code geöffnet ist.",
+  "d70137676302452e": [
+    "Systembenachrichtigungen, wenn ein Thread fertig ist, fehlschlägt oder auf Eingabe oder Genehmigung wartet, und wenn ein Warp-Befehl fertig ist oder ein Passwort braucht. Gilt für dieses Gerät, solange ",
+    ["app"],
+    " geöffnet ist."
+  ],
   "8f3543ce0f2efc8f": "Benachrichtigungen erfordern einen unterstützten Browser über HTTPS oder die Desktop-App. Nur Ton ist weiterhin verfügbar.",
   "ef17f1556922239b": "Benachrichtigungen sind in diesem Browser nicht verfügbar. Nur Ton ist weiterhin verfügbar.",
   "9ee6f063bf6f5ed6": "Erlaube Benachrichtigungen in deinen Browser- oder Systemeinstellungen und wähle diese Option dann erneut. Nur Ton ist weiterhin verfügbar.",

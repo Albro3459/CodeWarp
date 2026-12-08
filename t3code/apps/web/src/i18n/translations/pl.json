@@ -19372,7 +19372,11 @@
       "c": "Więcej informacji"
     }
   ],
-  "effaac46ba59a5f7": "Alerty systemowe, gdy wątek się zakończy, zakończy się niepowodzeniem albo wymaga danych lub zatwierdzenia, oraz gdy polecenie Warp się zakończy lub wymaga hasła. Dotyczy tego urządzenia, gdy T3 Code jest otwarty.",
+  "d70137676302452e": [
+    "Alerty systemowe, gdy wątek się zakończy, zakończy się niepowodzeniem albo wymaga danych lub zatwierdzenia, oraz gdy polecenie Warp się zakończy lub wymaga hasła. Dotyczy tego urządzenia, gdy ",
+    ["app"],
+    " jest otwarty."
+  ],
   "8f3543ce0f2efc8f": "Powiadomienia wymagają obsługiwanej przeglądarki przez HTTPS lub aplikacji pulpitowej. Sam dźwięk nadal jest dostępny.",
   "ef17f1556922239b": "Powiadomienia są niedostępne w tej przeglądarce. Sam dźwięk nadal jest dostępny.",
   "9ee6f063bf6f5ed6": "Zezwól na powiadomienia w ustawieniach przeglądarki lub systemu, a potem wybierz tę opcję ponownie. Sam dźwięk nadal jest dostępny.",

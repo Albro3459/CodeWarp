@@ -17713,7 +17713,11 @@
       "c": "More info"
     }
   ],
-  "effaac46ba59a5f7": "System alerts when a thread finishes, fails, or needs input or approval, and when a Warp command finishes or needs a password. Applies to this device while T3 Code is open.",
+  "d70137676302452e": [
+    "System alerts when a thread finishes, fails, or needs input or approval, and when a Warp command finishes or needs a password. Applies to this device while ",
+    ["app"],
+    " is open."
+  ],
   "8f3543ce0f2efc8f": "Notifications need a supported browser over HTTPS, or the desktop app. Sound only is still available.",
   "ef17f1556922239b": "Notifications are unavailable in this browser. Sound only is still available.",
   "9ee6f063bf6f5ed6": "Allow notifications in your browser or system settings, then choose this option again. Sound only is still available.",

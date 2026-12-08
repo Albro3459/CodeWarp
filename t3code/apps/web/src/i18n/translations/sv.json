@@ -17823,7 +17823,11 @@
       "c": "Mer info"
     }
   ],
-  "effaac46ba59a5f7": "Systemaviseringar när en tråd blir klar, misslyckas eller behöver indata eller godkännande, och när ett Warp-kommando blir klart eller behöver ett lösenord. Gäller den här enheten medan T3 Code är öppen.",
+  "d70137676302452e": [
+    "Systemaviseringar när en tråd blir klar, misslyckas eller behöver indata eller godkännande, och när ett Warp-kommando blir klart eller behöver ett lösenord. Gäller den här enheten medan ",
+    ["app"],
+    " är öppen."
+  ],
   "8f3543ce0f2efc8f": "Aviseringar kräver en webbläsare som stöds via HTTPS, eller skrivbordsappen. Endast ljud är fortfarande tillgängligt.",
   "ef17f1556922239b": "Aviseringar är inte tillgängliga i den här webbläsaren. Endast ljud är fortfarande tillgängligt.",
   "9ee6f063bf6f5ed6": "Tillåt aviseringar i webbläsarens eller systemets inställningar och välj sedan det här alternativet igen. Endast ljud är fortfarande tillgängligt.",

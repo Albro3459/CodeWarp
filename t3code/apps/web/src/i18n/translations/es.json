@@ -17922,7 +17922,11 @@
       "c": "Más información"
     }
   ],
-  "effaac46ba59a5f7": "Alertas del sistema cuando un hilo termina, falla o necesita una respuesta o aprobación, y cuando un comando de Warp termina o necesita una contraseña. Se aplica a este dispositivo mientras T3 Code está abierto.",
+  "d70137676302452e": [
+    "Alertas del sistema cuando un hilo termina, falla o necesita una respuesta o aprobación, y cuando un comando de Warp termina o necesita una contraseña. Se aplica a este dispositivo mientras ",
+    ["app"],
+    " está abierto."
+  ],
   "8f3543ce0f2efc8f": "Las notificaciones requieren un navegador compatible con HTTPS, o la app de escritorio. Solo sonido sigue disponible.",
   "ef17f1556922239b": "Las notificaciones no están disponibles en este navegador. Solo sonido sigue disponible.",
   "9ee6f063bf6f5ed6": "Permite las notificaciones en los ajustes del navegador o del sistema y vuelve a elegir esta opción. Solo sonido sigue disponible.",
