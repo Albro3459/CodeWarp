@@ -14,6 +14,11 @@ import { cdp, userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../../test/render";
 import appCss from "~/index.css?inline";
 import { isMacPlatform } from "~/lib/utils";
+import {
+  isPreviewFileSurface,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+} from "~/rightPanelStore";
 import { createWorkspaceFocusController, workspaceAreaProps } from "~/lib/workspaceFocus";
 
 const state = vi.hoisted(() => ({
@@ -147,7 +152,7 @@ vi.mock(import("./FileBreadcrumbs"), () => ({ FileBreadcrumbs: () => <></> }));
 vi.mock(import("./FileBrowserPanel"), () => ({
   default: (props: {
     root: FileRef;
-    onOpenFile: (file: FileRef) => void;
+    onOpenFile: (file: FileRef, tabMode?: "preview" | "kept") => void;
     onRetryMissingRoot?: (() => void) | undefined;
     onRefreshSelectedFile?: (() => void) | undefined;
   }) => (
@@ -166,8 +171,11 @@ vi.mock(import("./FileBrowserPanel"), () => ({
           type="button"
           role="treeitem"
           data-item-path={name}
-          onClick={() =>
-            props.onOpenFile({ host: props.root.host, path: `${props.root.path}/${name}` })
+          onClick={(event) =>
+            props.onOpenFile(
+              { host: props.root.host, path: `${props.root.path}/${name}` },
+              event.detail >= 2 ? "kept" : "preview",
+            )
           }
         >
           {name}
@@ -295,7 +303,7 @@ function filePreview(
   },
   tab?: {
     readonly isFolder?: boolean;
-    readonly onOpenFile?: (file: FileRef) => void;
+    readonly onOpenFile?: (file: FileRef, tabMode?: "preview" | "kept") => void;
     readonly onFolderIsFile?: () => void;
     readonly reveal?: { readonly line: number; readonly requestId: number };
   },
@@ -459,6 +467,39 @@ describe("source file focus", () => {
     await vi.waitFor(() => expect(editor()?.textContent).toContain("port = 3"));
     expect(state.optimistic).toBeNull();
   });
+
+  it("drops a comment draft whose line a reload from disk removed, so lines can be commented again", async () => {
+    using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const file = (contents: string) => {
+      state.file = {
+        contents,
+        version: "v1",
+        byteLength: contents.length,
+        truncated: false,
+        writable: true,
+      };
+      return filePreview("server.ts");
+    };
+    const lineNumber = (line: number) =>
+      [...document.querySelectorAll("*")]
+        .map((element) =>
+          element.shadowRoot?.querySelector<HTMLElement>(`[data-column-number="${line}"]`),
+        )
+        .find((cell) => cell != null);
+
+    await using screen = await render(file("const a = 1;\nconst b = 2;\nconst c = 3;\n"));
+    await vi.waitFor(() => expect(lineNumber(3)).toBeDefined());
+    await userEvent.click(lineNumber(3)!);
+    await screen.getByRole("textbox", { name: "Comment on lines L3" }).fill("Unsent note");
+
+    await screen.rerender(file("const a = 1;\n"));
+    await vi.waitFor(() => expect(lineNumber(3)).toBeUndefined());
+    await userEvent.click(lineNumber(1)!);
+    await expect
+      .element(screen.getByRole("textbox", { name: "Comment on lines L1" }))
+      .toBeInTheDocument();
+  });
 });
 
 describe("file explorer", () => {
@@ -471,7 +512,27 @@ describe("file explorer", () => {
     await userEvent.click(screen.getByRole("treeitem", { name: "server.ts" }));
     expect(onOpenFile).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole("treeitem", { name: "client.ts" }));
-    expect(onOpenFile).toHaveBeenCalledWith({ host: "local", path: "/workspace/client.ts" });
+    expect(onOpenFile).toHaveBeenCalledWith(
+      { host: "local", path: "/workspace/client.ts" },
+      "preview",
+    );
+  });
+
+  it("keeps its preview tab when the file it shows is double clicked", async () => {
+    using _settings = setup();
+    localStorage.setItem("t3code.fileExplorerOpen", "true");
+    const server = { host: "local" as const, path: "/workspace/server.ts" };
+    useRightPanelStore.getState().openFileRef(threadRef, server, { tabMode: "preview" });
+    const tab = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef)
+        .surfaces[0]!;
+    expect(isPreviewFileSurface(tab())).toBe(true);
+    const onOpenFile = vi.fn();
+    await using screen = await render(filePreview("server.ts", null, undefined, { onOpenFile }));
+
+    await userEvent.dblClick(screen.getByRole("treeitem", { name: "server.ts" }));
+    expect(isPreviewFileSurface(tab())).toBe(false);
+    expect(onOpenFile).not.toHaveBeenCalled();
   });
 
   it("drops a folder tab's claim on Retry only when its path is a file", async () => {

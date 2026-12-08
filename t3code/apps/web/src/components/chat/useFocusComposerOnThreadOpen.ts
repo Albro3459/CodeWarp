@@ -4,7 +4,7 @@ import { useEffect } from "react";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { restoreFocusOnThreadEnter } from "../../lib/terminalFocus";
 
-/** Restores thread focus, landing the caret a frame after composer entry. */
+/** Restores thread focus as soon as the composer mounts. */
 export function useFocusComposerOnThreadOpen(
   threadRef: ScopedThreadRef | null,
   root: HTMLElement | null,
@@ -23,16 +23,14 @@ export function useFocusComposerOnThreadOpen(
     let frame: number | undefined;
     let cancelWarpFocus: (() => void) | undefined;
     // Keep focus on a sidebar rename input or the draft project picker trigger.
-    const keepsFocus = () => {
-      const active = document.activeElement;
-      return active?.matches("[data-sidebar-row] input, [data-draft-project-trigger]") === true;
-    };
+    const keepsFocus = () =>
+      root.ownerDocument.activeElement?.matches(
+        "[data-sidebar-row] input, [data-draft-project-trigger]",
+      ) === true;
     const leave = restoreFocusOnThreadEnter(threadRef, {
       root,
       focusComposer: () => {
-        frame = window.requestAnimationFrame(() => {
-          if (!keepsFocus()) focusComposer();
-        });
+        if (!keepsFocus()) focusComposer();
       },
       focusWarp: () => {
         if (!isWarpAvailable()) return false;

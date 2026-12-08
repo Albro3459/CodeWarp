@@ -1,4 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { type FileTabMode, useRightPanelStore } from "~/rightPanelStore";
+import { fileSurfaceId } from "./fileSurfaces.logic";
 import { DownloadIcon, CopyIcon, CheckIcon, Code2Icon, EyeIcon, Table2Icon } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { m, type MessageResolver } from "~/i18n/messages";
@@ -68,6 +70,7 @@ import {
 
 import { isBrowserPreviewFile, openFileInPreview } from "~/browser/openFileInPreview";
 import { useAssetUrlRefresh, useAssetUrlState } from "~/assets/assetUrls";
+import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
 import { OpenInPicker } from "~/components/chat/OpenInPicker";
 import { fileManagerActionForPath } from "~/components/chat/OpenInPicker.logic";
 import { MediaVideoPlayer } from "~/components/media/MediaVideoPlayer";
@@ -184,7 +187,8 @@ interface FilePreviewPanelProps {
   openInShortcutEnabled: boolean;
   revealLine: number | null;
   revealRequestId: number;
-  onOpenFile: (file: FileRef) => void;
+  /** "preview" opens a tab the next preview replaces */
+  onOpenFile: (file: FileRef, tabMode?: FileTabMode) => void;
   /** Moves the tab, or opens beside it with `keepSource`. A path not known as a folder reads first */
   onNavigate: (
     target: FileRef,
@@ -244,6 +248,9 @@ function WorkspaceImagePreview(props: {
   readonly alt: string;
   readonly workspaceMutationId: string | null;
 }) {
+  // Large files on this machine load without asking, as SSH files don't
+  const isLocalFile =
+    useAtomValue(clientHostEnvironmentAtom(props.environmentId)) && props.file.host === "local";
   const resource = hostFileResource(props.file);
   // A local file's grant is pinned to its inode, so a replacement needs a new one.
   const assetUrl = useAssetUrlState(props.environmentId, resource, props.workspaceMutationId);
@@ -273,7 +280,7 @@ function WorkspaceImagePreview(props: {
   return assetUrl._tag === "Success" && imageUrl !== null ? (
     <MediaActions source={actionsSource}>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <PreviewImage key={imageUrl} src={imageUrl} name={props.alt} />
+        <PreviewImage key={imageUrl} src={imageUrl} name={props.alt} isLocalFile={isLocalFile} />
       </div>
     </MediaActions>
   ) : (
@@ -328,6 +335,9 @@ export function WorkspaceBrowserPreview(props: {
   readonly workspaceMutationId: string | null;
   readonly refreshRevision?: number;
 }) {
+  const messages = useMessages();
+  const isLocalFile =
+    useAtomValue(clientHostEnvironmentAtom(props.environmentId)) && props.file.host === "local";
   const pdf = isPdfPreviewFile(props.file.path);
   const resource = hostFileResource(props.file);
   const assetRevision = withRefreshRevision(props.workspaceMutationId, props.refreshRevision ?? 0);
@@ -376,9 +386,10 @@ export function WorkspaceBrowserPreview(props: {
 
   if (assetUrl._tag === "Failure") {
     return (
-      <div className="flex min-h-0 flex-1 items-center justify-center px-6 text-center text-xs leading-relaxed text-destructive">
-        <T>Unable to load file preview.</T>
-      </div>
+      <FileSurfaceFailure
+        message={messages(msg("This file is unavailable."))}
+        onRetry={() => void refreshAssetUrl().catch(() => undefined)}
+      />
     );
   }
   if (
@@ -399,6 +410,7 @@ export function WorkspaceBrowserPreview(props: {
       documentId={documentId}
       title={props.title}
       pdf={pdf}
+      isLocalFile={isLocalFile}
       threadRef={props.threadRef}
       pdfActions={
         <WorkspacePdfSaveAction
@@ -896,6 +908,15 @@ function editableFileContents(
   };
 }
 
+function WorkspaceSourcePreview({
+  file,
+  text,
+  ...props
+}: Omit<ComponentProps<typeof SourceFilePreview>, "cacheKey"> & { file: FileRef }) {
+  const cacheKey = projectFileCacheKey(file.host, file.path, text);
+  return <SourceFilePreview {...props} text={text} cacheKey={cacheKey} />;
+}
+
 interface EditableFileSurfaceProps {
   environmentId: EnvironmentId;
   projectId?: ProjectId | undefined;
@@ -963,6 +984,19 @@ function EditableFileSurface({
   if (contents !== (editedContents ?? externalFile.contents)) {
     setExternalFile(editableFileContents(environmentId, fileRef, name, contents));
     setEditedContents(null);
+    // A reload from disk can remove the line a comment draft sits on; the draft would stay
+    // hidden yet keep line selection and the comment button off for the whole file.
+    // Lone CR breaks lines too, as the editor and resolveRevealLine count them.
+    const lineCount = contents.split(/\r\n|\r|\n/).length;
+    if (lineAnnotations.some((annotation) => annotation.lineNumber > lineCount)) {
+      setLineAnnotations(
+        lineAnnotations.flatMap((annotation) => {
+          if (annotation.lineNumber <= lineCount) return [annotation];
+          const entries = annotation.metadata.entries.filter((entry) => entry.kind !== "draft");
+          return entries.length > 0 ? [{ ...annotation, metadata: { entries } }] : [];
+        }),
+      );
+    }
   }
   const { ready: editable, onPostRender: onEditablePostRender } =
     useEditableAfterHighlight(externalFile);
@@ -1623,12 +1657,15 @@ function FilePreviewPanelContent({
       },
     );
   };
-  // Opening the file this tab shows again would only reset its line reveal
-  const openFromExplorer = (file: FileRef) => {
+  // Opening the file this tab shows again would only reset its line reveal, so a double click
+  // only keeps its preview tab
+  const openFromExplorer = (file: FileRef, tabMode?: FileTabMode) => {
     if (!isFolder && fileRef !== null && file.host === fileRef.host && file.path === fileRef.path) {
+      if (tabMode === "kept")
+        useRightPanelStore.getState().keepFile(threadRef, fileSurfaceId(file));
       return;
     }
-    onOpenFile(file);
+    onOpenFile(file, tabMode);
   };
   // A tab saved as a folder for a file only finds out by asking. A missing folder stays a folder
   const retryMissingFolder = () => {
@@ -2084,11 +2121,11 @@ function FilePreviewPanelContent({
               delimiter={tableDelimiter}
             />
           ) : file.data.truncated || !canSave ? (
-            <SourceFilePreview
+            <WorkspaceSourcePreview
               key={`${threadRef.threadId}:${fileRef.host}:${fileRef.path}`}
+              file={fileRef}
               name={previewPath}
               text={file.data.contents}
-              cacheKey={projectFileCacheKey(fileRef.host, fileRef.path, file.data.contents)}
               onPostRender={fileLineReveal("codeView")}
               wordWrap={wordWrap}
             />
@@ -2260,6 +2297,8 @@ export function WorkspaceLargeTextPreview(props: {
   revealRequestId: number;
   wordWrap: boolean;
 }) {
+  const isLocalFile =
+    useAtomValue(clientHostEnvironmentAtom(props.environmentId)) && props.file.host === "local";
   const resource = hostFileResource(props.file, true);
   const gt = useGT();
   const [revision, setRevision] = useState(0);
@@ -2313,6 +2352,7 @@ export function WorkspaceLargeTextPreview(props: {
       markdownCwd={props.markdownCwd}
       fileHost={props.fileHost}
       threadRef={props.threadRef}
+      isLocalFile={isLocalFile}
       workspaceMutationId={assetRevision}
       copyContents={props.copyContents}
       onRetry={retry}

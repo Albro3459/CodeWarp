@@ -58,6 +58,7 @@ import { buildFileTreePathUpdates, shouldRebuildFileTree } from "./fileTreePathR
 import { loadFileAncestors } from "./loadFileAncestors";
 import { useDirectoryEntries } from "./useDirectoryEntries";
 import { useFileDownload } from "./useFileDownload";
+import type { FileTabMode } from "~/rightPanelStore";
 import { isMacPlatform } from "~/lib/utils";
 import { type PreviewAction, subscribePreviewAction } from "../preview/previewActionBus";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
@@ -71,7 +72,8 @@ interface FileBrowserPanelProps {
   /** Relative to `root` */
   selectedPath: string | null;
   selectedPathRevealId: number;
-  onOpenFile: (file: FileRef) => void;
+  /** "preview" opens a tab the next preview replaces */
+  onOpenFile: (file: FileRef, tabMode?: FileTabMode) => void;
   onOpenFilePreview?: (file: FileRef) => void;
   /** Shows a `..` row */
   onNavigateUp?: () => void;
@@ -365,8 +367,8 @@ export default function FileBrowserPanel({
 
   const revalidateDirectory = useStableCallback(revalidate);
   // Pierre keeps the handlers the tree was made with, so they open files through the latest props
-  const openTreeFile = useStableCallback((relativePath: string) =>
-    onOpenFile(panelRef(relativePath)),
+  const openTreeFile = useStableCallback((relativePath: string, tabMode: FileTabMode) =>
+    onOpenFile(panelRef(relativePath), tabMode),
   );
   const loadingDirectoriesRef = useRef(loadingDirectories);
   const dragMention = createFileTreeDragMentionController({ mentionPath: mentionOf });
@@ -395,7 +397,7 @@ export default function FileBrowserPanel({
       const selectedPath = selectedPaths.at(-1)?.replace(/\/$/, "");
       if (selectedPath && entryKindsRef.current.get(selectedPath) === "file") {
         treeSelectionPathRef.current = selectedPath;
-        openTreeFile(selectedPath);
+        openTreeFile(selectedPath, "preview");
       }
     },
     paths: [],
@@ -550,13 +552,16 @@ export default function FileBrowserPanel({
   };
   // Pierre reports no change for the selected row, so activating it opens its file here, before
   // Pierre sees the event. A folder tab selects the file it was walked up from
-  const openSelectedRow = (event: {
-    nativeEvent: Event;
-    altKey: boolean;
-    ctrlKey: boolean;
-    metaKey: boolean;
-    shiftKey: boolean;
-  }) => {
+  const openSelectedRow = (
+    event: {
+      nativeEvent: Event;
+      altKey: boolean;
+      ctrlKey: boolean;
+      metaKey: boolean;
+      shiftKey: boolean;
+    },
+    tabMode: FileTabMode,
+  ) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     if (dragMention.isDragInProgress()) return;
     const path = event.nativeEvent
@@ -570,7 +575,7 @@ export default function FileBrowserPanel({
     const selectedPaths = model.getSelectedPaths();
     if (selectedPaths.length !== 1 || selectedPaths[0] !== path) return;
     treeSelectionPathRef.current = path;
-    openTreeFile(path);
+    openTreeFile(path, tabMode);
   };
   const handleSearchValueChange = (value: string) => {
     setQuery(value);
@@ -728,10 +733,11 @@ export default function FileBrowserPanel({
       // Capture dragstart before the tree selects the row so selection sees the drag flag.
       onDragStartCapture={(event) => dragMention.handleDragStart(event.nativeEvent)}
       onDragEnd={() => dragMention.handleDragEnd((path) => model.getItem(path)?.deselect())}
-      onClickCapture={openSelectedRow}
+      // A double click keeps the preview tab the first click opened
+      onClickCapture={(event) => openSelectedRow(event, event.detail >= 2 ? "kept" : "preview")}
       // In a search, Pierre takes Enter itself and the row gets no click
       onKeyDownCapture={(event) => {
-        if (event.key === "Enter" && model.isSearchOpen()) openSelectedRow(event);
+        if (event.key === "Enter" && model.isSearchOpen()) openSelectedRow(event, "kept");
       }}
       onWheel={stopFollowingReveal}
       onPointerDown={stopFollowingReveal}
