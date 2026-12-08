@@ -28,6 +28,8 @@ import { resolveWarpKey } from "./warpOpenThread";
 /** Presents Warp's command and shell events with T3's notification settings, sound and badge. */
 export function startWarpNotifications(): () => void {
   let notificationSequence = 0;
+  // The pane's latest system notification, so the next one replaces it even when it went untracked
+  const shown = new Map<string, Notification>();
   setWarpNotifyHandler((event) => {
     const target = resolveWarpKey(event.key);
     if (!target) return;
@@ -74,15 +76,21 @@ export function startWarpNotifications(): () => void {
     const windows = isWindowsPlatform(navigator.platform);
     const tag = warpNotificationTag(environmentId, threadId, event.paneId);
     try {
+      shown.get(tag)?.close();
       const notification = new Notification(event.title, {
         body,
         // Windows closes a toast that reuses a tag as soon as it shows, so its click never fires;
-        // trackNotification closes the pane's previous one instead
+        // the pane's previous one closes above instead
         tag: windows ? `${tag}-${(notificationSequence += 1)}` : tag,
         silent: true,
         // Windows drops clicks after a toast moves into Notification Center
         requireInteraction: event.kind !== "needs-attention" && windows,
       });
+      shown.set(tag, notification);
+      const forget = () => {
+        if (shown.get(tag) === notification) shown.delete(tag);
+      };
+      notification.addEventListener("close", forget);
       // The badge clears when the window gets focus, so one shown while looking would stay up
       if (!looking) {
         trackNotification({
@@ -95,6 +103,7 @@ export function startWarpNotifications(): () => void {
       }
       notification.addEventListener("click", () => {
         notification.close();
+        forget();
         window.focus();
         open();
       });
