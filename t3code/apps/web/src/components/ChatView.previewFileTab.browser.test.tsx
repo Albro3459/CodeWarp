@@ -74,7 +74,8 @@ it("keeps a preview tab typed in when another file is previewed", async () => {
     [...document.querySelectorAll("*")]
       .map((element) => element.shadowRoot?.querySelector<HTMLElement>("[data-content]"))
       .find((content) => content != null);
-  await vi.waitFor(() => expect(editor()?.textContent).toContain("first file"));
+  await expect.element(page.getByText("first file")).toBeVisible();
+  expect(editor()?.textContent).toContain("first file");
   await userEvent.click(editor()!);
   await userEvent.keyboard("x");
   const surfaces = () =>
