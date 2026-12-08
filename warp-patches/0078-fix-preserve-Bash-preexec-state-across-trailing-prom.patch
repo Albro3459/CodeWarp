@@ -1,7 +1,7 @@
-From 4b4a5f592668929ff1c0b53acd88faf55c5d4f74 Mon Sep 17 00:00:00 2001
+From a833117db545320cb6b48d7aedef8fd9dab1cf41 Mon Sep 17 00:00:00 2001
 From: Safia Abdalla <safia@safia.rocks>
 Date: Mon, 7 Dec 2026 18:10:14 -0800
-Subject: [PATCH 79/79] fix: preserve Bash preexec state across trailing prompt
+Subject: [PATCH 78/78] fix: preserve Bash preexec state across trailing prompt
  callbacks (#17098)
 
 Leaves out its changes to orchestration_event_streamer_tests.rs and server_api/ai_tests.rs, test refactors for code that isn't in this Warp base yet
@@ -53,10 +53,10 @@ index 2556841..5bd2d4a 100644
           this_command=$(
               export LC_ALL=C
 diff --git a/crates/integration/src/test/bootstrapping.rs b/crates/integration/src/test/bootstrapping.rs
-index ac043d9..a167bd8 100644
+index 607a2a0..47e9608 100644
 --- a/crates/integration/src/test/bootstrapping.rs
 +++ b/crates/integration/src/test/bootstrapping.rs
-@@ -338,6 +338,18 @@ PROMPT_COMMAND=('printf "\033]0;TEST_TAB_TITLE\a"' 'echo hello')
+@@ -397,6 +397,18 @@ PROMPT_COMMAND=('printf "\033]0;TEST_TAB_TITLE\a"' 'echo hello')
              "Assert the user's tab title used",
              "TEST_TAB_TITLE".to_string(),
          ))
