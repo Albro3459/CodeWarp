@@ -5,7 +5,7 @@ import * as Option from "effect/Option";
 import type { VcsListRefsInput, VcsRef } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import type { EnvironmentPresentation } from "../../state/environments";
-import type { ProjectReadFileResult, ServerProvider } from "@t3tools/contracts";
+import type { FileRef, FilesReadResult, ServerProvider } from "@t3tools/contracts";
 import {
   scopedThreadKey,
   scopeProjectRef,
@@ -33,12 +33,12 @@ const resources = vi.hoisted(() => ({
   refsEnvironment: "machine-b",
   beforeRefs: vi.fn<() => Promise<void>>(),
   projectListeners: new Set<(projects: readonly EnvironmentProject[]) => void>(),
-  getProjectFileQueryAtom:
+  fileQueryAtom:
     vi.fn<
       (
         environmentId: EnvironmentId,
-        root: string,
-      ) => Atom.Atom<AsyncResult.AsyncResult<ProjectReadFileResult, never>>
+        ref: FileRef,
+      ) => Atom.Atom<AsyncResult.AsyncResult<FilesReadResult, never>>
     >(),
   pickedEnvironmentId: null as EnvironmentId | null,
   refreshSelection: vi.fn<(ids: readonly EnvironmentId[]) => Promise<EnvironmentId | null>>(),
@@ -113,17 +113,18 @@ vi.mock(import("../../state/vcs"), async (original) => {
     },
   };
 });
-vi.mock(import("../files/projectFilesQueryState"), async (original) => ({
+vi.mock(import("../files/fileData"), async (original) => ({
   ...(await original()),
-  getProjectFileQueryAtom: resources.getProjectFileQueryAtom,
+  fileQueryAtom: resources.fileQueryAtom,
 }));
 
 function projectFileResult(contents: string) {
-  return AsyncResult.success<ProjectReadFileResult>({
-    relativePath: "t3.json",
+  return AsyncResult.success<FilesReadResult>({
+    version: "v1",
     byteLength: new TextEncoder().encode(contents).byteLength,
     contents,
     truncated: false,
+    writable: true,
   });
 }
 
@@ -132,16 +133,14 @@ function projectFileAtom(contents: string) {
 }
 
 function holdProjectFile() {
-  const pending = Atom.make<AsyncResult.AsyncResult<ProjectReadFileResult, never>>(
-    AsyncResult.initial(),
-  );
-  resources.getProjectFileQueryAtom.mockReturnValue(pending);
+  const pending = Atom.make<AsyncResult.AsyncResult<FilesReadResult, never>>(AsyncResult.initial());
+  resources.fileQueryAtom.mockReturnValue(pending);
   return (contents: string) => appAtomRegistry.set(pending, projectFileResult(contents));
 }
 
 function setup() {
   resources.refreshSelection.mockReset();
-  resources.getProjectFileQueryAtom.mockReset().mockReturnValue(projectFileAtom("{}"));
+  resources.fileQueryAtom.mockReset().mockReturnValue(projectFileAtom("{}"));
   resources.refs = [];
   resources.refsEnvironment = "machine-b";
   resources.beforeRefs.mockReset().mockResolvedValue(undefined);
@@ -397,7 +396,7 @@ it.each([
   );
 
   await screen.getByRole("button", { name: "Send" }).click();
-  await vi.waitFor(() => expect(resources.getProjectFileQueryAtom).toHaveBeenCalled());
+  await vi.waitFor(() => expect(resources.fileQueryAtom).toHaveBeenCalled());
   expect(onPrepared).not.toHaveBeenCalled();
   await act(async () => resolveFile('{"defaultThreadEnvMode":"worktree"}'));
   await vi.waitFor(() => expect(onPrepared).toHaveBeenCalledWith(true));

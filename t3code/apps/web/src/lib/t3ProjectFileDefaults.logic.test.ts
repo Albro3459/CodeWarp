@@ -1,4 +1,4 @@
-import { EnvironmentId, type ProjectReadFileResult } from "@t3tools/contracts";
+import { EnvironmentId, FilesError, type FilesReadResult } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
@@ -7,17 +7,17 @@ import { describe, expect, it, vi } from "vite-plus/test";
 const projectFile = vi.hoisted(async () => {
   const { AsyncResult, Atom } = await import("effect/reactivity");
   return {
-    query: Atom.make<AsyncResult.AsyncResult<ProjectReadFileResult, never>>(AsyncResult.initial()),
+    query: Atom.make<AsyncResult.AsyncResult<FilesReadResult, FilesError>>(AsyncResult.initial()),
   };
 });
 
-vi.mock("~/state/projects", async () => {
+vi.mock("~/state/files", async () => {
   const { Atom } = await import("effect/reactivity");
   const { query } = await projectFile;
-  const optimistic = Atom.make<{ data: ProjectReadFileResult } | null>(null);
+  const optimistic = Atom.make<{ data: FilesReadResult } | null>(null);
   return {
-    projectEnvironment: {
-      readFile: () => query,
+    filesEnvironment: {
+      read: () => query,
       optimisticFile: () => optimistic,
     },
   };
@@ -28,8 +28,8 @@ import { peekT3ProjectFile, readT3ProjectFile } from "./t3ProjectFileDefaults";
 
 const environmentId = EnvironmentId.make("environment-1");
 
-function t3Json(contents: string): ProjectReadFileResult {
-  return { relativePath: "t3.json", contents, byteLength: contents.length, truncated: false };
+function t3Json(contents: string): FilesReadResult {
+  return { contents, version: "v1", byteLength: contents.length, truncated: false, writable: true };
 }
 
 describe("peekT3ProjectFile", () => {
@@ -56,14 +56,18 @@ describe("readT3ProjectFile", () => {
   it.each([
     [
       "takes a refresh that finds no file",
-      AsyncResult.success({ ...cached, contents: "", exists: false }),
+      AsyncResult.failure<FilesReadResult, FilesError>(
+        Cause.fail(new FilesError({ reason: "missing", path: "/repo/t3.json" })),
+        { previousSuccess: Option.some(AsyncResult.success(cached)) },
+      ),
       null,
     ],
     [
       "keeps the last file when a refresh fails",
-      AsyncResult.failure<ProjectReadFileResult, never>(Cause.die("read failed"), {
-        previousSuccess: Option.some(AsyncResult.success(cached)),
-      }),
+      AsyncResult.failure<FilesReadResult, FilesError>(
+        Cause.fail(new FilesError({ reason: "failed", path: "/repo/t3.json" })),
+        { previousSuccess: Option.some(AsyncResult.success(cached)) },
+      ),
       { defaultThreadEnvMode: "worktree" },
     ],
   ])("%s", async (_, settled, expected) => {
