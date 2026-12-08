@@ -1,5 +1,10 @@
 import { mediaFileReference, mediaUrlReference } from "@t3tools/client-runtime/media-reference";
-import type { AssetResource, EnvironmentId, SOURCE_CONTROL_MEDIA_ASSET } from "@t3tools/contracts";
+import type {
+  AssetResource,
+  EnvironmentId,
+  ScopedThreadRef,
+  SOURCE_CONTROL_MEDIA_ASSET,
+} from "@t3tools/contracts";
 import { msg, useGT, useMessages } from "gt-react";
 import { TriangleAlertIcon } from "lucide-react";
 import {
@@ -120,7 +125,7 @@ function expandableMarkdownImageProps(
     role: "button" as const,
     tabIndex: 0,
     "aria-label": previewName
-      ? resolve(msg("Preview {name}", { name: previewName }))
+      ? resolve(msg`Preview ${{ name: previewName }}`)
       : resolve(msg("Preview image")),
     onClick: expand,
     onKeyDown: (event: ReactKeyboardEvent) => {
@@ -137,10 +142,10 @@ function ChatMarkdownMediaUnavailableLabel(props: {
   const gt = useGT();
   const label =
     props.kind === "audio"
-      ? gt("Audio unavailable")
+      ? gt`Audio unavailable`
       : props.kind === "video"
-        ? gt("Video unavailable")
-        : gt("Image unavailable");
+        ? gt`Video unavailable`
+        : gt`Image unavailable`;
   return (
     <span data-thread-find-ignore className="inline-flex items-center gap-1.5">
       <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />
@@ -269,7 +274,7 @@ export function ChatMarkdownImage(props: {
         id={props.imageProps?.id}
         data-markdown-copy={props.copyMarkdown}
         role="status"
-        aria-label={gt("Loading image")}
+        aria-label={gt`Loading image`}
         className={CHAT_MARKDOWN_MEDIA_LAYOUT_CLASS_NAME}
       />
     );
@@ -287,7 +292,7 @@ export function ChatMarkdownImage(props: {
         style={props.frameStyle ?? props.style}
         {...(failed
           ? { role: "alert" as const }
-          : { role: "status" as const, "aria-label": gt("Loading image") })}
+          : { role: "status" as const, "aria-label": gt`Loading image` })}
       >
         {failed ? (
           <span className="flex size-full items-center justify-center p-2 text-center text-xs text-muted-foreground">
@@ -353,6 +358,7 @@ type ChatMarkdownAssetResource = Extract<
     readonly _tag:
       | "attachment"
       | "workspace-file"
+      | "draft-workspace-file"
       | "media-file"
       | "host-file"
       | typeof SOURCE_CONTROL_MEDIA_ASSET
@@ -371,10 +377,14 @@ export function assetMediaActionsSource(input: {
   readonly downloadable?: boolean | undefined;
   /** The file may not exist yet: keep only actions that do not read it. */
   readonly pending?: boolean | undefined;
+  /** Where a local host file opens, as the Diff panel's images do */
+  readonly threadRef?: ScopedThreadRef | undefined;
 }): MediaActionSource {
-  const { environmentId, resource } = input;
+  const { environmentId, resource, threadRef } = input;
   const path =
-    resource._tag === "media-file"
+    resource._tag === "media-file" ||
+    resource._tag === "draft-workspace-file" ||
+    (resource._tag === "host-file" && resource.host === "local")
       ? resource.path
       : resource._tag === "workspace-file" && input.workspaceRoot
         ? `${input.workspaceRoot.replace(/[\\/]+$/, "")}/${resource.path}`
@@ -398,6 +408,11 @@ export function assetMediaActionsSource(input: {
     (resource._tag === "media-file" || resource._tag === "workspace-file")
       ? {
           onOpenFile: () => openFile({ environmentId, threadId: resource.threadId }, relativePath),
+        }
+      : {}),
+    ...(relativePath && !input.pending && resource._tag === "host-file" && threadRef
+      ? {
+          onOpenFile: () => openFile(threadRef, resource.path),
         }
       : {}),
   };
@@ -424,6 +439,7 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
   readonly fallbackSrc?: string | undefined;
   readonly workspaceRoot?: string | undefined;
   readonly workspaceMutationId?: string | null | undefined;
+  readonly threadRef?: ScopedThreadRef | undefined;
   readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
 }) {
   const gt = useGT();
@@ -437,6 +453,7 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
       props.kind !== "video" &&
       (resource._tag === "media-file" ||
         resource._tag === "workspace-file" ||
+        resource._tag === "draft-workspace-file" ||
         resource._tag === "host-file")
       ? workspaceMutationId
       : undefined,
@@ -448,7 +465,7 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
     assetUrl.reason === "missing-file-access" &&
     fallbackSrc === undefined;
   const unavailableDetail = missingFileAccess
-    ? gt("This connection cannot read host files. Pair again with a new link to view it.")
+    ? gt`This connection cannot read host files. Pair again with a new link to view it.`
     : undefined;
   const src =
     assetUrl._tag === "Success"
@@ -478,6 +495,7 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
     originalUrl: props.originalUrl,
     downloadable: fallbackSrc === undefined,
     pending: props.pending,
+    threadRef: props.threadRef,
   });
 
   if (props.kind === "video") {

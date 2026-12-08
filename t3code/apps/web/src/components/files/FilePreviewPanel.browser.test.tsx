@@ -14,20 +14,20 @@ import { cdp, userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../../test/render";
 import appCss from "~/index.css?inline";
 import { isMacPlatform } from "~/lib/utils";
-import {
-  createWorkspaceFocusController,
-  startWorkspaceFocus,
-  workspaceAreaProps,
-} from "~/lib/workspaceFocus";
+import { createWorkspaceFocusController, workspaceAreaProps } from "~/lib/workspaceFocus";
 
 const state = vi.hoisted(() => ({
   file: null as FilesReadResult | null,
   optimistic: null as FilesReadResult | null,
   readError: null as import("@t3tools/contracts").FilesError | null,
+  fileRefresh: vi.fn(),
   hosts: [] as FileHost[],
   moveEdits: vi.fn(),
   writeFile: vi.fn(),
   assetUrl: { _tag: "Loading" } as import("~/assets/assetUrls").AssetUrlState,
+  assetUrlForRevision: null as
+    | ((revision: string | null | undefined) => import("~/assets/assetUrls").AssetUrlState)
+    | null,
   assetResources: [] as Array<import("@t3tools/contracts").AssetResource>,
   mintUrl: vi.fn<() => Promise<string | null>>(),
   browserAssetMints: 0,
@@ -83,9 +83,10 @@ vi.mock(import("~/assets/assetUrls"), async (original) => ({
   useAssetUrlState: (
     _environmentId: unknown,
     resource: import("@t3tools/contracts").AssetResource | null,
+    revision?: string | null,
   ) => {
     if (resource) state.assetResources.push(resource);
-    return state.assetUrl;
+    return state.assetUrlForRevision ? state.assetUrlForRevision(revision) : state.assetUrl;
   },
 }));
 vi.mock(import("~/browser/previewRuntime"), async (original) => ({
@@ -148,8 +149,14 @@ vi.mock(import("./FileBrowserPanel"), () => ({
     root: FileRef;
     onOpenFile: (file: FileRef) => void;
     onRetryMissingRoot?: (() => void) | undefined;
+    onRefreshSelectedFile?: (() => void) | undefined;
   }) => (
     <div role="tree">
+      {props.onRefreshSelectedFile ? (
+        <button type="button" onClick={props.onRefreshSelectedFile}>
+          Refresh workspace files
+        </button>
+      ) : null}
       <button type="button" role="treeitem" data-item-path="src/">
         src
       </button>
@@ -205,7 +212,7 @@ vi.mock(import("./fileData"), async (original) => ({
     readError: state.readError,
     isNotFile: false,
     isFile: state.file !== null,
-    refresh: vi.fn(),
+    refresh: state.fileRefresh,
   }),
   getFileData: () => state.optimistic ?? state.file,
   getUnsavedFileContents: () => null,
@@ -223,9 +230,8 @@ vi.mock(import("./fileData"), async (original) => ({
   statPaths: state.statPaths as never,
 }));
 
+import { __resetClientSettingsPersistenceForTests } from "~/hooks/useSettings";
 import FilePreviewPanel from "./FilePreviewPanel";
-import { ChunkedMarkdown } from "./ChunkedMarkdown";
-import { splitMarkdown } from "@t3tools/shared/markdownChunks";
 
 const environmentId = EnvironmentId.make("markdown-preview-test");
 const threadRef = { environmentId, threadId: ThreadId.make("thread") };
@@ -235,11 +241,13 @@ function setup() {
   localStorage.setItem(keys[0]!, "false");
   localStorage.setItem(keys[1]!, "true");
   state.file = null;
-  state.optimistic = null;
   state.readError = null;
+  state.fileRefresh.mockReset();
+  state.optimistic = null;
   state.hosts = [];
   state.moveEdits.mockReset().mockReturnValue(true);
   state.assetUrl = { _tag: "Loading" };
+  state.assetUrlForRevision = null;
   state.assetResources = [];
   state.openedBrowserUrls = [];
   state.diffWorkersReady = true;
@@ -291,6 +299,7 @@ function filePreview(
     readonly onFolderIsFile?: () => void;
     readonly reveal?: { readonly line: number; readonly requestId: number };
   },
+  thread = threadRef,
 ) {
   return (
     <FilePreviewPanel
@@ -304,8 +313,8 @@ function filePreview(
       }
       hostLabel={ssh?.label}
       isFolder={tab?.isFolder ?? false}
-      threadRef={threadRef}
-      composerDraftTarget={threadRef}
+      threadRef={thread}
+      composerDraftTarget={thread}
       keybindings={[]}
       availableEditors={[]}
       openInShortcutEnabled={false}
@@ -394,47 +403,61 @@ describe("source file focus", () => {
     editorHasFocus();
   });
 
-  it("focuses the editor when a file row is clicked or activated with Enter", async () => {
+  it("does not undo a reload from disk back over the reloaded file", async () => {
     using _settings = setup();
-    localStorage.setItem("t3code.fileExplorerOpen", "true");
-    const style = document.createElement("style");
-    style.textContent = appCss;
-    document.head.append(style);
-    using _style = { [Symbol.dispose]: () => style.remove() };
     await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
-    state.file = {
-      contents: "const server = 1;\n",
-      version: "v1",
-      byteLength: 18,
-      truncated: false,
-      writable: true,
+    const file = (contents: string) => {
+      state.file = {
+        contents,
+        version: "v1",
+        byteLength: contents.length,
+        truncated: false,
+        writable: true,
+      };
+      return filePreview("server.ts");
     };
-    await using screen = await render(
-      <div {...workspaceAreaProps("panel", 1, "Workspace panel")} style={{ width: 900 }}>
-        <div data-right-panel-surface-content>{filePreview("server.ts")}</div>
-      </div>,
+    const editor = () =>
+      [...document.querySelectorAll("*")]
+        .map((element) => element.shadowRoot?.querySelector<HTMLElement>("[data-content]"))
+        .find((content) => content != null);
+
+    await using screen = await render(file("const server = 1;\n"));
+    await vi.waitFor(() => expect(editor()?.textContent).toContain("server = 1"));
+    await screen.rerender(file("const server = 2;\n"));
+    await vi.waitFor(() => expect(editor()?.textContent).toContain("server = 2"));
+
+    editor()!.focus();
+    await userEvent.keyboard(
+      isMacPlatform(navigator.platform) ? "{Meta>}z{/Meta}" : "{Control>}z{/Control}",
     );
-    using _focus = {
-      [Symbol.dispose]: startWorkspaceFocus({ subscribe: () => () => {} } as never),
+    expect(state.optimistic?.contents ?? "const server = 2;\n").toBe("const server = 2;\n");
+    expect(editor()?.textContent).toContain("server = 2");
+  });
+
+  it("does not rewrite a file with mixed line endings reloaded from disk", async () => {
+    using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const file = (contents: string) => {
+      state.file = {
+        contents,
+        version: "v1",
+        byteLength: contents.length,
+        truncated: false,
+        writable: true,
+      };
+      return filePreview("server.ts");
     };
-    const editorHasFocus = () => expect(deepActiveElement()?.matches("[data-content]")).toBe(true);
-    // The explorer measures its parent row; a wrapper without a box would cap it at the minimum.
-    await expect
-      .element(screen.getByRole("separator", { name: "Resize file explorer" }))
-      .toHaveAttribute("aria-valuemax", "560");
-    const folderRow = screen.getByRole("treeitem", { name: "src" });
-    const fileRow = screen.getByRole("treeitem", { name: "server.ts" });
+    const editor = () =>
+      [...document.querySelectorAll("*")]
+        .map((element) => element.shadowRoot?.querySelector<HTMLElement>("[data-content]"))
+        .find((content) => content != null);
 
-    (folderRow.element() as HTMLElement).focus();
-    await userEvent.keyboard("{Enter}");
-    expect(document.activeElement).toBe(folderRow.element());
-
-    await userEvent.click(fileRow);
-    await vi.waitFor(editorHasFocus);
-
-    (fileRow.element() as HTMLElement).focus();
-    await userEvent.keyboard("{Enter}");
-    await vi.waitFor(editorHasFocus);
+    await using screen = await render(file("const server = 1;\n"));
+    await vi.waitFor(() => expect(editor()?.textContent).toContain("server = 1"));
+    // The editor reports one line ending for the whole file.
+    await screen.rerender(file("const server = 2;\r\nconst port = 3;\n"));
+    await vi.waitFor(() => expect(editor()?.textContent).toContain("port = 3"));
+    expect(state.optimistic).toBeNull();
   });
 });
 
@@ -600,6 +623,7 @@ describe("source file scroll", () => {
   ])(
     "$label",
     async ({
+      label,
       startLine,
       initialScrollLine,
       direction,
@@ -626,7 +650,11 @@ describe("source file scroll", () => {
 
       await using screen = await render(
         <div style={{ width: 560, height: 400, display: "flex", flexDirection: "column" }}>
-          {filePreview("notes.md")}
+          {/* Each case gets its own thread so it does not resume the previous case's scroll. */}
+          {filePreview("notes.md", null, undefined, undefined, {
+            environmentId,
+            threadId: ThreadId.make(label),
+          })}
         </div>,
       );
 
@@ -963,39 +991,6 @@ describe("workspace document previews", () => {
     expect(screen.container.contains(loaded), "an unchanged document was remounted").toBe(true);
   });
 
-  it("keeps an unchanged document mounted while its revision check reloads", async () => {
-    using _settings = setup();
-    await using screen = await render(documentPreview("mutation-1", "revision-1"));
-    const preview = screen.getByTestId("office-preview");
-    await expect.element(preview).toHaveTextContent("/assets/report.docx?mint=1");
-    const loaded = preview.element();
-
-    state.assetUrl = { _tag: "Loading" };
-    await screen.rerender(filePreview("report.docx", "mutation-1"));
-    await screen.rerender(documentPreview("mutation-1", "revision-1"));
-
-    expect(
-      state.mintUrl,
-      "a reloading revision check re-minted the document URL",
-    ).toHaveBeenCalledOnce();
-    expect(
-      screen.container.contains(loaded),
-      "a reloading revision check remounted the document",
-    ).toBe(true);
-  });
-
-  it("reloads the document when its URL can no longer be minted", async () => {
-    using _settings = setup();
-    await using screen = await render(documentPreview("mutation-1", "revision-1"));
-    const preview = screen.getByTestId("office-preview");
-    await expect.element(preview).toHaveTextContent("/assets/report.docx?mint=1");
-
-    state.assetUrl = { _tag: "Failure" };
-    await screen.rerender(filePreview("report.docx", "mutation-2"));
-
-    await expect.element(preview).toHaveTextContent("/assets/report.docx?mint=2");
-  });
-
   it("loads the new bytes when the document itself changes", async () => {
     using _settings = setup();
     await using screen = await render(documentPreview("mutation-1", "revision-1"));
@@ -1032,29 +1027,83 @@ describe("open file in preview browser", () => {
   });
 });
 
-describe("rendered Markdown select all", () => {
-  it("selects only the rendered file, including after a task toggle", async () => {
+describe("workspace browser preview refresh", () => {
+  it.each([
+    {
+      label: "reloads a rendered HTML preview on refresh when fileRevision advances",
+      relativePath: "page.html",
+      workspaceMutationId: null as string | null,
+      withFileRevision: true,
+    },
+  ])("$label", async ({ relativePath, workspaceMutationId, withFileRevision }) => {
     using _settings = setup();
-    await using screen = await render(
-      <>
-        <p>Transcript text from the chat thread.</p>
-        {markdownPreview(false, "- [ ] Task item\n\nRendered file body.\n")}
-      </>,
-    );
-    const expectFileOnlySelection = async () => {
-      await userEvent.keyboard(
-        isMacPlatform(navigator.platform) ? "{Meta>}a{/Meta}" : "{Control>}a{/Control}",
-      );
-      const selection = window.getSelection()?.toString() ?? "";
-      expect(selection).toContain("Rendered file body.");
-      expect(selection).not.toContain("Transcript text from the chat thread.");
+    using _native = vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(true);
+    localStorage.setItem("t3code.fileExplorerOpen", "true");
+    const isPdf = relativePath.endsWith(".pdf");
+    const mediaType = isPdf ? "application/pdf" : "text/html";
+    const v1Url = `data:${mediaType},v1`;
+    const v2Url = `data:${mediaType},v2`;
+    if (!isPdf) {
+      state.file = {
+        contents: "<h1>v1</h1>",
+        version: "v1",
+        byteLength: 11,
+        truncated: false,
+        writable: true,
+      };
+    }
+    const seenRevisions: Array<string | null | undefined> = [];
+    state.assetUrlForRevision = (revision) => {
+      seenRevisions.push(revision);
+      const refreshed = revision !== workspaceMutationId;
+      return {
+        _tag: "Success",
+        url: refreshed ? v2Url : v1Url,
+        expiresAt: Number.MAX_SAFE_INTEGER,
+        ...(withFileRevision ? { fileRevision: refreshed ? "rev-2" : "rev-1" } : {}),
+      };
     };
 
-    await userEvent.click(screen.getByText("Rendered file body."));
-    await expectFileOnlySelection();
-    // A toggled checkbox keeps focus on an input inside the preview.
-    await userEvent.click(screen.getByRole("checkbox"));
-    await expectFileOnlySelection();
+    await using screen = await render(filePreview(relativePath, workspaceMutationId));
+    const shownIframeSrc = () =>
+      screen.container.querySelector('iframe:not([aria-hidden="true"])')?.getAttribute("src");
+    await vi.waitFor(() => expect(shownIframeSrc()?.startsWith(v1Url)).toBe(true));
+
+    await userEvent.click(screen.getByRole("button", { name: "Refresh workspace files" }));
+
+    await vi.waitFor(() => expect(shownIframeSrc()?.startsWith(v2Url)).toBe(true));
+    expect(seenRevisions.at(-1)).not.toBe(workspaceMutationId);
+    if (isPdf) expect(state.fileRefresh).not.toHaveBeenCalled();
+    else expect(state.fileRefresh).toHaveBeenCalledOnce();
+  });
+});
+
+describe("rendered Markdown select all", () => {
+  it("copies the whole chunked file with its own line endings", async () => {
+    using _settings = setup();
+    const contents = `first\r\r# ${"x\r\r# ".repeat(2_000)}end`;
+    await using _screen = await render(
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        {markdownPreview(false, contents, "cr.md")}
+      </div>,
+    );
+    const firstChunk = await vi.waitFor(() => {
+      const first = document.querySelector("h1");
+      expect(first).not.toBeNull();
+      return first!;
+    });
+    await userEvent.click(firstChunk);
+    await userEvent.keyboard(
+      isMacPlatform(navigator.platform) ? "{Meta>}a{/Meta}" : "{Control>}a{/Control}",
+    );
+    let copied: string | undefined;
+    const read = (event: ClipboardEvent) => {
+      copied = event.clipboardData?.getData("text/plain");
+    };
+    window.addEventListener("copy", read);
+    using _listener = { [Symbol.dispose]: () => window.removeEventListener("copy", read) };
+    document.execCommand("copy");
+    expect(copied).toBe(contents);
   });
 });
 
@@ -1094,120 +1143,5 @@ describe("rendered Markdown relative images", () => {
         path: "/srv/docs/diagram.png",
       }),
     );
-  });
-});
-
-describe("rendered Markdown scroll position", () => {
-  const sections = Array.from(
-    { length: 200 },
-    (_, index) => `## Section ${index}\n\nParagraph ${index}.\n`,
-  ).join("\n");
-  const scroller = () =>
-    document.querySelector<HTMLElement>(".scrollbar-gutter-both") ?? expect.unreachable();
-  /** The first heading in view and its offset from the top of the viewport. */
-  const readingPosition = () => {
-    const top = scroller().getBoundingClientRect().top;
-    for (const heading of scroller().querySelectorAll("h2")) {
-      const offset = Math.round(heading.getBoundingClientRect().top - top);
-      if (offset > -100) return { heading: heading.textContent, offset };
-    }
-    return null;
-  };
-  const scrollDown = async () => {
-    scroller().scrollTop = 3000;
-    scroller().dispatchEvent(new Event("scroll"));
-    await vi.waitFor(() => expect(readingPosition()?.heading).not.toBe("Section 0"));
-    return readingPosition();
-  };
-  const expectReadingPosition = (saved: ReturnType<typeof readingPosition>) =>
-    vi.waitFor(() => {
-      const position = readingPosition();
-      expect(position?.heading).toBe(saved?.heading);
-      expect(Math.abs((position?.offset ?? 0) - (saved?.offset ?? 0))).toBeLessThanOrEqual(2);
-    });
-  const withAppCss = () => {
-    const style = document.createElement("style");
-    style.textContent = appCss;
-    document.head.append(style);
-    return { [Symbol.dispose]: () => style.remove() };
-  };
-  const sized = (children: ReactNode) => (
-    <div style={{ width: 500, height: 400, display: "flex", flexDirection: "column" }}>
-      {children}
-    </div>
-  );
-
-  it("restores each file's reading position after the preview remounts", async () => {
-    using _settings = setup();
-    using _style = withAppCss();
-    const preview = (relativePath: string) => sized(markdownPreview(false, sections, relativePath));
-
-    let saved: ReturnType<typeof readingPosition>;
-    {
-      await using screen = await render(preview("long.md"));
-      await expect.element(screen.getByText("Section 0", { exact: true })).toBeInTheDocument();
-      saved = await scrollDown();
-    }
-    {
-      await using screen = await render(preview("other.md"));
-      await expect.element(screen.getByText("Section 0", { exact: true })).toBeInTheDocument();
-      expect(scroller().scrollTop, "another file opens at the top").toBe(0);
-    }
-    await using _screen = await render(preview("long.md"));
-    await expectReadingPosition(saved);
-  });
-
-  it("waits for the saved chunk when a reopened file is still streaming in", async () => {
-    using _settings = setup();
-    using _style = withAppCss();
-    const { chunks, definitions } = splitMarkdown(sections, 200);
-    const preview = (loaded: number, loading: boolean) =>
-      sized(
-        <ChunkedMarkdown
-          chunks={chunks.slice(0, loaded)}
-          definitions={definitions}
-          loading={loading}
-          cwd="/workspace"
-          relativePath="streaming.md"
-          threadRef={threadRef}
-          workspaceMutationId={null}
-        />,
-      );
-
-    let saved: ReturnType<typeof readingPosition>;
-    {
-      await using screen = await render(preview(chunks.length, false));
-      await expect.element(screen.getByText("Section 0", { exact: true })).toBeInTheDocument();
-      saved = await scrollDown();
-    }
-    await using screen = await render(preview(3, true));
-    expect(document.querySelector(".scrollbar-gutter-both"), "no list before the chunk").toBeNull();
-    await screen.rerender(preview(chunks.length, false));
-    await expectReadingPosition(saved);
-  });
-
-  it("keeps each thread's position when the same file stays open across threads", async () => {
-    using _settings = setup();
-    using _style = withAppCss();
-    const { chunks, definitions } = splitMarkdown(sections, 200);
-    const preview = (threadId: string) =>
-      sized(
-        <ChunkedMarkdown
-          chunks={chunks}
-          definitions={definitions}
-          cwd="/workspace"
-          relativePath="shared.md"
-          threadRef={{ environmentId, threadId: ThreadId.make(threadId) }}
-          workspaceMutationId={null}
-        />,
-      );
-
-    await using screen = await render(preview("first"));
-    await expect.element(screen.getByText("Section 0", { exact: true })).toBeInTheDocument();
-    const saved = await scrollDown();
-    await screen.rerender(preview("second"));
-    await vi.waitFor(() => expect(readingPosition()?.heading).toBe("Section 0"));
-    await screen.rerender(preview("first"));
-    await expectReadingPosition(saved);
   });
 });

@@ -12,18 +12,17 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import type { Msg } from "gt-react";
 
 const language = vi.hoisted(() => ({ locale: "en" }));
 vi.mock("gt-react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("gt-react")>();
   return {
     ...actual,
-    useMessages: () => (message: string) => {
-      const source = actual.decodeOptions(message)?.$_source ?? message;
-      return language.locale === "de" && source === "This environment is not connected."
+    useMessages: () => (message: string | Msg) =>
+      language.locale === "de" && message === "This environment is not connected."
         ? "Diese Umgebung ist nicht verbunden."
-        : actual.gtFallback(source);
-    },
+        : actual.mFallback(message),
   };
 });
 

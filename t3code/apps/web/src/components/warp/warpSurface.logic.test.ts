@@ -53,6 +53,7 @@ describe("warpRoutedShortcuts", () => {
   it("routes T3's default panel and focus chords on a Mac", () => {
     expect([...warpRoutedShortcuts(DEFAULT_RESOLVED_KEYBINDINGS, "MacIntel").keys()]).toEqual([
       "cmd+alt+b",
+      "cmd+alt+e",
       "cmd+f6",
       "cmd+shift+f6",
     ]);

@@ -2,15 +2,23 @@ import {
   AuthFilesystemWriteScope,
   type EnvironmentId,
   type FileRef,
+  fileRefLabel,
+  FilesError,
   type FilesWriteResult,
 } from "@t3tools/contracts";
 import { fileRefKey } from "@t3tools/client-runtime/state/files";
-import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
+import {
+  type AtomCommandResult,
+  isAtomCommandInterrupted,
+} from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { msg } from "gt-react";
 import { useEffect } from "react";
 
+import { toastManager } from "~/components/ui/toast";
 import { isElectron } from "~/env";
+import { m } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentSession, readEnvironmentScope, sessionHasScope } from "~/state/session";
 
@@ -40,6 +48,8 @@ import {
 export interface FileSaveTarget {
   readonly environmentId: EnvironmentId;
   readonly ref: FileRef;
+  /** The tab's `user@hostname` for an SSH file, which a failure after the tab closes still shows */
+  readonly hostLabel?: string | undefined;
 }
 
 export interface FileSaveSessionDeps {
@@ -54,11 +64,21 @@ export interface FileSaveSessionDeps {
     contents: string,
   ) => Promise<AtomCommandResult<unknown, unknown>>;
   readonly confirm: (target: FileSaveTarget, contents: string) => boolean;
+  /**
+   * Shows a failed write until the user or a timeout dismisses it, then calls `onDismissed`.
+   * Returns a function that dismisses it early.
+   */
+  readonly reportFailure: (
+    target: FileSaveTarget,
+    result: AtomCommandResult<unknown, unknown>,
+    onDismissed: () => void,
+  ) => () => void;
   readonly readUnsaved: (target: FileSaveTarget) => string | null;
 }
 
 interface FileSaveSession {
-  readonly target: FileSaveTarget;
+  /** The target a failure shows: the first surface's, or a later one's that has a host label */
+  target: FileSaveTarget;
   readonly coordinator: FileSaveCoordinator;
   readonly unsubscribeWritable: () => void;
   leases: number;
@@ -77,6 +97,8 @@ export const fileSaveKey = ({ environmentId, ref }: FileSaveTarget) =>
  */
 export function createFileSaveSessions(deps: FileSaveSessionDeps) {
   const sessions = new Map<string, FileSaveSession>();
+  /** Dismisses each file's visible failure; it outlives the session that reported it. */
+  const visibleFailures = new Map<string, () => void>();
 
   const recover = (target: FileSaveTarget, coordinator: FileSaveCoordinator) => {
     if (!deps.canPersist(target)) return;
@@ -90,7 +112,21 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
       canPersist: () => deps.canPersist(target),
       onPendingChange: (pending) => deps.onPendingChange(target, pending),
       persist: (contents) => deps.persist(target, contents),
-      onConfirmed: (contents) => deps.confirm(target, contents),
+      // A successful write means the file saves again, so an earlier failure is outdated.
+      onConfirmed: (contents) => {
+        const dismissFailure = visibleFailures.get(key);
+        visibleFailures.delete(key);
+        dismissFailure?.();
+        return deps.confirm(target, contents);
+      },
+      // One visible error per file: a draft that keeps failing while the user types does not stack errors.
+      onFailed: (result) => {
+        if (visibleFailures.has(key)) return;
+        const dismiss = deps.reportFailure(session.target, result, () => {
+          if (visibleFailures.get(key) === dismiss) visibleFailures.delete(key);
+        });
+        visibleFailures.set(key, dismiss);
+      },
       onSettled: () => {
         if (!session.flushingOnRelease) return;
         session.flushingOnRelease = false;
@@ -117,6 +153,7 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
   const acquire = (target: FileSaveTarget): (() => void) => {
     const key = fileSaveKey(target);
     const existing = sessions.get(key);
+    if (existing && target.hostLabel !== undefined) existing.target = target;
     const session = existing ?? create(key, target);
     sessions.set(key, session);
     session.leases += 1;
@@ -184,8 +221,14 @@ const updateEdit = (key: string, event: FileEditEvent) => {
 const succeeded = (version: string): AtomCommandResult<FilesWriteResult, never> =>
   AsyncResult.success({ version });
 
-const saveError = (result: AtomCommandResult<unknown, unknown>) =>
-  result._tag === "Success" ? null : fileSaveError(Cause.squash(result.cause));
+const saveError = (result: AtomCommandResult<unknown, unknown>): FileSaveError | null => {
+  if (result._tag === "Success") return null;
+  // An interrupted write may still have landed, and Effect's message for it means nothing to a user
+  if (isAtomCommandInterrupted(result)) {
+    return { reason: "unanswered", message: m(msg("Please try again.")) };
+  }
+  return fileSaveError(Cause.squash(result.cause));
+};
 
 const putEdit = async (
   target: FileSaveTarget,
@@ -218,7 +261,11 @@ const persist = async (target: FileSaveTarget, contents: string) => {
   const shown = appAtomRegistry.get(errorAtom);
   // Each save would find the same change until the user picks a way out of the conflict
   if (shown?.reason === "conflict") {
-    return AsyncResult.failure<FilesWriteResult, FileSaveError>(Cause.fail(shown));
+    return AsyncResult.failure<FilesWriteResult, FilesError>(
+      Cause.fail(
+        new FilesError({ reason: "conflict", current: shown.current, version: shown.version }),
+      ),
+    );
   }
   const edit = edits.get(key);
   const version = edit?.version ?? getFileData(target.environmentId, target.ref)?.version ?? "";
@@ -263,6 +310,33 @@ const fileSaveSessions = createFileSaveSessions({
   },
   persist,
   confirm: ({ environmentId, ref }, contents) => confirmFileQueryData(environmentId, ref, contents),
+  // An open tab's save status shows why a save failed, so only a file with no tab left gets a toast
+  reportFailure: (target, result, onDismissed) => {
+    const key = fileSaveKey(target);
+    const error = saveError(result);
+    if (
+      error === null ||
+      fileSaveSessions.openTargets().some((open) => fileSaveKey(open) === key)
+    ) {
+      // Nothing shows, so the failure after its tab closes still gets a toast
+      queueMicrotask(onDismissed);
+      return () => {};
+    }
+    const file = fileRefLabel(target.ref, target.hostLabel);
+    const reason =
+      error.reason === "conflict"
+        ? m(msg("Not saved: this file changed since you started editing."))
+        : error.message;
+    const { path } = target.ref;
+    const toastId = toastManager.add({
+      type: "error",
+      title: m(msg("Could not save file")),
+      // Most server errors name the file by its path alone, so the host's label goes there
+      description: reason.includes(path) ? reason.replace(path, () => file) : `${file}: ${reason}`,
+      onRemove: onDismissed,
+    });
+    return () => toastManager.close(toastId);
+  },
   readUnsaved: ({ environmentId, ref }) => getUnsavedFileContents(environmentId, ref),
 });
 
@@ -280,12 +354,12 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
 
 /** Holds the file's save session while the surface is mounted; the last surface to leave flushes. */
 export function useFileSaveSession(target: FileSaveTarget) {
-  const { environmentId, ref } = target;
+  const { environmentId, ref, hostLabel } = target;
   const { host, path } = ref;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the lease is a mount-scoped external resource; React runs every unmount cleanup before mount setups, so a surface switch flushes before the next surface recovers.
   useEffect(() => {
-    return fileSaveSessions.acquire({ environmentId, ref: { host, path } });
-  }, [environmentId, host, path]);
+    return fileSaveSessions.acquire({ environmentId, ref: { host, path }, hostLabel });
+  }, [environmentId, host, path, hostLabel]);
 }
 
 /** Shows `contents` in the editor and saves them. `previous` is the text it showed before */

@@ -22,19 +22,22 @@ export function useFocusComposerOnThreadOpen(
     if (!threadRef || !enabled || !root) return;
     let frame: number | undefined;
     let cancelWarpFocus: (() => void) | undefined;
-    // Double-clicking a sidebar row opens its thread and its rename field in one gesture.
-    const isRenaming = () => document.activeElement?.matches("[data-sidebar-row] input") === true;
+    // Keep focus on a sidebar rename input or the draft project picker trigger.
+    const keepsFocus = () => {
+      const active = document.activeElement;
+      return active?.matches("[data-sidebar-row] input, [data-draft-project-trigger]") === true;
+    };
     const leave = restoreFocusOnThreadEnter(threadRef, {
       root,
       focusComposer: () => {
         frame = window.requestAnimationFrame(() => {
-          if (!isRenaming()) focusComposer();
+          if (!keepsFocus()) focusComposer();
         });
       },
       focusWarp: () => {
         if (!isWarpAvailable()) return false;
         frame = window.requestAnimationFrame(() => {
-          if (!isRenaming()) cancelWarpFocus = focusWarp(threadRef);
+          if (!keepsFocus()) cancelWarpFocus = focusWarp(threadRef);
         });
         return true;
       },
