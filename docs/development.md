@@ -97,7 +97,7 @@ git fetch --depth 1 upstream-warp <full hash>:refs/upstream/warp/<short hash>
 git subtree merge --prefix=warp --squash refs/upstream/warp/<short hash>
 ```
 
-`warp/Cargo.lock` is ahead of `f2ca97a` for security fixes: `url`, `anyhow`, `crossbeam-epoch` and `event-listener` from Warp's #17015, and `serde_json` 1.0.157 for RUSTSEC-2026-0650 and RUSTSEC-2026-0649. Keep the newer side of any conflict there. `warp/` also has Warp's #17050, which detects newer OpenAI and Anthropic API keys in secret redaction. If a pull conflicts in `warp/crates/secret_redaction`, take upstream's side.
+`warp/Cargo.lock` is ahead of `f2ca97a` for security fixes: `url`, `anyhow`, `crossbeam-epoch` and `event-listener` from Warp's #17015, and `serde_json` 1.0.157 for RUSTSEC-2026-0650 and RUSTSEC-2026-0649. Keep the newer side of any conflict there. `warp/` also has Warp's #17050, which detects newer OpenAI and Anthropic API keys in secret redaction. It also has #17098, which keeps Bash's preexec flag when a prompt callback runs after Warp's. If a pull conflicts in `warp/crates/secret_redaction` or `warp/app/assets/bundled/bootstrap/bash.sh`, take upstream's side.
 
 When a Warp pull changes the pin in `warp/rust-toolchain.toml`, install that toolchain and make it the default. rustup does not download a missing toolchain on its own here, so the build fails until this is done:
 

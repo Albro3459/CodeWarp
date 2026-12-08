@@ -5,6 +5,7 @@ test/**
 TODO/**
 ROADMAP.md
 CLAUDE.md
+AGENTS.md
 **/*.map
 node_modules/**/test/**
 node_modules/**/*.md
