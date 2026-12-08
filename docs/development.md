@@ -95,7 +95,7 @@ git fetch --depth 1 upstream-warp <full hash>:refs/upstream/warp/<short hash>
 git subtree merge --prefix=warp --squash refs/upstream/warp/<short hash>
 ```
 
-`warp/Cargo.lock` takes `url`, `anyhow`, `crossbeam-epoch` and `event-listener` from Warp's #17015 for their security fixes, ahead of `f2ca97a`. A pull that reaches #17015 brings the same versions, so keep the newer side of any conflict there.
+`warp/Cargo.lock` is ahead of `f2ca97a` for security fixes: `url`, `anyhow`, `crossbeam-epoch` and `event-listener` from Warp's #17015, and `serde_json` 1.0.157 for RUSTSEC-2026-0650 and RUSTSEC-2026-0649. Keep the newer side of any conflict there. `warp/` also has Warp's #17050, which detects newer OpenAI and Anthropic API keys in secret redaction. If a pull conflicts in `warp/crates/secret_redaction`, take upstream's side.
 
 When a Warp pull changes the pin in `warp/rust-toolchain.toml`, install that toolchain and make it the default. rustup does not download a missing toolchain on its own here, so the build fails until this is done:
 
@@ -108,14 +108,30 @@ rustup default <new version>
 panelwarp, after new commits on `dev`:
 
 ```sh
-git subtree pull --prefix=panelwarp upstream-panelwarp dev
+GIT_LFS_SKIP_SMUDGE=1 git subtree pull --prefix=panelwarp upstream-panelwarp dev
 ```
 
 The fetched upstream commits live under `refs/upstream/`. `git subtree` needs the last imported commit to still exist locally, so keep those refs.
 
+panelwarp keeps four of its fallback fonts in Git LFS, and this repo keeps them as plain files without panelwarp's `.gitattributes`. A pull that changes one of those fonts or `.gitattributes` conflicts. Keep the plain files, delete `panelwarp/.gitattributes` again, and copy a changed font from a panelwarp clone that has its LFS objects. When upstream moves another font into LFS, its `.gitattributes` conflicts and the font itself arrives as a small pointer file without a conflict. Without `GIT_LFS_SKIP_SMUDGE=1`, git-lfs tries to download that font from this repo instead, and the pull stops. If that happened, delete `panelwarp/.gitattributes` and `git restore` the font before pulling again.
+
+Check for pointers after every pull. This should print nothing:
+
+```sh
+git grep -l 'git-lfs.github.com/spec' -- ':/panelwarp'
+```
+
+Restore each file it prints with `git checkout HEAD -- <path>`, or copy it from a panelwarp clone if the font changed.
+
+A changed font or one newly in LFS keeps its pointer in panelwarp's history, so git-lfs and GitHub refuse the push until this repo's LFS storage has that font. Fetch it from panelwarp before pushing, and the push uploads it:
+
+```sh
+git lfs fetch upstream-panelwarp upstream-panelwarp/dev
+```
+
 ## Warp changes that arrive through panelwarp
 
-A panelwarp pull conflicts on `panelwarp/warp-patches/` when upstream changed its patches, because the folder is deleted here. Upstream rewrites every patch header on each build, so compare the patch contents to find what really changed.
+The folder `panelwarp/warp-patches/` is deleted here, so check for it after every panelwarp pull. A new patch comes back without a conflict, and a changed patch or `UPSTREAM_COMMIT` conflicts. Upstream rewrites every patch header on each build, so compare the patch contents to find what really changed.
 
 Apply a new patch to `warp/`, then delete the folder again:
 
