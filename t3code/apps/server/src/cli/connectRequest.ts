@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { CLI_NPM_BIN_NAME } from "@t3tools/shared/cliRelease";
 import { hostRequestCode } from "@t3tools/shared/hostRequest";
 import * as RelayClient from "@t3tools/shared/relayClient";
 import * as Console from "effect/Console";
@@ -169,7 +170,7 @@ const describeStatus = (record: HostEnrollment.LocalHostRequest) => {
     case "expired":
     case "failed":
       return `${record.status[0]!.toUpperCase()}${record.status.slice(1)}. ${
-        record.lastError ?? "Run `t3 connect --for <email>` to ask again."
+        record.lastError ?? HostEnrollment.RETRY_HINT
       }`;
   }
 };
@@ -253,6 +254,8 @@ const requestCancelCommand = Command.make("cancel", {
 );
 
 export const connectRequestCommand = Command.make("request").pipe(
-  Command.withDescription("Check or cancel a request made with `t3 connect --for`."),
+  Command.withDescription(
+    `Check or cancel a request made with \`${CLI_NPM_BIN_NAME} connect --for\`.`,
+  ),
   Command.withSubcommands([requestStatusCommand, requestCancelCommand]),
 );

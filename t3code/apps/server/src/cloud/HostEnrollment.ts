@@ -6,6 +6,7 @@ import {
   RelayProtectedError,
   type RelayHostRequestReported,
 } from "@t3tools/contracts/relay";
+import { CLI_NPM_BIN_NAME } from "@t3tools/shared/cliRelease";
 import { hostKeyThumbprint, maskHostRequestAddress } from "@t3tools/shared/hostRequest";
 import { normalizeRelayIssuer, RELAY_HOST_REQUEST_TYP } from "@t3tools/shared/relayJwt";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
@@ -32,7 +33,7 @@ import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
  * normal link flow exactly once. See docs/internals/06_t3-connect.md.
  */
 
-const RETRY_HINT = "Run `t3 connect --for <email>` to ask again.";
+export const RETRY_HINT = `Run \`${CLI_NPM_BIN_NAME} connect --for <email>\` to ask again.`;
 
 /** `failed` is local only: the approval was spent but this machine did not finish linking. */
 export const LocalHostRequestStatus = Schema.Union([
