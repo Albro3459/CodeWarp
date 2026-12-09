@@ -183,9 +183,18 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
       const session = sessions.get(fileSaveKey(target));
       if (session && session.leases > 0) session.coordinator.change(contents);
     },
+    /** Saves `contents` even when no surface holds the file open */
+    save(target: FileSaveTarget, contents: string): void {
+      const release = acquire(target);
+      sessions.get(fileSaveKey(target))?.coordinator.change(contents);
+      release();
+    },
     /** Forgets unsaved edits, which the caller has dropped */
     reset(target: FileSaveTarget): void {
-      sessions.get(fileSaveKey(target))?.coordinator.reset();
+      const session = sessions.get(fileSaveKey(target));
+      // A session that closed on a failed save left the file pending
+      if (session) session.coordinator.reset();
+      else deps.onPendingChange(target, false);
     },
     /** Files a surface holds open */
     openTargets(): FileSaveTarget[] {
@@ -442,7 +451,8 @@ export function saveFileOver(
     contents,
   });
   setFileBaseVersion(target.environmentId, target.ref, conflict.version);
-  fileSaveSessions.change(target, contents);
+  // The status shows in views that have no editor, like a CSV's table
+  fileSaveSessions.save(target, contents);
 }
 
 /** Files open in a surface */
