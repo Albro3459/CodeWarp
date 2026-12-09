@@ -1947,7 +1947,7 @@ function FilePreviewPanelContent({
         />
       ) : null}
       {fileRef !== null && !isFolder ? (
-        <FileSaveStatus target={{ environmentId, ref: fileRef }} />
+        <FileSaveStatus target={{ environmentId, ref: fileRef, hostLabel }} />
       ) : null}
       {previewPath &&
       attachment === undefined &&

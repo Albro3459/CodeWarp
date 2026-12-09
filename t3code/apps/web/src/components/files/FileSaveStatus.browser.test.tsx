@@ -66,14 +66,18 @@ const conflict = () =>
     Cause.fail(new FilesError({ reason: "conflict", current: "theirs", version: "v2" })),
   );
 
-// Shows the editor's text and version, as the panel does while the file is open
+// Shows the file's text and version, as the panel does while the file is open
+function FileText({ target }: { readonly target: FileSaveTarget }) {
+  const shown = useAtomValue(optimisticFileAtom(target.environmentId, target.ref))?.data;
+  return <span>{shown ? `${shown.contents}@${shown.version}` : "read"}</span>;
+}
+
 function SavingEditor({ target }: { readonly target: FileSaveTarget }) {
   useFileSaveSession(target);
-  const shown = useAtomValue(optimisticFileAtom(target.environmentId, target.ref))?.data;
   return (
     <>
       <FileSaveStatus target={target} />
-      <span>{shown ? `${shown.contents}@${shown.version}` : "read"}</span>
+      <FileText target={target} />
     </>
   );
 }
@@ -120,6 +124,7 @@ const FilePanel = (props: {
       <>
         <FileSaveStatus target={props.target} />
         {props.view === "editor" ? <EditingSurface target={props.target} /> : null}
+        <FileText target={props.target} />
       </>
     )}
   </AppAtomRegistryProvider>
@@ -128,43 +133,64 @@ const FilePanel = (props: {
 const clickButton = (screen: { getByRole: typeof page.getByRole }, name: string) =>
   settleSaves(() => (screen.getByRole("button", { name }).element() as HTMLElement).click());
 
+const pending = (target: FileSaveTarget) =>
+  appAtomRegistry.get(pendingFileSavesAtom).has(fileSaveKey(target));
+
+// A CSV's table has no editor, so the editor's last save fails as it closes
+const views = ["editor", "table"] as const;
+
 describe("FileSaveStatus", () => {
-  it("saves the edits over a file that changed, against the version the conflict found", async () => {
-    const target = await editIntoConflict("/repo/save-over.md");
-    await using screen = await render(<Editor target={target} />, { router: false }); // no routes involved
-    await settleSaves(() => changeFile(target, "mine", "base"));
-    await expect
-      .element(screen.getByText("Not saved: this file changed since you started editing."))
-      .toBeVisible();
+  it.each(views)(
+    "saves the edits over a file that changed, against the version the conflict found, from the %s",
+    async (view) => {
+      const target = await editIntoConflict(`/repo/save-over-${view}.csv`);
+      await using screen = await render(<FilePanel target={target} view="editor" />, {
+        router: false, // no routes involved
+      });
+      await settleSaves(() => changeFile(target, "mine", "base"));
+      await expect
+        .element(screen.getByText("Not saved: this file changed since you started editing."))
+        .toBeVisible();
+      await settleSaves(() => screen.rerender(<FilePanel target={target} view={view} />));
 
-    runAtomCommand.mockResolvedValueOnce(AsyncResult.success({ version: "v3" }));
-    await clickButton(screen, "Save mine over it");
+      runAtomCommand.mockResolvedValueOnce(AsyncResult.success({ version: "v3" }));
+      await clickButton(screen, "Save mine over it");
 
-    expect(writes()).toEqual([
-      { contents: "mine", expectedVersion: "v1" },
-      { contents: "mine", expectedVersion: "v2" },
-    ]);
-    await expect.element(screen.getByRole("status")).not.toBeInTheDocument();
-    await expect.element(screen.getByText("mine@v3")).toBeVisible();
+      expect(writes()).toEqual([
+        { contents: "mine", expectedVersion: "v1" },
+        { contents: "mine", expectedVersion: "v2" },
+      ]);
+      expect(pending(target)).toBe(false);
+      await expect.element(screen.getByRole("status")).not.toBeInTheDocument();
+      await expect.element(screen.getByText("mine@v3")).toBeVisible();
 
-    // The next edit chains onto the version the save reported
-    runAtomCommand.mockResolvedValueOnce(AsyncResult.success({ version: "v4" }));
-    await settleSaves(() => changeFile(target, "mine!", "mine"));
-    expect(writes().at(-1)).toEqual({ contents: "mine!", expectedVersion: "v3" });
-  });
+      // The next edit chains onto the version the save reported
+      await screen.rerender(<FilePanel target={target} view="editor" />);
+      runAtomCommand.mockResolvedValueOnce(AsyncResult.success({ version: "v4" }));
+      await settleSaves(() => changeFile(target, "mine!", "mine"));
+      expect(writes().at(-1)).toEqual({ contents: "mine!", expectedVersion: "v3" });
+    },
+  );
 
-  it("drops the edits for the file's new text without writing again", async () => {
-    const target = await editIntoConflict("/repo/discard.md");
-    await using screen = await render(<Editor target={target} />, { router: false }); // no routes involved
-    await settleSaves(() => changeFile(target, "mine", "base"));
-    await expect.element(screen.getByRole("button", { name: "Discard my edits" })).toBeVisible();
+  it.each(views)(
+    "drops the edits for the file's new text without writing again, from the %s",
+    async (view) => {
+      const target = await editIntoConflict(`/repo/discard-${view}.csv`);
+      await using screen = await render(<FilePanel target={target} view="editor" />, {
+        router: false, // no routes involved
+      });
+      await settleSaves(() => changeFile(target, "mine", "base"));
+      await expect.element(screen.getByRole("button", { name: "Discard my edits" })).toBeVisible();
+      await settleSaves(() => screen.rerender(<FilePanel target={target} view={view} />));
 
-    await clickButton(screen, "Discard my edits");
+      await clickButton(screen, "Discard my edits");
 
-    expect(writes()).toEqual([{ contents: "mine", expectedVersion: "v1" }]);
-    await expect.element(screen.getByRole("status")).not.toBeInTheDocument();
-    await expect.element(screen.getByText("theirs@v2")).toBeVisible();
-  });
+      expect(writes()).toEqual([{ contents: "mine", expectedVersion: "v1" }]);
+      expect(pending(target)).toBe(false);
+      await expect.element(screen.getByRole("status")).not.toBeInTheDocument();
+      await expect.element(screen.getByText("theirs@v2")).toBeVisible();
+    },
+  );
 
   it("writes a revert to the read's text when an unanswered save may have landed", async () => {
     const target: FileSaveTarget = {
