@@ -53,7 +53,7 @@ Three codebases, each imported as a git subtree, so one commit can span all of t
 | --- | --- | --- | --- |
 | `t3code/` | T3 Code | `pingdotgg/t3code`, tag `v0.1.15` (`4a68c84`) | MIT |
 | `warp/` | Warp, the terminal app that builds to wasm | `warpdotdev/warp` at `f2ca97a`, with the 78 panelwarp patches and CodeWarp's changes on top | AGPL-3.0, some crates MIT |
-| `panelwarp/` | PTY host, page host and VS Code extension | `Albro3459/panelwarp`, branch `dev` (`699b1fd`) | AGPL-3.0 |
+| `panelwarp/` | PTY host, page host and VS Code extension | `Albro3459/panelwarp`, branch `dev` (`e5a676c`) | AGPL-3.0 |
 | `bench/` | Harness that measures Warp in a browser page | | |
 | `docs/` | How to work on this repo, the file panel, browser measurements, the panelwarp host contract and how CodeWarp guards Warp's routes and files | | |
 
