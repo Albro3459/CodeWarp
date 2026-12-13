@@ -689,6 +689,11 @@ describe("FileBrowserPanel", () => {
       .toBeInTheDocument();
     await userEvent.click(page.getByRole("button", { name: "Show more" }));
     expect(showMore).toHaveBeenCalledWith("src");
+
+    await userEvent.click(page.getByRole("button", { name: "Collapse all folders" }));
+    await expect
+      .element(page.getByText(/^src shows its first 5,?000 entries\.$/))
+      .not.toBeInTheDocument();
   });
 
   describe("revealing a folder while folders above it are still loading", () => {

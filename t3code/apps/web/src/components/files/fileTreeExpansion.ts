@@ -70,6 +70,17 @@ export function areAllDirectoriesExpanded(
   );
 }
 
+/** Whether the tree shows a folder's entries: it and every folder above it are open */
+export function isDirectoryShown(model: FileTreeExpansionModel, path: string): boolean {
+  const segments = path === "" ? [] : path.split("/");
+  return segments.every(
+    (_, index) =>
+      asDirectoryHandle(
+        model.getItem(`${segments.slice(0, index + 1).join("/")}/`),
+      )?.isExpanded() === true,
+  );
+}
+
 export function setAllDirectoriesExpanded(
   model: FileTreeExpansionModel,
   directoryPaths: readonly string[],

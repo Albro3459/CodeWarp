@@ -8,6 +8,8 @@ const FILES_BATCH_LIMIT = 64;
 const FILES_SEARCH_NAMES_MAX_LIMIT = 200;
 const FILES_SEARCH_CONTENTS_MAX_LIMIT = 500;
 const FILES_SEARCH_QUERY_MAX_LENGTH = 256;
+/** The most entries files.list returns from one folder */
+export const FILES_LIST_MAX_LIMIT = 50_000;
 
 /** This machine, or a live Warp SSH session by its `ssh-` id */
 export const FileHostId = Schema.Union([
@@ -110,7 +112,7 @@ export const FilesListInput = Schema.Struct({
   host: FileHostId,
   paths: FilePaths,
   /** Entries listed from each folder before it reports `truncated`, 5,000 by default */
-  limit: Schema.optional(PositiveInt),
+  limit: Schema.optional(PositiveInt.check(Schema.isLessThanOrEqualTo(FILES_LIST_MAX_LIMIT))),
 });
 export type FilesListInput = typeof FilesListInput.Type;
 

@@ -3,6 +3,7 @@ import { msg } from "gt-react";
 import {
   type EnvironmentId,
   type FileRef,
+  FILES_LIST_MAX_LIMIT,
   FilesError,
   type FilesErrorReason,
   type FilesListFolder,
@@ -299,7 +300,10 @@ export function useDirectoryEntries(environmentId: EnvironmentId, root: FileRef)
   const showMore = (directoryPath: string) => {
     limits.current.set(
       directoryPath,
-      (limits.current.get(directoryPath) ?? FOLDER_ENTRIES_STEP) + FOLDER_ENTRIES_STEP,
+      Math.min(
+        (limits.current.get(directoryPath) ?? FOLDER_ENTRIES_STEP) + FOLDER_ENTRIES_STEP,
+        FILES_LIST_MAX_LIMIT,
+      ),
     );
     void load(directoryPath, true);
   };

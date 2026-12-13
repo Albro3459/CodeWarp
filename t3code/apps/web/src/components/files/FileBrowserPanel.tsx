@@ -6,12 +6,13 @@ import type {
   ContextMenuItem as TreeContextMenuItem,
   ContextMenuOpenContext as TreeContextMenuOpenContext,
 } from "@pierre/trees";
-import type {
-  ContextMenuSource,
-  EnvironmentId,
-  FileHost,
-  FileRef,
-  ProjectEntry,
+import {
+  type ContextMenuSource,
+  type EnvironmentId,
+  type FileHost,
+  type FileRef,
+  FILES_LIST_MAX_LIMIT,
+  type ProjectEntry,
 } from "@t3tools/contracts";
 import { FileTree, useFileTree, useFileTreeSearch, useFileTreeSelector } from "@pierre/trees/react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
@@ -49,6 +50,7 @@ import { createFileTreeDragMentionController } from "./fileTreeDragMention";
 import {
   areAllDirectoriesExpanded,
   coalesceReentrantCalls,
+  isDirectoryShown,
   onlyChildren,
   readExpandedDirectories,
   setAllDirectoriesExpanded,
@@ -431,6 +433,13 @@ export default function FileBrowserPanel({
   const allDirectoriesExpanded = useFileTreeSelector(model, (currentModel) =>
     areAllDirectoriesExpanded(currentModel, expandableDirectoryPaths),
   );
+  // A string, since the selector's answer is compared by identity
+  const shownTruncatedPaths = useFileTreeSelector(model, (currentModel) =>
+    truncatedDirectories
+      .filter(({ path }) => isDirectoryShown(currentModel, path))
+      .map(({ path }) => path)
+      .join("\n"),
+  ).split("\n");
   const toggleAllDirectories = () => {
     const expanded = !(expandAll || allDirectoriesExpanded);
     setExpandAll(expanded);
@@ -821,23 +830,27 @@ export default function FileBrowserPanel({
       ) : null}
       {query.trim()
         ? null
-        : truncatedDirectories.map(({ path, count }) => (
-            <div
-              key={path}
-              className="flex items-center gap-1 px-3 py-1 text-xs text-muted-foreground"
-            >
-              <span className="min-w-0 truncate">
-                {gt`${{ folder: path || rootLabel }} shows its first ${{ count }} entries.`}
-              </span>
-              <button
-                type="button"
-                onClick={() => showMore(path)}
-                className="shrink-0 cursor-pointer text-foreground underline-offset-2 hover:underline"
+        : truncatedDirectories
+            .filter(({ path }) => shownTruncatedPaths.includes(path))
+            .map(({ path, count }) => (
+              <div
+                key={path}
+                className="flex items-center gap-1 px-3 py-1 text-xs text-muted-foreground"
               >
-                {gt({ context: "button, lists more of a folder's entries" })`Show more`}
-              </button>
-            </div>
-          ))}
+                <span className="min-w-0 truncate">
+                  {gt`${{ folder: path || rootLabel }} shows its first ${{ count }} entries.`}
+                </span>
+                {count < FILES_LIST_MAX_LIMIT ? (
+                  <button
+                    type="button"
+                    onClick={() => showMore(path)}
+                    className="shrink-0 cursor-pointer text-foreground underline-offset-2 hover:underline"
+                  >
+                    {gt({ context: "button, lists more of a folder's entries" })`Show more`}
+                  </button>
+                ) : null}
+              </div>
+            ))}
       {query.trim() && pathSearch.truncated && !pathSearch.isPending ? (
         <div className="px-3 py-1 text-xs text-muted-foreground">
           <T>More matches available. Refine your search.</T>
