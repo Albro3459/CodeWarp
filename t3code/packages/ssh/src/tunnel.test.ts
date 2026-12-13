@@ -30,7 +30,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { captureLauncher, captureLauncherFor, runLauncher } from "./launcherTestHarness.ts";
 import * as SshAuth from "./auth.ts";
-import { remoteStateKey, shellSingleQuote } from "./command.ts";
+import { remoteStateKey, shellSingleQuote, sshSetupPhase } from "./command.ts";
 import { SshCommandError, SshPasswordPromptError, SshReadinessError } from "./errors.ts";
 import * as SshTunnel from "./tunnel.ts";
 
@@ -1330,6 +1330,47 @@ const canBind = (port) =>
         assert.equal(pidAfterOlderClient, newerPid);
         assert.equal(yield* readServerVersion, "0.1.6");
       }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live.skipIf(windowsHost)("marks how far a failed launch got", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-archive-phase-" });
+      const home = `${root}/home`;
+      const runtimeDir = `${home}/.t3/runtime/versions/0.1.6`;
+      yield* fs.makeDirectory(runtimeDir, { recursive: true });
+      // Installed, but without the helpers a launch needs to pick a port
+      yield* fs.writeFileString(
+        `${runtimeDir}/t3`,
+        `#!/bin/sh\n[ "$1" = --version ] && echo 0.1.6 || exit 1\n`,
+      );
+      yield* fs.chmod(`${runtimeDir}/t3`, 0o755);
+      yield* fs.writeFileString(`${runtimeDir}/.install-complete`, "0.1.6\n");
+      const launch = (archiveVersion: string) =>
+        Effect.gen(function* () {
+          const script = `${root}/launch-${archiveVersion}.sh`;
+          // Nothing listens on port 1, so the download fails without leaving this machine
+          yield* fs.writeFileString(
+            script,
+            SshTunnel.buildRemoteLaunchScript({
+              archiveVersion,
+              releaseBaseUrl: "http://127.0.0.1:1",
+            }),
+          );
+          return yield* runScript(home, [script, "test-state"]);
+        });
+
+      const download = yield* launch("0.1.5");
+      assert.match(download.stderr, /Could not download|needs curl or wget/u);
+      assert.equal(sshSetupPhase(download.stderr), "install");
+      const start = yield* launch("0.1.6");
+      assert.include(start.stderr, "Failed to find an available port");
+      assert.equal(sshSetupPhase(start.stderr), "start");
+      assert.equal(
+        sshSetupPhase("ssh: connect to host devbox port 22: Connection refused\n"),
+        "connect",
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.live.skipIf(windowsHost)("a newer client still replaces an older managed server", () =>

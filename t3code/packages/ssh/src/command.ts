@@ -17,6 +17,20 @@ import { SshCommandError, SshInvalidTargetError } from "./errors.ts";
 const DEFAULT_SSH_COMMAND_TIMEOUT_MS = 60_000;
 const MAX_SSH_ERROR_OUTPUT_LENGTH = 4_000;
 
+/** The remote launch and pairing scripts write this line to stderr as each setup step starts */
+export const SSH_PHASE_MARKER = "T3_SSH_PHASE=";
+const SSH_PHASE_LINE = new RegExp(`^${SSH_PHASE_MARKER}(install|start)\\n?`, "gmu");
+
+export type SshSetupPhase = "connect" | "install" | "start";
+
+/** How far a failed setup command got. Without a marker, ssh never reached the remote script */
+export function sshSetupPhase(stderr: string): SshSetupPhase {
+  const phase = [...stderr.matchAll(SSH_PHASE_LINE)].at(-1)?.[1];
+  return phase === "install" || phase === "start" ? phase : "connect";
+}
+
+export const stripSshPhaseMarkers = (stderr: string) => stderr.replace(SSH_PHASE_LINE, "");
+
 /**
  * ssh is a real executable everywhere (`ssh.exe` on Windows), so it is always
  * spawned directly — cmd.exe shell mode would re-tokenize arguments such as
@@ -216,7 +230,7 @@ function normalizeSshErrorMessage(input: {
   readonly stderr: string;
   readonly fallbackMessage: string;
 }): string {
-  const cleanedStderr = input.stderr.trim();
+  const cleanedStderr = stripSshPhaseMarkers(input.stderr).trim();
   if (cleanedStderr.length > 0) {
     return cleanedStderr;
   }

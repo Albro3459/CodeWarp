@@ -143,6 +143,8 @@ import * as WarpLayoutHttp from "./warp/WarpLayoutHttp.ts";
 import * as WarpSettings from "./warp/WarpSettings.ts";
 import * as WarpSettingsHttp from "./warp/WarpSettingsHttp.ts";
 import * as WarpSshHttp from "./warp/WarpSshHttp.ts";
+import * as SshEnvironments from "./sshEnvironments/SshEnvironments.ts";
+import * as SshEnvironmentsHttp from "./sshEnvironments/SshEnvironmentsHttp.ts";
 import * as PreviewBrowser from "./preview/PreviewBrowser.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import * as GitManager from "./git/GitManager.ts";
@@ -987,6 +989,7 @@ const layerMakeRoutes = Layer.mergeAll(
     WarpSettingsHttp.layer.pipe(Layer.provide(WarpSettings.layer)),
     WarpFilesHttp.layer.pipe(Layer.provide(WarpFiles.layer)),
     WarpSshHttp.layer,
+    SshEnvironmentsHttp.layer.pipe(Layer.provide(SshEnvironments.layer)),
     ServerHttp.layerStaticAndDevRoute,
     Ws.layer,
     speechStreamRouteLayer,

@@ -43,6 +43,7 @@ import {
   resolveSshTarget,
   runSshCommand,
   shellSingleQuote,
+  SSH_PHASE_MARKER,
   sshTargetLogFields,
   targetConnectionKey,
 } from "./command.ts";
@@ -121,6 +122,8 @@ export interface SshEnvironmentManagerOptions {
   readonly resolveCliRunner?: Effect.Effect<RemoteT3RunnerOptions>;
   // Identifies this install to the remote across edits of a connection; null when unknown.
   readonly resolveLauncherId?: Effect.Effect<string | null>;
+  // A server host restarts while agents run on its remotes, so it leaves their servers running.
+  readonly keepRemoteServersOnClose?: boolean;
 }
 
 interface SshTunnelEntry {
@@ -637,6 +640,7 @@ const REMOTE_ENSURE_T3_HOME_SCRIPT = `if [ -L "$HOME/.t3" ] && [ ! -e "$HOME/.t3
 fi`;
 
 const REMOTE_LAUNCH_SCRIPT = `set -eu
+printf '${SSH_PHASE_MARKER}install\\n' >&2
 @@T3_NODE_ENV_SCRIPT@@
 STATE_KEY="$1"
 LAUNCHER_ID="\${2:-}"
@@ -683,6 +687,7 @@ elif ! ensure_remote_node_path; then
   fi
   exit 1
 fi
+printf '${SSH_PHASE_MARKER}start\\n' >&2
 # Recovery runs under its own lock and re-reads the owner there, so a waiter
 # that judged an earlier lock stale cannot remove its successor's lock. No
 # launch removes another's recovery lock: only SIGKILL inside these lines
@@ -1115,6 +1120,7 @@ printf '{"remotePort":%s,"serverKind":"%s"}\\n' "$REMOTE_PORT" "\${REMOTE_MANAGE
 `;
 
 const REMOTE_PAIRING_SCRIPT = `set -eu
+printf '${SSH_PHASE_MARKER}start\\n' >&2
 STATE_DIR="$HOME/.t3/ssh-launch/@@T3_STATE_KEY@@"
 DEFAULT_SERVER_HOME="$HOME/.t3"
 RUNNER_FILE="$STATE_DIR/run-t3.sh"
@@ -1922,7 +1928,22 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     Effect.ignore,
   );
 
-  yield* Scope.addFinalizer(managerScope, closeAllTunnels);
+  // An entry no longer in `tunnels` closes its forward without stopping its remote server
+  const detachAllTunnels = Effect.sync(() => {
+    const entries = [...tunnels.values()];
+    tunnels.clear();
+    return entries;
+  }).pipe(
+    Effect.flatMap((entries) =>
+      Effect.forEach(entries, closeTunnelEntry, { concurrency: "unbounded" }),
+    ),
+    Effect.ignore,
+  );
+
+  yield* Scope.addFinalizer(
+    managerScope,
+    options.keepRemoteServersOnClose ? detachAllTunnels : closeAllTunnels,
+  );
 
   const promptForPassword = Effect.fn("ssh/tunnel.promptForPassword")(function* (
     target: DesktopSshEnvironmentTarget,

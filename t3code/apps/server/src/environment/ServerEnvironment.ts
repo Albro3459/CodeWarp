@@ -319,6 +319,8 @@ export const make = Effect.gen(function* () {
       shellThreadFamilies: true,
       shellOlderSettled: true,
       htmlPreviewTheme: true,
+      // CodeWarp sets up SSH environments with this server's own SSH, see sshEnvironments/
+      ...(hostPlatform === "win32" ? {} : { sshEnvironments: true }),
       // CodeWarp hides agent feedback: its reports go to upstream T3
       agentFeedback: false,
       wsAckWindow: MAX_SOCKET_ACK_WINDOW,
