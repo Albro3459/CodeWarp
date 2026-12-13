@@ -47,6 +47,7 @@ const DESCRIPTOR = {
   serverVersion: "0.0.0-test",
   capabilities: {
     repositoryIdentity: true,
+    codeWarpFiles: true,
   },
 };
 const BOOTSTRAP: RelayEnvironmentConnectResponse = {
