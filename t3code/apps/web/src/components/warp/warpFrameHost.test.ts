@@ -432,3 +432,57 @@ it.each([401, 403, 404, 400, 500, "network"])(
     }
   },
 );
+
+it("reports Warp unreachable when the frame loads another page, and on a 404", async () => {
+  delete (globalThis as Record<symbol, unknown>)[Symbol.for("t3code.warpFrameHost")];
+  vi.resetModules();
+  const host = await import("./warpFrameHost");
+  let page: object | null = null;
+  const frames: Array<{ onload: () => void; removed: boolean }> = [];
+  vi.stubGlobal("location", { origin: ORIGIN });
+  vi.stubGlobal("window", { addEventListener: () => {}, removeEventListener: () => {} });
+  vi.stubGlobal("document", {
+    createElement: () => {
+      const frame = {
+        style: {},
+        setAttribute: () => {},
+        onload: () => {},
+        removed: false,
+        remove: () => (frame.removed = true),
+        get contentDocument() {
+          return { getElementById: (id: string) => (id === "warp-t3-config" ? page : null) };
+        },
+      };
+      frames.push(frame);
+      return frame;
+    },
+    body: { append: () => {} },
+    activeElement: null,
+  });
+  let status = 200;
+  vi.stubGlobal("fetch", async () => ({ status }));
+  const settled = () =>
+    new Promise<void>((resolve) => {
+      const stop = host.subscribeWarpFrame(() => {
+        if (host.getWarpFrameStatus() === "checking") return;
+        stop();
+        resolve();
+      });
+    });
+
+  const ready = settled();
+  host.ensureWarpFrame();
+  await ready;
+  page = {};
+  frames[0]!.onload();
+  expect([host.getWarpFrameStatus(), frames[0]!.removed]).toEqual(["ready", false]);
+  page = null;
+  frames[0]!.onload();
+  expect([host.getWarpFrameStatus(), frames[0]!.removed]).toEqual(["failed", true]);
+
+  status = 404;
+  const probed = settled();
+  host.ensureWarpFrame();
+  await probed;
+  expect([host.getWarpFrameStatus(), frames.length]).toEqual(["failed", 1]);
+});
