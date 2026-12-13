@@ -37,13 +37,15 @@ Compared to T3 Code's `t3` command:
 
 ## Using it from other devices
 
-To reach it from a phone or another computer, start it with `--lan` on a private network you control, such as Tailscale, or put it behind Cloudflare Tunnel with Cloudflare Access. T3's pairing still applies. T3's guide covers it in [Pair over a LAN or private network](t3code/docs/user/remote-access.md#pair-over-a-lan-or-private-network) and [Tailscale HTTPS](t3code/docs/user/remote-access.md#tailscale-https).
+To reach it from a phone or another computer, start it with `--lan` on a private network you control, such as Tailscale, or put it behind Cloudflare Tunnel with Cloudflare Access. T3's pairing still applies. T3's guide covers it in [Pair over a LAN or private network](t3code/docs/user/remote-access.md#pair-over-a-lan-or-private-network) and [Tailscale HTTPS](t3code/docs/user/remote-access.md#tailscale-https). `codewarp status` shows whether the running server accepts LAN connections.
+
+CodeWarp's web app connects only to CodeWarp servers, since its file panel needs APIs T3 Code doesn't have. It refuses a saved connection, pairing link or T3 Connect environment that leads to a stock T3 Code server, and a CodeWarp server from a release before this check until that server is updated.
 
 ### T3 Connect
 
 T3 Connect is T3 Tools' service. Release builds carry the same public T3 Connect settings as T3's own builds, so CodeWarp can publish agent activity to T3's mobile app. Run `codewarp connect login`, then `codewarp connect publish`, and restart CodeWarp. T3's guide to [mobile notifications](t3code/docs/user/mobile-notifications.md) covers the app's side.
 
-Remote access through T3 Connect isn't supported, since its hosted app at app.t3.codes serves T3's own client, which has no Warp terminal. `codewarp connect --for`, and `codewarp connect` or `codewarp connect link` without `--publish-only`, set it up anyway, so don't run them.
+Remote access through T3 Connect isn't supported, since its hosted app at app.t3.codes serves T3's own client, which has no Warp terminal. `codewarp connect` and `codewarp connect link` set up publishing only, and `codewarp connect --for` stops with an error.
 
 ## What's in this repo
 
