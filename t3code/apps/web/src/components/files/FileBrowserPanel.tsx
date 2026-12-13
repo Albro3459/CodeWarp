@@ -474,16 +474,17 @@ export default function FileBrowserPanel({
     for (const path of openingPathsRef.current.keys()) {
       if (!currentPaths.has(path)) openingPathsRef.current.delete(path);
     }
-    let childrenByParent: ReadonlyMap<string, ProjectEntry | null> | null = null;
+    let childrenByParent: ReadonlyMap<string, DirectoryEntry | null> | null = null;
     const openOnlyChild = (path: string) => {
       const remaining = openingPathsRef.current.get(path);
       if (remaining === undefined) return;
       if (childrenByParent === null) childrenByParent = onlyChildren(directoryEntries);
       const child = childrenByParent.get(path.replace(/\/$/, ""));
       if (child === undefined) return;
-      // Like expand all, leave an ignored folder such as `node_modules` to open by hand.
+      // Like expand all, leave links and ignored folders such as `node_modules` to open by hand.
       const opensChild =
         child?.kind === "directory" &&
+        !child.symlink &&
         (!child.ignored ||
           directoryEntries.some((entry) => entry.ignored && treePath(entry) === path));
       if (!opensChild || remaining === 0) {

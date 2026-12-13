@@ -654,6 +654,10 @@ describe("FileBrowserPanel", () => {
       { path: "src/a.ts", kind: "file" },
       { path: "loop", kind: "directory", symlink: true },
       { path: "loop/b.ts", kind: "file" },
+      // An only child opens with its parent, except a link
+      { path: "pair", kind: "directory" },
+      { path: "pair/loop", kind: "directory", symlink: true },
+      { path: "pair/loop/c.ts", kind: "file" },
     ]);
     directory.truncatedDirectories = [{ path: "src", count: 5000 }];
     directory.showMore = showMore;
@@ -677,6 +681,8 @@ describe("FileBrowserPanel", () => {
     await userEvent.click(page.getByRole("button", { name: "Expand all folders" }));
     await vi.waitFor(() => expect(findTreeRow("src/")!.getAttribute("aria-expanded")).toBe("true"));
     expect(findTreeRow("loop/")!.getAttribute("aria-expanded")).toBe("false");
+    await vi.waitFor(() => expect(findTreeRow("pair/loop/")).not.toBeNull());
+    expect(findTreeRow("pair/loop/")!.getAttribute("aria-expanded")).toBe("false");
 
     await expect
       .element(page.getByText(/^src shows its first 5,?000 entries\.$/))
