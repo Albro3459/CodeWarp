@@ -33,8 +33,8 @@ What each request needs, and how T3 keeps SSH requests on the right host, are in
 - The web app asks before a reload or close while edits are unsaved. The desktop app doesn't yet, since its window doesn't handle Electron's `will-prevent-unload`.
 - Remote shells are tested under bash, zsh, dash, ksh, csh and tcsh. BusyBox and fish aren't tested.
 - A host whose `uname -n` has characters outside `[A-Za-z0-9._-]` can't be opened.
-- Search inside the thread's folder uses the project's index, like the file picker. Elsewhere, and on SSH hosts, it walks the folder: name search matches part of a name and ignores case only for ASCII letters, and both searches include files Git ignores.
-- A folder lists its first 5,000 entries and says when there are more. Show more lists 5,000 more each time.
+- Search inside the thread's folder uses the project's index, like the file picker. Elsewhere, and on SSH hosts, it walks the folder: name search matches part of a name and ignores case only for ASCII letters, and both searches include files Git ignores. The Files tree shows only paths that contain the search text. The file picker also finds fuzzy matches.
+- A folder lists its first 5,000 entries and says when there are more. Show more lists 5,000 more each time, up to 50,000.
 - Expand all folders leaves links to folders closed, since links can loop. They open by hand.
 - HTML previews reload on Refresh. On T3's machine they also reload when the page, or a CSS or script file it loaded, changes after an agent's command, so an edit made in another app shows after Refresh. SSH HTML previews reload when a turn ends or an agent saves on that host.
 - In a Warpified SSH session, Warp runs hidden commands right after each prompt, and a line typed in that moment is lost. It's Warp's behaviour. The bench waits for them to finish.
