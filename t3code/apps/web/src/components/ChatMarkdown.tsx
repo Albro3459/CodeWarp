@@ -1003,19 +1003,24 @@ function useChatMarkdownState(
     }
     return findAgentDirectoryMatch(workspaceRelativePath, agentRoots, searchRoot);
   };
+  // `~/` is the SSH host's home, which only its cached host entry knows
+  const sshFilePath = (path: string) =>
+    resolveFileTarget(
+      path,
+      cwd ?? null,
+      fileHost && environmentId !== null
+        ? cachedFileHost(environmentId, fileHost.host)?.home
+        : undefined,
+    )?.path ?? null;
   const openFileInPanel = (fileLinkMeta: MarkdownFileLinkMeta, panelPath: string) => {
     if (!threadRef) return;
     if (fileHost) {
-      const target = resolveFileTarget(
-        panelPath,
-        cwd ?? null,
-        cachedFileHost(threadRef.environmentId, fileHost.host)?.home,
-      );
-      if (target !== null) {
+      const path = sshFilePath(panelPath);
+      if (path !== null) {
         openFile(
           threadRef,
           {
-            ref: { host: fileHost.host, path: target.path },
+            ref: { host: fileHost.host, path },
             ...(fileHost.label === undefined ? {} : { label: fileHost.label }),
           },
           fileLinkMeta.line,
@@ -1131,9 +1136,7 @@ function useChatMarkdownState(
                 fullPath: fileRefLabel(
                   {
                     host: fileHost.host,
-                    path: cwd
-                      ? resolveWorkspaceFilePath(fileLinkMeta.filePath, cwd)
-                      : fileLinkMeta.filePath,
+                    path: sshFilePath(fileLinkMeta.filePath) ?? fileLinkMeta.filePath,
                   },
                   fileHost.label,
                 ),
@@ -1161,9 +1164,7 @@ function useChatMarkdownState(
                   fileHost
                     ? {
                         host: fileHost.host,
-                        path:
-                          normalizeFilePath(resolveWorkspaceFilePath(fileLinkMeta.filePath, cwd)) ??
-                          fileLinkMeta.filePath,
+                        path: sshFilePath(fileLinkMeta.filePath) ?? fileLinkMeta.filePath,
                       }
                     : resolveHostPath().then(({ absolutePath }) => ({
                         host: "local" as const,
