@@ -1,5 +1,4 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { CLI_NPM_BIN_NAME } from "@t3tools/shared/cliRelease";
 import { hostRequestCode } from "@t3tools/shared/hostRequest";
 import * as RelayClient from "@t3tools/shared/relayClient";
 import * as Console from "effect/Console";
@@ -32,7 +31,7 @@ const jsonFlag = Flag.Boolean("json").pipe(
 export const hostRequestFlags = {
   for: Flag.String("for").pipe(
     Flag.withDescription(
-      "Ask to add this machine to the T3 account with this verified email. Someone signed in to that account approves it from another device. This machine never receives the account's sign-in.",
+      "Not supported. It would add this machine to a T3 account for remote access, which CodeWarp doesn't support through T3 Connect.",
     ),
     Flag.optional,
   ),
@@ -255,7 +254,7 @@ const requestCancelCommand = Command.make("cancel", {
 
 export const connectRequestCommand = Command.make("request").pipe(
   Command.withDescription(
-    `Check or cancel a request made with \`${CLI_NPM_BIN_NAME} connect --for\`.`,
+    "Check or cancel an earlier request to add this machine to a T3 account.",
   ),
   Command.withSubcommands([requestStatusCommand, requestCancelCommand]),
 );

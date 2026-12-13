@@ -29,15 +29,13 @@ import {
   disconnectCloud,
   headlessFlag,
   linkEnvironmentForConnect,
+  linkToPublish,
+  refuseRemoteAccess,
   requireConnectAllowed,
   runCloudCommand,
   waitForReachability,
 } from "./connect.ts";
-import {
-  connectRequestCommand,
-  hostRequestFlags,
-  requestHostEnrollment,
-} from "./connectRequest.ts";
+import { connectRequestCommand, hostRequestFlags } from "./connectRequest.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
 import * as CliService from "./service.ts";
 
@@ -55,6 +53,7 @@ interface Setup {
   /** An installed service with no T3CODE_LAN or T3CODE_HOST keeps the old default: on. */
   readonly lanFromOldDefault: boolean;
   readonly host: string | undefined;
+  readonly serviceEnvPath: string;
 }
 
 /**
@@ -73,7 +72,7 @@ export const connectEnabled = (link: {
 const readSetup = Effect.fn("cli.up.read_setup")(function* () {
   const { baseDir } = yield* ServerConfig.ServerConfig;
   const service = yield* (yield* BootService.BootService).status;
-  const { entries } = yield* CliService.readServiceEnv(baseDir);
+  const { entries, path: serviceEnvPath } = yield* CliService.readServiceEnv(baseDir);
   // Parsed as the server parses it.
   const lan = yield* Config.Boolean("T3CODE_LAN")
     .pipe(Config.option)
@@ -98,6 +97,7 @@ const readSetup = Effect.fn("cli.up.read_setup")(function* () {
     lan: Option.getOrElse(lan, () => servesThisHome),
     lanFromOldDefault: Option.isNone(lan) && servesThisHome && entries.T3CODE_HOST === undefined,
     host: entries.T3CODE_HOST,
+    serviceEnvPath,
   } satisfies Setup;
 });
 
@@ -148,7 +148,6 @@ const resolveHints = Effect.fn("cli.up.resolve_hints")(function* (baseDir: Optio
     lan: yield* command("", ["--mode", "web", "--lan"]),
     pair: yield* command("pair"),
     up: yield* command("up"),
-    upNoLan: yield* command("up", ["--no-lan"]),
     connect: yield* command("connect"),
   };
 });
@@ -201,7 +200,9 @@ const formatSetup = (setup: Setup, hints: Hints) => {
       ? ["Anyone on your LAN or tailnet can reach the port. A pairing code is the only lock."]
       : []),
     ...(setup.lanFromOldDefault
-      ? [`Older installs keep LAN access on. Turn it off: \`${hints.upNoLan}\`.`]
+      ? [
+          `Older installs keep LAN access on. Turn it off: set T3CODE_LAN=false in ${setup.serviceEnvPath}.`,
+        ]
       : []),
   ];
   return [
@@ -506,45 +507,23 @@ export const upCommand = Command.make("up", {
 export const connectCommand = Command.make("connect", {
   ...projectLocationFlags,
   headless: headlessFlag,
-  ...hostRequestFlags,
+  for: hostRequestFlags.for,
 }).pipe(
   Command.withDescription(
-    "Set up T3 Connect for this machine. With --for, ask a signed-in device to add it instead of signing in here.",
+    "Sign in to T3 Connect and publish agent activity to T3's mobile app. CodeWarp doesn't support remote access through T3 Connect.",
   ),
   Command.withExamples([
-    { command: "codewarp connect", description: "Sign in here and turn on T3 Connect." },
     {
-      command: "codewarp connect --for you@example.com --json",
-      description: "Ask to join that account. Approve from a signed-in device, even hours later.",
+      command: "codewarp connect",
+      description: "Sign in here and publish agent activity on next start.",
     },
-    { command: "codewarp connect request status", description: "Check that request." },
+    { command: "codewarp connect status", description: "Check the link." },
   ]),
-  Command.withHandler((flags) =>
-    runCloudCommand(
-      flags,
-      Effect.gen(function* () {
-        if (Option.isSome(flags.for)) {
-          return yield* requestHostEnrollment({
-            baseDir: flags.baseDir,
-            address: flags.for.value,
-            json: flags.json,
-          });
-        }
-        if (flags.json) {
-          return yield* new CliError.UserError({
-            cause: "connect",
-            userMessage: "--json needs --for.",
-          });
-        }
-        return yield* setUp({
-          ...flags,
-          connect: Option.some(true),
-          lan: Option.none(),
-          yes: false,
-        });
-      }),
-      { quietLogs: true },
-    ),
+  Command.withHandler(
+    Effect.fn("cli.connect")(function* (flags) {
+      if (Option.isSome(flags.for)) return yield* refuseRemoteAccess(flags.baseDir);
+      yield* runCloudCommand(flags, linkToPublish(flags), { quietLogs: true });
+    }),
   ),
   Command.withSubcommands([...connectSubcommands, connectRequestCommand]),
 );

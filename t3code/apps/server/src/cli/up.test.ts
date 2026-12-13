@@ -233,7 +233,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
       installed: true,
       reportStatus: true,
       prints: [
-        "Turn it off: `codewarp up --base-dir <baseDir> --no-lan`.",
+        "Turn it off: set T3CODE_LAN=false in <baseDir>/service.env.",
         "For access from your local network and tailnet, unset T3CODE_HOST and start it with `codewarp --base-dir <baseDir> --mode web --lan`.",
       ],
       env: "",
