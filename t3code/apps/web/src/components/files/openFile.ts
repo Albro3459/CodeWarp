@@ -6,7 +6,7 @@ import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { selectThreadRightPanelState, threadFileRoot, useRightPanelStore } from "~/rightPanelStore";
 import { readEnvironmentHome } from "~/state/entities";
 
-import { cachedFileHostLabel } from "./fileHosts";
+import { cachedFileHost } from "./fileHosts";
 import { moveUnsavedFileEdits } from "./fileSaveSessions";
 import { rebaseFileSurface } from "./fileSurfaces.logic";
 import { resolveFileTarget } from "./openFile.logic";
@@ -37,7 +37,7 @@ export function openFile(
   const label =
     ref.host === "local"
       ? undefined
-      : (cachedFileHostLabel(threadRef.environmentId, ref.host) ??
+      : (cachedFileHost(threadRef.environmentId, ref.host)?.label ??
         (typeof target === "string" ? parseSshFileLink(target)?.label : target.label));
   const isFolder =
     typeof target === "string"

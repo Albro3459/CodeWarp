@@ -253,9 +253,10 @@ import {
 import { reportMarkdownActionFailure } from "./chat/markdownActionFailure";
 import { normalizeFilePath } from "~/components/files/filePath";
 import { isSshFileLink } from "@t3tools/shared/sshFileLink";
-import { sshFileLinkHover } from "~/components/files/fileHosts";
+import { cachedFileHost, sshFileLinkHover } from "~/components/files/fileHosts";
 import { parseSshFileLink } from "~/components/files/sshFileLink";
 import { openFile } from "~/components/files/openFile";
+import { resolveFileTarget } from "~/components/files/openFile.logic";
 
 const isAssetNotFoundError = Schema.is(AssetWorkspaceAssetNotFoundError);
 
@@ -1005,12 +1006,16 @@ function useChatMarkdownState(
   const openFileInPanel = (fileLinkMeta: MarkdownFileLinkMeta, panelPath: string) => {
     if (!threadRef) return;
     if (fileHost) {
-      const path = normalizeFilePath(cwd ? resolveWorkspaceFilePath(panelPath, cwd) : panelPath);
-      if (path !== null) {
+      const target = resolveFileTarget(
+        panelPath,
+        cwd ?? null,
+        cachedFileHost(threadRef.environmentId, fileHost.host)?.home,
+      );
+      if (target !== null) {
         openFile(
           threadRef,
           {
-            ref: { host: fileHost.host, path },
+            ref: { host: fileHost.host, path: target.path },
             ...(fileHost.label === undefined ? {} : { label: fileHost.label }),
           },
           fileLinkMeta.line,
