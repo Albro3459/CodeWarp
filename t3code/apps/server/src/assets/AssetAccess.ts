@@ -182,6 +182,8 @@ const AssetClaimsSchema = Schema.Union([
     kind: Schema.Literal("host-file-folder"),
     host: FileHostId,
     folderPath: Schema.String,
+    /** The opened page on this machine, which the files it requests are tracked under */
+    entryFileName: Schema.optionalKey(Schema.String),
     expiresAt: Schema.Number,
   }),
   Schema.Struct({
@@ -786,18 +788,33 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
         Effect.promise(() => NodeFSP.realpath(value).catch(() => null));
       const folderPath = yield* nativeRealPath(path.dirname(finalized.claims.filePath));
       const home = yield* nativeRealPath(yield* HostProcess.HomeDirectory);
+      fileName = finalized.fileName;
+      imageDimensions = finalized.imageDimensions;
       // A folder claim serves its files to anyone with the URL, so never the home folder or above.
-      claims =
+      if (
         !finalized.claims.download &&
         /\.html?$/i.test(finalized.claims.filePath) &&
         folderPath !== null &&
         home !== null &&
         !isWithinRoot(path, home, folderPath)
-          ? { version: 1, kind: "host-file-folder", host: "local", folderPath, expiresAt }
-          : finalized.claims;
-      fileName = finalized.fileName;
-      imageDimensions = finalized.imageDimensions;
-      fileRevision = finalized.fileRevision;
+      ) {
+        claims = {
+          version: 1,
+          kind: "host-file-folder",
+          host: "local",
+          folderPath,
+          entryFileName: fileName,
+          expiresAt,
+        };
+        const revisions = yield* WorkspacePreviewRevisions.WorkspacePreviewRevisions;
+        fileRevision = yield* revisions.revision({
+          workspaceRoot: folderPath,
+          entryRelativePath: fileName,
+        });
+      } else {
+        claims = finalized.claims;
+        fileRevision = finalized.fileRevision;
+      }
       break;
     }
     case "workspace-file": {
@@ -1327,6 +1344,13 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
         within: claims.folderPath,
         renderIntent: "file-preview",
       } satisfies ResolvedAsset;
+    }
+    if (claims.entryFileName !== undefined) {
+      const revisions = yield* WorkspacePreviewRevisions.WorkspacePreviewRevisions;
+      yield* revisions.observe(
+        { workspaceRoot: claims.folderPath, entryRelativePath: claims.entryFileName },
+        decodedPath,
+      );
     }
     const folderFile = yield* resolveCanonicalFile(path.join(claims.folderPath, decodedPath)).pipe(
       Effect.tapError((cause) =>

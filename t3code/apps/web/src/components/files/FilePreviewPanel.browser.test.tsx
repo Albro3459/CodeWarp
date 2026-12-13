@@ -1161,9 +1161,15 @@ describe("workspace browser preview refresh", () => {
       label: "reloads a rendered HTML preview on refresh when fileRevision advances",
       relativePath: "page.html",
       workspaceMutationId: null as string | null,
-      withFileRevision: true,
+      refreshedFileRevision: "rev-2",
     },
-  ])("$label", async ({ relativePath, workspaceMutationId, withFileRevision }) => {
+    {
+      label: "reloads a rendered HTML preview on refresh when fileRevision stays the same",
+      relativePath: "page.html",
+      workspaceMutationId: null as string | null,
+      refreshedFileRevision: "rev-1",
+    },
+  ])("$label", async ({ relativePath, workspaceMutationId, refreshedFileRevision }) => {
     using _settings = setup();
     using _native = vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(true);
     localStorage.setItem("t3code.fileExplorerOpen", "true");
@@ -1188,7 +1194,7 @@ describe("workspace browser preview refresh", () => {
         _tag: "Success",
         url: refreshed ? v2Url : v1Url,
         expiresAt: Number.MAX_SAFE_INTEGER,
-        ...(withFileRevision ? { fileRevision: refreshed ? "rev-2" : "rev-1" } : {}),
+        fileRevision: refreshed ? refreshedFileRevision : "rev-1",
       };
     };
 

@@ -1196,6 +1196,11 @@ describe("AssetAccess", () => {
       ]) {
         expect(yield* resolveAsset(html, refused)).toBeNull();
       }
+      // The page's revision covers the stylesheet it loaded, so an edit to it reloads the page
+      const loaded = (yield* mint(path.join(folder, "index.html"))).fileRevision;
+      expect(loaded).toEqual(expect.any(String));
+      yield* fileSystem.writeFileString(path.join(folder, "css/site.css"), "p { color: red; }");
+      expect((yield* mint(path.join(folder, "index.html"))).fileRevision).not.toBe(loaded);
 
       // At home or above, the folder would cover every file under it
       const atHome = yield* mint(path.join(folder, "index.html")).pipe(
