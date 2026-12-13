@@ -4,6 +4,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import {
+  AuthFilesystemReadScope,
   AuthFilesystemWriteScope,
   AuthSettingsWriteScope,
   AuthTerminalOperateScope,
@@ -494,6 +495,8 @@ const make = Effect.gen(function* () {
 
   const write: Files["Service"]["write"] = Effect.fn("Files.write")(function* (input, scopes) {
     const { host, path: filePath } = input.ref;
+    // A conflict shows the current text only to a caller that could read it
+    const canRead = scopes.includes(AuthFilesystemReadScope);
     if (host !== "local") {
       const missing = sshWriteScopes.find((scope) => !scopes.includes(scope));
       if (missing !== undefined) return yield* rpcAuthorizationError(missing);
@@ -522,7 +525,7 @@ const make = Effect.gen(function* () {
       return yield* new FilesError({
         reason: "conflict",
         path: filePath,
-        current: answer.bytes === null ? null : decodeText(answer.bytes, false),
+        current: answer.bytes === null || !canRead ? null : decodeText(answer.bytes, false),
         version: answer.version,
       });
     }
@@ -538,7 +541,7 @@ const make = Effect.gen(function* () {
       new FilesError({
         reason: "conflict",
         path: filePath,
-        current: file.truncated ? null : file.contents,
+        current: file.truncated || !canRead ? null : file.contents,
         version: file.version,
       });
     if (current.version !== input.expectedVersion) return yield* conflict(current);

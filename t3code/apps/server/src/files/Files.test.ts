@@ -168,6 +168,15 @@ it.layer(layerTest, { excludeTestServices: true })("Files", (it) => {
           version: current.version,
         });
         expect(yield* fileSystem.readFileString(file)).toBe("changed elsewhere");
+        // A caller that can save but not read gets the version alone
+        expect(
+          yield* files
+            .write({ ref: local(file), contents: "two", expectedVersion: first.version }, [
+              AuthFilesystemWriteScope,
+              AuthTerminalOperateScope,
+            ])
+            .pipe(Effect.flip),
+        ).toMatchObject({ reason: "conflict", current: null, version: current.version });
 
         // Saves chain on the version each one returns
         const second = yield* files.write(

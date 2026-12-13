@@ -55,7 +55,7 @@ export type FilesErrorReason = typeof FilesErrorReason.Type;
 export class FilesError extends Schema.TaggedError<FilesError>()("FilesError", {
   reason: FilesErrorReason,
   path: Schema.optional(Schema.String),
-  /** A conflict's current text, null when it's past the text cap */
+  /** A conflict's current text, null past the text cap or when the caller can't read the file */
   current: Schema.optional(Schema.NullOr(Schema.String)),
   /** A conflict's current version */
   version: Schema.optional(Schema.String),
