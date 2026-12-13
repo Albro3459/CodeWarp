@@ -27,7 +27,7 @@ import { useEnvironmentQuery } from "~/state/query";
 import { useDebouncedValue } from "~/state/queries";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 
-import { joinFilePath } from "./filePath";
+import { joinFilePath, relativeFilePath } from "./filePath";
 
 /** Every file the panel shows goes through here, keyed by `FileRef`, on any host */
 
@@ -281,10 +281,19 @@ export function useFolderListing(
 
 const NAME_SEARCH_DEBOUNCE_MS = 120;
 
+/** Lets the server search the thread's project index for a folder inside it, warm or cold */
+const searchWorkspace = (root: FileRef, workspaceRoot: string | null) =>
+  root.host === "local" &&
+  workspaceRoot !== null &&
+  relativeFilePath(root.path, workspaceRoot) !== null
+    ? { workspaceRoot }
+    : {};
+
 /** Paths under `root` whose name matches `query` */
 export function useFileNameSearch(
   environmentId: EnvironmentId,
   root: FileRef,
+  workspaceRoot: string | null,
   rawQuery: string,
   limit: number,
 ) {
@@ -296,7 +305,13 @@ export function useFileNameSearch(
     fileAccess.canReadFiles && debouncedQuery.length > 0
       ? filesEnvironment.searchNames({
           environmentId,
-          input: { host: root.host, root: root.path, query: debouncedQuery, limit },
+          input: {
+            host: root.host,
+            root: root.path,
+            query: debouncedQuery,
+            limit,
+            ...searchWorkspace(root, workspaceRoot),
+          },
         })
       : null,
     m,
@@ -318,6 +333,7 @@ const CONTENT_SEARCH_QUERY_MAX_LENGTH = 256;
 export function useFileContentSearch(
   environmentId: EnvironmentId,
   root: FileRef,
+  workspaceRoot: string | null,
   options: Pick<FilesSearchContentsInput, "query" | "caseSensitive" | "wholeWord" | "useRegex">,
 ) {
   const m = useMessages();
@@ -345,6 +361,7 @@ export function useFileContentSearch(
             caseSensitive: options.caseSensitive,
             wholeWord: options.wholeWord,
             useRegex: options.useRegex,
+            ...searchWorkspace(root, workspaceRoot),
           },
         })
       : null,

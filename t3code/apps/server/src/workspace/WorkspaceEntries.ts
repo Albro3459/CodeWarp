@@ -129,12 +129,13 @@ export class WorkspaceEntries extends Context.Service<
       WorkspaceEntriesReadDirectoryError
     >;
     /**
-     * The workspace whose live search index already covers `folderPath`, or null when none has
-     * one or Git ignores the folder there. Never builds an index
+     * The nearest folder holding `folderPath` that has a live search index or is `workspaceRoot`,
+     * whose index the next search builds. Null when there's none or Git ignores the folder there
      */
     readonly indexedRootFor: (
       folderPath: string,
       variant: WorkspaceSearchIndex.WorkspaceSearchIndexVariant,
+      workspaceRoot?: string,
     ) => Effect.Effect<string | null>;
   }
 >()("t3/workspace/WorkspaceEntries") {}
@@ -830,10 +831,10 @@ export const make = Effect.gen(function* () {
 
   const indexedRootFor: WorkspaceEntries["Service"]["indexedRootFor"] = Effect.fn(
     "WorkspaceEntries.indexedRootFor",
-  )(function* (folderPath, variant) {
+  )(function* (folderPath, variant, workspaceRoot) {
     for (let candidate = folderPath; ; candidate = path.dirname(candidate)) {
       const key = WorkspaceSearchIndex.workspaceSearchIndexKey(candidate, variant);
-      if (yield* RcMap.has(workspaceSearchIndexes.rcMap, key)) {
+      if (candidate === workspaceRoot || (yield* RcMap.has(workspaceSearchIndexes.rcMap, key))) {
         if (candidate === folderPath) return candidate;
         // The index skips ignored folders, so it would find nothing under one.
         const result = yield* vcsProcess

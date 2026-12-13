@@ -365,7 +365,12 @@ export function RightPanelSurfaceContent(props: {
             onSearchInFolder={(folder) =>
               dispatchCommandPalette({
                 _tag: "OpenContentSearchIn",
-                folder: { environmentId: props.environmentId, threadRef, folder },
+                folder: {
+                  environmentId: props.environmentId,
+                  threadRef,
+                  folder,
+                  workspaceRoot: files.workspaceRoot ?? null,
+                },
               })
             }
             folderTrail={surface.folderTrail}

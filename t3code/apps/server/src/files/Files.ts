@@ -613,7 +613,9 @@ const make = Effect.gen(function* () {
     function* (input) {
       yield* checkSearchRoot(input.host, input.root);
       const indexedRoot =
-        input.host === "local" ? yield* workspaceEntries.indexedRootFor(input.root, "paths") : null;
+        input.host === "local"
+          ? yield* workspaceEntries.indexedRootFor(input.root, "paths", input.workspaceRoot)
+          : null;
       if (indexedRoot !== null) {
         const result = yield* workspaceEntries
           .search({
@@ -672,7 +674,7 @@ const make = Effect.gen(function* () {
       yield* checkSearchRoot(input.host, input.root);
       const indexedRoot =
         input.host === "local"
-          ? yield* workspaceEntries.indexedRootFor(input.root, "content")
+          ? yield* workspaceEntries.indexedRootFor(input.root, "content", input.workspaceRoot)
           : null;
       if (indexedRoot !== null) {
         const result = yield* workspaceEntries

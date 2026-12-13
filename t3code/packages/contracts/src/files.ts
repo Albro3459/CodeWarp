@@ -186,6 +186,8 @@ export const FilesSearchNamesInput = Schema.Struct({
   root: FilePath,
   query: TrimmedNonEmptyString.check(Schema.isMaxLength(FILES_SEARCH_QUERY_MAX_LENGTH)),
   limit: PositiveInt.check(Schema.isLessThanOrEqualTo(FILES_SEARCH_NAMES_MAX_LIMIT)),
+  /** The thread's folder on `local`, indexed for a search inside it as project search does */
+  workspaceRoot: Schema.optional(FilePath),
 });
 export type FilesSearchNamesInput = typeof FilesSearchNamesInput.Type;
 
@@ -213,6 +215,8 @@ export const FilesSearchContentsInput = Schema.Struct({
   caseSensitive: Schema.Boolean,
   wholeWord: Schema.Boolean,
   useRegex: Schema.Boolean,
+  /** The thread's folder on `local`, indexed for a search inside it as project search does */
+  workspaceRoot: Schema.optional(FilePath),
 });
 export type FilesSearchContentsInput = typeof FilesSearchContentsInput.Type;
 

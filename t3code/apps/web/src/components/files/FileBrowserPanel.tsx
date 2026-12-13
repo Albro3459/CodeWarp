@@ -234,7 +234,7 @@ export default function FileBrowserPanel({
   } = useDirectoryEntries(environmentId, root);
   const [query, setQuery] = useState("");
   const [expandAll, setExpandAll] = useState(false);
-  const pathSearch = useFileNameSearch(environmentId, root, query, 200);
+  const pathSearch = useFileNameSearch(environmentId, root, workspaceRoot, query, 200);
   const searchEntries = pathSearch.matches.flatMap((match): ProjectEntry[] => {
     const path = relativeFilePath(match.path, root.path);
     return path ? [{ path, kind: match.kind }] : [];

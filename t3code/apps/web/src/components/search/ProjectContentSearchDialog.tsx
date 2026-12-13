@@ -114,6 +114,7 @@ interface ContentSearchTarget {
   readonly environmentId: EnvironmentId;
   readonly threadRef: ScopedThreadRef;
   readonly root: FileRef;
+  readonly workspaceRoot: string | null;
   readonly label: string;
   /** Opened from a folder's menu rather than for the project */
   readonly isFolder?: true;
@@ -136,7 +137,7 @@ function OpenContentSearchDialog(props: {
 
   const [visibleCount, setVisibleCount] = useState(VISIBLE_MATCH_WINDOW);
 
-  const search = useFileContentSearch(target.environmentId, target.root, {
+  const search = useFileContentSearch(target.environmentId, target.root, target.workspaceRoot, {
     query,
     caseSensitive,
     wholeWord,
@@ -368,6 +369,7 @@ export function ProjectContentSearchDialog(props: ProjectContentSearchDialogProp
           environmentId: project.environmentId,
           threadRef: project.threadRef,
           root: { host: "local", path: project.cwd },
+          workspaceRoot: project.cwd,
           label: project.projectName,
         }
       : null;
