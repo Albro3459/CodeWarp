@@ -1,4 +1,5 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Console from "effect/Console";
@@ -18,6 +19,10 @@ import { compareExactServiceVersions } from "../cloud/serviceProtocol.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import {
+  type PersistedServerRuntimeState,
+  readLiveServerRuntimeState,
+} from "../serverRuntimeState.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import {
   connectSubcommands,
@@ -181,7 +186,7 @@ const formatSetup = (setup: Setup, hints: Hints) => {
           ] as const,
         ]),
     [
-      "Local network",
+      "Service LAN",
       setup.host !== undefined
         ? `overridden · T3CODE_HOST=${setup.host}`
         : setup.lanFromOldDefault
@@ -544,10 +549,43 @@ export const connectCommand = Command.make("connect", {
   Command.withSubcommands([...connectSubcommands, connectRequestCommand]),
 );
 
+/** The running server's network access, from the record it wrote when it started. */
+const liveLan = (running: PersistedServerRuntimeState) =>
+  running.privateNetworkOnly === true ||
+  (running.host !== undefined && !isLocalLoopbackHost(running.host));
+
+const formatRunning = (running: Option.Option<PersistedServerRuntimeState>) =>
+  Option.match(running, {
+    onNone: () => "  No server is running for this T3 home.",
+    onSome: (state) =>
+      [
+        `  ${"Address".padEnd(15)}${state.origin} · pid ${state.pid}`,
+        `  ${"Local network".padEnd(15)}${
+          state.privateNetworkOnly === true
+            ? "on · private networks, pairing code only"
+            : liveLan(state)
+              ? `on · listening on ${state.host}, pairing code only`
+              : "off · this machine only"
+        }`,
+      ].join("\n"),
+  });
+
 /** `t3 status --json`, for scripts and agents. */
-const setupJson = (setup: Setup) =>
+const setupJson = (setup: Setup, running: Option.Option<PersistedServerRuntimeState>) =>
   JSON.stringify(
     {
+      running: Option.match(running, {
+        onNone: () => null,
+        onSome: (state) => ({
+          pid: state.pid,
+          origin: state.origin,
+          lan: {
+            enabled: liveLan(state),
+            privateNetworkOnly: state.privateNetworkOnly === true,
+            host: state.host ?? null,
+          },
+        }),
+      }),
       service: {
         supported: setup.service.supported,
         installed: setup.service.installed,
@@ -569,13 +607,17 @@ const setupJson = (setup: Setup) =>
 export const statusCommand = Command.make("status", {
   ...projectLocationFlags,
   json: Flag.Boolean("json").pipe(
-    Flag.withDescription("Print the settings as JSON. Does not test connections."),
+    Flag.withDescription(
+      "Print the running server's access and the saved settings as JSON. Does not test connections.",
+    ),
     Flag.withDefault(false),
   ),
 }).pipe(
-  Command.withDescription("Show service setup and remote access settings."),
+  Command.withDescription(
+    "Show how the running server accepts connections, and the saved service and T3 Connect settings.",
+  ),
   Command.withExamples([
-    { command: "codewarp status", description: "Show the settings." },
+    { command: "codewarp status", description: "Show the running server and the settings." },
     { command: "codewarp status --json", description: "Print them for scripts and agents." },
   ]),
   Command.withHandler(
@@ -591,13 +633,17 @@ export const statusCommand = Command.make("status", {
           ),
         ),
       );
-      if (flags.json) return yield* Console.log(setupJson(setup));
+      const running = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
+      if (flags.json) return yield* Console.log(setupJson(setup, running));
       const hints = yield* resolveHints(flags.baseDir);
       // CodeWarp has no `up`, so --lan at startup is how to change access
+      const next = Option.exists(running, liveLan)
+        ? `Run \`${hints.pair}\` to pair another device.`
+        : `For access from your local network and tailnet, unset T3CODE_HOST and start it with \`${hints.lan}\`.`;
       yield* Console.log(
-        setup.service.otherBaseDir !== undefined
-          ? `This machine\n${formatSetup(setup, hints)}`
-          : `This machine\n${formatSetup(setup, hints)}\n\nFor access from your local network and tailnet, unset T3CODE_HOST and start it with \`${hints.lan}\`.`,
+        `Running server\n${formatRunning(running)}\n\nSaved settings\n${formatSetup(setup, hints)}${
+          setup.service.otherBaseDir !== undefined ? "" : `\n\n${next}`
+        }`,
       );
     }),
   ),
