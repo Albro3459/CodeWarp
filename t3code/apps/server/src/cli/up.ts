@@ -544,7 +544,7 @@ const formatRunning = (running: Option.Option<PersistedServerRuntimeState>) =>
             ? "on · private networks, pairing code only"
             : liveLan(state)
               ? `on · listening on ${state.host}, pairing code only`
-              : "off · this machine only"
+              : `off · listening on ${state.host ?? "127.0.0.1"}`
         }`,
       ].join("\n"),
   });
