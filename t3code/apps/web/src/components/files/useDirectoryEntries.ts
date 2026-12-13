@@ -23,6 +23,11 @@ const isFilesError = Schema.is(FilesError);
 
 // The server's cap on folders per request
 const LIST_BATCH_LIMIT = 64;
+// The server's default cap on entries per folder
+const FOLDER_ENTRIES_STEP = 5000;
+
+/** `symlink` marks a link to a folder, which expand all leaves closed since links can loop */
+export type DirectoryEntry = ProjectEntry & { readonly symlink?: true };
 
 type FolderError = { readonly message: string; readonly reason: FilesErrorReason | null };
 type FolderAnswer = { readonly folder: FilesListFolder } | { readonly error: FolderError };
@@ -32,14 +37,18 @@ type FolderAnswer = { readonly folder: FilesListFolder } | { readonly error: Fol
  * task share one request, so expanding every folder lists one depth per call
  */
 export function useDirectoryEntries(environmentId: EnvironmentId, root: FileRef) {
-  const [directories, setDirectories] = useState(new Map<string, readonly ProjectEntry[]>());
+  const [directories, setDirectories] = useState(new Map<string, readonly DirectoryEntry[]>());
+  // Folders whose listing stopped at its cap
+  const [truncated, setTruncated] = useState<ReadonlySet<string>>(() => new Set());
   const [errors, setErrors] = useState(new Map<string, FolderError>());
   const [pending, setPending] = useState(1);
   const [loadingDirectories, setLoadingDirectories] = useState<ReadonlySet<string>>(
     () => new Set([""]),
   );
   // Source of truth for `directories`, so a listing can purge folders it no longer holds.
-  const listings = useRef(new Map<string, readonly ProjectEntry[]>());
+  const listings = useRef(new Map<string, readonly DirectoryEntry[]>());
+  // Raised caps, for folders where someone asked for more entries
+  const limits = useRef(new Map<string, number>());
   const requests = useRef(new Map<string, Promise<void>>());
   const followUpRefreshes = useRef(new Map<string, Promise<void>>());
   const loaded = useRef(new Set<string>());
@@ -49,15 +58,17 @@ export function useDirectoryEntries(environmentId: EnvironmentId, root: FileRef)
   const active = useRef(true);
   const queued = useRef(new Map<string, (answer: FolderAnswer) => void>());
 
-  const flush = () => {
-    const batch = [...queued.current];
-    queued.current.clear();
+  const listBatch = (
+    batch: ReadonlyArray<[string, (answer: FolderAnswer) => void]>,
+    limit: number | undefined,
+  ) => {
     for (let start = 0; start < batch.length; start += LIST_BATCH_LIMIT) {
       const chunk = batch.slice(start, start + LIST_BATCH_LIMIT);
       void listFolders(
         environmentId,
         root.host,
         chunk.map(([directoryPath]) => joinFilePath(root.path, directoryPath)),
+        limit,
       ).then((result) => {
         chunk.forEach(([, answer], index) => {
           const folder = result._tag === "Success" ? result.value.folders[index] : undefined;
@@ -75,6 +86,18 @@ export function useDirectoryEntries(environmentId: EnvironmentId, root: FileRef)
         });
       });
     }
+  };
+
+  // Folders at the default cap share requests, and one with a raised cap goes alone
+  const flush = () => {
+    const batch = [...queued.current];
+    queued.current.clear();
+    const raised = batch.filter(([directoryPath]) => limits.current.has(directoryPath));
+    listBatch(
+      batch.filter(([directoryPath]) => !limits.current.has(directoryPath)),
+      undefined,
+    );
+    for (const entry of raised) listBatch([entry], limits.current.get(entry[0]));
   };
 
   const list = (directoryPath: string) =>
@@ -103,10 +126,11 @@ export function useDirectoryEntries(environmentId: EnvironmentId, root: FileRef)
       });
     }
     const prefix = directoryPath === "" ? "" : `${directoryPath}/`;
-    const children = folder.entries.map((entry): ProjectEntry => ({
+    const children = folder.entries.map((entry): DirectoryEntry => ({
       path: `${prefix}${entry.name}`,
       kind: entry.kind,
       ...(entry.ignored ? { ignored: true } : {}),
+      ...(entry.symlink ? { symlink: true } : {}),
     }));
     const listed = listings.current.get(directoryPath);
     const next = new Map(listings.current).set(directoryPath, children);
@@ -120,6 +144,7 @@ export function useDirectoryEntries(environmentId: EnvironmentId, root: FileRef)
     });
     for (const path of removed) {
       next.delete(path);
+      limits.current.delete(path);
       loaded.current.delete(path);
       requested.current.delete(path);
       stale.current.delete(path);
@@ -133,13 +158,25 @@ export function useDirectoryEntries(environmentId: EnvironmentId, root: FileRef)
       children.every((entry, index) => {
         const known = listed[index]!;
         return (
-          entry.path === known.path && entry.kind === known.kind && entry.ignored === known.ignored
+          entry.path === known.path &&
+          entry.kind === known.kind &&
+          entry.ignored === known.ignored &&
+          entry.symlink === known.symlink
         );
       });
     if (!unchanged) {
       listings.current = next;
       setDirectories(next);
     }
+    setTruncated((previous) => {
+      const stale = removed.filter((path) => previous.has(path));
+      if (previous.has(directoryPath) === folder.truncated && stale.length === 0) return previous;
+      const remaining = new Set(previous);
+      for (const path of stale) remaining.delete(path);
+      if (folder.truncated) remaining.add(directoryPath);
+      else remaining.delete(directoryPath);
+      return remaining;
+    });
     if (removed.length > 0)
       setLoadingDirectories((previous) => {
         const remaining = new Set(previous);
@@ -222,7 +259,7 @@ export function useDirectoryEntries(environmentId: EnvironmentId, root: FileRef)
     for (const path of errors.keys()) void load(path);
   });
 
-  const entries: ProjectEntry[] = [];
+  const entries: DirectoryEntry[] = [];
   const visit = (path: string) => {
     for (const entry of directories.get(path) ?? []) {
       entries.push(entry);
@@ -258,11 +295,26 @@ export function useDirectoryEntries(environmentId: EnvironmentId, root: FileRef)
     }
   };
 
+  /** Lists more of a folder its cap cut short */
+  const showMore = (directoryPath: string) => {
+    limits.current.set(
+      directoryPath,
+      (limits.current.get(directoryPath) ?? FOLDER_ENTRIES_STEP) + FOLDER_ENTRIES_STEP,
+    );
+    void load(directoryPath, true);
+  };
+
   return {
     entries,
     load,
     refresh,
     revalidate,
+    showMore,
+    /** Listed folders on the tree that hold more entries than it shows, with how many it shows */
+    truncatedDirectories: [...truncated]
+      .filter((path) => reachableDirectories.has(path))
+      .toSorted()
+      .map((path) => ({ path, count: directories.get(path)?.length ?? 0 })),
     isPending: pending > 0,
     loadingDirectories,
     ready: directories.has(""),

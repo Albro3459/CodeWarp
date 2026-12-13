@@ -56,7 +56,7 @@ import {
 } from "./fileTreeExpansion";
 import { buildFileTreePathUpdates, shouldRebuildFileTree } from "./fileTreePathReconciliation";
 import { loadFileAncestors } from "./loadFileAncestors";
-import { useDirectoryEntries } from "./useDirectoryEntries";
+import { type DirectoryEntry, useDirectoryEntries } from "./useDirectoryEntries";
 import { useFileDownload } from "./useFileDownload";
 import type { FileTabMode } from "~/rightPanelStore";
 import { isMacPlatform } from "~/lib/utils";
@@ -159,7 +159,7 @@ function FileSearchField({
 }
 
 function buildTreeEntries(
-  directoryEntries: readonly ProjectEntry[],
+  directoryEntries: readonly DirectoryEntry[],
   searchEntries: readonly ProjectEntry[],
   searchPending: boolean,
   query: string,
@@ -183,8 +183,11 @@ function buildTreeEntries(
   const directories = entries.filter((entry) => entry.kind === "directory");
   const directoryPaths = directories.map(treePath);
   // Expanding a folder lists it, and an ignored one such as `node_modules` can hold tens of
-  // thousands, so expand all skips ignored folders. They still open by hand.
-  const expandableDirectoryPaths = directories.filter((entry) => !entry.ignored).map(treePath);
+  // thousands, so expand all skips ignored folders. It skips links too, which can loop. Both still
+  // open by hand.
+  const expandableDirectoryPaths = directories
+    .filter((entry) => !entry.ignored && !entry.symlink)
+    .map(treePath);
   return { entries, entryKinds, treePaths, directoryPaths, expandableDirectoryPaths };
 }
 
@@ -231,6 +234,8 @@ export default function FileBrowserPanel({
     isPending,
     loadingDirectories,
     hostEnded,
+    truncatedDirectories,
+    showMore,
   } = useDirectoryEntries(environmentId, root);
   const [query, setQuery] = useState("");
   const [expandAll, setExpandAll] = useState(false);
@@ -813,6 +818,25 @@ export default function FileBrowserPanel({
           {gt`${{ error: error ?? pathSearch.error }} Click to retry.`}
         </button>
       ) : null}
+      {query.trim()
+        ? null
+        : truncatedDirectories.map(({ path, count }) => (
+            <div
+              key={path}
+              className="flex items-center gap-1 px-3 py-1 text-xs text-muted-foreground"
+            >
+              <span className="min-w-0 truncate">
+                {gt`${{ folder: path || rootLabel }} shows its first ${{ count }} entries.`}
+              </span>
+              <button
+                type="button"
+                onClick={() => showMore(path)}
+                className="shrink-0 cursor-pointer text-foreground underline-offset-2 hover:underline"
+              >
+                {gt({ context: "button, lists more of a folder's entries" })`Show more`}
+              </button>
+            </div>
+          ))}
       {query.trim() && pathSearch.truncated && !pathSearch.isPending ? (
         <div className="px-3 py-1 text-xs text-muted-foreground">
           <T>More matches available. Refine your search.</T>

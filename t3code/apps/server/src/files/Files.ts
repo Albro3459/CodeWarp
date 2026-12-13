@@ -55,7 +55,7 @@ const STAT_CONCURRENCY = 16;
 /** fff's caps, asked for in full when the root is below the indexed workspace and gets filtered */
 const INDEX_NAMES_MAX = 200;
 const INDEX_CONTENTS_MAX = 500;
-// The same caps as this machine's reads and listings
+// The same cap as this machine's reads
 const TEXT_MAX_BYTES = 1024 * 1024;
 const FOLDER_ENTRIES_MAX = 5000;
 const SSH_LIST_TIMEOUT = Duration.seconds(10);
@@ -350,6 +350,7 @@ const make = Effect.gen(function* () {
 
   const listFolder = Effect.fnUntraced(function* (
     folderPath: string,
+    limit: number,
     scopes: ReadonlyArray<AuthEnvironmentScope>,
   ) {
     const failed = (reason: FilesErrorReason) => ({
@@ -358,7 +359,7 @@ const make = Effect.gen(function* () {
       reason,
     });
     if (yield* isServerInternalPath(folderPath)) return failed("denied");
-    const listed = yield* workspaceEntries.listFolder(folderPath).pipe(Effect.result);
+    const listed = yield* workspaceEntries.listFolder(folderPath, limit).pipe(Effect.result);
     if (listed._tag === "Failure") return failed(errnoReason(listed.failure.cause));
     const { realPath, truncated } = listed.success;
     // Only the server's state folders hold its databases and secrets
@@ -381,6 +382,7 @@ const make = Effect.gen(function* () {
   });
 
   const list: Files["Service"]["list"] = Effect.fn("Files.list")(function* (input, scopes) {
+    const limit = input.limit ?? FOLDER_ENTRIES_MAX;
     if (input.host !== "local") {
       const sendable = input.paths.filter(isSendable);
       const listed =
@@ -389,7 +391,7 @@ const make = Effect.gen(function* () {
           : yield* sshHosts
               .run(
                 input.host,
-                () => FilesScript.listRequest(sendable, FOLDER_ENTRIES_MAX),
+                () => FilesScript.listRequest(sendable, limit),
                 SSH_LIST_TIMEOUT,
                 (output) => FilesScript.parseList(output, sendable.length),
               )
@@ -404,6 +406,7 @@ const make = Effect.gen(function* () {
               entries: folder.entries.map((entry) => ({
                 name: entry.name,
                 kind: entry.isDir ? ("directory" as const) : ("file" as const),
+                ...(entry.isLink ? { symlink: true } : {}),
               })),
               truncated: folder.truncated,
               writable: canWriteSsh(scopes),
@@ -414,7 +417,7 @@ const make = Effect.gen(function* () {
     }
     const folders = yield* Effect.forEach(
       input.paths,
-      (folderPath) => listFolder(folderPath, scopes),
+      (folderPath) => listFolder(folderPath, limit, scopes),
       {
         concurrency: LIST_CONCURRENCY,
       },

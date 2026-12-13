@@ -26,14 +26,14 @@ import { useDirectoryEntries } from "./useDirectoryEntries";
 
 const ROOT = "/workspace";
 
-const listed = (path: string, entries: readonly ProjectEntry[]) => ({
+const listed = (path: string, entries: readonly ProjectEntry[], truncated = false) => ({
   _tag: "listed" as const,
   path,
   entries: entries.map((entry) => ({
     name: entry.path.slice(entry.path.lastIndexOf("/") + 1),
     kind: entry.kind,
   })),
-  truncated: false,
+  truncated,
   writable: true,
 });
 
@@ -45,7 +45,12 @@ function setup() {
   /** One per request, with the folders it lists relative to the root */
   const calls: Array<{
     paths: readonly string[];
-    resolve: (byPath: Readonly<Record<string, readonly ProjectEntry[]>>) => void;
+    limit: number | undefined;
+    /** `truncated` names the folders whose listing stopped at the cap */
+    resolve: (
+      byPath: Readonly<Record<string, readonly ProjectEntry[]>>,
+      truncated?: readonly string[],
+    ) => void;
   }> = [];
   function HookProbe() {
     const result = useDirectoryEntries(EnvironmentId.make("files-test"), {
@@ -65,7 +70,7 @@ function setup() {
     await act(async () => call.resolve({ [call.paths[0]!]: entries }));
   }
 
-  listFolders.mockReset().mockImplementation((_environmentId, _host, paths: string[]) => {
+  listFolders.mockReset().mockImplementation((_environmentId, _host, paths: string[], limit) => {
     const relative = paths.map((path) => (path === ROOT ? "" : path.slice(ROOT.length + 1)));
     if (mocks.reconnect) {
       return Promise.resolve(
@@ -79,10 +84,13 @@ function setup() {
     return new Promise((resolve) => {
       calls.push({
         paths: relative,
-        resolve: (byPath) =>
+        limit,
+        resolve: (byPath, truncated = []) =>
           resolve(
             AsyncResult.success({
-              folders: paths.map((path, index) => listed(path, byPath[relative[index]!] ?? [])),
+              folders: paths.map((path, index) =>
+                listed(path, byPath[relative[index]!] ?? [], truncated.includes(relative[index]!)),
+              ),
             } satisfies FilesListResult),
           ),
       });
@@ -131,6 +139,25 @@ it("rescans mutations during both the initial listing and the follow-up", async 
   });
   await state.settle(4, [folder]);
   expect(state.view.entries).toEqual([folder, child]);
+});
+
+it("says when a folder stops at its cap, and lists more of it through refreshes", async () => {
+  const state = setup();
+  // The hook probe does not navigate.
+  await using _screen = await render(<state.Probe />, { router: false });
+  const first = { path: "a.txt", kind: "file" } as const;
+  const second = { path: "b.txt", kind: "file" } as const;
+  await act(async () => state.calls[0]!.resolve({ "": [first] }, [""]));
+  expect(state.view.truncatedDirectories).toEqual([{ path: "", count: 1 }]);
+
+  await act(async () => state.view.showMore(""));
+  expect(state.calls.map((call) => call.limit)).toEqual([undefined, 10000]);
+  await act(async () => state.calls[1]!.resolve({ "": [first, second] }));
+  expect(state.view.entries).toEqual([first, second]);
+  expect(state.view.truncatedDirectories).toEqual([]);
+
+  await act(async () => state.view.refresh());
+  expect(state.calls[2]!.limit).toBe(10000);
 });
 
 it("shares the follow-up promise and does not resolve callers before the final listing", async () => {

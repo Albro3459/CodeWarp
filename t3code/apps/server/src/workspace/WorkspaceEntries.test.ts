@@ -277,7 +277,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         yield* fileSystem.symlink("missing", path.join(cwd, "dangling"));
 
         const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
-        const listed = yield* workspaceEntries.listFolder(cwd);
+        const listed = yield* workspaceEntries.listFolder(cwd, 5000);
         expect(listed.realPath).toBe(yield* fileSystem.realPath(cwd));
         expect(listed.truncated).toBe(false);
         expect(listed.entries.toSorted((a, b) => (a.name < b.name ? -1 : 1))).toEqual([
@@ -285,19 +285,20 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
           { name: ":odd", kind: "file", ignored: true },
           { name: "dist", kind: "directory", ignored: true },
           { name: "notes.txt", kind: "file" },
-          { name: "shared", kind: "directory" },
+          { name: "shared", kind: "directory", symlink: true },
           { name: "src", kind: "directory" },
         ]);
+        expect((yield* workspaceEntries.listFolder(cwd, 2)).truncated).toBe(true);
         // A link to a folder above would loop when every folder is expanded.
-        expect((yield* workspaceEntries.listFolder(path.join(cwd, "src"))).entries).toEqual([
+        expect((yield* workspaceEntries.listFolder(path.join(cwd, "src"), 5000)).entries).toEqual([
           { name: "index.ts", kind: "file" },
         ]);
-        expect((yield* workspaceEntries.listFolder(path.join(cwd, "shared"))).entries).toEqual([
-          { name: "readme.md", kind: "file" },
-        ]);
+        expect(
+          (yield* workspaceEntries.listFolder(path.join(cwd, "shared"), 5000)).entries,
+        ).toEqual([{ name: "readme.md", kind: "file" }]);
         // Outside any work tree nothing is marked.
         expect(
-          (yield* workspaceEntries.listFolder(outside)).entries.toSorted((a, b) =>
+          (yield* workspaceEntries.listFolder(outside, 5000)).entries.toSorted((a, b) =>
             a.name.localeCompare(b.name),
           ),
         ).toEqual([
@@ -305,7 +306,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
           { name: "shared", kind: "directory" },
         ]);
         const missing = yield* workspaceEntries
-          .listFolder(path.join(cwd, "missing"))
+          .listFolder(path.join(cwd, "missing"), 5000)
           .pipe(Effect.flip);
         expect(missing.pathMissing).toBe(true);
       }),

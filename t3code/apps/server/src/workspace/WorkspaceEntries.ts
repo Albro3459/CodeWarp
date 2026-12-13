@@ -117,10 +117,13 @@ export class WorkspaceEntries extends Context.Service<
     ) => Effect.Effect<ProjectSearchContentsResult, WorkspaceEntriesError>;
     readonly refresh: (cwd: string, mode?: "passive") => Effect.Effect<void>;
     /**
-     * One folder's children anywhere on this host, symlinks followed wherever they point. Git's
-     * folders are left out and ignored files are marked wherever there's a work tree
+     * Up to `limit` of one folder's children anywhere on this host, symlinks followed wherever they
+     * point. Git's folders are left out and ignored files are marked wherever there's a work tree
      */
-    readonly listFolder: (folderPath: string) => Effect.Effect<
+    readonly listFolder: (
+      folderPath: string,
+      limit: number,
+    ) => Effect.Effect<
       {
         readonly realPath: string;
         readonly entries: ReadonlyArray<FolderEntry>;
@@ -144,10 +147,9 @@ export type FolderEntry = {
   readonly name: string;
   readonly kind: ProjectEntry["kind"];
   readonly ignored?: true;
+  /** A link to a folder */
+  readonly symlink?: true;
 };
-
-/** Children listed from one folder before it reports `truncated`. */
-const FOLDER_ENTRIES_LIMIT = 5000;
 
 /** Ignored files offered for copying; more than this is a build folder, not config. */
 const IGNORED_FILES_LIMIT = 200;
@@ -720,7 +722,7 @@ export const make = Effect.gen(function* () {
 
   const listFolder: WorkspaceEntries["Service"]["listFolder"] = Effect.fn(
     "WorkspaceEntries.listFolder",
-  )(function* (folderPath) {
+  )(function* (folderPath, limit) {
     const toError = (cause: unknown) =>
       new WorkspaceEntriesReadDirectoryError({
         partialPath: folderPath,
@@ -733,7 +735,7 @@ export const make = Effect.gen(function* () {
         const children: Array<NodeFS.Dirent> = [];
         let truncated = false;
         for await (const child of await NodeFSP.opendir(realPath)) {
-          if (children.length === FOLDER_ENTRIES_LIMIT) {
+          if (children.length === limit) {
             truncated = true;
             break;
           }
@@ -776,7 +778,10 @@ export const make = Effect.gen(function* () {
         }
         const entries = children.flatMap((child, index): Array<FolderEntry> => {
           const kind = kinds[index];
-          return kind === undefined ? [] : [{ name: child.name, kind }];
+          if (kind === undefined) return [];
+          return kind === "directory" && child.isSymbolicLink()
+            ? [{ name: child.name, kind, symlink: true }]
+            : [{ name: child.name, kind }];
         });
         return { realPath, entries, truncated };
       },

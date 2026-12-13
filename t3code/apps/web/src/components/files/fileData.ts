@@ -230,10 +230,14 @@ export function listFolders(
   environmentId: EnvironmentId,
   host: FileHostId,
   paths: ReadonlyArray<string>,
+  limit?: number,
 ) {
   return executeAtomQuery(
     appAtomRegistry,
-    filesEnvironment.list({ environmentId, input: { host, paths } }),
+    filesEnvironment.list({
+      environmentId,
+      input: { host, paths, ...(limit === undefined ? {} : { limit }) },
+    }),
     { refresh: true, reportFailure: false, reportDefect: false },
   );
 }

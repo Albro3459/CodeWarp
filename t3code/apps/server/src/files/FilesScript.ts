@@ -111,7 +111,9 @@ list)
         case $name in *"$nl"*) continue ;; esac
         if [ "$n" -ge "$max" ]; then t=1; break; fi
         n=$((n + 1))
-        if [ -d "$f" ]; then printf 'd %s\\n' "$name"; else printf 'f %s\\n' "$name"; fi
+        if [ -L "$f" ] && [ -d "$f" ]; then printf 'l %s\\n' "$name"
+        elif [ -d "$f" ]; then printf 'd %s\\n' "$name"
+        else printf 'f %s\\n' "$name"; fi
       done
     fi
     printf 'end %s %s\\n' "$i" "$t"
@@ -572,10 +574,13 @@ export const parseStat = Effect.fn("FilesScript.parseStat")(function* (
     );
 });
 
+/** `isLink` marks a link to a folder */
+type ListedEntry = { readonly name: string; readonly isDir: boolean; readonly isLink: boolean };
+
 export type ListedFolder =
   | {
       readonly _tag: "listed";
-      readonly entries: ReadonlyArray<{ readonly name: string; readonly isDir: boolean }>;
+      readonly entries: ReadonlyArray<ListedEntry>;
       readonly truncated: boolean;
     }
   | { readonly _tag: "failed"; readonly code: ScriptErrorCode };
@@ -587,7 +592,7 @@ export const parseList = Effect.fn("FilesScript.parseList")(function* (
   const lines = answerLines(output);
   if (lines === null) return yield* failedAnswer();
   const folders: Array<ListedFolder> = [];
-  let entries: Array<{ readonly name: string; readonly isDir: boolean }> | null = null;
+  let entries: Array<ListedEntry> | null = null;
   let failed: ScriptErrorCode | null = null;
   for (const line of lines) {
     const text = lenientDecoder.decode(line);
@@ -610,12 +615,13 @@ export const parseList = Effect.fn("FilesScript.parseList")(function* (
       failed = null;
       continue;
     }
-    if (entries === null || (line[0] !== 100 && line[0] !== 102) || line[1] !== 32) {
+    // `d`, `f` or `l`, then a space
+    if (entries === null || ![100, 102, 108].includes(line[0] ?? 0) || line[1] !== 32) {
       return yield* failedAnswer();
     }
     const name = decodePath(line.subarray(2));
     if (name !== null && name !== "" && !name.includes("/")) {
-      entries.push({ name, isDir: line[0] === 100 /* d */ });
+      entries.push({ name, isDir: line[0] !== 102, isLink: line[0] === 108 });
     }
   }
   if (folders.length !== count) return yield* failedAnswer();

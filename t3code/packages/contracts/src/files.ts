@@ -109,6 +109,8 @@ const FilePaths = Schema.Array(FilePath).check(
 export const FilesListInput = Schema.Struct({
   host: FileHostId,
   paths: FilePaths,
+  /** Entries listed from each folder before it reports `truncated`, 5,000 by default */
+  limit: Schema.optional(PositiveInt),
 });
 export type FilesListInput = typeof FilesListInput.Type;
 
@@ -117,6 +119,8 @@ export const FileEntry = Schema.Struct({
   kind: ProjectEntryKind,
   /** Git ignores it, on `local` only */
   ignored: Schema.optional(Schema.Boolean),
+  /** A link to a folder, which expand all leaves closed since links can loop */
+  symlink: Schema.optional(Schema.Boolean),
 });
 export type FileEntry = typeof FileEntry.Type;
 

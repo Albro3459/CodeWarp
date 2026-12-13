@@ -308,7 +308,7 @@ it.layer(layerTest, { excludeTestServices: true })("Files", (it) => {
             path: workspace,
             entries: expect.arrayContaining([
               { name: "src", kind: "directory" },
-              { name: "shared", kind: "directory" },
+              { name: "shared", kind: "directory", symlink: true },
             ]),
             truncated: false,
             writable: true,
@@ -332,7 +332,7 @@ it.layer(layerTest, { excludeTestServices: true })("Files", (it) => {
         });
         expect(root?._tag === "listed" && root.entries).toEqual(
           expect.arrayContaining([
-            { name: "tmp", kind: "directory" },
+            expect.objectContaining({ name: "tmp", kind: "directory" }),
             { name: "usr", kind: "directory" },
           ]),
         );
