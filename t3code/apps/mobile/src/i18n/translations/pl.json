@@ -8223,6 +8223,8 @@
   "84d2e00915e85ac4": "Nie udało się utworzyć dowodu autoryzacji środowiska.",
   "bb92b468263bf828": "Nie udało się wczytać klucza autoryzacji środowiska.",
   "10a08bee0ec77b65": "Przekroczono limit czasu odnawiania poświadczenia środowiska.",
+  "9a4822df1110710e": [["host"], " nie jest zgodnym serwerem CodeWarp."],
+  "254269fe0f970179": "Połącz się z serwerem, na którym działa CodeWarp, lub zaktualizuj CodeWarp na tym serwerze.",
   "9c707077ee352c90": [
     "Ten serwer nie obsługuje tego klienta. Zaktualizuj aplikację lub użyj zgodnego wydania, aby połączyć się z ",
     ["host"],

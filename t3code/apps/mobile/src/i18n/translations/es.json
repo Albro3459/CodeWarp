@@ -7459,6 +7459,8 @@
   "84d2e00915e85ac4": "No se pudo crear la prueba de autorización del entorno.",
   "bb92b468263bf828": "No se pudo cargar la clave de autorización del entorno.",
   "10a08bee0ec77b65": "Se agotó el tiempo al renovar la credencial del entorno.",
+  "9a4822df1110710e": [["host"], " no es un servidor de CodeWarp compatible."],
+  "254269fe0f970179": "Conéctate a un servidor que ejecute CodeWarp o actualiza CodeWarp en este.",
   "9c707077ee352c90": [
     "Este servidor no admite este cliente. Actualiza la app o usa una versión compatible para conectarte a ",
     ["host"],

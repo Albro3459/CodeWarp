@@ -2804,6 +2804,8 @@
   "84d2e00915e85ac4": "Kunde inte skapa miljöns auktoriseringsbevis.",
   "bb92b468263bf828": "Kunde inte läsa in miljöns auktoriseringsnyckel.",
   "10a08bee0ec77b65": "Tidsgränsen nåddes när miljöns autentiseringsuppgift skulle förnyas.",
+  "9a4822df1110710e": [["host"], " är inte en kompatibel CodeWarp-server."],
+  "254269fe0f970179": "Anslut till en server som kör CodeWarp, eller uppdatera CodeWarp på den här.",
   "9c707077ee352c90": [
     "Den här klienten stöds inte av servern. Uppdatera appen eller använd en kompatibel version för att ansluta till ",
     ["host"],
@@ -12456,6 +12458,8 @@
   "da538f16f19de0d3": "Läser in…",
   "4a60f865b23293c1": ["Sök filer i ", ["projectName"]],
   "2a318dcf1e4415f9": [["error"], " Klicka för att försöka igen."],
+  "7b4498fbe312e53f": [["folder"], " visar sina första ", ["count"], " poster."],
+  "cea06cc6592c9a28": "Visa fler",
   "2610f6db57c5e312": ["Filer i ", ["projectName"]],
   "bb60a3700a8053c6": "Fler träffar finns. Förfina sökningen.",
   "ffe1f2305d0a274d": "Läser in filer…",

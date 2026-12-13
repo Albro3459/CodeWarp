@@ -2767,6 +2767,8 @@
   "84d2e00915e85ac4": "Could not create the environment authorization proof.",
   "bb92b468263bf828": "Could not load the environment authorization key.",
   "10a08bee0ec77b65": "Timed out renewing the environment credential.",
+  "9a4822df1110710e": [["host"], " is not a compatible CodeWarp server."],
+  "254269fe0f970179": "Connect to a server that runs CodeWarp, or update CodeWarp on this one.",
   "9c707077ee352c90": [
     "This client is not supported by this server. Update your app or use a compatible release to connect to ",
     ["host"],
@@ -12318,6 +12320,8 @@
   "da538f16f19de0d3": "Loading…",
   "4a60f865b23293c1": ["Search ", ["projectName"], " files"],
   "2a318dcf1e4415f9": [["error"], " Click to retry."],
+  "7b4498fbe312e53f": [["folder"], " shows its first ", ["count"], " entries."],
+  "cea06cc6592c9a28": "Show more",
   "2610f6db57c5e312": [["projectName"], " files"],
   "bb60a3700a8053c6": "More matches available. Refine your search.",
   "ffe1f2305d0a274d": "Loading files…",
