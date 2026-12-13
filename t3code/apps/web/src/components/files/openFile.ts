@@ -4,6 +4,7 @@ import type { FileRef, ScopedThreadRef } from "@t3tools/contracts";
 
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { selectThreadRightPanelState, threadFileRoot, useRightPanelStore } from "~/rightPanelStore";
+import { readEnvironmentHome } from "~/state/entities";
 
 import { cachedFileHostLabel } from "./fileHosts";
 import { moveUnsavedFileEdits } from "./fileSaveSessions";
@@ -27,7 +28,10 @@ export function openFile(
   line?: number,
 ): boolean {
   const root = threadFileRoot(threadRef);
-  const ref = typeof target === "string" ? resolveFileTarget(target, root) : target.ref;
+  const ref =
+    typeof target === "string"
+      ? resolveFileTarget(target, root, readEnvironmentHome(threadRef.environmentId))
+      : target.ref;
   if (ref === null) return false;
   // A link's label may predate the session; a live one names the machine as it is now
   const label =

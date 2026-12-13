@@ -15,6 +15,7 @@ describe("resolveFileTarget", () => {
     ["~/.zshrc", "/Users/me/repo", { host: "local", path: "/Users/me/.zshrc" }],
     ["~", "/Users/me/repo", { host: "local", path: "/Users/me" }],
     ["~", "/home/me/repo", { host: "local", path: "/home/me" }],
+    ["~/.zshrc", "/Volumes/dev/repo", { host: "local", path: "/Users/me/.zshrc" }, "/Users/me"],
     // A folder literally named ~ inside the workspace is not the home folder
     ["~notes/a.md", "/repo", { host: "local", path: "/repo/~notes/a.md" }],
     [
@@ -27,8 +28,8 @@ describe("resolveFileTarget", () => {
       "/repo",
       { host: "ssh-0000000000000001", path: "/home/pi/my notes.md" },
     ],
-  ])("%j against %j", (target, root, ref) => {
-    expect(resolveFileTarget(target, root)).toEqual(ref);
+  ])("%j against %j", (target, root, ref, home?: string) => {
+    expect(resolveFileTarget(target, root, home)).toEqual(ref);
   });
 
   it.each([

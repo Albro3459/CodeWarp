@@ -7,6 +7,7 @@ import { useState } from "react";
 import { Button } from "~/components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "~/components/ui/menu";
 import { Spinner } from "~/components/ui/spinner";
+import { readEnvironmentHome } from "~/state/entities";
 
 import { useFileHosts } from "./fileHosts";
 
@@ -21,11 +22,12 @@ export function FileHostPicker(props: {
   const [open, setOpen] = useState(false);
   const { canOperateTerminal, hosts, isPending, error } = useFileHosts(props.environmentId, open);
   if (!canOperateTerminal) return null;
-  // The web side has no home path from the server, so this machine's follows the thread's folder
-  const localHome =
-    props.workspaceRoot === null
+  // Older servers send no home, so this machine's follows the thread's folder
+  const localHome = () =>
+    readEnvironmentHome(props.environmentId) ??
+    (props.workspaceRoot === null
       ? "/"
-      : (inferHomeFromCwd(props.workspaceRoot) ?? props.workspaceRoot);
+      : (inferHomeFromCwd(props.workspaceRoot) ?? props.workspaceRoot));
   return (
     <Menu open={open} onOpenChange={setOpen}>
       <MenuTrigger
@@ -44,7 +46,7 @@ export function FileHostPicker(props: {
       <MenuPopup align="end" side="bottom">
         <MenuItem
           aria-current={props.host === "local" ? "true" : undefined}
-          onClick={() => props.onOpenFolder({ host: "local", path: localHome })}
+          onClick={() => props.onOpenFolder({ host: "local", path: localHome() })}
         >
           <T>This machine</T>
         </MenuItem>
