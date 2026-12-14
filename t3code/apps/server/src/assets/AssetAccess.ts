@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - native realpath returns the on-disk letter case, and SSH hosts' paths are POSIX.
+// oxlint-disable effecttsgo/node-builtin-import -- native realpath returns the on-disk letter case, and SSH hosts' paths are POSIX
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
@@ -746,6 +746,9 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
         const live = yield* sshHosts
           .host(host)
           .pipe(
+            Effect.tapError((cause) =>
+              Effect.logDebug("The host file's SSH host is unavailable.", { cause }),
+            ),
             Effect.mapError(
               () => new AssetWorkspaceAssetNotFoundError({ resource, checkedPath: hostPath }),
             ),

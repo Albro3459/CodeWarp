@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- runs the script through real local shells, as sshd would
+// oxlint-disable effecttsgo/node-builtin-import -- runs the script through real local shells, as sshd would
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- a listening Unix socket stands in for Warp's ControlMaster, and ssh and sshd run as real processes
+// oxlint-disable effecttsgo/node-builtin-import -- a listening Unix socket stands in for Warp's ControlMaster, and ssh and sshd run as real processes
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
@@ -583,7 +583,7 @@ it.layer(NodeServices.layer, { excludeTestServices: true })(
             { ...valid, cwd: "relative" },
             { ...valid, home: "~" },
             { ...valid, cwd: "/a\nb" },
-            { ...valid, candidates: [`${"a".repeat(4097)}`] },
+            { ...valid, candidates: ["a".repeat(4097)] },
             { ...valid, candidates: Array.from({ length: 513 }, () => "a") },
           ]) {
             expect((yield* request(body)).status).toBe(400);

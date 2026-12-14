@@ -25,7 +25,7 @@ const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unkno
 
 export class WarpBlocksInvalidError extends Schema.TaggedError<WarpBlocksInvalidError>()(
   "WarpBlocksInvalidError",
-  {},
+  { cause: Schema.optional(Schema.Defect()) },
 ) {
   override get message(): string {
     return "The Warp block, its pane id or the pane list is invalid.";
@@ -142,7 +142,7 @@ export const make = Effect.gen(function* () {
 
   const add = Effect.fn("WarpBlocks.add")(function* (paneId: string, json: string) {
     yield* checkPaneIds([paneId]);
-    yield* decodeJson(json).pipe(Effect.mapError(() => new WarpBlocksInvalidError()));
+    yield* decodeJson(json).pipe(Effect.mapError((cause) => new WarpBlocksInvalidError({ cause })));
     // A raw newline in valid JSON can only be whitespace between tokens
     const block = json.replaceAll("\n", " ");
     yield* pruneOnce;

@@ -630,8 +630,10 @@ export const make = Effect.gen(function* () {
       kind === "file"
         ? [realPath, namedPath]
         : [path.join(realPath, "_"), path.join(namedPath, "_")];
-    const inGit = yield* Effect.promise(() =>
-      Promise.all(checked.map((checkedPath) => isInGitFolder(checkedPath).catch(() => true))),
+    const inGit = yield* Effect.forEach(
+      checked,
+      (checkedPath) => Effect.promise(() => isInGitFolder(checkedPath).catch(() => true)),
+      { concurrency: "unbounded" },
     );
     return !inGit.some(Boolean);
   });

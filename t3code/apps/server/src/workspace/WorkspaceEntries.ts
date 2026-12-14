@@ -766,6 +766,7 @@ export const make = Effect.gen(function* () {
         const kinds: Array<ProjectEntry["kind"] | undefined> = [];
         for (let offset = 0; offset < children.length; offset += SYMLINK_RESOLVE_BATCH_SIZE) {
           kinds.push(
+            // oxlint-disable-next-line effecttsgo/promise-all-in-effect -- already batched; resolveSymlinkKind shares this async function's memoized realpaths
             ...(await Promise.all(
               children
                 .slice(offset, offset + SYMLINK_RESOLVE_BATCH_SIZE)

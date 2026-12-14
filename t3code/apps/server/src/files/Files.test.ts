@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - checks which search tool this machine has
+// oxlint-disable effecttsgo/node-builtin-import -- checks which search tool this machine has
 import * as NodeChildProcess from "node:child_process";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
