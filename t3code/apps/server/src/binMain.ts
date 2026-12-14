@@ -17,7 +17,10 @@ export async function runCliCommand() {
     await import("./outboundHttp.ts");
   ignoreMacosTypeOfServiceEinval();
   extendConnectionAttemptTimeout();
-  if (command === "__document-text") {
+  if (command === "__remove-worktree-contents") {
+    const { removeWorktreeContents } = await import("./vcs/worktreeContentsWorker.ts");
+    removeWorktreeContents(process.argv[3]!);
+  } else if (command === "__document-text") {
     const { extractDocumentText } = await import("./provider/documentTextWorker.ts");
     try {
       process.stdout.write(await extractDocumentText(process.argv[3]!, process.argv[4]!));
@@ -38,6 +41,12 @@ export async function runCliCommand() {
     // panelwarp's PTY daemon: a packaged build has no separate Node to run daemon.js
     const { createRequire } = await import("node:module");
     createRequire(import.meta.url)(process.argv[3]!);
+  } else if (command === "__shell-open") {
+    const { runWindowsShellOpenWorker } = await import("./process/windowsShellOpenWorker.ts");
+    runWindowsShellOpenWorker();
+  } else if (command === "__peer-name-lookup") {
+    const { runPeerNameLookupWorker } = await import("./peer/peerNameLookupWorker.ts");
+    runPeerNameLookupWorker();
   } else if (command === "__speech-worker") {
     const mode = process.argv[3];
     if (mode === "synthesis") {
