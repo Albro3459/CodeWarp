@@ -7448,6 +7448,8 @@
   "84d2e00915e85ac4": "Der Autorisierungsnachweis für die Umgebung konnte nicht erstellt werden.",
   "bb92b468263bf828": "Der Autorisierungsschlüssel der Umgebung konnte nicht geladen werden.",
   "10a08bee0ec77b65": "Zeitüberschreitung beim Erneuern der Zugangsdaten der Umgebung.",
+  "9a4822df1110710e": [["host"], " ist kein kompatibler CodeWarp-Server."],
+  "254269fe0f970179": "Verbinde dich mit einem Server, auf dem CodeWarp läuft, oder aktualisiere CodeWarp auf diesem.",
   "9c707077ee352c90": [
     "Dieser Client wird von diesem Server nicht unterstützt. Aktualisiere deine App oder verwende eine kompatible Version, um dich mit ",
     ["host"],

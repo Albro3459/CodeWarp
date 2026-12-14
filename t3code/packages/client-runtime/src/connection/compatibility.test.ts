@@ -16,7 +16,7 @@ const descriptor = (orchestrationProtocolVersion?: number): ExecutionEnvironment
   platform: { os: "darwin", arch: "arm64" },
   serverVersion: "9.0.0",
   ...(orchestrationProtocolVersion === undefined ? {} : { orchestrationProtocolVersion }),
-  capabilities: { repositoryIdentity: true },
+  capabilities: { repositoryIdentity: true, codeWarpFiles: true },
 });
 
 describe("orchestration protocol compatibility", () => {
@@ -47,10 +47,23 @@ describe("orchestration protocol compatibility", () => {
     expect(error).not.toHaveProperty("serverUpdateRequired");
   });
 
+  it("blocks a server without CodeWarp's file APIs and offers no update", () => {
+    const error = orchestrationProtocolCompatibilityError({
+      ...descriptor(ORCHESTRATION_PROTOCOL_VERSION - 1),
+      capabilities: { repositoryIdentity: true, serverSelfUpdate: "boot-service" },
+    });
+    expect(error).toMatchObject({ reason: "unsupported" });
+    expect(error?.message).toContain("Build Mac is not a compatible CodeWarp server.");
+    expect(error).not.toHaveProperty("serverUpdateRequired");
+  });
+
   it("offers a remote update only for an older host that can update itself", () => {
     const older = descriptor(ORCHESTRATION_PROTOCOL_VERSION - 1);
     const withCapabilities = (capabilities: ExecutionEnvironmentDescriptor["capabilities"]) =>
-      orchestrationProtocolCompatibilityError({ ...older, capabilities });
+      orchestrationProtocolCompatibilityError({
+        ...older,
+        capabilities: { ...capabilities, codeWarpFiles: true },
+      });
 
     expect(
       withCapabilities({ repositoryIdentity: true, serverSelfUpdate: "boot-service" }),

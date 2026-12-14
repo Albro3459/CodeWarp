@@ -86,6 +86,7 @@ function layerPairingHttp(
           orchestrationProtocolVersion: options?.protocolVersion ?? ORCHESTRATION_PROTOCOL_VERSION,
           capabilities: {
             repositoryIdentity: true,
+            codeWarpFiles: true,
             ...(options?.selfUpdate === true ? { serverSelfUpdate: "boot-service" } : {}),
             ...(options?.accessTokenRenewal === true ? { accessTokenRenewal: true } : {}),
           },

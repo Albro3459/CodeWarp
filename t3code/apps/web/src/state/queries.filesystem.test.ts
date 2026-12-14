@@ -111,7 +111,7 @@ const contentOptions = {
   useRegex: false,
 };
 const useContentSearch = (options: typeof contentOptions) =>
-  useFileContentSearch(target.environmentId, { host: "local", path: "/repo" }, options);
+  useFileContentSearch(target.environmentId, { host: "local", path: "/repo" }, "/repo", options);
 
 it.each([{ query: "src", expected: "src" }])(
   "bounds the path search request while preserving query identity: $query",

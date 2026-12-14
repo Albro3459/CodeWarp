@@ -45,7 +45,10 @@ export function nextFileEdit(edit: FileEdit | null, event: FileEditEvent): FileE
 }
 
 export type FileSaveError =
-  /** The file changed since the edits started, to `current` (null past the text cap) at `version` */
+  /**
+   * The file changed since the edits started, to `current` at `version`. `current` is null past
+   * the text cap or when the caller can't read the file
+   */
   | { readonly reason: "conflict"; readonly current: string | null; readonly version: string }
   /** Warp's settings.toml that doesn't parse */
   | { readonly reason: "invalid"; readonly message: string }

@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   AuthTerminalOperateScope,
   type EnvironmentId,
+  type FileHost,
   type FileHostId,
   fileRefLabel,
 } from "@t3tools/contracts";
@@ -92,18 +93,18 @@ export function useLiveFileHostLabel(
     : hosts.find((entry) => entry.id === host)?.label;
 }
 
-/** The live session's label from the last host list read, without asking the server */
-export function cachedFileHostLabel(
+/** The live session from the last host list read, without asking the server */
+export function cachedFileHost(
   environmentId: EnvironmentId,
   host: FileHostId,
-): string | undefined {
+): FileHost | undefined {
   const atom = filesEnvironment.hosts({ environmentId, input: {} });
   const key = Atom.isSerializable(atom) ? atom[Atom.SerializableTypeId].key : atom;
   // Reading an atom with no node would start a request
   if (!appAtomRegistry.getNodes().has(key)) return undefined;
   return Option.getOrUndefined(AsyncResult.value(appAtomRegistry.get(atom)))?.hosts.find(
     (entry) => entry.id === host,
-  )?.label;
+  );
 }
 
 /**
@@ -114,7 +115,7 @@ export function sshFileLinkHover(path: string, environmentId: EnvironmentId | nu
   const parsed = parseSshFileLink(path);
   if (parsed === null) return path;
   const live =
-    environmentId === null ? undefined : cachedFileHostLabel(environmentId, parsed.ref.host);
+    environmentId === null ? undefined : cachedFileHost(environmentId, parsed.ref.host)?.label;
   return fileRefLabel(parsed.ref, live ?? parsed.label);
 }
 

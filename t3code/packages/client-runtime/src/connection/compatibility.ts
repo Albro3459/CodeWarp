@@ -14,6 +14,16 @@ import { ConnectionBlockedError } from "./model.ts";
 export function orchestrationProtocolCompatibilityError(
   descriptor: ExecutionEnvironmentDescriptor,
 ): ConnectionBlockedError | null {
+  // Updating stock T3 Code never adds CodeWarp's file APIs, so this offers no server update
+  if (descriptor.capabilities.codeWarpFiles !== true) {
+    return new ConnectionBlockedError({
+      reason: "unsupported",
+      ...translatableDetail(
+        msg`${{ host: descriptor.label }} is not a compatible CodeWarp server.`,
+        msg("Connect to a server that runs CodeWarp, or update CodeWarp on this one."),
+      ),
+    });
+  }
   // Servers shipped before negotiation use the original wire protocol.
   const serverProtocolVersion = descriptor.orchestrationProtocolVersion ?? 1;
   if (serverProtocolVersion === ORCHESTRATION_PROTOCOL_VERSION) {

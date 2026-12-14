@@ -24,6 +24,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as References from "effect/References";
 import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
+import * as CliError from "effect/cli/CliError";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
@@ -186,7 +187,7 @@ function formatRelayClientStatus(executable: RelayClient.RelayClientStatus): Rea
 
 function formatCloudStatus(
   status: CloudCliStatus,
-  commands: { readonly link: string; readonly serviceStatus: string },
+  commands: { readonly link: string; readonly serve: string },
   options?: { readonly json?: boolean },
 ): string {
   if (options?.json) {
@@ -206,14 +207,14 @@ function formatCloudStatus(
     status.desired && status.linked && !status.revoked
       ? undefined
       : !status.authenticated
-        ? `Run \`${commands.link}\` to authorize and enable T3 Connect.`
+        ? `Run \`${commands.link}\` to authorize and publish agent activity.`
         : status.revoked
           ? `Run \`${commands.link}\` to link this environment again.`
           : !status.desired
-            ? `Run \`${commands.link}\` to enable T3 Connect.`
+            ? `Run \`${commands.link}\` to publish agent activity.`
             : publishOnly
-              ? "Start T3 to provision the environment link."
-              : "Start T3 to provision the environment link and launch its managed tunnel.";
+              ? `Start the server with \`${commands.serve}\` to provision the environment link.`
+              : `Start the server with \`${commands.serve}\` to provision the environment link and launch its managed tunnel.`;
 
   return [
     "T3 Connect",
@@ -233,7 +234,7 @@ function formatCloudStatus(
         : status.reachability === null
           ? [
               "",
-              `No running server answered, so reachability was not checked. Check the background service with \`${commands.serviceStatus}\`.`,
+              `No running server answered, so reachability was not checked. Start the server with \`${commands.serve}\`, then check again.`,
             ]
           : status.reachability.status === "reachable"
             ? [
@@ -518,9 +519,7 @@ export const disconnectCloud = Effect.fn("cloud.cli.disconnect")(function* (opti
   });
 
   if (options.clearAuthorization) {
-    yield* Console.log(
-      "Signed out of T3 Connect locally.\nThe background service is managed separately with `t3 service`.",
-    );
+    yield* Console.log("Signed out of T3 Connect locally.");
   }
   return liveResult;
 });
@@ -636,45 +635,64 @@ const connectLoginCommand = Command.make("login", {
         yield* requireConnectAllowed;
         yield* Console.log("T3 Connect\n");
         const identity = yield* authorizeCli(flags);
-        yield* Console.log(`✓ Signed in${connectedAs(identity)}`);
+        const publish = yield* resolveHostCliHint("connect publish", flags.baseDir);
+        yield* Console.log(
+          `✓ Signed in${connectedAs(identity)}\n\nNext\n  Run \`${publish}\` to publish agent activity to T3's mobile app.`,
+        );
       }),
     ),
   ),
 );
+
+/** CodeWarp links only to publish agent activity: T3's hosted client has no Warp terminal. */
+export const refuseRemoteAccess = Effect.fn("cloud.cli.refuse_remote_access")(function* (
+  baseDir: Option.Option<string>,
+) {
+  const login = yield* resolveHostCliHint("connect login", baseDir);
+  const publish = yield* resolveHostCliHint("connect publish", baseDir);
+  return yield* new CliError.UserError({
+    cause: "connect",
+    userMessage: `CodeWarp doesn't support remote access through T3 Connect. To publish agent activity to T3's mobile app, run \`${login}\`, then \`${publish}\`, and restart CodeWarp.`,
+  });
+});
+
+export const linkToPublish = Effect.fn("cloud.cli.link_to_publish")(function* (flags: {
+  readonly baseDir: Option.Option<string>;
+  readonly headless: boolean;
+}) {
+  yield* requireConnectAllowed;
+  yield* Console.log("T3 Connect\n");
+  const linked = yield* linkEnvironmentForConnect({ headless: flags.headless, publishOnly: true });
+  if (!linked) return;
+  const config = yield* ServerConfig.ServerConfig;
+  const running = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
+  const purpose = "publish agent activity (no managed tunnel)";
+  const next = Option.isSome(running)
+    ? `A CodeWarp server is already running. Stop it and start it again to ${purpose}.`
+    : `Start the server with \`${yield* resolveHostCliHint("serve", flags.baseDir)}\` to ${purpose}.`;
+  yield* Console.log(`✓ Authorized${connectedAs(linked.identity)}\n\nNext\n  ${next}`);
+});
 
 const connectLinkCommand = Command.make("link", {
   ...projectLocationFlags,
   headless: headlessFlag,
   publishOnly: Flag.Boolean("publish-only").pipe(
     Flag.withDescription(
-      "Link to publish agent activity only, with no managed tunnel. Reach this environment out of band (e.g. Tailscale).",
+      "Link to publish agent activity only, with no managed tunnel. This is now the default, since CodeWarp doesn't support remote access through T3 Connect.",
     ),
-    Flag.withDefault(false),
+    Flag.optional,
   ),
 }).pipe(
-  Command.withDescription("Authorize this environment for T3 Connect on next start."),
-  Command.withHandler((flags) =>
-    runCloudCommand(
-      flags,
-      Effect.gen(function* () {
-        yield* requireConnectAllowed;
-        yield* Console.log("T3 Connect\n");
-        const linked = yield* linkEnvironmentForConnect(flags);
-        if (linked) {
-          const config = yield* ServerConfig.ServerConfig;
-          const running = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
-          const purpose = flags.publishOnly
-            ? "publish agent activity (no managed tunnel)"
-            : "make this machine reachable";
-          const next = Option.isSome(running)
-            ? `A CodeWarp server is already running. Stop it and start it again to ${purpose}.`
-            : flags.publishOnly
-              ? `Start T3 to ${purpose}.`
-              : `Start the server with \`${yield* resolveHostCliHint("serve", flags.baseDir)}\` to ${purpose}.`;
-          yield* Console.log(`✓ Authorized${connectedAs(linked.identity)}\n\nNext\n  ${next}`);
-        }
-      }),
-    ),
+  Command.withDescription(
+    "Authorize this environment to publish agent activity to T3's mobile app on next start.",
+  ),
+  Command.withHandler(
+    Effect.fn("cloud.cli.link")(function* (flags) {
+      if (Option.contains(flags.publishOnly, false)) {
+        return yield* refuseRemoteAccess(flags.baseDir);
+      }
+      yield* runCloudCommand(flags, linkToPublish(flags));
+    }),
   ),
 );
 
@@ -741,7 +759,7 @@ const connectStatusCommand = Command.make("status", {
         };
         const commands = {
           link: yield* resolveHostCliHint("connect link", flags.baseDir),
-          serviceStatus: yield* resolveHostCliHint("service status", flags.baseDir),
+          serve: yield* resolveHostCliHint("serve", flags.baseDir),
         };
         yield* Console.log(formatCloudStatus(status, commands, { json: flags.json }));
       }),
@@ -802,13 +820,13 @@ const connectPublishCommand = Command.make("publish", {
         // A desired managed link already covers publishing and must not be downgraded.
         if (yield* CliState.readCliDesiredCloudLink) {
           yield* Console.log(
-            "A T3 Connect link is already pending. Start T3 to finish provisioning it; publishing starts once it links.",
+            "A T3 Connect link is already pending. Restart CodeWarp to finish provisioning it; publishing starts once it links.",
           );
           return;
         }
         yield* CliState.setCliDesiredCloudLink(true, "publish_only");
         yield* Console.log(
-          "Restart T3 to finish authorizing this environment to publish (no managed tunnel is created).",
+          "Restart CodeWarp to finish authorizing this environment to publish (no managed tunnel is created).",
         );
       }),
     ),
@@ -833,7 +851,7 @@ const connectLogoutCommand = Command.make("logout", {
   ),
 );
 
-// `t3 connect` itself is `t3 up --connect`, in up.ts.
+// `codewarp connect` itself is in up.ts.
 export const connectSubcommands = [
   connectLoginCommand,
   connectLinkCommand,

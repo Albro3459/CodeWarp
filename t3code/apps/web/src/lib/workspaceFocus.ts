@@ -3,6 +3,7 @@ import { dismissContextMenu } from "../contextMenuFallback";
 import { useRightPanelStore } from "../rightPanelStore";
 
 const AREA_SELECTOR = "[data-workspace-area]";
+const WARP_FRAME_SELECTOR = "[data-warp-frame]";
 // Excludes non-modal notifications and non-dialog popups; recovery focuses only open dialogs.
 const DIALOG_SELECTOR =
   '[role="dialog"]:not([aria-modal="false"]), [role="alertdialog"]:not([aria-modal="false"]), [aria-modal="true"], dialog[open]';
@@ -28,6 +29,13 @@ export interface WorkspaceFocusTarget {
 }
 
 function workspaceArea(element: Element): HTMLElement | null {
+  // Warp's one iframe sits on document.body, over the panel slot that shows it
+  if (element.matches(WARP_FRAME_SELECTOR)) {
+    const slot = Array.from(
+      element.ownerDocument.querySelectorAll<HTMLElement>("[data-warp-slot]"),
+    ).find(isWorkspaceElementVisible);
+    return slot ? workspaceArea(slot) : null;
+  }
   const area = element.closest<HTMLElement>(AREA_SELECTOR);
   if (area) return area;
   const root = element.getRootNode();
@@ -188,7 +196,10 @@ export function createWorkspaceFocusController(doc: Document) {
     // so the conversation reuses a control only while it is still in view. A remembered
     // area is only the fallback it was then, so controls mounted since take precedence.
     const isConversation = area.dataset.workspaceArea === "conversation";
+    // Warp goes first, since a click into it fires no focusin here for the area to remember
+    const warpFrame = doc.querySelector<HTMLElement>(WARP_FRAME_SELECTOR);
     const targets = new Set([
+      warpFrame && belongs(warpFrame) ? warpFrame : undefined,
       previous &&
       previous !== area &&
       belongs(previous) &&
@@ -275,7 +286,7 @@ export function createWorkspaceFocusController(doc: Document) {
         (left, right) => Number(left.dataset.workspaceOrder) - Number(right.dataset.workspaceOrder),
       );
     if (areas.length === 0) return false;
-    const activeArea = doc.activeElement?.closest<HTMLElement>(AREA_SELECTOR);
+    const activeArea = doc.activeElement ? workspaceArea(doc.activeElement) : null;
     const currentId = fromArea ?? activeArea?.dataset.workspaceArea ?? lastArea;
     // A side chat nests areas with the main chat's names, so prefer the focused element.
     const activeIndex = fromArea || !activeArea ? -1 : areas.indexOf(activeArea);

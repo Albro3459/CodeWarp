@@ -17,6 +17,10 @@ import { afterEach, vi } from "vite-plus/test";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
+import {
+  makePersistedServerRuntimeState,
+  persistServerRuntimeState,
+} from "../serverRuntimeState.ts";
 import { upsertServiceEnv } from "./service.ts";
 import { connectEnabled, planRoutes, statusCommand, upCommand } from "./up.ts";
 
@@ -148,6 +152,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
     readonly restartFails?: boolean;
     readonly fails?: boolean;
     readonly reportStatus?: boolean;
+    /** What the running server recorded about how it listens. */
+    readonly running?: { readonly host: string; readonly privateNetworkOnly?: true };
     /** Runs as if in a terminal, answering each question with this text. */
     readonly answer?: string;
     /** Lines the run prints, with `<baseDir>` standing for the test's home. */
@@ -227,7 +233,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
       installed: true,
       reportStatus: true,
       prints: [
-        "Turn it off: `codewarp up --base-dir <baseDir> --no-lan`.",
+        "Turn it off: set T3CODE_LAN=false in <baseDir>/service.env.",
         "For access from your local network and tailnet, unset T3CODE_HOST and start it with `codewarp --base-dir <baseDir> --mode web --lan`.",
       ],
       env: "",
@@ -235,6 +241,42 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
       installs: 0,
       restarts: 0,
       envAfter: "",
+    },
+    {
+      label: "status reports a running --lan server apart from the saved setting",
+      installed: false,
+      reportStatus: true,
+      running: { host: "0.0.0.0", privateNetworkOnly: true },
+      prints: [
+        "Running server\n  Address        http://127.0.0.1:3773",
+        "  Local network  on · private networks, pairing code only",
+        "Saved settings\n  Service        not installed\n  Service LAN    off",
+        "Run `codewarp pair --base-dir <baseDir>` to pair another device.",
+      ],
+      env: "T3CODE_LAN=false\n",
+      args: [],
+      installs: 0,
+      restarts: 0,
+      envAfter: "T3CODE_LAN=false\n",
+    },
+    {
+      label: "status --json keeps the running server apart from the saved setting",
+      installed: false,
+      reportStatus: true,
+      running: { host: "0.0.0.0", privateNetworkOnly: true },
+      json: {
+        running: {
+          pid: process.pid,
+          origin: "http://127.0.0.1:3773",
+          lan: { enabled: true, privateNetworkOnly: true, host: "0.0.0.0" },
+        },
+        lan: { enabled: false },
+      },
+      env: "T3CODE_LAN=false\n",
+      args: ["--json"],
+      installs: 0,
+      restarts: 0,
+      envAfter: "T3CODE_LAN=false\n",
     },
     {
       label: "no service manager still records the choice",
@@ -260,6 +302,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
       const fs = yield* FileSystem.FileSystem;
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-up-test-" });
       yield* fs.writeFileString(`${baseDir}/service.env`, input.env);
+      if (input.running !== undefined) {
+        const state = yield* makePersistedServerRuntimeState({
+          config: { ...input.running, devUrl: undefined },
+          port: 3773,
+        });
+        yield* persistServerRuntimeState({
+          path: `${baseDir}/userdata/server-runtime.json`,
+          state,
+        });
+      }
       let installs = 0;
       let restarts = 0;
       const status = {

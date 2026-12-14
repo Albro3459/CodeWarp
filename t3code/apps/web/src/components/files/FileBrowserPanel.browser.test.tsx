@@ -10,6 +10,7 @@ import { act, render } from "../../../test/render";
 import FileBrowserPanel from "./FileBrowserPanel";
 import { dispatchPreviewAction } from "../preview/previewActionBus";
 import { writeExpandedDirectories } from "./fileTreeExpansion";
+import type { DirectoryEntry } from "./useDirectoryEntries";
 
 const entries: readonly ProjectEntry[] = [
   { path: "src", kind: "directory" },
@@ -17,7 +18,7 @@ const entries: readonly ProjectEntry[] = [
 ];
 const loadingDirectories: ReadonlySet<string> = new Set();
 const directory: {
-  entries: readonly ProjectEntry[];
+  entries: readonly DirectoryEntry[];
   load: () => Promise<void>;
   refresh: () => void;
   revalidate: (directoryPath: string) => void;
@@ -26,6 +27,8 @@ const directory: {
   rootMissing: boolean;
   isPending: boolean;
   loadingDirectories: ReadonlySet<string>;
+  truncatedDirectories: ReadonlyArray<{ path: string; count: number }>;
+  showMore: (directoryPath: string) => void;
 } = {
   entries,
   load: () => Promise.resolve(),
@@ -36,6 +39,8 @@ const directory: {
   rootMissing: false,
   isPending: false,
   loadingDirectories,
+  truncatedDirectories: [],
+  showMore: () => {},
 };
 const nameSearch = {
   matches: [],
@@ -92,7 +97,7 @@ function sizedContainer(): HTMLElement {
   return container;
 }
 
-function withDirectoryListing(listing: readonly ProjectEntry[]): Disposable {
+function withDirectoryListing(listing: readonly DirectoryEntry[]): Disposable {
   directory.entries = listing;
   return {
     [Symbol.dispose]: () => {
@@ -640,6 +645,55 @@ describe("FileBrowserPanel", () => {
     await remounted.rerender(panel());
     await vi.waitFor(() => expect(findTreeRow("pkg/node_modules/")).not.toBeNull());
     expect(findTreeRow("pkg/node_modules/")!.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("expands every folder but links, which can loop, and offers more of a capped folder", async () => {
+    const showMore = vi.fn();
+    using _listing = withDirectoryListing([
+      { path: "src", kind: "directory" },
+      { path: "src/a.ts", kind: "file" },
+      { path: "loop", kind: "directory", symlink: true },
+      { path: "loop/b.ts", kind: "file" },
+      // An only child opens with its parent, except a link
+      { path: "pair", kind: "directory" },
+      { path: "pair/loop", kind: "directory", symlink: true },
+      { path: "pair/loop/c.ts", kind: "file" },
+    ]);
+    directory.truncatedDirectories = [{ path: "src", count: 5000 }];
+    directory.showMore = showMore;
+    using _capped = {
+      [Symbol.dispose]: () => {
+        directory.truncatedDirectories = [];
+        directory.showMore = () => {};
+      },
+    };
+    await using _screen = await render(
+      <FileBrowserPanel
+        environmentId={EnvironmentId.make("env-files")}
+        root={{ host: "local", path: "/repo-expand-all" }}
+        workspaceRoot="/repo-expand-all"
+        selectedPath={null}
+        selectedPathRevealId={0}
+        onOpenFile={() => {}}
+        workspaceMutationId={null}
+      />,
+    );
+    await userEvent.click(page.getByRole("button", { name: "Expand all folders" }));
+    await vi.waitFor(() => expect(findTreeRow("src/")!.getAttribute("aria-expanded")).toBe("true"));
+    expect(findTreeRow("loop/")!.getAttribute("aria-expanded")).toBe("false");
+    await vi.waitFor(() => expect(findTreeRow("pair/loop/")).not.toBeNull());
+    expect(findTreeRow("pair/loop/")!.getAttribute("aria-expanded")).toBe("false");
+
+    await expect
+      .element(page.getByText(/^src shows its first 5,?000 entries\.$/))
+      .toBeInTheDocument();
+    await userEvent.click(page.getByRole("button", { name: "Show more" }));
+    expect(showMore).toHaveBeenCalledWith("src");
+
+    await userEvent.click(page.getByRole("button", { name: "Collapse all folders" }));
+    await expect
+      .element(page.getByText(/^src shows its first 5,?000 entries\.$/))
+      .not.toBeInTheDocument();
   });
 
   describe("revealing a folder while folders above it are still loading", () => {

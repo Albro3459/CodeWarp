@@ -340,15 +340,17 @@ export function WorkspaceBrowserPreview(props: {
     useAtomValue(clientHostEnvironmentAtom(props.environmentId)) && props.file.host === "local";
   const pdf = isPdfPreviewFile(props.file.path);
   const resource = hostFileResource(props.file);
-  const assetRevision = withRefreshRevision(props.workspaceMutationId, props.refreshRevision ?? 0);
+  const refreshRevision = props.refreshRevision ?? 0;
+  const assetRevision = withRefreshRevision(props.workspaceMutationId, refreshRevision);
   // Each workspace mutation or manual refresh re-mints the URL: a file outside the workspace is
   // signed by its inode, which an atomic replace changes.
   const assetUrl = useAssetUrlState(props.environmentId, resource, assetRevision);
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
-  // Servers that report the file's revision let an unchanged page stay loaded; older ones only
-  // offer the workspace mutation, which changes after every command.
+  // The file's revision, which covers the CSS and scripts a page loaded, lets an unchanged page
+  // stay loaded through workspace changes. Refresh always reloads it
   const fileRevision = assetUrl._tag === "Success" ? assetUrl.fileRevision : undefined;
-  const latestRevision = fileRevision ?? assetRevision;
+  const latestRevision =
+    fileRevision === undefined ? assetRevision : withRefreshRevision(fileRevision, refreshRevision);
   // The HTML frame keeps the URL it loaded, so it moves only once a re-minted URL has arrived.
   const [frame, setFrame] = useState<HtmlPreviewFrame | null>(null);
   const [endingGrant, setEndingGrant] = useState<string | null>(null);

@@ -1,4 +1,5 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Console from "effect/Console";
@@ -18,21 +19,23 @@ import { compareExactServiceVersions } from "../cloud/serviceProtocol.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import {
+  type PersistedServerRuntimeState,
+  readLiveServerRuntimeState,
+} from "../serverRuntimeState.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import {
   connectSubcommands,
   disconnectCloud,
   headlessFlag,
   linkEnvironmentForConnect,
+  linkToPublish,
+  refuseRemoteAccess,
   requireConnectAllowed,
   runCloudCommand,
   waitForReachability,
 } from "./connect.ts";
-import {
-  connectRequestCommand,
-  hostRequestFlags,
-  requestHostEnrollment,
-} from "./connectRequest.ts";
+import { connectRequestCommand, hostRequestFlags } from "./connectRequest.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
 import * as CliService from "./service.ts";
 
@@ -50,6 +53,7 @@ interface Setup {
   /** An installed service with no T3CODE_LAN or T3CODE_HOST keeps the old default: on. */
   readonly lanFromOldDefault: boolean;
   readonly host: string | undefined;
+  readonly serviceEnvPath: string;
 }
 
 /**
@@ -68,7 +72,7 @@ export const connectEnabled = (link: {
 const readSetup = Effect.fn("cli.up.read_setup")(function* () {
   const { baseDir } = yield* ServerConfig.ServerConfig;
   const service = yield* (yield* BootService.BootService).status;
-  const { entries } = yield* CliService.readServiceEnv(baseDir);
+  const { entries, path: serviceEnvPath } = yield* CliService.readServiceEnv(baseDir);
   // Parsed as the server parses it.
   const lan = yield* Config.Boolean("T3CODE_LAN")
     .pipe(Config.option)
@@ -93,6 +97,7 @@ const readSetup = Effect.fn("cli.up.read_setup")(function* () {
     lan: Option.getOrElse(lan, () => servesThisHome),
     lanFromOldDefault: Option.isNone(lan) && servesThisHome && entries.T3CODE_HOST === undefined,
     host: entries.T3CODE_HOST,
+    serviceEnvPath,
   } satisfies Setup;
 });
 
@@ -143,7 +148,6 @@ const resolveHints = Effect.fn("cli.up.resolve_hints")(function* (baseDir: Optio
     lan: yield* command("", ["--mode", "web", "--lan"]),
     pair: yield* command("pair"),
     up: yield* command("up"),
-    upNoLan: yield* command("up", ["--no-lan"]),
     connect: yield* command("connect"),
   };
 });
@@ -181,7 +185,7 @@ const formatSetup = (setup: Setup, hints: Hints) => {
           ] as const,
         ]),
     [
-      "Local network",
+      "Service LAN",
       setup.host !== undefined
         ? `overridden · T3CODE_HOST=${setup.host}`
         : setup.lanFromOldDefault
@@ -196,7 +200,9 @@ const formatSetup = (setup: Setup, hints: Hints) => {
       ? ["Anyone on your LAN or tailnet can reach the port. A pairing code is the only lock."]
       : []),
     ...(setup.lanFromOldDefault
-      ? [`Older installs keep LAN access on. Turn it off: \`${hints.upNoLan}\`.`]
+      ? [
+          `Older installs keep LAN access on. Turn it off: set T3CODE_LAN=false in ${setup.serviceEnvPath}.`,
+        ]
       : []),
   ];
   return [
@@ -501,53 +507,64 @@ export const upCommand = Command.make("up", {
 export const connectCommand = Command.make("connect", {
   ...projectLocationFlags,
   headless: headlessFlag,
-  ...hostRequestFlags,
+  for: hostRequestFlags.for,
 }).pipe(
   Command.withDescription(
-    "Set up T3 Connect for this machine. With --for, ask a signed-in device to add it instead of signing in here.",
+    "Sign in to T3 Connect and publish agent activity to T3's mobile app. CodeWarp doesn't support remote access through T3 Connect.",
   ),
   Command.withExamples([
-    { command: "codewarp connect", description: "Sign in here and turn on T3 Connect." },
     {
-      command: "codewarp connect --for you@example.com --json",
-      description: "Ask to join that account. Approve from a signed-in device, even hours later.",
+      command: "codewarp connect",
+      description: "Sign in here and publish agent activity on next start.",
     },
-    { command: "codewarp connect request status", description: "Check that request." },
+    { command: "codewarp connect status", description: "Check the link." },
   ]),
-  Command.withHandler((flags) =>
-    runCloudCommand(
-      flags,
-      Effect.gen(function* () {
-        if (Option.isSome(flags.for)) {
-          return yield* requestHostEnrollment({
-            baseDir: flags.baseDir,
-            address: flags.for.value,
-            json: flags.json,
-          });
-        }
-        if (flags.json) {
-          return yield* new CliError.UserError({
-            cause: "connect",
-            userMessage: "--json needs --for.",
-          });
-        }
-        return yield* setUp({
-          ...flags,
-          connect: Option.some(true),
-          lan: Option.none(),
-          yes: false,
-        });
-      }),
-      { quietLogs: true },
-    ),
+  Command.withHandler(
+    Effect.fn("cli.connect")(function* (flags) {
+      if (Option.isSome(flags.for)) return yield* refuseRemoteAccess(flags.baseDir);
+      yield* runCloudCommand(flags, linkToPublish(flags), { quietLogs: true });
+    }),
   ),
   Command.withSubcommands([...connectSubcommands, connectRequestCommand]),
 );
 
+/** The running server's network access, from the record it wrote when it started. */
+const liveLan = (running: PersistedServerRuntimeState) =>
+  running.privateNetworkOnly === true ||
+  (running.host !== undefined && !isLocalLoopbackHost(running.host));
+
+const formatRunning = (running: Option.Option<PersistedServerRuntimeState>) =>
+  Option.match(running, {
+    onNone: () => "  No server is running for this T3 home.",
+    onSome: (state) =>
+      [
+        `  ${"Address".padEnd(15)}${state.origin} · pid ${state.pid}`,
+        `  ${"Local network".padEnd(15)}${
+          state.privateNetworkOnly === true
+            ? "on · private networks, pairing code only"
+            : liveLan(state)
+              ? `on · listening on ${state.host}, pairing code only`
+              : `off · listening on ${state.host ?? "127.0.0.1"}`
+        }`,
+      ].join("\n"),
+  });
+
 /** `t3 status --json`, for scripts and agents. */
-const setupJson = (setup: Setup) =>
+const setupJson = (setup: Setup, running: Option.Option<PersistedServerRuntimeState>) =>
   JSON.stringify(
     {
+      running: Option.match(running, {
+        onNone: () => null,
+        onSome: (state) => ({
+          pid: state.pid,
+          origin: state.origin,
+          lan: {
+            enabled: liveLan(state),
+            privateNetworkOnly: state.privateNetworkOnly === true,
+            host: state.host ?? null,
+          },
+        }),
+      }),
       service: {
         supported: setup.service.supported,
         installed: setup.service.installed,
@@ -569,13 +586,17 @@ const setupJson = (setup: Setup) =>
 export const statusCommand = Command.make("status", {
   ...projectLocationFlags,
   json: Flag.Boolean("json").pipe(
-    Flag.withDescription("Print the settings as JSON. Does not test connections."),
+    Flag.withDescription(
+      "Print the running server's access and the saved settings as JSON. Does not test connections.",
+    ),
     Flag.withDefault(false),
   ),
 }).pipe(
-  Command.withDescription("Show service setup and remote access settings."),
+  Command.withDescription(
+    "Show how the running server accepts connections, and the saved service and T3 Connect settings.",
+  ),
   Command.withExamples([
-    { command: "codewarp status", description: "Show the settings." },
+    { command: "codewarp status", description: "Show the running server and the settings." },
     { command: "codewarp status --json", description: "Print them for scripts and agents." },
   ]),
   Command.withHandler(
@@ -591,13 +612,17 @@ export const statusCommand = Command.make("status", {
           ),
         ),
       );
-      if (flags.json) return yield* Console.log(setupJson(setup));
+      const running = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
+      if (flags.json) return yield* Console.log(setupJson(setup, running));
       const hints = yield* resolveHints(flags.baseDir);
       // CodeWarp has no `up`, so --lan at startup is how to change access
+      const next = Option.exists(running, liveLan)
+        ? `Run \`${hints.pair}\` to pair another device.`
+        : `For access from your local network and tailnet, unset T3CODE_HOST and start it with \`${hints.lan}\`.`;
       yield* Console.log(
-        setup.service.otherBaseDir !== undefined
-          ? `This machine\n${formatSetup(setup, hints)}`
-          : `This machine\n${formatSetup(setup, hints)}\n\nFor access from your local network and tailnet, unset T3CODE_HOST and start it with \`${hints.lan}\`.`,
+        `Running server\n${formatRunning(running)}\n\nSaved settings\n${formatSetup(setup, hints)}${
+          setup.service.otherBaseDir !== undefined ? "" : `\n\n${next}`
+        }`,
       );
     }),
   ),

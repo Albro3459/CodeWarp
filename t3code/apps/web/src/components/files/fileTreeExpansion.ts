@@ -70,6 +70,17 @@ export function areAllDirectoriesExpanded(
   );
 }
 
+/** Whether the tree shows a folder's entries: it and every folder above it are open */
+export function isDirectoryShown(model: FileTreeExpansionModel, path: string): boolean {
+  const segments = path === "" ? [] : path.split("/");
+  return segments.every(
+    (_, index) =>
+      asDirectoryHandle(
+        model.getItem(`${segments.slice(0, index + 1).join("/")}/`),
+      )?.isExpanded() === true,
+  );
+}
+
 export function setAllDirectoriesExpanded(
   model: FileTreeExpansionModel,
   directoryPaths: readonly string[],
@@ -84,10 +95,10 @@ export function setAllDirectoriesExpanded(
 }
 
 /** Maps each listed parent path to its only child, or to null when it holds several entries. */
-export function onlyChildren(
-  entries: readonly ProjectEntry[],
-): ReadonlyMap<string, ProjectEntry | null> {
-  const result = new Map<string, ProjectEntry | null>();
+export function onlyChildren<Entry extends ProjectEntry>(
+  entries: readonly Entry[],
+): ReadonlyMap<string, Entry | null> {
+  const result = new Map<string, Entry | null>();
   for (const entry of entries) {
     const parent = entry.path.slice(0, Math.max(0, entry.path.lastIndexOf("/")));
     result.set(parent, result.has(parent) ? null : entry);

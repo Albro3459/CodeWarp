@@ -253,9 +253,10 @@ import {
 import { reportMarkdownActionFailure } from "./chat/markdownActionFailure";
 import { normalizeFilePath } from "~/components/files/filePath";
 import { isSshFileLink } from "@t3tools/shared/sshFileLink";
-import { sshFileLinkHover } from "~/components/files/fileHosts";
+import { cachedFileHost, sshFileLinkHover } from "~/components/files/fileHosts";
 import { parseSshFileLink } from "~/components/files/sshFileLink";
 import { openFile } from "~/components/files/openFile";
+import { resolveFileTarget } from "~/components/files/openFile.logic";
 
 const isAssetNotFoundError = Schema.is(AssetWorkspaceAssetNotFoundError);
 
@@ -1002,10 +1003,19 @@ function useChatMarkdownState(
     }
     return findAgentDirectoryMatch(workspaceRelativePath, agentRoots, searchRoot);
   };
+  // `~/` is the SSH host's home, which only its cached host entry knows
+  const sshFilePath = (path: string) =>
+    resolveFileTarget(
+      path,
+      cwd ?? null,
+      fileHost && environmentId !== null
+        ? cachedFileHost(environmentId, fileHost.host)?.home
+        : undefined,
+    )?.path ?? null;
   const openFileInPanel = (fileLinkMeta: MarkdownFileLinkMeta, panelPath: string) => {
     if (!threadRef) return;
     if (fileHost) {
-      const path = normalizeFilePath(cwd ? resolveWorkspaceFilePath(panelPath, cwd) : panelPath);
+      const path = sshFilePath(panelPath);
       if (path !== null) {
         openFile(
           threadRef,
@@ -1126,9 +1136,7 @@ function useChatMarkdownState(
                 fullPath: fileRefLabel(
                   {
                     host: fileHost.host,
-                    path: cwd
-                      ? resolveWorkspaceFilePath(fileLinkMeta.filePath, cwd)
-                      : fileLinkMeta.filePath,
+                    path: sshFilePath(fileLinkMeta.filePath) ?? fileLinkMeta.filePath,
                   },
                   fileHost.label,
                 ),
@@ -1156,9 +1164,7 @@ function useChatMarkdownState(
                   fileHost
                     ? {
                         host: fileHost.host,
-                        path:
-                          normalizeFilePath(resolveWorkspaceFilePath(fileLinkMeta.filePath, cwd)) ??
-                          fileLinkMeta.filePath,
+                        path: sshFilePath(fileLinkMeta.filePath) ?? fileLinkMeta.filePath,
                       }
                     : resolveHostPath().then(({ absolutePath }) => ({
                         host: "local" as const,

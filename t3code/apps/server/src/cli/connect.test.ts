@@ -7,9 +7,11 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as RelayClient from "@t3tools/shared/relayClient";
 import { assert, it } from "@effect/vitest";
+import * as Cause from "effect/Cause";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -203,19 +205,18 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
 );
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))(
-  "t3 connect link next step",
+  "codewarp connect publishes only",
   (it) => {
-    it.effect("tells the user to restart a server that is already running, not to start one", () =>
+    it.effect.each([
+      { args: ["connect"], refused: false },
+      { args: ["connect", "link"], refused: false },
+      { args: ["connect", "link", "--publish-only"], refused: false },
+      { args: ["connect", "--for", "you@example.com"], refused: true },
+      { args: ["connect", "link", "--no-publish-only"], refused: true },
+    ])("$args sets up no managed tunnel", ({ args, refused }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-connect-link-test-" });
-        const relayClientPath = `${baseDir}/bin/cloudflared`;
-        yield* fs.makeDirectory(`${baseDir}/bin`, { recursive: true });
-        yield* fs.writeFileString(
-          relayClientPath,
-          `#!/bin/sh\necho "cloudflared version ${RelayClient.CLOUDFLARED_VERSION}"\n`,
-        );
-        yield* fs.chmod(relayClientPath, 0o755);
         yield* fs.makeDirectory(`${baseDir}/userdata/secrets`, { recursive: true });
         yield* fs.writeFileString(
           `${baseDir}/userdata/secrets/cloud-cli-oauth-token.bin`,
@@ -235,25 +236,36 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
           state: { ...state, pid: process.pid },
         });
 
-        yield* Command.runWith(makeCli({ cloudEnabled: true }), { version: "0.0.0" })([
-          "connect",
-          "link",
-          "--headless",
-          "--base-dir",
-          baseDir,
-        ]).pipe(
-          Effect.provide(
-            ConfigProvider.layer(
-              ConfigProvider.fromEnv({ env: { T3CODE_CLOUDFLARED_PATH: relayClientPath } }),
-            ),
-          ),
+        const exit = yield* Command.runWith(makeCli({ cloudEnabled: true }), {
+          version: "0.0.0",
+        })([...args, "--headless", "--base-dir", baseDir]).pipe(
+          Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
+          Effect.exit,
         );
 
+        const linkMode = yield* fs
+          .readFileString(`${baseDir}/userdata/secrets/${CLOUD_CLI_DESIRED_LINK_SECRET}.bin`)
+          .pipe(Effect.orElseSucceed(() => null));
+        if (refused) {
+          assert.isTrue(Exit.isFailure(exit));
+          if (Exit.isFailure(exit)) {
+            assert.include(
+              Cause.pretty(exit.cause),
+              "CodeWarp doesn't support remote access through T3 Connect",
+            );
+          }
+          assert.isNull(linkMode);
+          return;
+        }
         const printed = (yield* TestConsole.logLines).join("\n");
         const serve = yield* resolveHostCliCommand("serve", ["--base-dir", baseDir]);
+        assert.equal(linkMode, "publish_only");
         assert.include(printed, "✓ Authorized as user@example.com");
         // CodeWarp has no background service to restart
-        assert.include(printed, "A CodeWarp server is already running. Stop it and start it again");
+        assert.include(
+          printed,
+          "A CodeWarp server is already running. Stop it and start it again to publish agent activity",
+        );
         assert.notInclude(printed, "service restart");
         assert.notInclude(printed, `\`${serve.command}\``);
       }).pipe(

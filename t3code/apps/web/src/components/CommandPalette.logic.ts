@@ -109,6 +109,8 @@ export interface ContentSearchFolder {
   readonly environmentId: EnvironmentId;
   readonly threadRef: ScopedThreadRef;
   readonly folder: FileRef;
+  /** The thread's folder */
+  readonly workspaceRoot: string | null;
 }
 
 export interface CommandPaletteUiState {

@@ -7486,6 +7486,8 @@
   "84d2e00915e85ac4": "Impossible de créer la preuve d’autorisation de l’environnement.",
   "bb92b468263bf828": "Impossible de charger la clé d’autorisation de l’environnement.",
   "10a08bee0ec77b65": "Délai dépassé lors du renouvellement des identifiants de l’environnement.",
+  "9a4822df1110710e": [["host"], " n'est pas un serveur CodeWarp compatible."],
+  "254269fe0f970179": "Connectez-vous à un serveur qui exécute CodeWarp, ou mettez à jour CodeWarp sur celui-ci.",
   "9c707077ee352c90": [
     "Ce client n’est pas pris en charge par ce serveur. Mettez à jour votre app ou utilisez une version compatible pour vous connecter à ",
     ["host"],

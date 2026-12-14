@@ -6,12 +6,13 @@ import type {
   ContextMenuItem as TreeContextMenuItem,
   ContextMenuOpenContext as TreeContextMenuOpenContext,
 } from "@pierre/trees";
-import type {
-  ContextMenuSource,
-  EnvironmentId,
-  FileHost,
-  FileRef,
-  ProjectEntry,
+import {
+  type ContextMenuSource,
+  type EnvironmentId,
+  type FileHost,
+  type FileRef,
+  FILES_LIST_MAX_LIMIT,
+  type ProjectEntry,
 } from "@t3tools/contracts";
 import { FileTree, useFileTree, useFileTreeSearch, useFileTreeSelector } from "@pierre/trees/react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
@@ -49,6 +50,7 @@ import { createFileTreeDragMentionController } from "./fileTreeDragMention";
 import {
   areAllDirectoriesExpanded,
   coalesceReentrantCalls,
+  isDirectoryShown,
   onlyChildren,
   readExpandedDirectories,
   setAllDirectoriesExpanded,
@@ -56,7 +58,7 @@ import {
 } from "./fileTreeExpansion";
 import { buildFileTreePathUpdates, shouldRebuildFileTree } from "./fileTreePathReconciliation";
 import { loadFileAncestors } from "./loadFileAncestors";
-import { useDirectoryEntries } from "./useDirectoryEntries";
+import { type DirectoryEntry, useDirectoryEntries } from "./useDirectoryEntries";
 import { useFileDownload } from "./useFileDownload";
 import type { FileTabMode } from "~/rightPanelStore";
 import { isMacPlatform } from "~/lib/utils";
@@ -159,7 +161,7 @@ function FileSearchField({
 }
 
 function buildTreeEntries(
-  directoryEntries: readonly ProjectEntry[],
+  directoryEntries: readonly DirectoryEntry[],
   searchEntries: readonly ProjectEntry[],
   searchPending: boolean,
   query: string,
@@ -183,8 +185,11 @@ function buildTreeEntries(
   const directories = entries.filter((entry) => entry.kind === "directory");
   const directoryPaths = directories.map(treePath);
   // Expanding a folder lists it, and an ignored one such as `node_modules` can hold tens of
-  // thousands, so expand all skips ignored folders. They still open by hand.
-  const expandableDirectoryPaths = directories.filter((entry) => !entry.ignored).map(treePath);
+  // thousands, so expand all skips ignored folders. It skips links too, which can loop. Both still
+  // open by hand.
+  const expandableDirectoryPaths = directories
+    .filter((entry) => !entry.ignored && !entry.symlink)
+    .map(treePath);
   return { entries, entryKinds, treePaths, directoryPaths, expandableDirectoryPaths };
 }
 
@@ -231,10 +236,12 @@ export default function FileBrowserPanel({
     isPending,
     loadingDirectories,
     hostEnded,
+    truncatedDirectories,
+    showMore,
   } = useDirectoryEntries(environmentId, root);
   const [query, setQuery] = useState("");
   const [expandAll, setExpandAll] = useState(false);
-  const pathSearch = useFileNameSearch(environmentId, root, query, 200);
+  const pathSearch = useFileNameSearch(environmentId, root, workspaceRoot, query, 200);
   const searchEntries = pathSearch.matches.flatMap((match): ProjectEntry[] => {
     const path = relativeFilePath(match.path, root.path);
     return path ? [{ path, kind: match.kind }] : [];
@@ -426,6 +433,13 @@ export default function FileBrowserPanel({
   const allDirectoriesExpanded = useFileTreeSelector(model, (currentModel) =>
     areAllDirectoriesExpanded(currentModel, expandableDirectoryPaths),
   );
+  // A string, since the selector's answer is compared by identity
+  const shownTruncatedPaths = useFileTreeSelector(model, (currentModel) =>
+    truncatedDirectories
+      .filter(({ path }) => isDirectoryShown(currentModel, path))
+      .map(({ path }) => path)
+      .join("\n"),
+  ).split("\n");
   const toggleAllDirectories = () => {
     const expanded = !(expandAll || allDirectoriesExpanded);
     setExpandAll(expanded);
@@ -469,16 +483,17 @@ export default function FileBrowserPanel({
     for (const path of openingPathsRef.current.keys()) {
       if (!currentPaths.has(path)) openingPathsRef.current.delete(path);
     }
-    let childrenByParent: ReadonlyMap<string, ProjectEntry | null> | null = null;
+    let childrenByParent: ReadonlyMap<string, DirectoryEntry | null> | null = null;
     const openOnlyChild = (path: string) => {
       const remaining = openingPathsRef.current.get(path);
       if (remaining === undefined) return;
       if (childrenByParent === null) childrenByParent = onlyChildren(directoryEntries);
       const child = childrenByParent.get(path.replace(/\/$/, ""));
       if (child === undefined) return;
-      // Like expand all, leave an ignored folder such as `node_modules` to open by hand.
+      // Like expand all, leave links and ignored folders such as `node_modules` to open by hand.
       const opensChild =
         child?.kind === "directory" &&
+        !child.symlink &&
         (!child.ignored ||
           directoryEntries.some((entry) => entry.ignored && treePath(entry) === path));
       if (!opensChild || remaining === 0) {
@@ -813,6 +828,29 @@ export default function FileBrowserPanel({
           {gt`${{ error: error ?? pathSearch.error }} Click to retry.`}
         </button>
       ) : null}
+      {query.trim()
+        ? null
+        : truncatedDirectories
+            .filter(({ path }) => shownTruncatedPaths.includes(path))
+            .map(({ path, count }) => (
+              <div
+                key={path}
+                className="flex items-center gap-1 px-3 py-1 text-xs text-muted-foreground"
+              >
+                <span className="min-w-0 truncate">
+                  {gt`${{ folder: path || rootLabel }} shows its first ${{ count }} entries.`}
+                </span>
+                {count < FILES_LIST_MAX_LIMIT ? (
+                  <button
+                    type="button"
+                    onClick={() => showMore(path)}
+                    className="shrink-0 cursor-pointer text-foreground underline-offset-2 hover:underline"
+                  >
+                    {gt({ context: "button, lists more of a folder's entries" })`Show more`}
+                  </button>
+                ) : null}
+              </div>
+            ))}
       {query.trim() && pathSearch.truncated && !pathSearch.isPending ? (
         <div className="px-3 py-1 text-xs text-muted-foreground">
           <T>More matches available. Refine your search.</T>

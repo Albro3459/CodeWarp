@@ -143,7 +143,7 @@ const makeDependencies = Effect.fn("TestConnectionResolver.makeDependencies")((o
             : options.descriptorProtocolVersion === null
               ? {}
               : { orchestrationProtocolVersion: options.descriptorProtocolVersion }),
-          capabilities: { repositoryIdentity: true },
+          capabilities: { repositoryIdentity: true, codeWarpFiles: true },
         }),
       )) satisfies typeof fetch),
     Layer.succeed(
@@ -215,7 +215,7 @@ describe("ConnectionResolver", () => {
           platform: { os: "linux", arch: "x64" },
           serverVersion: "0.0.0-test",
           orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
-          capabilities: { repositoryIdentity: true },
+          capabilities: { repositoryIdentity: true, codeWarpFiles: true },
         },
       });
     }),

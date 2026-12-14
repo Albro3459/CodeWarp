@@ -76,6 +76,8 @@
         // The generated operations export every selection's class.
         "**/*.graphql.ts": ["exports", "types", "namespaceMembers"],
         "src/cli/install.ts": ["exports"],
+        // CodeWarp refuses `connect --for` and keeps upstream's host request code
+        "src/cli/connectRequest.ts": ["exports"],
       },
       // Keep the transitive Effect runtime pinned for standalone npm installs.
       // The Vite+ web build prerequisite.

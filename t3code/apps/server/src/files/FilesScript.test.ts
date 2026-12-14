@@ -367,13 +367,14 @@ describe.each(
       );
       const names = (folder: FilesScript.ListedFolder) =>
         folder._tag === "listed"
-          ? folder.entries.map((entry) => `${entry.isDir ? "d" : "f"} ${entry.name}`).toSorted()
+          ? folder.entries
+              .map((entry) => `${entry.isLink ? "l" : entry.isDir ? "d" : "f"} ${entry.name}`)
+              .toSorted()
           : folder.code;
       expect(listed.map(names)).toEqual([
         [
           "d .git",
           "d Notes",
-          "d linked",
           "d locked",
           "d node_modules",
           "d sub",
@@ -382,6 +383,7 @@ describe.each(
           "f a:note.txt",
           'f it\'s "note".txt',
           "f pipe",
+          "l linked",
         ],
         "missing",
         // Root reads anything, as a remote's root user would

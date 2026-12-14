@@ -168,6 +168,15 @@ it.layer(layerTest, { excludeTestServices: true })("Files", (it) => {
           version: current.version,
         });
         expect(yield* fileSystem.readFileString(file)).toBe("changed elsewhere");
+        // A caller that can save but not read gets the version alone
+        expect(
+          yield* files
+            .write({ ref: local(file), contents: "two", expectedVersion: first.version }, [
+              AuthFilesystemWriteScope,
+              AuthTerminalOperateScope,
+            ])
+            .pipe(Effect.flip),
+        ).toMatchObject({ reason: "conflict", current: null, version: current.version });
 
         // Saves chain on the version each one returns
         const second = yield* files.write(
@@ -299,7 +308,7 @@ it.layer(layerTest, { excludeTestServices: true })("Files", (it) => {
             path: workspace,
             entries: expect.arrayContaining([
               { name: "src", kind: "directory" },
-              { name: "shared", kind: "directory" },
+              { name: "shared", kind: "directory", symlink: true },
             ]),
             truncated: false,
             writable: true,
@@ -323,7 +332,7 @@ it.layer(layerTest, { excludeTestServices: true })("Files", (it) => {
         });
         expect(root?._tag === "listed" && root.entries).toEqual(
           expect.arrayContaining([
-            { name: "tmp", kind: "directory" },
+            expect.objectContaining({ name: "tmp", kind: "directory" }),
             { name: "usr", kind: "directory" },
           ]),
         );
@@ -514,11 +523,10 @@ it.layer(layerTest, { excludeTestServices: true })("Files", (it) => {
     );
 
     it.effect(
-      "answers from a live index, and from the script when a subfolder's hits fall past its cap",
+      "answers from the thread's project index even when cold, and from the script when a subfolder's hits fall past its cap",
       () =>
         Effect.gen(function* () {
           const files = yield* Files.Files;
-          const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
           const path = yield* Path.Path;
           const workspace = yield* makeFolder(WORKSPACE_PREFIX);
           yield* write(path.join(workspace, ".gitignore"), "ignored-note.txt\n");
@@ -528,7 +536,6 @@ it.layer(layerTest, { excludeTestServices: true })("Files", (it) => {
           }
           yield* write(path.join(workspace, "deep/sub/note-a.md"), "note");
           yield* write(path.join(workspace, "deep/sub/note-b.md"), "note");
-          yield* workspaceEntries.search({ cwd: workspace, query: "note", limit: 1 });
 
           // Only the index leaves out what Git ignores
           const names = yield* files.searchNames({
@@ -536,14 +543,30 @@ it.layer(layerTest, { excludeTestServices: true })("Files", (it) => {
             root: workspace,
             query: "ignored-note",
             limit: 10,
+            workspaceRoot: workspace,
           });
           expect(names.matches).toEqual([]);
+          const contents = yield* files.searchContents({
+            host: "local",
+            root: workspace,
+            query: "note",
+            limit: 500,
+            caseSensitive: false,
+            wholeWord: false,
+            useRegex: false,
+            workspaceRoot: workspace,
+          });
+          expect(contents.matches).toHaveLength(252);
+          expect(contents.matches.map((match) => path.basename(match.path))).not.toContain(
+            "ignored-note.txt",
+          );
 
           const sub = yield* files.searchNames({
             host: "local",
             root: path.join(workspace, "deep/sub"),
             query: "note",
             limit: 10,
+            workspaceRoot: workspace,
           });
           expect(sub.matches.map((match) => path.basename(match.path)).toSorted()).toEqual([
             "note-a.md",

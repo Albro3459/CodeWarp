@@ -266,6 +266,15 @@ function createFrame() {
     visibility: "hidden",
     pointerEvents: "none",
   });
+  // A proxy can pass the probe with its own fallback page, or block the frame, and a reload inside
+  // the frame can hit an error page, so only Warp's host page counts
+  frame.onload = () => {
+    if (frame.contentDocument?.getElementById("warp-t3-config")) return;
+    if (document.activeElement === frame) moveFocusOut();
+    frame.remove();
+    state.frame = null;
+    setStatus("failed");
+  };
   state.frame = frame;
   state.threadPosted = false;
   state.hidden = true;
@@ -289,10 +298,11 @@ export function ensureWarpFrame() {
         createFrame();
         setStatus("ready");
       } else {
+        // The server answers 503 without a bundle. A 404 comes from something in front of it
         setStatus(
           status === 401 || status === 403
             ? "not-allowed"
-            : status === 404 || status === 503
+            : status === 503
               ? "not-configured"
               : "failed",
         );

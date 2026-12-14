@@ -4,6 +4,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import {
+  AuthFilesystemReadScope,
   AuthFilesystemWriteScope,
   AuthSettingsWriteScope,
   AuthTerminalOperateScope,
@@ -54,7 +55,7 @@ const STAT_CONCURRENCY = 16;
 /** fff's caps, asked for in full when the root is below the indexed workspace and gets filtered */
 const INDEX_NAMES_MAX = 200;
 const INDEX_CONTENTS_MAX = 500;
-// The same caps as this machine's reads and listings
+// The same cap as this machine's reads
 const TEXT_MAX_BYTES = 1024 * 1024;
 const FOLDER_ENTRIES_MAX = 5000;
 const SSH_LIST_TIMEOUT = Duration.seconds(10);
@@ -349,6 +350,7 @@ const make = Effect.gen(function* () {
 
   const listFolder = Effect.fnUntraced(function* (
     folderPath: string,
+    limit: number,
     scopes: ReadonlyArray<AuthEnvironmentScope>,
   ) {
     const failed = (reason: FilesErrorReason) => ({
@@ -357,7 +359,7 @@ const make = Effect.gen(function* () {
       reason,
     });
     if (yield* isServerInternalPath(folderPath)) return failed("denied");
-    const listed = yield* workspaceEntries.listFolder(folderPath).pipe(Effect.result);
+    const listed = yield* workspaceEntries.listFolder(folderPath, limit).pipe(Effect.result);
     if (listed._tag === "Failure") return failed(errnoReason(listed.failure.cause));
     const { realPath, truncated } = listed.success;
     // Only the server's state folders hold its databases and secrets
@@ -380,6 +382,7 @@ const make = Effect.gen(function* () {
   });
 
   const list: Files["Service"]["list"] = Effect.fn("Files.list")(function* (input, scopes) {
+    const limit = input.limit ?? FOLDER_ENTRIES_MAX;
     if (input.host !== "local") {
       const sendable = input.paths.filter(isSendable);
       const listed =
@@ -388,7 +391,7 @@ const make = Effect.gen(function* () {
           : yield* sshHosts
               .run(
                 input.host,
-                () => FilesScript.listRequest(sendable, FOLDER_ENTRIES_MAX),
+                () => FilesScript.listRequest(sendable, limit),
                 SSH_LIST_TIMEOUT,
                 (output) => FilesScript.parseList(output, sendable.length),
               )
@@ -403,6 +406,7 @@ const make = Effect.gen(function* () {
               entries: folder.entries.map((entry) => ({
                 name: entry.name,
                 kind: entry.isDir ? ("directory" as const) : ("file" as const),
+                ...(entry.isLink ? { symlink: true } : {}),
               })),
               truncated: folder.truncated,
               writable: canWriteSsh(scopes),
@@ -413,7 +417,7 @@ const make = Effect.gen(function* () {
     }
     const folders = yield* Effect.forEach(
       input.paths,
-      (folderPath) => listFolder(folderPath, scopes),
+      (folderPath) => listFolder(folderPath, limit, scopes),
       {
         concurrency: LIST_CONCURRENCY,
       },
@@ -494,6 +498,8 @@ const make = Effect.gen(function* () {
 
   const write: Files["Service"]["write"] = Effect.fn("Files.write")(function* (input, scopes) {
     const { host, path: filePath } = input.ref;
+    // A conflict shows the current text only to a caller that could read it
+    const canRead = scopes.includes(AuthFilesystemReadScope);
     if (host !== "local") {
       const missing = sshWriteScopes.find((scope) => !scopes.includes(scope));
       if (missing !== undefined) return yield* rpcAuthorizationError(missing);
@@ -522,7 +528,7 @@ const make = Effect.gen(function* () {
       return yield* new FilesError({
         reason: "conflict",
         path: filePath,
-        current: answer.bytes === null ? null : decodeText(answer.bytes, false),
+        current: answer.bytes === null || !canRead ? null : decodeText(answer.bytes, false),
         version: answer.version,
       });
     }
@@ -538,7 +544,7 @@ const make = Effect.gen(function* () {
       new FilesError({
         reason: "conflict",
         path: filePath,
-        current: file.truncated ? null : file.contents,
+        current: file.truncated || !canRead ? null : file.contents,
         version: file.version,
       });
     if (current.version !== input.expectedVersion) return yield* conflict(current);
@@ -610,7 +616,9 @@ const make = Effect.gen(function* () {
     function* (input) {
       yield* checkSearchRoot(input.host, input.root);
       const indexedRoot =
-        input.host === "local" ? yield* workspaceEntries.indexedRootFor(input.root, "paths") : null;
+        input.host === "local"
+          ? yield* workspaceEntries.indexedRootFor(input.root, "paths", input.workspaceRoot)
+          : null;
       if (indexedRoot !== null) {
         const result = yield* workspaceEntries
           .search({
@@ -669,7 +677,7 @@ const make = Effect.gen(function* () {
       yield* checkSearchRoot(input.host, input.root);
       const indexedRoot =
         input.host === "local"
-          ? yield* workspaceEntries.indexedRootFor(input.root, "content")
+          ? yield* workspaceEntries.indexedRootFor(input.root, "content", input.workspaceRoot)
           : null;
       if (indexedRoot !== null) {
         const result = yield* workspaceEntries

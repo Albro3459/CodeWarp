@@ -8,6 +8,8 @@ const FILES_BATCH_LIMIT = 64;
 const FILES_SEARCH_NAMES_MAX_LIMIT = 200;
 const FILES_SEARCH_CONTENTS_MAX_LIMIT = 500;
 const FILES_SEARCH_QUERY_MAX_LENGTH = 256;
+/** The most entries files.list returns from one folder */
+export const FILES_LIST_MAX_LIMIT = 50_000;
 
 /** This machine, or a live Warp SSH session by its `ssh-` id */
 export const FileHostId = Schema.Union([
@@ -55,7 +57,7 @@ export type FilesErrorReason = typeof FilesErrorReason.Type;
 export class FilesError extends Schema.TaggedError<FilesError>()("FilesError", {
   reason: FilesErrorReason,
   path: Schema.optional(Schema.String),
-  /** A conflict's current text, null when it's past the text cap */
+  /** A conflict's current text, null past the text cap or when the caller can't read the file */
   current: Schema.optional(Schema.NullOr(Schema.String)),
   /** A conflict's current version */
   version: Schema.optional(Schema.String),
@@ -109,6 +111,8 @@ const FilePaths = Schema.Array(FilePath).check(
 export const FilesListInput = Schema.Struct({
   host: FileHostId,
   paths: FilePaths,
+  /** Entries listed from each folder before it reports `truncated`, 5,000 by default */
+  limit: Schema.optional(PositiveInt.check(Schema.isLessThanOrEqualTo(FILES_LIST_MAX_LIMIT))),
 });
 export type FilesListInput = typeof FilesListInput.Type;
 
@@ -117,6 +121,8 @@ export const FileEntry = Schema.Struct({
   kind: ProjectEntryKind,
   /** Git ignores it, on `local` only */
   ignored: Schema.optional(Schema.Boolean),
+  /** A link to a folder, which expand all leaves closed since links can loop */
+  symlink: Schema.optional(Schema.Boolean),
 });
 export type FileEntry = typeof FileEntry.Type;
 
@@ -186,6 +192,8 @@ export const FilesSearchNamesInput = Schema.Struct({
   root: FilePath,
   query: TrimmedNonEmptyString.check(Schema.isMaxLength(FILES_SEARCH_QUERY_MAX_LENGTH)),
   limit: PositiveInt.check(Schema.isLessThanOrEqualTo(FILES_SEARCH_NAMES_MAX_LIMIT)),
+  /** The thread's folder on `local`, indexed for a search inside it as project search does */
+  workspaceRoot: Schema.optional(FilePath),
 });
 export type FilesSearchNamesInput = typeof FilesSearchNamesInput.Type;
 
@@ -213,6 +221,8 @@ export const FilesSearchContentsInput = Schema.Struct({
   caseSensitive: Schema.Boolean,
   wholeWord: Schema.Boolean,
   useRegex: Schema.Boolean,
+  /** The thread's folder on `local`, indexed for a search inside it as project search does */
+  workspaceRoot: Schema.optional(FilePath),
 });
 export type FilesSearchContentsInput = typeof FilesSearchContentsInput.Type;
 
