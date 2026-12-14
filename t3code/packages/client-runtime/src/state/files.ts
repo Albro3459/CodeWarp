@@ -31,12 +31,16 @@ export type OptimisticFile = {
 export const fileRefKey = (environmentId: EnvironmentId, ref: FileRef) =>
   JSON.stringify([environmentId, ref.host, ref.path]);
 
+const FILE_CACHE_IDLE_TTL_MS = 5 * 60_000;
+
 export function createFilesEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | SecureRandom.SecureRandom | R, E>,
 ) {
   const writeScheduler = createAtomCommandScheduler();
   const optimisticFileFamily = Atom.family((key: string) =>
     Atom.make<OptimisticFile | null>(null).pipe(
+      // A saved overlay outlives a closed preview as long as the stale read it covers.
+      Atom.setIdleTTL(FILE_CACHE_IDLE_TTL_MS),
       Atom.withLabel(`environment-data:files:optimistic-file:${key}`),
     ),
   );
@@ -44,7 +48,7 @@ export function createFilesEnvironmentAtoms<R, E>(
     label: "environment-data:files:read",
     tag: WS_METHODS.filesRead,
     staleTimeMs: 30_000,
-    idleTtlMs: 5 * 60_000,
+    idleTtlMs: FILE_CACHE_IDLE_TTL_MS,
     onAnswer: (target, _value, registry): Effect.Effect<void> =>
       Effect.sync(() => {
         const atom = optimisticFileFamily(fileRefKey(target.environmentId, target.input.ref));

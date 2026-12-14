@@ -90,6 +90,9 @@ describe("file data overlay", () => {
     expect(getUnsavedFileContents(environmentId, ref)).toBeNull();
     reopened.dispose();
     drainRegistryTasks();
+    // The saved overlay stays as long as the read it covers
+    expect(appAtomRegistry.getNodes().has(optimisticFile)).toBe(true);
+    await vi.runAllTimersAsync();
     expect(appAtomRegistry.getNodes().has(optimisticFile)).toBe(false);
   });
 
@@ -148,6 +151,9 @@ describe("file data overlay", () => {
     expect(confirmFileQueryData(environmentId, ref, '{"nodeVersion":"220"}')).toBe(false);
     expect(getFileData(environmentId, ref)?.contents).toBe('{"nodeVersion":"22"}');
     expect(confirmFileQueryData(environmentId, ref, '{"nodeVersion":"22"}')).toBe(true);
+    drainRegistryTasks();
+    // With no preview open, the saved overlay stays after its unsaved mount is released.
+    expect(appAtomRegistry.get(optimisticFile)?.data.contents).toBe('{"nodeVersion":"22"}');
   });
 
   it("keeps unsaved text on the version each save reports", () => {

@@ -132,8 +132,9 @@ export function confirmFileQueryData(
   if (optimistic?.data.contents !== contents) return false;
   const queryAtom = fileQueryAtom(environmentId, ref);
   appAtomRegistry.set(atom, { ...optimistic, saved: true, confirmingQuery: queryAtom });
-  releaseUnsavedFile(atom);
+  // Refresh first: it restarts the idle read's TTL, so the read never outlives this overlay.
   appAtomRegistry.refresh(queryAtom);
+  releaseUnsavedFile(atom);
   return true;
 }
 
