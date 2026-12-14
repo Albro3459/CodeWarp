@@ -1719,9 +1719,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             : current.surfaces;
           // Without a folder, paths saved relative to one can't open
           const surfaces =
-            root === null
-              ? rebased.filter((surface) => !isRelativeFileSurface(surface))
-              : rebased;
+            root === null ? rebased.filter((surface) => !isRelativeFileSurface(surface)) : rebased;
           const fileRoot = surfaces.some(
             (surface) => surface.kind === "file" && surface.ref?.host === "local",
           )
@@ -1729,9 +1727,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             : undefined;
           if (surfaces === current.surfaces && fileRoot === current.fileRoot) return current;
           const { fileRoot: _previous, ...rest } = current;
-          const active = current.surfaces.find(
-            (surface) => surface.id === current.activeSurfaceId,
-          );
+          const active = current.surfaces.find((surface) => surface.id === current.activeSurfaceId);
           const movedActiveId =
             active && moves && !keep?.has(active.id)
               ? rebaseFileSurface(active, from, root).id
