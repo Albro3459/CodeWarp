@@ -518,6 +518,12 @@ it("gives each Windows notification for a thread its own tag and closes the prev
 
 it("follows this tab's project filter without replaying suppressed alerts", async () => {
   await using app = setup();
+  using _bridge = stubGlobal("desktopBridge", {
+    getClientPlatform: () => "darwin",
+    setNotificationBadge: async ({ count }: { count: number }) => state.badge(count),
+    onNotificationBadgeClear: () => () => {},
+    revealWindow: async () => {},
+  });
   app.start();
   const completed = (turnId: string, completedAt: string) =>
     shell({ latestTurn: { turnId, state: "completed", completedAt } });

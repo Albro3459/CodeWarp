@@ -823,7 +823,7 @@ describe("EnvironmentRegistry", () => {
                 platform: { os: "linux", arch: "x64" },
                 serverVersion: "1.0.0",
                 orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
-                capabilities: { repositoryIdentity: true },
+                capabilities: { repositoryIdentity: true, codeWarpFiles: true },
               },
             };
             const environments = new Map<

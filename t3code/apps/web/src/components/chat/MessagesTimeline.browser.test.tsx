@@ -105,6 +105,24 @@ vi.mock(import("~/state/query"), async (original) => ({
   })) as never,
 }));
 
+// CodeWarp shows feedback cards only from a server that offers agent feedback
+const agentFeedback = vi.hoisted(() => ({ supported: false }));
+vi.mock(import("~/state/entities"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    useServerConfigs: (() => {
+      const configs = actual.useServerConfigs();
+      if (!agentFeedback.supported) return configs;
+      const withFeedback = new Map<unknown, unknown>(configs);
+      withFeedback.set("environment-local", {
+        environment: { capabilities: { agentFeedback: true } },
+      });
+      return withFeedback;
+    }) as unknown as typeof actual.useServerConfigs,
+  };
+});
+
 const stubbedAsset = vi.hoisted(() => ({ url: "", failed: false }));
 vi.mock(import("~/assets/assetUrls"), async (original) => {
   const actual = await original();
@@ -740,6 +758,10 @@ describe("MessagesTimeline work rows", () => {
 
   it("toggles an answered feedback report from the keyboard", async () => {
     setup();
+    agentFeedback.supported = true;
+    onTestFinished(() => {
+      agentFeedback.supported = false;
+    });
     using consoleError = vi.spyOn(console, "error");
     await using screen = await renderTimeline(
       deriveTimelineEntriesFromVisibleTurnItems({

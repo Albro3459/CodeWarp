@@ -515,7 +515,7 @@ describe("RelayEnvironmentDiscovery", () => {
             platform: { os: "linux", arch: "x64" },
             serverVersion: version,
             orchestrationProtocolVersion: protocol,
-            capabilities: { repositoryIdentity: true },
+            capabilities: { repositoryIdentity: true, codeWarpFiles: true },
           },
         });
         yield* Effect.gen(function* () {

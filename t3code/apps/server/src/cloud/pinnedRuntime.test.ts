@@ -675,23 +675,23 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const { baseDir, versionsDir } = yield* setup(["1.0.0", "1.1.0"]);
+      const { baseDir, versionsDir } = yield* setup(["1.0.0-warp.1", "1.1.0-warp.1"]);
       const root = yield* fs.makeTempDirectoryScoped();
       const alias = path.join(root, "alias");
       yield* Effect.promise(() => NodeFSP.symlink(baseDir, alias, "junction"));
       const shim = path.join(root, "t3.cmd");
-      const target = path.join(alias, "runtime", "versions", "1.0.0", "t3.exe");
-      yield* fs.writeFileString(path.join(versionsDir, "1.0.0", "t3.exe"), "");
+      const target = path.join(alias, "runtime", "versions", "1.0.0-warp.1", "t3.exe");
+      yield* fs.writeFileString(path.join(versionsDir, "1.0.0-warp.1", "t3.exe"), "");
       yield* fs.writeFileString(shim, `@echo off\r\n"${target}" %*`);
       yield* fs.writeFileString(path.join(baseDir, "runtime", "launchers"), `${shim}\r\n`);
       assert.isTrue(yield* fs.exists(target));
 
-      yield* prunePinnedRuntimes({ baseDir, keep: ["2.0.0"] }).pipe(
+      yield* prunePinnedRuntimes({ baseDir, keep: ["2.0.0-warp.1"] }).pipe(
         Effect.provideService(ProcessRunner.ProcessRunner, lsofRunner("explorer.exe\n")),
         Effect.provideService(HostProcess.Environment, { USERPROFILE: root }),
         Effect.provideService(HostProcess.HomeDirectory, root),
       );
-      assert.isFalse(yield* fs.exists(path.join(versionsDir, "1.1.0")));
+      assert.isFalse(yield* fs.exists(path.join(versionsDir, "1.1.0-warp.1")));
       assert.isTrue(yield* fs.exists(target));
     }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "win32")),
   );

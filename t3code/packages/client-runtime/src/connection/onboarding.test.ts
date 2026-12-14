@@ -726,6 +726,7 @@ describe("pairing directly over T3 Connect", () => {
     orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
     capabilities: {
       repositoryIdentity: true,
+      codeWarpFiles: true,
       accessTokenRenewal: true,
       ...(sessionKeyPairing ? { sessionKeyPairing: true } : {}),
     },
