@@ -541,6 +541,19 @@ test("turning private routing back on in one window isn't undone by another wind
   assert.equal(w2.mirror.FontSize, '"16"');
 });
 
+test("turning private routing off in Warp's settings, then back on in another window, isn't undone by the first window's late mirror", async (t) => {
+  const w1 = await fixture(t);
+  // Turned off on Warp's settings page, which asked first
+  await w1.settings.save({ HostAiPrivateRouting: '"false"' });
+  const w2 = await fixture(t, { dir: path.dirname(w1.settings.file), mirror: w1.mirror });
+  await w2.settings.save({ HostAiPrivateRouting: '"true"', FontSize: '"16"' });
+  // Window 1's watcher runs before window 2's mirror write reaches it
+  await w1.settings.apply(false);
+  assert.equal(w1.page.HostAiPrivateRouting, '"true"');
+  assert.equal(w1.mirror.HostAiPrivateRouting, '"true"');
+  assert.equal(w1.mirror.FontSize, '"16"');
+});
+
 test("a new machine's files start from the synced mirror without its sync choice", async (t) => {
   const f = await fixture(t, { mirror: otherMachine({ FontSize: '"15"', HostSettingsSync: '"false"' }) });
   assert.equal(fontSize(f), 15);
