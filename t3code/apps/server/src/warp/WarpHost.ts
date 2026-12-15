@@ -26,7 +26,7 @@ const requireFromHere = NodeModule.createRequire(import.meta.url);
 
 export class WarpNotConfiguredError extends Schema.TaggedError<WarpNotConfiguredError>()(
   "WarpNotConfiguredError",
-  {},
+  { cause: Schema.optional(Schema.Defect()) },
 ) {
   override get message(): string {
     return "Warp is not configured on this server.";
@@ -247,7 +247,7 @@ export const make = Effect.fn("WarpHost.make")(function* (
     const { bundleDir, panelwarpDir } = yield* paths;
     const html = yield* fileSystem
       .readFileString(path.join(panelwarpDir, "media", "t3-host.html"))
-      .pipe(Effect.mapError(() => new WarpNotConfiguredError()));
+      .pipe(Effect.mapError((cause) => new WarpNotConfiguredError({ cause })));
     // Resolved like T3's own terminals. The PTY host starts shells in the thread's folder, so a
     // relative result would break every tab
     const configuredShell = processEnv.T3CODE_TERMINAL_SHELL?.trim();

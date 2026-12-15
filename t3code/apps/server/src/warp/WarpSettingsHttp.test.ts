@@ -10,7 +10,7 @@ import {
   AuthTerminalOperateScope,
   type AuthEnvironmentScope,
 } from "@t3tools/contracts";
-// @effect-diagnostics-next-line nodeBuiltinImport:off - NodeHttpServer.layer takes a Node server factory
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- NodeHttpServer.layer takes a Node server factory
 import * as NodeHttp from "node:http";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";

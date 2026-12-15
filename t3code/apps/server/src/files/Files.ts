@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - native realpath and access, as the workspace reads use, and POSIX paths for SSH hosts
+// oxlint-disable effecttsgo/node-builtin-import -- native realpath and access, as the workspace reads use, and POSIX paths for SSH hosts
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

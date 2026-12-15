@@ -287,6 +287,29 @@ describe("FileBrowserPanel", () => {
     expect(onOpenFile).not.toHaveBeenCalled();
   });
 
+  it("search keeps typed spaces and casing while filtering", async () => {
+    using _listing = withDirectoryListing([...entries, { path: "my notes.md", kind: "file" }]);
+    await using _screen = await render(
+      <FileBrowserPanel
+        environmentId={EnvironmentId.make("env-files")}
+        root={{ host: "local", path: "/repo-search-spaces" }}
+        workspaceRoot="/repo-search-spaces"
+        selectedPath={null}
+        selectedPathRevealId={0}
+        onOpenFile={() => {}}
+        workspaceMutationId={null}
+      />,
+    );
+    const search = page.getByRole("searchbox", { name: "Search repo-search-spaces files" });
+    await userEvent.type(search, "My notes");
+
+    await expect.element(search).toHaveValue("My notes");
+    await vi.waitFor(() => {
+      expect(findTreeRow("my notes.md")).not.toBeNull();
+      expect(findTreeRow("README.md")).toBeNull();
+    });
+  });
+
   it("keeps an open search accurate when a very large folder listing arrives", async () => {
     const renderPanel = () => (
       <FileBrowserPanel

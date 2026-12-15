@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - remote paths follow POSIX rules whatever this server runs on
+// oxlint-disable effecttsgo/node-builtin-import -- remote paths follow POSIX rules whatever this server runs on
 import * as NodePath from "node:path";
 
 import {

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Source launcher checks use isolated subprocesses.
+// oxlint-disable effecttsgo/node-builtin-import -- Source launcher checks use isolated subprocesses.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

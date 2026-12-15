@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-// @effect-diagnostics-next-line nodeBuiltinImport:off - decides at collection time whether the test runs
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- decides at collection time whether the test runs
 import * as NodeFS from "node:fs";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";

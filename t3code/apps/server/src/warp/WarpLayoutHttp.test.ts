@@ -7,7 +7,7 @@ import {
   AuthTerminalOperateScope,
   type AuthEnvironmentScope,
 } from "@t3tools/contracts";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- local loopback daemon fixture
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- local loopback daemon fixture
 import * as NodeHttp from "node:http";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

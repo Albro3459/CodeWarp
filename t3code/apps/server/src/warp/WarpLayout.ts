@@ -111,7 +111,7 @@ export type RestoredLayout = {
 
 export class WarpLayoutInvalidError extends Schema.TaggedError<WarpLayoutInvalidError>()(
   "WarpLayoutInvalidError",
-  {},
+  { cause: Schema.optional(Schema.Defect()) },
 ) {
   override get message(): string {
     return "The Warp layout or its tab id is invalid.";
@@ -229,7 +229,7 @@ export const make = Effect.gen(function* () {
 
   const put = Effect.fn("WarpLayout.put")(function* (tabId: string, json: string) {
     yield* checkTabId(tabId);
-    yield* decodeJson(json).pipe(Effect.mapError(() => new WarpLayoutInvalidError()));
+    yield* decodeJson(json).pipe(Effect.mapError((cause) => new WarpLayoutInvalidError({ cause })));
     yield* pruneOnce;
     yield* fileSystem.makeDirectory(layoutsDir, { recursive: true });
     if (!(yield* hasFolder)) {
@@ -255,7 +255,7 @@ export const make = Effect.gen(function* () {
     if (json === undefined) return undefined;
     if (Buffer.byteLength(json) > 4 * 1024 * 1024) return yield* new WarpLayoutInvalidError();
     const source = yield* decodeLayout(json).pipe(
-      Effect.mapError(() => new WarpLayoutInvalidError()),
+      Effect.mapError((cause) => new WarpLayoutInvalidError({ cause })),
     );
     const transfers: PaneTransfer[] = [];
     // Each pane's new id and the thread whose group holds it, null outside groups

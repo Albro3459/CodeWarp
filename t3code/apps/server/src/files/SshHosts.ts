@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - remote paths follow POSIX rules whatever this server runs on, and host ids hash synchronously
+// oxlint-disable effecttsgo/node-builtin-import -- remote paths follow POSIX rules whatever this server runs on, and host ids hash synchronously
 import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 
