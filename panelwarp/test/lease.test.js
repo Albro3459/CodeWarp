@@ -145,8 +145,11 @@ test('each list goes on to the previous builds, and a build that refuses /lease 
   // Only pane ids go on
   leased.send(JSON.stringify({ panes: ['aa', 'bb', 'not a pane', 7] }));
   await until(() => received[0].messages.length === 2, 'the second list');
-  assert.deepEqual(received[0], { url: '/lease?token=old', messages: ['{"panes":["aa"]}', '{"panes":["aa","bb"]}'] });
-  assert.deepEqual(stage1Upgrades, ['/lease?token=stage1']);
+  assert.deepEqual(received[0], {
+    url: '/lease?token=old&forwarded=1',
+    messages: ['{"panes":["aa"]}', '{"panes":["aa","bb"]}'],
+  });
+  assert.deepEqual(stage1Upgrades, ['/lease?token=stage1&forwarded=1']);
   stage1Upgrades.length = 0;
 
   // The refusal leaves this build's lease alone
@@ -228,4 +231,22 @@ test('an open lease counts as activity, so the daemon stays up for a page with n
   await once(leased, 'close');
   // Back to when the lease connected
   await until(() => server.stats().lastActivity < asked, 'the lease to stop counting');
+});
+
+test('a lease forwarded to a previous build keeps its detached shells, and leaves it free to exit without any', { timeout: 10000 }, async (t) => {
+  const old = await setup(t);
+  const current = await setup(t, { previousHosts: [{ pid: process.pid, ptyBaseUrl: old.server.ptyBaseUrl }] });
+  await old.detachedShell('aa');
+  const before = old.server.stats().lastActivity;
+  const leased = await current.lease(['aa']);
+  await sleep(DETACH_TIMEOUT_MS * 2);
+  assert.equal(old.server.stats().sessions, 1);
+  assert.equal(old.server.stats().lastActivity, before);
+  assert.ok(current.server.stats().lastActivity > before);
+
+  // The page closed the pane
+  leased.send('{"panes":[]}');
+  await until(() => old.server.stats().sessions === 0, 'the dropped pane to time out');
+  assert.equal(old.server.stats().lastActivity, before);
+  assert.equal(leased.readyState, WebSocket.OPEN);
 });

@@ -17,7 +17,8 @@
 // Lease: a page connects to ws://127.0.0.1:<ptyPort>/lease?[token=T] and sends {"panes": [...]},
 // every pane id in its saved layout, again after every save. A detached shell whose pane an open
 // lease lists has no timeout, so a page keeps the shells of its threads that have no socket. `{}`
-// is a keepalive. Each list is also sent on to the previous builds' PTY hosts
+// is a keepalive. Each list is also sent on to the previous builds' PTY hosts, over a lease with
+// `forwarded=1`. That lease keeps their shells, but a host with none left still exits
 // Control: only T3's server connects to ws://127.0.0.1:<ptyPort>/control?token=T, never a page, and
 // never without the token. It sends {"closeThread": {"thread": key, "page"?: id}} and gets
 // {"closed": [pane, ...]} back once those shells have exited: every shell spawned or adopted with
@@ -853,9 +854,9 @@ async function startServer({
     });
   }
 
-  /** The pane ids each open lease lists */
+  /** The pane ids each open lease lists, and whether a newer build's PTY host forwards it */
   const leases = new Map();
-  const isLeased = (pane) => [...leases.values()].some((panes) => panes.has(pane));
+  const isLeased = (pane) => [...leases.values()].some(({ panes }) => panes.has(pane));
 
   /** A detached shell times out unless an open lease lists its pane */
   function updateExpiry(session) {
@@ -871,9 +872,10 @@ async function startServer({
     }
   }
 
-  leaseWss.on('connection', (ws) => {
-    lastActivity = Date.now();
-    leases.set(ws, new Set());
+  leaseWss.on('connection', (ws, req) => {
+    const forwarded = new URL(req.url, 'http://localhost').searchParams.has('forwarded');
+    if (!forwarded) lastActivity = Date.now();
+    leases.set(ws, { panes: new Set(), forwarded });
     // Shells still in a previous build's PTY host get the list too. Builds from before the lease
     // refuse /lease (their ws server takes only /create), and their shells keep the usual timeout
     let list = null;
@@ -882,6 +884,7 @@ async function startServer({
       .map((host) => {
         const url = new URL(host.ptyBaseUrl);
         url.pathname = '/lease';
+        url.searchParams.set('forwarded', '1');
         const forward = new WebSocket(url);
         forward.on('error', () => {});
         forward.on('open', () => list && forward.send(list));
@@ -898,7 +901,7 @@ async function startServer({
       // `{}`, the page's keepalive
       if (!Array.isArray(panes)) return;
       const listed = new Set(panes.filter((pane) => typeof pane === 'string' && PANE.test(pane)));
-      leases.set(ws, listed);
+      leases.set(ws, { panes: listed, forwarded });
       for (const session of sessions.values()) updateExpiry(session);
       list = JSON.stringify({ panes: [...listed] });
       for (const forward of forwards) if (isOpen(forward)) forward.send(list);
@@ -1083,15 +1086,16 @@ async function startServer({
     /** Without `shell`, for a page that picks its own shell (`shell`, `shell_path`). */
     ptyBaseUrl,
     wasmEtag: () => wasmEtag(bundleDir),
-    /** Running shells, how many pages show one, and when a page last made a request. An open
-     * lease counts as a request now, so a page whose shells all ended doesn't see the daemon exit */
+    /** Running shells, how many pages show one, and when a page last made a request. A page's open
+     * lease counts as a request now, so a page whose shells all ended doesn't see the daemon exit.
+     * A forwarded one doesn't, so a replaced daemon exits once its shells end */
     stats() {
       const all = [...sessions.values()];
       // A passed-through shell counts as one of ours.
       return {
         sessions: all.length + proxies.size,
         attached: all.filter((s) => isOpen(s.ws)).length + proxies.size,
-        lastActivity: leases.size ? Date.now() : lastActivity,
+        lastActivity: [...leases.values()].some(({ forwarded }) => !forwarded) ? Date.now() : lastActivity,
         /** Shell output held for pages, which pausing the reads keeps bounded */
         heldBytes: all.reduce((n, s) => n + backlog(s) + s.pendingBytes, 0) + [...proxies].reduce((n, p) => n + backlog(p), 0),
       };

@@ -193,7 +193,7 @@ Homebrew's rustup is keg-only, so `/opt/homebrew/opt/rustup/bin` and `~/.cargo/b
 
 5. Open a thread, open the right panel and press W
 
-T3 starts panelwarp's PTY daemon on first use, and the daemon outlives dev server restarts. Its shells get the environment it started with. It exits 5 minutes after its last shell, and keeps a closed page's shells for 10 minutes.
+T3 starts panelwarp's PTY daemon on first use, and the daemon outlives dev server restarts. Its shells get the environment it started with. It keeps a closed page's shells for 10 minutes, and exits 5 minutes after its last shell once no page has Warp open. A daemon from before an update doesn't wait for the page.
 
 Test against `~/.t3/dev`, never `~/.t3/userdata`.
 
