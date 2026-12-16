@@ -593,7 +593,10 @@ class SettingsFile {
         // picks it up). Turning routing on is recorded first, so a failed write can't leave off
         // allowed.
         const routingOn = 'HostAiPrivateRouting' in changes ? isPrivateRouting(next) : null;
-        if (routingOn === true) this.setRoutingOffAllowed(false);
+        if (routingOn === true) {
+          this.setRoutingOffAllowed(false);
+          this.routingOffHere = false;
+        }
         // Keybindings first, so a syntax error in settings.toml can't hold them back
         if (changes[KEYBINDINGS_KEY] === null) {
           fs.writeFileSync(this.keybindingsFile, '');
@@ -603,7 +606,11 @@ class SettingsFile {
         if (Object.keys(changes).some((key) => key in SETTINGS_MAP)) {
           fs.writeFileSync(this.file, updateToml(read(this.file), changes));
         }
-        if (routingOn === false) this.setRoutingOffAllowed(true);
+        if (routingOn === false) {
+          this.setRoutingOffAllowed(true);
+          // Off because this window turned it off, as if it had read the file (see sync)
+          this.routingOffHere = true;
+        }
       } catch (error) {
         // E.g. a syntax error from an edit in progress. The file still wins the next time it's read.
         vscode.window.showErrorMessage(
