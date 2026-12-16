@@ -1,7 +1,7 @@
-From 6108a3c908230b6acdb64808594388fa4c2b5294 Mon Sep 17 00:00:00 2001
+From e880b37569475268dddaea08682d7131af29d386 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Thu, 8 Oct 2026 15:41:03 -0700
-Subject: [PATCH 44/73] Clickable file paths on the web via the host
+Subject: [PATCH 44/79] Clickable file paths on the web via the host
 
 The web build has no filesystem, so link detection sends the possible paths under
 the mouse to the host (the VS Code extension), which stats them; Cmd-click and the
@@ -21,7 +21,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  create mode 100644 app/src/util/file_link.rs
 
 diff --git a/app/Cargo.toml b/app/Cargo.toml
-index 5b1f9f0..8c745e3 100644
+index 5b1f9f06..8c745e3c 100644
 --- a/app/Cargo.toml
 +++ b/app/Cargo.toml
 @@ -824,6 +824,9 @@ mcp_debugging_ids = []
@@ -35,7 +35,7 @@ index 5b1f9f0..8c745e3 100644
  resize_fix = []
  pluggable_notifications = []
 diff --git a/app/build.rs b/app/build.rs
-index 44ac547..4ddd893 100644
+index 44ac547f..4ddd893c 100644
 --- a/app/build.rs
 +++ b/app/build.rs
 @@ -238,6 +238,10 @@ fn add_features(target_family: &str, target_os: &str) {
@@ -50,7 +50,7 @@ index 44ac547..4ddd893 100644
          println!("cargo:rustc-cfg=feature=\"agent_mode_debug\"");
      }
 diff --git a/app/src/platform/wasm.rs b/app/src/platform/wasm.rs
-index 2375aed..d8371ac 100644
+index 2375aed2..d8371acf 100644
 --- a/app/src/platform/wasm.rs
 +++ b/app/src/platform/wasm.rs
 @@ -74,6 +74,15 @@ mod ffi {
@@ -126,7 +126,7 @@ index 2375aed..d8371ac 100644
  /// build keeps settings in localStorage rather than a file. Returns false if the host doesn't
  /// provide `window.warpPanelOpenSettingsFile`.
 diff --git a/app/src/terminal/view.rs b/app/src/terminal/view.rs
-index e99f7cb..feeb6f2 100644
+index e99f7cbc..feeb6f21 100644
 --- a/app/src/terminal/view.rs
 +++ b/app/src/terminal/view.rs
 @@ -2700,6 +2700,9 @@ pub struct TerminalView {
@@ -207,7 +207,7 @@ index e99f7cb..feeb6f2 100644
              OpenFileInWarp(path) => {
                  self.open_file_in_warp(path.clone(), ctx);
 diff --git a/app/src/terminal/view/link_detection.rs b/app/src/terminal/view/link_detection.rs
-index 1efac8e..0b65c7d 100644
+index 1efac8e7..0b65c7d6 100644
 --- a/app/src/terminal/view/link_detection.rs
 +++ b/app/src/terminal/view/link_detection.rs
 @@ -11,12 +11,10 @@ use crate::terminal::model::index::Point;
@@ -827,7 +827,7 @@ index 1efac8e..0b65c7d 100644
  #[path = "link_detection_tests.rs"]
  mod tests;
 diff --git a/app/src/util/file.rs b/app/src/util/file.rs
-index 5218cb5..4f4417e 100644
+index 5218cb5f..4f4417e8 100644
 --- a/app/src/util/file.rs
 +++ b/app/src/util/file.rs
 @@ -4,12 +4,11 @@ use std::{fs, io};
@@ -874,7 +874,7 @@ index 5218cb5..4f4417e 100644
  /// as well.
 diff --git a/app/src/util/file_link.rs b/app/src/util/file_link.rs
 new file mode 100644
-index 0000000..81fcd69
+index 00000000..81fcd69d
 --- /dev/null
 +++ b/app/src/util/file_link.rs
 @@ -0,0 +1,28 @@
@@ -907,7 +907,7 @@ index 0000000..81fcd69
 +    }
 +}
 diff --git a/app/src/util/mod.rs b/app/src/util/mod.rs
-index 2ed14db..da28977 100644
+index 2ed14db4..da289771 100644
 --- a/app/src/util/mod.rs
 +++ b/app/src/util/mod.rs
 @@ -4,6 +4,8 @@ pub mod color;

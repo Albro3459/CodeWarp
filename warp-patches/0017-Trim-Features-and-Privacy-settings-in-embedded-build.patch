@@ -1,7 +1,7 @@
-From 0c627c0e9d0fa2e13ad320afd0d8ff4c3f764a4c Mon Sep 17 00:00:00 2001
+From 0fceb5d67b6cebc42973c21c381e26b322a2350b Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Wed, 7 Oct 2026 16:16:55 -0700
-Subject: [PATCH 17/73] Trim Features and Privacy settings in embedded builds
+Subject: [PATCH 17/79] Trim Features and Privacy settings in embedded builds
 
 Telemetry and crash reports are forced off. The Privacy page keeps only
 secret redaction. Features drops the agent bar, default mode, changelog,
@@ -15,7 +15,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  3 files changed, 50 insertions(+), 21 deletions(-)
 
 diff --git a/app/src/settings/privacy.rs b/app/src/settings/privacy.rs
-index c11710c..e8a3fa6 100644
+index c11710c0..e8a3fa69 100644
 --- a/app/src/settings/privacy.rs
 +++ b/app/src/settings/privacy.rs
 @@ -139,6 +139,9 @@ maybe_define_setting!(HasInitializedDefaultSecretRegexes, group: PrivacySettings
@@ -98,7 +98,7 @@ index c11710c..e8a3fa6 100644
          if new_value != old_value {
              self.is_telemetry_enabled = new_value;
 diff --git a/app/src/settings_view/features_page.rs b/app/src/settings_view/features_page.rs
-index f3e3483..27de398 100644
+index f3e34831..27de398f 100644
 --- a/app/src/settings_view/features_page.rs
 +++ b/app/src/settings_view/features_page.rs
 @@ -2774,8 +2774,13 @@ impl FeaturesPageView {
@@ -195,7 +195,7 @@ index f3e3483..27de398 100644
              let show_agent_notifications = *ai_settings.show_agent_notifications;
              column.add_child(render_body_item::<FeaturesPageAction>(
 diff --git a/app/src/settings_view/privacy_page.rs b/app/src/settings_view/privacy_page.rs
-index c6f001e..f602fa6 100644
+index c6f001ed..f602fa6f 100644
 --- a/app/src/settings_view/privacy_page.rs
 +++ b/app/src/settings_view/privacy_page.rs
 @@ -219,6 +219,14 @@ impl PrivacyPageView {

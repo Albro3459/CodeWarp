@@ -1,7 +1,7 @@
-From 273ee9ed49372771431e727b7a4bdbefdff7a866 Mon Sep 17 00:00:00 2001
+From 0e885738b090f7216f274b244b115536fb4b89fa Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Sun, 11 Oct 2026 09:58:27 -0700
-Subject: [PATCH 51/73] Agent notifications and unread dots for CLI agents in
+Subject: [PATCH 51/79] Agent notifications and unread dots for CLI agents in
  embedded builds
 
 The remote PTY's init line now sets what desktop's PTY environment does for CLI agent
@@ -37,7 +37,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  21 files changed, 463 insertions(+), 202 deletions(-)
 
 diff --git a/app/src/platform/wasm.rs b/app/src/platform/wasm.rs
-index 1fdd574..503c8a8 100644
+index 1fdd574b..503c8a88 100644
 --- a/app/src/platform/wasm.rs
 +++ b/app/src/platform/wasm.rs
 @@ -88,7 +88,8 @@ mod ffi {
@@ -62,7 +62,7 @@ index 1fdd574..503c8a8 100644
      use crate::tab::SelectedTabColor;
      use crate::terminal::model::block::SerializedBlock;
 diff --git a/app/src/search/command_palette/view.rs b/app/src/search/command_palette/view.rs
-index 78b29e4..ac3602a 100644
+index 78b29e4a..ac3602aa 100644
 --- a/app/src/search/command_palette/view.rs
 +++ b/app/src/search/command_palette/view.rs
 @@ -189,26 +189,26 @@ impl warpui::View for View {
@@ -135,7 +135,7 @@ index 78b29e4..ac3602a 100644
  
      fn on_focus(&mut self, focus_ctx: &FocusContext, ctx: &mut ViewContext<Self>) {
 diff --git a/app/src/server/server_api/ai.rs b/app/src/server/server_api/ai.rs
-index b2e5274..425c7c1 100644
+index b2e52744..425c7c18 100644
 --- a/app/src/server/server_api/ai.rs
 +++ b/app/src/server/server_api/ai.rs
 @@ -2372,8 +2372,12 @@ impl AIClient for ServerApi {
@@ -154,7 +154,7 @@ index b2e5274..425c7c1 100644
          #[allow(unreachable_code)]
          let default_err = GenerateCommandsFromNaturalLanguageError::Other;
 diff --git a/app/src/settings/mod.rs b/app/src/settings/mod.rs
-index 7247503..ed360ba 100644
+index 72475038..ed360ba6 100644
 --- a/app/src/settings/mod.rs
 +++ b/app/src/settings/mod.rs
 @@ -12,8 +12,8 @@ mod debug;
@@ -178,7 +178,7 @@ index 7247503..ed360ba 100644
  pub use init::*;
  pub use input::*;
 diff --git a/app/src/settings/privacy.rs b/app/src/settings/privacy.rs
-index e8a3fa6..59f9377 100644
+index e8a3fa69..59f9377d 100644
 --- a/app/src/settings/privacy.rs
 +++ b/app/src/settings/privacy.rs
 @@ -253,8 +253,7 @@ impl PrivacySettings {
@@ -192,7 +192,7 @@ index e8a3fa6..59f9377 100644
              !EMBEDDED && *warp_drive_privacy.is_crash_reporting_enabled.value();
          let is_cloud_conversation_storage_enabled = *warp_drive_privacy
 diff --git a/app/src/settings_view/cli_agents_page.rs b/app/src/settings_view/cli_agents_page.rs
-index 82a3dba..e880746 100644
+index 82a3dba5..e8807460 100644
 --- a/app/src/settings_view/cli_agents_page.rs
 +++ b/app/src/settings_view/cli_agents_page.rs
 @@ -137,7 +137,9 @@ impl<H: CliAgentsHost> CliAgentsState<H> {
@@ -358,7 +358,7 @@ index 82a3dba..e880746 100644
      }
  }
 diff --git a/app/src/settings_view/mod.rs b/app/src/settings_view/mod.rs
-index 1252617..fe466c5 100644
+index 12526170..fe466c5c 100644
 --- a/app/src/settings_view/mod.rs
 +++ b/app/src/settings_view/mod.rs
 @@ -1506,13 +1506,12 @@ impl SettingsView {
@@ -382,7 +382,7 @@ index 1252617..fe466c5 100644
          // Auto-expand the umbrella if the initial page is one of its subpages.
          for item in &mut nav_items {
 diff --git a/app/src/settings_view/settings_page.rs b/app/src/settings_view/settings_page.rs
-index 69e492a..50cca79 100644
+index 69e492a8..50cca799 100644
 --- a/app/src/settings_view/settings_page.rs
 +++ b/app/src/settings_view/settings_page.rs
 @@ -72,7 +72,11 @@ const ALTERNATING_LIST_ITEM_PADDING: f32 = 8.0;
@@ -399,7 +399,7 @@ index 69e492a..50cca79 100644
  const INFO_TOOLTIP_MAX_WIDTH: f32 = 320.;
  
 diff --git a/app/src/settings_view/warp_agent_page.rs b/app/src/settings_view/warp_agent_page.rs
-index 3e5eae6..7cff383 100644
+index 3e5eae6d..7cff3834 100644
 --- a/app/src/settings_view/warp_agent_page.rs
 +++ b/app/src/settings_view/warp_agent_page.rs
 @@ -35,9 +35,10 @@ use warp_errors::report_if_error;
@@ -768,7 +768,7 @@ index 3e5eae6..7cff383 100644
          host_setting_row(render_dropdown_item(
              appearance,
 diff --git a/app/src/terminal/cli_agent_sessions/mod.rs b/app/src/terminal/cli_agent_sessions/mod.rs
-index f743355..df6e328 100644
+index f7433552..df6e3287 100644
 --- a/app/src/terminal/cli_agent_sessions/mod.rs
 +++ b/app/src/terminal/cli_agent_sessions/mod.rs
 @@ -424,6 +424,11 @@ impl CLIAgentSessionsModel {
@@ -784,7 +784,7 @@ index f743355..df6e328 100644
      pub fn is_input_open(&self, terminal_view_id: EntityId) -> bool {
          self.sessions
 diff --git a/app/src/terminal/input.rs b/app/src/terminal/input.rs
-index 09b73ab..f95bbf1 100644
+index 09b73aba..f95bbf15 100644
 --- a/app/src/terminal/input.rs
 +++ b/app/src/terminal/input.rs
 @@ -7506,7 +7506,8 @@ impl Input {
@@ -806,7 +806,7 @@ index 09b73ab..f95bbf1 100644
              .spawn_abortable(
                  async move {
 diff --git a/app/src/terminal/remote_tty/event_loop.rs b/app/src/terminal/remote_tty/event_loop.rs
-index 2ec4c61..bfab760 100644
+index 2ec4c61d..bfab760d 100644
 --- a/app/src/terminal/remote_tty/event_loop.rs
 +++ b/app/src/terminal/remote_tty/event_loop.rs
 @@ -10,21 +10,26 @@ use futures_util::SinkExt;
@@ -943,7 +943,7 @@ index 2ec4c61..bfab760 100644
                  ShellType::Fish => format!(" set -gx {name} {value};"),
                  _ => format!(r#" export {name}="{value}";"#),
 diff --git a/app/src/terminal/remote_tty/event_loop_tests.rs b/app/src/terminal/remote_tty/event_loop_tests.rs
-index decd336..1d4f442 100644
+index decd336b..1d4f442a 100644
 --- a/app/src/terminal/remote_tty/event_loop_tests.rs
 +++ b/app/src/terminal/remote_tty/event_loop_tests.rs
 @@ -16,7 +16,10 @@ fn shell_type_from_endpoint_reads_the_shell_parameter() {
@@ -959,7 +959,7 @@ index decd336..1d4f442 100644
          shell_type_from_endpoint("ws://127.0.0.1:1/create?token=abc&shell=nu"),
          ShellType::Zsh
 diff --git a/app/src/terminal/remote_tty/terminal_manager.rs b/app/src/terminal/remote_tty/terminal_manager.rs
-index d54145e..f8814d6 100644
+index d54145eb..f8814d67 100644
 --- a/app/src/terminal/remote_tty/terminal_manager.rs
 +++ b/app/src/terminal/remote_tty/terminal_manager.rs
 @@ -9,21 +9,21 @@ use pathfinder_geometry::vector::Vector2F;
@@ -1015,7 +1015,7 @@ index d54145e..f8814d6 100644
          // Create the terminal model.
          let model = terminal_manager::create_terminal_model(
 diff --git a/app/src/terminal/view/link_detection.rs b/app/src/terminal/view/link_detection.rs
-index 8c17b76..259bd13 100644
+index 8c17b765..259bd130 100644
 --- a/app/src/terminal/view/link_detection.rs
 +++ b/app/src/terminal/view/link_detection.rs
 @@ -144,10 +144,7 @@ impl GridHighlightedLink {
@@ -1073,7 +1073,7 @@ index 8c17b76..259bd13 100644
              },
          ));
 diff --git a/app/src/util/file.rs b/app/src/util/file.rs
-index 4f4417e..0d8aae7 100644
+index 4f4417e8..0d8aae7e 100644
 --- a/app/src/util/file.rs
 +++ b/app/src/util/file.rs
 @@ -2,9 +2,9 @@ pub mod external_editor;
@@ -1088,7 +1088,7 @@ index 4f4417e..0d8aae7 100644
  pub use self::external_editor::{open_file_path_in_external_editor, open_file_path_with_editor};
  pub use super::file_link::FileLink;
 diff --git a/app/src/voltron.rs b/app/src/voltron.rs
-index 7e5fed1..575dd3d 100644
+index 7e5fed1d..575dd3d4 100644
 --- a/app/src/voltron.rs
 +++ b/app/src/voltron.rs
 @@ -548,7 +548,11 @@ impl View for Voltron {
@@ -1105,7 +1105,7 @@ index 7e5fed1..575dd3d 100644
          .with_corner_radius(CornerRadius::with_all(Radius::Pixels(8.)))
          .with_border(Border::all(1.0).with_border_fill(theme.outline()));
 diff --git a/app/src/workspace/view.rs b/app/src/workspace/view.rs
-index bb3285e..7971282 100644
+index bb3285ee..79712828 100644
 --- a/app/src/workspace/view.rs
 +++ b/app/src/workspace/view.rs
 @@ -6796,6 +6796,14 @@ impl Workspace {
@@ -1124,7 +1124,7 @@ index bb3285e..7971282 100644
                  self.add_terminal_tab(false, ctx);
                  self.insert_in_input(command.trim(), true, true, false, ctx);
 diff --git a/app/src/workspace/view/agent_conversations.rs b/app/src/workspace/view/agent_conversations.rs
-index 2868946..f0330c9 100644
+index 2868946f..f0330c94 100644
 --- a/app/src/workspace/view/agent_conversations.rs
 +++ b/app/src/workspace/view/agent_conversations.rs
 @@ -2,6 +2,9 @@
@@ -1304,7 +1304,7 @@ index 2868946..f0330c9 100644
                      app,
                  )
 diff --git a/app/src/workspace/view/left_panel.rs b/app/src/workspace/view/left_panel.rs
-index 60d3e03..dc3b3b8 100644
+index 60d3e035..dc3b3b81 100644
 --- a/app/src/workspace/view/left_panel.rs
 +++ b/app/src/workspace/view/left_panel.rs
 @@ -150,6 +150,8 @@ pub enum LeftPanelEvent {
@@ -1327,7 +1327,7 @@ index 60d3e03..dc3b3b8 100644
          );
  
 diff --git a/app/src/workspaces/user_workspaces/mod.rs b/app/src/workspaces/user_workspaces/mod.rs
-index de57f77..d4886be 100644
+index de57f77c..d4886be3 100644
 --- a/app/src/workspaces/user_workspaces/mod.rs
 +++ b/app/src/workspaces/user_workspaces/mod.rs
 @@ -1694,7 +1694,11 @@ impl UserWorkspaces {

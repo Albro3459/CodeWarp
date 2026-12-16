@@ -1,7 +1,7 @@
-From e67ed5dde3dd8deb8e3d2ffcbb437f5bd69ea76d Mon Sep 17 00:00:00 2001
+From 8c60f3075b91a0b0f269d715b799d22a7285d3fc Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Thu, 8 Oct 2026 15:28:06 -0700
-Subject: [PATCH 43/73] Queue Enter while an in-band command holds the shell,
+Subject: [PATCH 43/79] Queue Enter while an in-band command holds the shell,
  in all its phases
 
 The queue only covered an active in-band block. Enter right after typing
@@ -17,7 +17,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 24 insertions(+), 8 deletions(-)
 
 diff --git a/app/src/terminal/input.rs b/app/src/terminal/input.rs
-index 459def1..09b73ab 100644
+index 459def17..09b73aba 100644
 --- a/app/src/terminal/input.rs
 +++ b/app/src/terminal/input.rs
 @@ -7836,13 +7836,13 @@ impl Input {

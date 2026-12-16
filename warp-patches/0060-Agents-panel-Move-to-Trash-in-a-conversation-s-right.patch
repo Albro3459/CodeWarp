@@ -1,7 +1,7 @@
-From 9d22ef8a56311662887ae15ff7a51043c9367bb0 Mon Sep 17 00:00:00 2001
+From 6344c209a249bb773ad8766482ac2a29de725d6d Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Mon, 12 Oct 2026 21:22:20 -0700
-Subject: [PATCH 60/73] Agents panel: Move to Trash in a conversation's
+Subject: [PATCH 60/79] Agents panel: Move to Trash in a conversation's
  right-click menu
 
 The host moves the conversation's session file (and Claude Code's folder of
@@ -16,7 +16,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 54 insertions(+)
 
 diff --git a/app/src/platform/wasm.rs b/app/src/platform/wasm.rs
-index 75115e8..682aa36 100644
+index 75115e8a..682aa36f 100644
 --- a/app/src/platform/wasm.rs
 +++ b/app/src/platform/wasm.rs
 @@ -88,6 +88,9 @@ mod ffi {
@@ -47,7 +47,7 @@ index 75115e8..682aa36 100644
  struct HostGeneratedCommand {
      command: String,
 diff --git a/app/src/workspace/view/agent_conversations.rs b/app/src/workspace/view/agent_conversations.rs
-index df233ed..bf262a5 100644
+index df233ed1..bf262a55 100644
 --- a/app/src/workspace/view/agent_conversations.rs
 +++ b/app/src/workspace/view/agent_conversations.rs
 @@ -127,6 +127,8 @@ pub enum AgentConversationsAction {

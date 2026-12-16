@@ -1,7 +1,7 @@
-From c14b04fcec3e36abc8f0c7bc079756aae581bea6 Mon Sep 17 00:00:00 2001
+From 53ba90cde5813316f313ccc0c15db49d57d528ea Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Wed, 7 Oct 2026 17:41:24 -0700
-Subject: [PATCH 19/73] Turn off features whose settings are hidden in embedded
+Subject: [PATCH 19/79] Turn off features whose settings are hidden in embedded
  builds
 
 Under remote_tty: no Warp AI (is_any_ai_enabled), no autoupdate,
@@ -20,7 +20,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  5 files changed, 37 insertions(+), 4 deletions(-)
 
 diff --git a/app/src/features.rs b/app/src/features.rs
-index b5c3ee1..afcd766 100644
+index b5c3ee11..afcd7665 100644
 --- a/app/src/features.rs
 +++ b/app/src/features.rs
 @@ -549,5 +549,21 @@ fn enabled_features() -> HashSet<FeatureFlag> {
@@ -46,7 +46,7 @@ index b5c3ee1..afcd766 100644
      flags
  }
 diff --git a/app/src/settings/ai.rs b/app/src/settings/ai.rs
-index c5cbfcf..7efec69 100644
+index c5cbfcfc..7efec690 100644
 --- a/app/src/settings/ai.rs
 +++ b/app/src/settings/ai.rs
 @@ -2286,7 +2286,9 @@ impl AISettings {
@@ -61,7 +61,7 @@ index c5cbfcf..7efec69 100644
              && !self.is_ai_disabled_due_to_remote_session_org_policy(app)
      }
 diff --git a/app/src/uri/web_intent_parser.rs b/app/src/uri/web_intent_parser.rs
-index ab93663..4f776aa 100644
+index ab936638..4f776aac 100644
 --- a/app/src/uri/web_intent_parser.rs
 +++ b/app/src/uri/web_intent_parser.rs
 @@ -246,6 +246,9 @@ pub fn parse_web_intent_from_current_url() -> Option<Url> {
@@ -75,7 +75,7 @@ index ab93663..4f776aa 100644
          log::warn!("Unable to parse the current url");
          return;
 diff --git a/app/src/workspace/view.rs b/app/src/workspace/view.rs
-index a411766..fa888f2 100644
+index a411766e..fa888f22 100644
 --- a/app/src/workspace/view.rs
 +++ b/app/src/workspace/view.rs
 @@ -23786,9 +23786,10 @@ impl Workspace {
@@ -93,7 +93,7 @@ index a411766..fa888f2 100644
              context
                  .set
 diff --git a/crates/warp_core/src/context_flag.rs b/crates/warp_core/src/context_flag.rs
-index dbcfb80..fa394c3 100644
+index dbcfb801..fa394c3f 100644
 --- a/crates/warp_core/src/context_flag.rs
 +++ b/crates/warp_core/src/context_flag.rs
 @@ -103,6 +103,17 @@ impl ContextFlag {

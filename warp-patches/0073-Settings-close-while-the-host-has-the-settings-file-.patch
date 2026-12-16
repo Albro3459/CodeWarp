@@ -1,7 +1,7 @@
-From d51a6a1681c9007f8e33d94efda55a848a5d89e0 Mon Sep 17 00:00:00 2001
+From 857308576f567aea03e2ba98478ac468bc5d10a2 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <acc@felkru.com>
 Date: Wed, 18 Nov 2026 12:07:13 +0100
-Subject: [PATCH 73/73] Settings close while the host has the settings file
+Subject: [PATCH 73/79] Settings close while the host has the settings file
  open
 
 The host calls window.warpPanelCloseSettings() when it opens settings.toml or keybindings.yaml, which closes the settings tab. While the file stays open, opening settings asks the host (warpPanelSettingsFileOpen / warpPanelRequestSettings) to close the file first; the host then reopens settings at the requested page with window.warpPanelOpenSettingsPage(slug), so settings always show what the file says. The too-narrow settings message gets an Open settings file button at the bottom center.
@@ -16,7 +16,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  5 files changed, 165 insertions(+), 36 deletions(-)
 
 diff --git a/app/src/lib.rs b/app/src/lib.rs
-index 136a0e3..7cc8f27 100644
+index 136a0e31..7cc8f27f 100644
 --- a/app/src/lib.rs
 +++ b/app/src/lib.rs
 @@ -2208,6 +2208,8 @@ pub(crate) fn initialize_app(
@@ -29,7 +29,7 @@ index 136a0e3..7cc8f27 100644
      ctx.add_singleton_model(CustomSecretRegexUpdater::new);
  
 diff --git a/app/src/platform/wasm.rs b/app/src/platform/wasm.rs
-index 46c172b..cc6ba42 100644
+index 46c172b1..cc6ba425 100644
 --- a/app/src/platform/wasm.rs
 +++ b/app/src/platform/wasm.rs
 @@ -33,6 +33,12 @@ mod ffi {
@@ -137,7 +137,7 @@ index 46c172b..cc6ba42 100644
 +    impl warpui::SingletonEntity for PaneHooks {}
  }
 diff --git a/app/src/settings_view/mod.rs b/app/src/settings_view/mod.rs
-index 6dd2b47..17d2e62 100644
+index 6dd2b47c..17d2e62a 100644
 --- a/app/src/settings_view/mod.rs
 +++ b/app/src/settings_view/mod.rs
 @@ -2482,44 +2482,57 @@ impl SettingsView {
@@ -243,7 +243,7 @@ index 6dd2b47..17d2e62 100644
              )
              .finish()
 diff --git a/app/src/settings_view/settings_file_footer.rs b/app/src/settings_view/settings_file_footer.rs
-index 3e0aee8..46f553f 100644
+index 3e0aee8d..46f553f2 100644
 --- a/app/src/settings_view/settings_file_footer.rs
 +++ b/app/src/settings_view/settings_file_footer.rs
 @@ -88,6 +88,9 @@ pub struct SettingsFooterMouseStates {
@@ -257,7 +257,7 @@ index 3e0aee8..46f553f 100644
      /// description), so scroll position survives renders.
      pub alert_text_scroll_state: ClippedScrollStateHandle,
 diff --git a/app/src/workspace/view.rs b/app/src/workspace/view.rs
-index a8a803a..a7e0453 100644
+index a8a803a2..a7e04535 100644
 --- a/app/src/workspace/view.rs
 +++ b/app/src/workspace/view.rs
 @@ -8900,6 +8900,13 @@ impl Workspace {

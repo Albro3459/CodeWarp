@@ -1,7 +1,7 @@
-From 7fb6ba017808f400f9516050da2b430e6a568191 Mon Sep 17 00:00:00 2001
+From 69ffcc42b18328c44b3a67703a5f558b89c5d075 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Wed, 7 Oct 2026 13:33:29 -0700
-Subject: [PATCH 02/73] embedded: skip Warp sign-in and the desktop-download
+Subject: [PATCH 02/79] embedded: skip Warp sign-in and the desktop-download
  dialog
 
 remote_tty builds run inside a host app without Warp accounts.
@@ -13,7 +13,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 18 insertions(+)
 
 diff --git a/app/src/root_view.rs b/app/src/root_view.rs
-index f9389ca..2bb6c50 100644
+index f9389ca3..2bb6c508 100644
 --- a/app/src/root_view.rs
 +++ b/app/src/root_view.rs
 @@ -3769,6 +3769,13 @@ impl RootView {
@@ -43,7 +43,7 @@ index f9389ca..2bb6c50 100644
              }
          }
 diff --git a/app/src/wasm_nux_dialog.rs b/app/src/wasm_nux_dialog.rs
-index 3a8f024..b7ebb39 100644
+index 3a8f024a..b7ebb39d 100644
 --- a/app/src/wasm_nux_dialog.rs
 +++ b/app/src/wasm_nux_dialog.rs
 @@ -78,6 +78,12 @@ impl WasmNUXDialog {

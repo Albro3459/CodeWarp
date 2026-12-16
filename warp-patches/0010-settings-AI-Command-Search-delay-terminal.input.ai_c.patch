@@ -1,7 +1,7 @@
-From a869b9ede8878c9882287bb0f2aeab42298f10d9 Mon Sep 17 00:00:00 2001
+From 0631c1790086597e83a58490c82d2720a1017d22 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Wed, 7 Oct 2026 13:54:27 -0700
-Subject: [PATCH 10/73] settings: AI Command Search delay
+Subject: [PATCH 10/79] settings: AI Command Search delay
  (terminal.input.ai_command_search_debounce_ms)
 
 Dropdown under the '#' toggle (50/200/400/800/1500 ms). Defaults to 400 ms in embedded builds,
@@ -15,7 +15,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  3 files changed, 97 insertions(+), 3 deletions(-)
 
 diff --git a/app/src/search/command_search/view.rs b/app/src/search/command_search/view.rs
-index d1d052f..ea8e14c 100644
+index d1d052fd..ea8e14c9 100644
 --- a/app/src/search/command_search/view.rs
 +++ b/app/src/search/command_search/view.rs
 @@ -50,7 +50,7 @@ use crate::send_telemetry_from_ctx;
@@ -47,7 +47,7 @@ index d1d052f..ea8e14c 100644
                          run_when_unfiltered: false,
                      },
 diff --git a/app/src/settings/input.rs b/app/src/settings/input.rs
-index 7fc5a27..fc51e22 100644
+index 7fc5a27b..fc51e22f 100644
 --- a/app/src/settings/input.rs
 +++ b/app/src/settings/input.rs
 @@ -172,6 +172,18 @@ define_settings_group!(InputSettings,
@@ -70,7 +70,7 @@ index 7fc5a27..fc51e22 100644
              type: bool,
              default: true,
 diff --git a/app/src/settings_view/warp_agent_page.rs b/app/src/settings_view/warp_agent_page.rs
-index ea3da9d..1b9d3ff 100644
+index ea3da9db..1b9d3fff 100644
 --- a/app/src/settings_view/warp_agent_page.rs
 +++ b/app/src/settings_view/warp_agent_page.rs
 @@ -95,7 +95,7 @@ use crate::server::telemetry::{

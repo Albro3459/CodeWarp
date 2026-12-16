@@ -1,7 +1,7 @@
-From 8ac11ec04d5f7488c6c0c1e2da01612541e19b37 Mon Sep 17 00:00:00 2001
+From 98dd7ad6f89a036b4f6b018fa0a9b819896dc335 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <acc@felkru.com>
 Date: Wed, 18 Nov 2026 12:07:13 +0100
-Subject: [PATCH 72/73] Vertical tabs show a globe for SSH sessions
+Subject: [PATCH 72/79] Vertical tabs show a globe for SSH sessions
 
 A tab whose shell runs on another machine (a Warpified SSH subshell, a session whose host differs from the pane's first shell, or a running plain ssh, mosh, autossh or et command) shows a globe instead of the terminal glyph, in the tab row and the detail sidecar.
 
@@ -12,7 +12,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 43 insertions(+), 3 deletions(-)
 
 diff --git a/app/src/terminal/view.rs b/app/src/terminal/view.rs
-index a6cd438..9c76ea0 100644
+index a6cd438c..9c76ea07 100644
 --- a/app/src/terminal/view.rs
 +++ b/app/src/terminal/view.rs
 @@ -27224,6 +27224,39 @@ impl TerminalView {
@@ -56,7 +56,7 @@ index a6cd438..9c76ea0 100644
          let session = self
              .active_block_session_id()
 diff --git a/app/src/workspace/view/vertical_tabs.rs b/app/src/workspace/view/vertical_tabs.rs
-index 38bf5be..b695f1b 100644
+index 38bf5bec..b695f1b0 100644
 --- a/app/src/workspace/view/vertical_tabs.rs
 +++ b/app/src/workspace/view/vertical_tabs.rs
 @@ -1481,6 +1481,8 @@ fn render_detail_kind_badge_icon(

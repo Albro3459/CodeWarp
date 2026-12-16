@@ -1,7 +1,7 @@
-From ea98427dee1f38a7b46b83da088084570a399ba6 Mon Sep 17 00:00:00 2001
+From 8a41ce44f6f92257c0ac4cf4f840cc3665563acc Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Wed, 7 Oct 2026 13:45:57 -0700
-Subject: [PATCH 07/73] embedded: Anthropic API key row in Warp Agent settings
+Subject: [PATCH 07/79] embedded: Anthropic API key row in Warp Agent settings
 
 The key is handed straight to the host app (window.warpPanelStoreApiKey) and never kept in
 Warp. Deep link: warp://settings?widget=host_api_key. The '#' trigger toggle is enabled whenever
@@ -15,7 +15,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  3 files changed, 136 insertions(+), 2 deletions(-)
 
 diff --git a/app/src/platform/wasm.rs b/app/src/platform/wasm.rs
-index 9a299bc..cf613c7 100644
+index 9a299bca..cf613c72 100644
 --- a/app/src/platform/wasm.rs
 +++ b/app/src/platform/wasm.rs
 @@ -30,6 +30,9 @@ mod ffi {
@@ -42,7 +42,7 @@ index 9a299bc..cf613c7 100644
  /// build keeps settings in localStorage rather than a file. Returns false if the host doesn't
  /// provide `window.warpPanelOpenSettingsFile`.
 diff --git a/app/src/settings_view/mod.rs b/app/src/settings_view/mod.rs
-index 18632a9..97433f4 100644
+index 18632a97..97433f40 100644
 --- a/app/src/settings_view/mod.rs
 +++ b/app/src/settings_view/mod.rs
 @@ -462,6 +462,10 @@ pub fn settings_widget_deeplink_target(slug: &str) -> Option<(SettingsSection, &
@@ -57,7 +57,7 @@ index 18632a9..97433f4 100644
          "cli_agents" => Some((
              SettingsSection::ThirdPartyCLIAgents,
 diff --git a/app/src/settings_view/warp_agent_page.rs b/app/src/settings_view/warp_agent_page.rs
-index 5e09a6f..a5b7655 100644
+index 5e09a6f8..a5b76556 100644
 --- a/app/src/settings_view/warp_agent_page.rs
 +++ b/app/src/settings_view/warp_agent_page.rs
 @@ -2289,6 +2289,14 @@ impl WarpAgentPageView {

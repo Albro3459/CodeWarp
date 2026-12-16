@@ -1,7 +1,7 @@
-From 53a42955d64e3830881070955321e3b9caa0c089 Mon Sep 17 00:00:00 2001
+From a3cdec5dc1e434754a77638f5934f6eb19b96dfa Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Fri, 9 Oct 2026 16:11:56 -0700
-Subject: [PATCH 49/73] Take over a pane's running shell after a page reload
+Subject: [PATCH 49/79] Take over a pane's running shell after a page reload
 
 The page asks the PTY server for its pane's shell (`pane=` on the new-session URL). When the
 server still has that shell running, it replies with `adopt` (the shell's Warp session ids and
@@ -21,7 +21,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  6 files changed, 145 insertions(+), 16 deletions(-)
 
 diff --git a/app/src/pane_group/mod.rs b/app/src/pane_group/mod.rs
-index ccb3c9a..fa39c7e 100644
+index ccb3c9a4..fa39c7e5 100644
 --- a/app/src/pane_group/mod.rs
 +++ b/app/src/pane_group/mod.rs
 @@ -6134,6 +6134,7 @@ impl PaneGroup {
@@ -33,7 +33,7 @@ index ccb3c9a..fa39c7e 100644
                      resources,
                      initial_size,
 diff --git a/app/src/terminal/model/terminal_model.rs b/app/src/terminal/model/terminal_model.rs
-index 8ba07ed..e97d8ea 100644
+index 8ba07ed5..e97d8ea8 100644
 --- a/app/src/terminal/model/terminal_model.rs
 +++ b/app/src/terminal/model/terminal_model.rs
 @@ -531,6 +531,9 @@ pub struct TerminalModel {
@@ -73,7 +73,7 @@ index 8ba07ed..e97d8ea 100644
          delegate!(self.needs_bracketed_paste())
      }
 diff --git a/app/src/terminal/remote_tty/event_loop.rs b/app/src/terminal/remote_tty/event_loop.rs
-index b478fa0..80b493d 100644
+index b478fa09..80b493dd 100644
 --- a/app/src/terminal/remote_tty/event_loop.rs
 +++ b/app/src/terminal/remote_tty/event_loop.rs
 @@ -18,6 +18,7 @@ use websocket::{Message, Sink, Stream, WebSocket, WebsocketMessage as _};
@@ -307,7 +307,7 @@ index b478fa0..80b493d 100644
                  .replies_tx
                  .try_send(EventLoopMessage::Input(Cow::Owned(replies)));
 diff --git a/app/src/terminal/remote_tty/terminal_manager.rs b/app/src/terminal/remote_tty/terminal_manager.rs
-index a44fca6..d54145e 100644
+index a44fca62..d54145eb 100644
 --- a/app/src/terminal/remote_tty/terminal_manager.rs
 +++ b/app/src/terminal/remote_tty/terminal_manager.rs
 @@ -53,6 +53,7 @@ impl TerminalManager {
@@ -343,7 +343,7 @@ index a44fca6..d54145e 100644
                  message_receiver,
                  replies_tx,
 diff --git a/app/src/terminal/view/docker_sandbox/mod.rs b/app/src/terminal/view/docker_sandbox/mod.rs
-index f94bd69..95e23bb 100644
+index f94bd69c..95e23bb9 100644
 --- a/app/src/terminal/view/docker_sandbox/mod.rs
 +++ b/app/src/terminal/view/docker_sandbox/mod.rs
 @@ -90,6 +90,7 @@ fn create_docker_sandbox_view(
@@ -355,7 +355,7 @@ index f94bd69..95e23bb 100644
                  resources,
                  initial_size,
 diff --git a/app/src/terminal/writeable_pty/pty_controller.rs b/app/src/terminal/writeable_pty/pty_controller.rs
-index 2623092..a9b5537 100644
+index 2623092e..a9b5537d 100644
 --- a/app/src/terminal/writeable_pty/pty_controller.rs
 +++ b/app/src/terminal/writeable_pty/pty_controller.rs
 @@ -329,6 +329,14 @@ impl<T: EventLoopSender> PtyController<T> {

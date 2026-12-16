@@ -1,7 +1,7 @@
-From 3c1c0cb145ab80bff307f7e911697666b9c8a88d Mon Sep 17 00:00:00 2001
+From 8c614dc3ea5ee61c1ad98e478d3e7b20deb8fa79 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Sun, 11 Oct 2026 18:04:27 -0700
-Subject: [PATCH 57/73] Agents panel right-click menu and moving a Claude
+Subject: [PATCH 57/79] Agents panel right-click menu and moving a Claude
  conversation to the host
 
 Right-clicking an Agents row offers: go to its Warp tab, open in the Claude Code
@@ -21,7 +21,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  6 files changed, 299 insertions(+), 21 deletions(-)
 
 diff --git a/app/src/platform/wasm.rs b/app/src/platform/wasm.rs
-index 5e6d13f..75115e8 100644
+index 5e6d13f0..75115e8a 100644
 --- a/app/src/platform/wasm.rs
 +++ b/app/src/platform/wasm.rs
 @@ -82,7 +82,11 @@ mod ffi {
@@ -51,7 +51,7 @@ index 5e6d13f..75115e8 100644
          .await
          .ok()?
 diff --git a/app/src/tab.rs b/app/src/tab.rs
-index b58ede4..6c33199 100644
+index b58ede49..6c331999 100644
 --- a/app/src/tab.rs
 +++ b/app/src/tab.rs
 @@ -458,6 +458,7 @@ impl TabData {
@@ -102,7 +102,7 @@ index b58ede4..6c33199 100644
          &self,
          pane_name_target: Option<PaneNameMenuTarget>,
 diff --git a/app/src/workspace/action.rs b/app/src/workspace/action.rs
-index f415953..fade230 100644
+index f415953a..fade230b 100644
 --- a/app/src/workspace/action.rs
 +++ b/app/src/workspace/action.rs
 @@ -546,6 +546,11 @@ pub enum WorkspaceAction {
@@ -126,7 +126,7 @@ index f415953..fade230 100644
              | ShiftSelectTabRange { .. }
              | ToggleTabMultiSelection { .. }
 diff --git a/app/src/workspace/view.rs b/app/src/workspace/view.rs
-index a862b0f..2b177c7 100644
+index a862b0fe..2b177c7c 100644
 --- a/app/src/workspace/view.rs
 +++ b/app/src/workspace/view.rs
 @@ -41,6 +41,10 @@ use std::path::{Path, PathBuf};
@@ -222,7 +222,7 @@ index a862b0f..2b177c7 100644
                  self.focus_pane(*locator, ctx);
              }
 diff --git a/app/src/workspace/view/agent_conversations.rs b/app/src/workspace/view/agent_conversations.rs
-index 77ee022..46d2a72 100644
+index 77ee022e..46d2a724 100644
 --- a/app/src/workspace/view/agent_conversations.rs
 +++ b/app/src/workspace/view/agent_conversations.rs
 @@ -7,6 +7,8 @@
@@ -572,7 +572,7 @@ index 77ee022..46d2a72 100644
      }
  }
 diff --git a/app/src/workspace/view/left_panel.rs b/app/src/workspace/view/left_panel.rs
-index dc3b3b8..e9df6cd 100644
+index dc3b3b81..e9df6cd8 100644
 --- a/app/src/workspace/view/left_panel.rs
 +++ b/app/src/workspace/view/left_panel.rs
 @@ -150,6 +150,7 @@ pub enum LeftPanelEvent {

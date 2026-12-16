@@ -1,7 +1,7 @@
-From a436972b3f50ec713079210ff16e38a38adc0cc6 Mon Sep 17 00:00:00 2001
+From a09ce599d4cbad3f050df2e6cdb515b90a192b89 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Wed, 7 Oct 2026 16:16:55 -0700
-Subject: [PATCH 18/73] Remove Warp Agent entry points in embedded builds
+Subject: [PATCH 18/79] Remove Warp Agent entry points in embedded builds
 
 No agent view (cmd+enter, /agent), no agent hint message bar, no zero
 state block, and no slash command or @ menus in the terminal input.
@@ -19,7 +19,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  8 files changed, 34 insertions(+), 17 deletions(-)
 
 diff --git a/app/src/ai/blocklist/agent_view/controller.rs b/app/src/ai/blocklist/agent_view/controller.rs
-index 62e8aea..2ff8612 100644
+index 62e8aeae..2ff86120 100644
 --- a/app/src/ai/blocklist/agent_view/controller.rs
 +++ b/app/src/ai/blocklist/agent_view/controller.rs
 @@ -26,6 +26,8 @@ pub enum EnterAgentViewError {
@@ -54,7 +54,7 @@ index 62e8aea..2ff8612 100644
              return Err(EnterAgentViewError::AlreadyInAgentView);
          }
 diff --git a/app/src/editor/view/mod.rs b/app/src/editor/view/mod.rs
-index eaf1a18..90219f0 100644
+index eaf1a184..90219f03 100644
 --- a/app/src/editor/view/mod.rs
 +++ b/app/src/editor/view/mod.rs
 @@ -8304,7 +8304,7 @@ impl EditorView {
@@ -76,7 +76,7 @@ index eaf1a18..90219f0 100644
                      }
                      // If setting is false, don't emit the event to open the menu
 diff --git a/app/src/settings/input.rs b/app/src/settings/input.rs
-index 4263a94..df6f8f0 100644
+index 4263a946..df6f8f0f 100644
 --- a/app/src/settings/input.rs
 +++ b/app/src/settings/input.rs
 @@ -288,6 +288,19 @@ impl InputSettings {
@@ -101,7 +101,7 @@ index 4263a94..df6f8f0 100644
      }
  }
 diff --git a/app/src/terminal/input.rs b/app/src/terminal/input.rs
-index ff084b5..a0c0b27 100644
+index ff084b51..a0c0b277 100644
 --- a/app/src/terminal/input.rs
 +++ b/app/src/terminal/input.rs
 @@ -17125,10 +17125,7 @@ impl View for Input {
@@ -117,7 +117,7 @@ index ff084b5..a0c0b27 100644
          }
  
 diff --git a/app/src/terminal/input/slash_command_model.rs b/app/src/terminal/input/slash_command_model.rs
-index 20ea4d5..77db6fb 100644
+index 20ea4d55..77db6fb6 100644
 --- a/app/src/terminal/input/slash_command_model.rs
 +++ b/app/src/terminal/input/slash_command_model.rs
 @@ -1,6 +1,5 @@
@@ -139,7 +139,7 @@ index 20ea4d5..77db6fb 100644
          {
              self.disable_until_empty_buffer(new.is_empty(), ctx);
 diff --git a/app/src/terminal/settings.rs b/app/src/terminal/settings.rs
-index 81c398e..aadf28e 100644
+index 81c398e2..aadf28e5 100644
 --- a/app/src/terminal/settings.rs
 +++ b/app/src/terminal/settings.rs
 @@ -220,7 +220,9 @@ impl TerminalSettings {
@@ -154,7 +154,7 @@ index 81c398e..aadf28e 100644
  
      /// Whether asynchronous terminal find should be used. On channels where
 diff --git a/app/src/terminal/universal_developer_input.rs b/app/src/terminal/universal_developer_input.rs
-index 9cd726d..d518c72 100644
+index 9cd726d4..d518c72d 100644
 --- a/app/src/terminal/universal_developer_input.rs
 +++ b/app/src/terminal/universal_developer_input.rs
 @@ -151,9 +151,7 @@ impl AtContextMenuDisabledReason {
@@ -169,7 +169,7 @@ index 9cd726d..d518c72 100644
              return Some(AtContextMenuDisabledReason::DisabledInTerminalMode);
          }
 diff --git a/app/src/workspace/view.rs b/app/src/workspace/view.rs
-index 37e2528..a411766 100644
+index 37e25288..a411766e 100644
 --- a/app/src/workspace/view.rs
 +++ b/app/src/workspace/view.rs
 @@ -23774,10 +23774,10 @@ impl Workspace {

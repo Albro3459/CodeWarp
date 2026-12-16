@@ -1,7 +1,7 @@
-From ec1b0753e9d9590e4f5db10f3e7d492cfbe89785 Mon Sep 17 00:00:00 2001
+From 4b58879a79eb2bf351a05ffcf63a3eb1ae972217 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Wed, 7 Oct 2026 21:58:39 -0700
-Subject: [PATCH 26/73] Reattach to the remote shell when the PTY connection
+Subject: [PATCH 26/79] Reattach to the remote shell when the PTY connection
  drops
 
 Browsers close WebSockets on sleep and network changes, which left the panel
@@ -16,7 +16,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 158 insertions(+), 29 deletions(-)
 
 diff --git a/app/src/terminal/remote_tty/event_loop.rs b/app/src/terminal/remote_tty/event_loop.rs
-index b76648f..241f6fc 100644
+index b76648f5..241f6fc4 100644
 --- a/app/src/terminal/remote_tty/event_loop.rs
 +++ b/app/src/terminal/remote_tty/event_loop.rs
 @@ -1,11 +1,15 @@

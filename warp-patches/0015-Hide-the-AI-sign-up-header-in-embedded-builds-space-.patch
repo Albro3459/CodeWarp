@@ -1,7 +1,7 @@
-From 1b5afcd025bf8205e6e94317532093495404eaeb Mon Sep 17 00:00:00 2001
+From 74afaf31a4b1a6e8d82f29297cf9266ed82790c6 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Wed, 7 Oct 2026 15:19:17 -0700
-Subject: [PATCH 15/73] Hide the AI sign-up header in embedded builds; space
+Subject: [PATCH 15/79] Hide the AI sign-up header in embedded builds; space
  the AI provider rows
 
 Embedded (remote_tty) builds have no Warp accounts, so the Warp Agent page no
@@ -14,7 +14,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 31 insertions(+), 16 deletions(-)
 
 diff --git a/app/src/settings_view/warp_agent_page.rs b/app/src/settings_view/warp_agent_page.rs
-index b14a760..1c0d53c 100644
+index b14a7603..1c0d53c6 100644
 --- a/app/src/settings_view/warp_agent_page.rs
 +++ b/app/src/settings_view/warp_agent_page.rs
 @@ -3334,8 +3334,10 @@ fn render_global_ai_toggle(

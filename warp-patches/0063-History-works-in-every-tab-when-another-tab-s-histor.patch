@@ -1,7 +1,7 @@
-From 8e93e1b494ddabf0dc243eec892d42287c8f2776 Mon Sep 17 00:00:00 2001
+From e4e735bc702d464d6888d406f7e11567ffa7cdca Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Mon, 19 Oct 2026 00:38:18 -0700
-Subject: [PATCH 63/73] History works in every tab when another tab's history
+Subject: [PATCH 63/79] History works in every tab when another tab's history
  read hangs
 
 Up-arrow history read the shell's history file once per user/host/shell, through the first
@@ -19,7 +19,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 119 insertions(+), 32 deletions(-)
 
 diff --git a/app/src/terminal/history.rs b/app/src/terminal/history.rs
-index faf1dd9..9e777c8 100644
+index faf1dd9b..9e777c8f 100644
 --- a/app/src/terminal/history.rs
 +++ b/app/src/terminal/history.rs
 @@ -540,38 +540,7 @@ impl History {
@@ -134,7 +134,7 @@ index faf1dd9..9e777c8 100644
      /// `history_file_commands` entry for the session with the given ID.
      ///
 diff --git a/app/src/terminal/history_tests.rs b/app/src/terminal/history_tests.rs
-index 3436e0f..df6a4ad 100644
+index 3436e0f8..df6a4ad8 100644
 --- a/app/src/terminal/history_tests.rs
 +++ b/app/src/terminal/history_tests.rs
 @@ -1020,3 +1020,61 @@ fn is_appendable_vs_is_queryable() {

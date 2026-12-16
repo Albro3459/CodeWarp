@@ -1,7 +1,7 @@
-From c3572785ba2973e8868c7d5971d61b94be32047d Mon Sep 17 00:00:00 2001
+From 81b1ee7976ae9bf0b7f468be3ecded053b96f8fd Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Tue, 13 Oct 2026 20:19:49 -0700
-Subject: [PATCH 61/73] New tabs start in the VS Code window's folder in
+Subject: [PATCH 61/79] New tabs start in the VS Code window's folder in
  embedded builds
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
@@ -10,7 +10,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 5 insertions(+), 1 deletion(-)
 
 diff --git a/app/src/workspace/view/startup_directory.rs b/app/src/workspace/view/startup_directory.rs
-index b6db5a3..97aa02c 100644
+index b6db5a33..97aa02c1 100644
 --- a/app/src/workspace/view/startup_directory.rs
 +++ b/app/src/workspace/view/startup_directory.rs
 @@ -91,7 +91,11 @@ impl Workspace {

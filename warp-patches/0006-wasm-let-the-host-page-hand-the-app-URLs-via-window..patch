@@ -1,7 +1,7 @@
-From 67b2cc35dedf7fad608e853619e79d41f9a84e5c Mon Sep 17 00:00:00 2001
+From 2170c7bf50c80967437b91150a6c7495a5cba65b Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Wed, 7 Oct 2026 13:45:57 -0700
-Subject: [PATCH 06/73] wasm: let the host page hand the app URLs via
+Subject: [PATCH 06/79] wasm: let the host page hand the app URLs via
  window.warpOpenUrl
 
 Embedders can open warp:// links (e.g. warp://settings?widget=...) the way the OS does on
@@ -15,7 +15,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  3 files changed, 23 insertions(+)
 
 diff --git a/crates/warpui/src/platform/wasm/mod.rs b/crates/warpui/src/platform/wasm/mod.rs
-index 575d945..a51d01b 100644
+index 575d945c..a51d01b2 100644
 --- a/crates/warpui/src/platform/wasm/mod.rs
 +++ b/crates/warpui/src/platform/wasm/mod.rs
 @@ -168,6 +168,21 @@ fn is_browser_history_shortcut(event: &web_sys::KeyboardEvent, key: &str) -> boo
@@ -41,7 +41,7 @@ index 575d945..a51d01b 100644
      EventListener::new(&gloo::utils::document(), "paste", move |event| {
          let event = event.dyn_ref::<web_sys::ClipboardEvent>().unwrap_throw();
 diff --git a/crates/warpui/src/windowing/winit/app.rs b/crates/warpui/src/windowing/winit/app.rs
-index 66287a3..2658f85 100644
+index 66287a31..2658f853 100644
 --- a/crates/warpui/src/windowing/winit/app.rs
 +++ b/crates/warpui/src/windowing/winit/app.rs
 @@ -47,6 +47,10 @@ pub enum CustomEvent {
@@ -64,7 +64,7 @@ index 66287a3..2658f85 100644
                      crate::platform::wasm::add_network_connection_listener(event_loop.create_proxy());
                  }
 diff --git a/crates/warpui/src/windowing/winit/event_loop/mod.rs b/crates/warpui/src/windowing/winit/event_loop/mod.rs
-index 02e0a9d..762c536 100644
+index 02e0a9df..762c5361 100644
 --- a/crates/warpui/src/windowing/winit/event_loop/mod.rs
 +++ b/crates/warpui/src/windowing/winit/event_loop/mod.rs
 @@ -645,6 +645,9 @@ impl EventLoop {

@@ -1,7 +1,7 @@
-From 76ecd4b87a1138f384d221886a00e43b87491cfa Mon Sep 17 00:00:00 2001
+From 601cb4d41c08fa39cf2c7a8134ac8dd372f4155e Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Mon, 19 Oct 2026 01:16:37 -0700
-Subject: [PATCH 64/73] Reopen a closed tab with its running shell in embedded
+Subject: [PATCH 64/79] Reopen a closed tab with its running shell in embedded
  builds
 
 Closing a tab whose command was still running shut that pane's PTY down right away, as on
@@ -23,7 +23,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  3 files changed, 31 insertions(+), 10 deletions(-)
 
 diff --git a/app/src/terminal/remote_tty/event_loop.rs b/app/src/terminal/remote_tty/event_loop.rs
-index bfab760..ba6b0c6 100644
+index bfab760d..ba6b0c69 100644
 --- a/app/src/terminal/remote_tty/event_loop.rs
 +++ b/app/src/terminal/remote_tty/event_loop.rs
 @@ -431,6 +431,7 @@ impl EventLoop {
@@ -59,7 +59,7 @@ index bfab760..ba6b0c6 100644
      }
  
 diff --git a/app/src/terminal/remote_tty/terminal_manager.rs b/app/src/terminal/remote_tty/terminal_manager.rs
-index f8814d6..b532c23 100644
+index f8814d67..b532c232 100644
 --- a/app/src/terminal/remote_tty/terminal_manager.rs
 +++ b/app/src/terminal/remote_tty/terminal_manager.rs
 @@ -12,6 +12,7 @@ use crate::ai::blocklist::InputConfig;
@@ -105,7 +105,7 @@ index f8814d6..b532c23 100644
          self
      }
 diff --git a/app/src/workspace/view.rs b/app/src/workspace/view.rs
-index 2b177c7..a8a803a 100644
+index 2b177c7c..a8a803a2 100644
 --- a/app/src/workspace/view.rs
 +++ b/app/src/workspace/view.rs
 @@ -12430,14 +12430,18 @@ impl Workspace {

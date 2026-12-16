@@ -1,7 +1,7 @@
-From 05f500bea29517136b3db49af4f91cf7fdb509d5 Mon Sep 17 00:00:00 2001
+From 834c816f15cec6008c111d3ee21212de1058a596 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Wed, 7 Oct 2026 18:23:47 -0700
-Subject: [PATCH 22/73] Replace the tools panel with an Agents panel in
+Subject: [PATCH 22/79] Replace the tools panel with an Agents panel in
  embedded builds
 
 Lists the machine's recent Claude Code, Codex and Gemini CLI conversations
@@ -21,7 +21,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  create mode 100644 app/src/workspace/view/agent_conversations.rs
 
 diff --git a/app/src/app_state.rs b/app/src/app_state.rs
-index d288cc8..6b38b86 100644
+index d288cc8c..6b38b861 100644
 --- a/app/src/app_state.rs
 +++ b/app/src/app_state.rs
 @@ -314,6 +314,7 @@ pub enum LeftPanelDisplayedTab {
@@ -41,7 +41,7 @@ index d288cc8..6b38b86 100644
      }
  }
 diff --git a/app/src/platform/wasm.rs b/app/src/platform/wasm.rs
-index ef1c2bf..c349a2c 100644
+index ef1c2bf3..c349a2cf 100644
 --- a/app/src/platform/wasm.rs
 +++ b/app/src/platform/wasm.rs
 @@ -40,8 +40,11 @@ mod ffi {
@@ -186,7 +186,7 @@ index ef1c2bf..c349a2c 100644
                  },
                  session_id: row
 diff --git a/app/src/workspace/header_toolbar_item.rs b/app/src/workspace/header_toolbar_item.rs
-index 961c2dc..b247c8d 100644
+index 961c2dc7..b247c8d9 100644
 --- a/app/src/workspace/header_toolbar_item.rs
 +++ b/app/src/workspace/header_toolbar_item.rs
 @@ -37,6 +37,7 @@ impl HeaderToolbarItemKind {
@@ -206,7 +206,7 @@ index 961c2dc..b247c8d 100644
              Self::AgentManagement => Icon::Grid,
              Self::CodeReview => Icon::Diff,
 diff --git a/app/src/workspace/view.rs b/app/src/workspace/view.rs
-index fa888f2..c4db262 100644
+index fa888f22..c4db2621 100644
 --- a/app/src/workspace/view.rs
 +++ b/app/src/workspace/view.rs
 @@ -1,4 +1,5 @@
@@ -281,7 +281,7 @@ index fa888f2..c4db262 100644
              views.push(ToolPanelView::ProjectExplorer);
 diff --git a/app/src/workspace/view/agent_conversations.rs b/app/src/workspace/view/agent_conversations.rs
 new file mode 100644
-index 0000000..cec0ed8
+index 00000000..cec0ed88
 --- /dev/null
 +++ b/app/src/workspace/view/agent_conversations.rs
 @@ -0,0 +1,513 @@
@@ -799,7 +799,7 @@ index 0000000..cec0ed8
 +    }
 +}
 diff --git a/app/src/workspace/view/left_panel.rs b/app/src/workspace/view/left_panel.rs
-index 59d75d7..60d3e03 100644
+index 59d75d7b..60d3e035 100644
 --- a/app/src/workspace/view/left_panel.rs
 +++ b/app/src/workspace/view/left_panel.rs
 @@ -9,7 +9,7 @@ use warp_util::path::LineAndColumnArg;

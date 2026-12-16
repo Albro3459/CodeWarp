@@ -1,7 +1,7 @@
-From 1dc18bbe1bbe01c09ca4434fa5d2b7d0eda99148 Mon Sep 17 00:00:00 2001
+From a203e0f7d76fb6608edf22e3d8e7dfe62d4472d7 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Thu, 8 Oct 2026 01:57:42 -0700
-Subject: [PATCH 32/73] Turn off session sharing and sign-in prompts in
+Subject: [PATCH 32/79] Turn off session sharing and sign-in prompts in
  embedded builds
 
 Embedded builds have no Warp account, so session sharing (creating, viewing, agent sessions) is
@@ -18,7 +18,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  4 files changed, 19 insertions(+), 4 deletions(-)
 
 diff --git a/app/src/auth/auth_manager.rs b/app/src/auth/auth_manager.rs
-index 53a67f7..7d0cc77 100644
+index 53a67f74..7d0cc770 100644
 --- a/app/src/auth/auth_manager.rs
 +++ b/app/src/auth/auth_manager.rs
 @@ -733,6 +733,10 @@ impl AuthManager {
@@ -53,7 +53,7 @@ index 53a67f7..7d0cc77 100644
          let _ = ctx.spawn(
              async move { auth_client.fetch_new_custom_token().await },
 diff --git a/app/src/features.rs b/app/src/features.rs
-index afcd766..3bafcdc 100644
+index afcd7665..3bafcdc7 100644
 --- a/app/src/features.rs
 +++ b/app/src/features.rs
 @@ -549,13 +549,16 @@ fn enabled_features() -> HashSet<FeatureFlag> {
@@ -76,7 +76,7 @@ index afcd766..3bafcdc 100644
                  | FeatureFlag::CrashReporting
                  | FeatureFlag::CocoaSentry
 diff --git a/app/src/server/experiments/mod.rs b/app/src/server/experiments/mod.rs
-index a3c171b..6103bc9 100644
+index a3c171be..6103bc94 100644
 --- a/app/src/server/experiments/mod.rs
 +++ b/app/src/server/experiments/mod.rs
 @@ -68,7 +68,8 @@ impl ServerExperiment {
@@ -90,7 +90,7 @@ index a3c171b..6103bc9 100644
              Self::SessionSharingControl => {
                  FeatureFlag::CreatingSharedSessions.set_enabled(false);
 diff --git a/app/src/workspaces/user_workspaces/mod.rs b/app/src/workspaces/user_workspaces/mod.rs
-index 974b1d7..de57f77 100644
+index 974b1d7b..de57f77c 100644
 --- a/app/src/workspaces/user_workspaces/mod.rs
 +++ b/app/src/workspaces/user_workspaces/mod.rs
 @@ -1693,7 +1693,8 @@ impl UserWorkspaces {

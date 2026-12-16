@@ -1,7 +1,7 @@
-From ad8743a19e4f73488f4ed20502594b16af6707b0 Mon Sep 17 00:00:00 2001
+From 0b78edaba1a55ed1dd423951cb9e6705ad4feca1 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Wed, 7 Oct 2026 13:33:29 -0700
-Subject: [PATCH 05/73] embedded: host bridge for Open settings file and AI
+Subject: [PATCH 05/79] embedded: host bridge for Open settings file and AI
  command search (BYOK)
 
 Open settings file calls window.warpPanelOpenSettingsFile. AI command search (#) works without a
@@ -21,7 +21,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  8 files changed, 108 insertions(+), 6 deletions(-)
 
 diff --git a/app/Cargo.toml b/app/Cargo.toml
-index 29b491e..5b1f9f0 100644
+index 29b491e2..5b1f9f06 100644
 --- a/app/Cargo.toml
 +++ b/app/Cargo.toml
 @@ -363,6 +363,7 @@ syntect = { version = "5.0", default-features = false, features = [
@@ -33,7 +33,7 @@ index 29b491e..5b1f9f0 100644
  getrandom = { version = "0.2", features = ["js"] }
  gloo.workspace = true
 diff --git a/app/src/ai_assistant/mod.rs b/app/src/ai_assistant/mod.rs
-index c86128a..03b39e4 100644
+index c86128ae..03b39e4f 100644
 --- a/app/src/ai_assistant/mod.rs
 +++ b/app/src/ai_assistant/mod.rs
 @@ -90,6 +90,21 @@ pub struct AIGeneratedCommandParameter {
@@ -59,7 +59,7 @@ index c86128a..03b39e4 100644
      fn from(ai_command: AIGeneratedCommand) -> Self {
          // Note that we use the AI generated description as the _title_ of the workflow.
 diff --git a/app/src/platform/wasm.rs b/app/src/platform/wasm.rs
-index d29593a..9a299bc 100644
+index d29593ae..9a299bca 100644
 --- a/app/src/platform/wasm.rs
 +++ b/app/src/platform/wasm.rs
 @@ -26,9 +26,77 @@ mod ffi {
@@ -141,7 +141,7 @@ index d29593a..9a299bc 100644
  pub enum AuthHandoffError {
      #[error("The host page doesn't support user handoff")]
 diff --git a/app/src/search/command_search/view.rs b/app/src/search/command_search/view.rs
-index 3ab39d4..d1d052f 100644
+index 3ab39d48..d1d052fd 100644
 --- a/app/src/search/command_search/view.rs
 +++ b/app/src/search/command_search/view.rs
 @@ -229,7 +229,7 @@ impl CommandSearchView {
@@ -154,7 +154,7 @@ index 3ab39d4..d1d052f 100644
                      WarpAIDataSource::new(self.ai_client.clone(), None),
                      HashSet::from([QueryFilter::NaturalLanguage]),
 diff --git a/app/src/server/server_api/ai.rs b/app/src/server/server_api/ai.rs
-index 7a27b39..d74ee75 100644
+index 7a27b390..d74ee755 100644
 --- a/app/src/server/server_api/ai.rs
 +++ b/app/src/server/server_api/ai.rs
 @@ -2370,6 +2370,12 @@ impl AIClient for ServerApi {
@@ -171,7 +171,7 @@ index 7a27b39..d74ee75 100644
  
          let variables = GenerateCommandsVariables {
 diff --git a/app/src/settings/ai.rs b/app/src/settings/ai.rs
-index 5a5e70d..c5cbfcf 100644
+index 5a5e70d0..c5cbfcfc 100644
 --- a/app/src/settings/ai.rs
 +++ b/app/src/settings/ai.rs
 @@ -2274,6 +2274,12 @@ impl AISettings {
@@ -188,7 +188,7 @@ index 5a5e70d..c5cbfcf 100644
          // Disable AI for anonymous and logged-out users.
          let is_anonymous_or_logged_out = AuthStateProvider::as_ref(app)
 diff --git a/app/src/terminal/input.rs b/app/src/terminal/input.rs
-index f8ff43f..ff084b5 100644
+index f8ff43f7..ff084b51 100644
 --- a/app/src/terminal/input.rs
 +++ b/app/src/terminal/input.rs
 @@ -7505,8 +7505,8 @@ impl Input {
@@ -212,7 +212,7 @@ index f8ff43f..ff084b5 100644
                      && self.editor_starts_with_command_search_trigger(ctx)
                      && *edit_origin == EditOrigin::UserTyped
 diff --git a/app/src/workspace/view.rs b/app/src/workspace/view.rs
-index c25484f..37e2528 100644
+index c25484fa..37e25288 100644
 --- a/app/src/workspace/view.rs
 +++ b/app/src/workspace/view.rs
 @@ -24540,8 +24540,14 @@ impl TypedActionView for Workspace {

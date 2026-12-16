@@ -1,7 +1,7 @@
-From 164115f336d894fb91e932a1d34efb3e0e71261d Mon Sep 17 00:00:00 2001
+From c422a3ec160533c95f96fc40b3ac80bb4ba7bad4 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Mon, 19 Oct 2026 00:16:28 -0700
-Subject: [PATCH 62/73] Build output directory overridable with WARP_TARGET_DIR
+Subject: [PATCH 62/79] Build output directory overridable with WARP_TARGET_DIR
 
 Lets the VS Code panel's build scripts keep the ~60 GB of build output out of the
 Google-Drive-synced source folder.
@@ -12,7 +12,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 2 insertions(+), 1 deletion(-)
 
 diff --git a/script/wasm/bundle b/script/wasm/bundle
-index f6dec46..84b611b 100755
+index f6dec46d..84b611be 100755
 --- a/script/wasm/bundle
 +++ b/script/wasm/bundle
 @@ -16,7 +16,8 @@ if [[ "$OSTYPE" == "darwin"* ]]; then

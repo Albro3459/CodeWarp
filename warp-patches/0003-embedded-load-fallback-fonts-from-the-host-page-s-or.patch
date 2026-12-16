@@ -1,7 +1,7 @@
-From 8c539ee11a78af2a6231d9072315d1a529dc4d2e Mon Sep 17 00:00:00 2001
+From 0881fec555179caa04f498528b04d145a2388c87 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Wed, 7 Oct 2026 13:33:29 -0700
-Subject: [PATCH 03/73] embedded: load fallback fonts from the host page's
+Subject: [PATCH 03/79] embedded: load fallback fonts from the host page's
  origin
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
@@ -16,7 +16,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 7 insertions(+), 6 deletions(-)
 
 diff --git a/app/src/font_fallback.rs b/app/src/font_fallback.rs
-index 6c223dc..390e123 100644
+index 6c223dc7..390e1238 100644
 --- a/app/src/font_fallback.rs
 +++ b/app/src/font_fallback.rs
 @@ -6,12 +6,13 @@ use warpui::fonts::ExternalFontFamily;

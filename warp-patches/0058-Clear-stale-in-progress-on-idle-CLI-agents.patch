@@ -1,7 +1,7 @@
-From 50ed01726e605c13d75a0d3e1f7d9878aa0bb8e0 Mon Sep 17 00:00:00 2001
+From a78add24c9bededacf8e4dee45da3098b63b01cf Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Sun, 11 Oct 2026 21:41:22 -0700
-Subject: [PATCH 58/73] Clear stale "in progress" on idle CLI agents
+Subject: [PATCH 58/79] Clear stale "in progress" on idle CLI agents
 
 A CLI agent session is registered as InProgress when its command is
 detected and only left that state on Stop/StopFailure or Ctrl-C. A freshly
@@ -23,7 +23,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  3 files changed, 139 insertions(+), 22 deletions(-)
 
 diff --git a/app/src/terminal/cli_agent_sessions/mod.rs b/app/src/terminal/cli_agent_sessions/mod.rs
-index df6e328..3b2feb4 100644
+index df6e3287..3b2feb47 100644
 --- a/app/src/terminal/cli_agent_sessions/mod.rs
 +++ b/app/src/terminal/cli_agent_sessions/mod.rs
 @@ -298,10 +298,26 @@ impl CLIAgentSession {
@@ -94,7 +94,7 @@ index df6e328..3b2feb4 100644
                  terminal_view_id,
                  agent: session.agent,
 diff --git a/app/src/terminal/cli_agent_sessions/mod_tests.rs b/app/src/terminal/cli_agent_sessions/mod_tests.rs
-index e3c00cb..06e5af5 100644
+index e3c00cb4..06e5af5b 100644
 --- a/app/src/terminal/cli_agent_sessions/mod_tests.rs
 +++ b/app/src/terminal/cli_agent_sessions/mod_tests.rs
 @@ -1456,3 +1456,63 @@ fn second_ctrl_c_while_armed_reuses_the_existing_window() {
@@ -162,7 +162,7 @@ index e3c00cb..06e5af5 100644
 +    });
 +}
 diff --git a/app/src/terminal/view/link_detection.rs b/app/src/terminal/view/link_detection.rs
-index 259bd13..2969cb9 100644
+index 259bd130..2969cb9f 100644
 --- a/app/src/terminal/view/link_detection.rs
 +++ b/app/src/terminal/view/link_detection.rs
 @@ -31,6 +31,7 @@ cfg_if::cfg_if! {

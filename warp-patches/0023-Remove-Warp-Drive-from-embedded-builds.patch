@@ -1,7 +1,7 @@
-From c1a6bc45607ac741daa13e466df758e24dcf2b90 Mon Sep 17 00:00:00 2001
+From be4e56d798727fa08cf18b64fcc50dfcaf2372db Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Wed, 7 Oct 2026 18:26:19 -0700
-Subject: [PATCH 23/73] Remove Warp Drive from embedded builds
+Subject: [PATCH 23/79] Remove Warp Drive from embedded builds
 
 Warp Drive needs a Warp account, which embedded (remote_tty) builds never
 have: it is now never available there, its keybindings and openers are
@@ -17,7 +17,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  4 files changed, 14 insertions(+), 3 deletions(-)
 
 diff --git a/app/src/drive/settings.rs b/app/src/drive/settings.rs
-index 9867337..14d72dd 100644
+index 9867337c..14d72dd0 100644
 --- a/app/src/drive/settings.rs
 +++ b/app/src/drive/settings.rs
 @@ -44,9 +44,13 @@ impl WarpDriveSettings {
@@ -36,7 +36,7 @@ index 9867337..14d72dd 100644
              || !crate::auth::AuthStateProvider::as_ref(app)
                  .get()
 diff --git a/app/src/settings_view/appearance_page.rs b/app/src/settings_view/appearance_page.rs
-index aa29b2b..e893179 100644
+index aa29b2b3..e8931795 100644
 --- a/app/src/settings_view/appearance_page.rs
 +++ b/app/src/settings_view/appearance_page.rs
 @@ -1430,7 +1430,8 @@ impl AppearanceSettingsPageView {
@@ -50,7 +50,7 @@ index aa29b2b..e893179 100644
          }
  
 diff --git a/app/src/workspace/mod.rs b/app/src/workspace/mod.rs
-index 6a26753..49a5868 100644
+index 6a267539..49a58682 100644
 --- a/app/src/workspace/mod.rs
 +++ b/app/src/workspace/mod.rs
 @@ -1203,7 +1203,7 @@ pub fn init(app: &mut AppContext) {
@@ -63,7 +63,7 @@ index 6a26753..49a5868 100644
      ]);
  
 diff --git a/app/src/workspace/view.rs b/app/src/workspace/view.rs
-index c4db262..6e570c6 100644
+index c4db2621..6e570c61 100644
 --- a/app/src/workspace/view.rs
 +++ b/app/src/workspace/view.rs
 @@ -9518,6 +9518,9 @@ impl Workspace {

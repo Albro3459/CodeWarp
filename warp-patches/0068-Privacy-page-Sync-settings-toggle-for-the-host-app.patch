@@ -1,7 +1,7 @@
-From 5b99741481ca8d1a237132bb55ff1cfaedab32ef Mon Sep 17 00:00:00 2001
+From 363c89ab91aa0d5d772c4c92a34617c9fc75ea29 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <acc@felkru.com>
 Date: Wed, 18 Nov 2026 10:16:01 +0100
-Subject: [PATCH 68/73] Privacy page: Sync settings toggle for the host app
+Subject: [PATCH 68/79] Privacy page: Sync settings toggle for the host app
 
 Embedded builds get a host.settings_sync setting (on by default, kept per machine) and a "Sync settings" switch above "Sync command history" on the Privacy page. The host app syncs Warp's settings and keybindings through VS Code Settings Sync while it is on.
 
@@ -12,7 +12,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 96 insertions(+), 4 deletions(-)
 
 diff --git a/app/src/settings/host_ai.rs b/app/src/settings/host_ai.rs
-index c55e3ef..2d4befe 100644
+index c55e3efe..2d4befe7 100644
 --- a/app/src/settings/host_ai.rs
 +++ b/app/src/settings/host_ai.rs
 @@ -162,6 +162,16 @@ define_settings_group!(HostAiSettings, settings: [
@@ -33,7 +33,7 @@ index c55e3ef..2d4befe 100644
          type: bool,
          default: false,
 diff --git a/app/src/settings_view/privacy_page.rs b/app/src/settings_view/privacy_page.rs
-index d0cd73e..af98b34 100644
+index d0cd73e8..af98b348 100644
 --- a/app/src/settings_view/privacy_page.rs
 +++ b/app/src/settings_view/privacy_page.rs
 @@ -44,8 +44,8 @@ use crate::modal::{Modal, ModalEvent, ModalViewState};

@@ -1,7 +1,7 @@
-From e408c9fb083e6b13887dbf26fbadacaf0f6bfecf Mon Sep 17 00:00:00 2001
+From de5d75d4e822a1ede010433e80d1b580e571ca5b Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Wed, 7 Oct 2026 21:08:30 -0700
-Subject: [PATCH 25/73] Add wasm-fast and wasm-thin profiles and a bundle
+Subject: [PATCH 25/79] Add wasm-fast and wasm-thin profiles and a bundle
  --profile flag
 
 wasm-fast (no LTO, incremental) cuts a one-file edit build from ~9 min to ~20 s;
@@ -14,7 +14,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 30 insertions(+)
 
 diff --git a/Cargo.toml b/Cargo.toml
-index 2fd9118..570735a 100644
+index 2fd91186..570735a1 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -554,6 +554,23 @@ codegen-units = 1
@@ -42,7 +42,7 @@ index 2fd9118..570735a 100644
  # reduce binary size and improve rsync delta transfer efficiency.
  [profile.dev-remote]
 diff --git a/script/wasm/bundle b/script/wasm/bundle
-index a76900f..f6dec46 100755
+index a76900f2..f6dec46d 100755
 --- a/script/wasm/bundle
 +++ b/script/wasm/bundle
 @@ -44,6 +44,16 @@ while (( "$#" )); do

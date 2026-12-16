@@ -1,7 +1,7 @@
-From a3e3a11ddbb345f4878b38c29f7cd42decffae65 Mon Sep 17 00:00:00 2001
+From b979541d914d517131f79ca4d3c86f3a2fafce43 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Fri, 9 Oct 2026 00:22:02 -0700
-Subject: [PATCH 48/73] Tabs restored across VS Code windows via the host
+Subject: [PATCH 48/79] Tabs restored across VS Code windows via the host
 
 On the web, Warp's session restoration has no SQLite, so the layout (tabs,
 splits, titles, each pane's directory) and finished blocks go to the host
@@ -24,7 +24,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  10 files changed, 421 insertions(+), 7 deletions(-)
 
 diff --git a/app/src/lib.rs b/app/src/lib.rs
-index 4ce7606..7c1c743 100644
+index 4ce7606f..7c1c7438 100644
 --- a/app/src/lib.rs
 +++ b/app/src/lib.rs
 @@ -1837,6 +1837,10 @@ pub(crate) fn initialize_app(
@@ -48,7 +48,7 @@ index 4ce7606..7c1c743 100644
      ctx.add_singleton_model(CustomSecretRegexUpdater::new);
  
 diff --git a/app/src/pane_group/mod.rs b/app/src/pane_group/mod.rs
-index 8cf3b6f..ccb3c9a 100644
+index 8cf3b6f1..ccb3c9a4 100644
 --- a/app/src/pane_group/mod.rs
 +++ b/app/src/pane_group/mod.rs
 @@ -1650,10 +1650,12 @@ impl PaneGroup {
@@ -75,7 +75,7 @@ index 8cf3b6f..ccb3c9a 100644
                      initial_size,
                      model_event_sender,
 diff --git a/app/src/pane_group/pane/terminal_pane.rs b/app/src/pane_group/pane/terminal_pane.rs
-index 75b94f8..79aca46 100644
+index 75b94f8e..79aca46d 100644
 --- a/app/src/pane_group/pane/terminal_pane.rs
 +++ b/app/src/pane_group/pane/terminal_pane.rs
 @@ -1067,6 +1067,17 @@ fn handle_terminal_view_event(
@@ -97,7 +97,7 @@ index 75b94f8..79aca46 100644
                      }
                      None => {
 diff --git a/app/src/platform/wasm.rs b/app/src/platform/wasm.rs
-index 3c6c1eb..1fdd574 100644
+index 3c6c1ebd..1fdd574b 100644
 --- a/app/src/platform/wasm.rs
 +++ b/app/src/platform/wasm.rs
 @@ -36,6 +36,15 @@ mod ffi {
@@ -471,7 +471,7 @@ index 3c6c1eb..1fdd574 100644
 +    }
 +}
 diff --git a/app/src/terminal/general_settings.rs b/app/src/terminal/general_settings.rs
-index 6ff27fd..1e29908 100644
+index 6ff27fd8..1e29908a 100644
 --- a/app/src/terminal/general_settings.rs
 +++ b/app/src/terminal/general_settings.rs
 @@ -30,7 +30,7 @@ define_settings_group!(GeneralSettings, settings: [
@@ -484,7 +484,7 @@ index 6ff27fd..1e29908 100644
          surface: settings::SettingSurfaces::GUI,
          private: false,
 diff --git a/app/src/terminal/remote_tty/event_loop.rs b/app/src/terminal/remote_tty/event_loop.rs
-index b5f5d98..b478fa0 100644
+index b5f5d98f..b478fa09 100644
 --- a/app/src/terminal/remote_tty/event_loop.rs
 +++ b/app/src/terminal/remote_tty/event_loop.rs
 @@ -1,4 +1,5 @@
@@ -533,7 +533,7 @@ index b5f5d98..b478fa0 100644
  
      /// Starts tasks to listen to and write to the websocket. On a reconnect, hands the new sink to
 diff --git a/app/src/terminal/remote_tty/terminal_manager.rs b/app/src/terminal/remote_tty/terminal_manager.rs
-index 3b05701..a44fca6 100644
+index 3b057011..a44fca62 100644
 --- a/app/src/terminal/remote_tty/terminal_manager.rs
 +++ b/app/src/terminal/remote_tty/terminal_manager.rs
 @@ -1,4 +1,5 @@
@@ -595,7 +595,7 @@ index 3b05701..a44fca6 100644
                  message_receiver,
                  replies_tx,
 diff --git a/app/src/terminal/view.rs b/app/src/terminal/view.rs
-index 097dea3..a6cd438 100644
+index 097dea36..a6cd438c 100644
 --- a/app/src/terminal/view.rs
 +++ b/app/src/terminal/view.rs
 @@ -24709,6 +24709,20 @@ impl TerminalView {
@@ -620,7 +620,7 @@ index 097dea3..a6cd438 100644
              .map(|path| path.to_string_lossy().into_owned())
      }
 diff --git a/app/src/terminal/view/docker_sandbox/mod.rs b/app/src/terminal/view/docker_sandbox/mod.rs
-index ee57acd..f94bd69 100644
+index ee57acd7..f94bd69c 100644
 --- a/app/src/terminal/view/docker_sandbox/mod.rs
 +++ b/app/src/terminal/view/docker_sandbox/mod.rs
 @@ -89,6 +89,8 @@ fn create_docker_sandbox_view(
@@ -633,7 +633,7 @@ index ee57acd..f94bd69 100644
                  initial_size,
                  model_event_sender,
 diff --git a/app/src/workspace/global_actions.rs b/app/src/workspace/global_actions.rs
-index a3e4c14..48b585a 100644
+index a3e4c142..48b585aa 100644
 --- a/app/src/workspace/global_actions.rs
 +++ b/app/src/workspace/global_actions.rs
 @@ -156,6 +156,9 @@ fn save_app(_: &(), ctx: &mut AppContext) {

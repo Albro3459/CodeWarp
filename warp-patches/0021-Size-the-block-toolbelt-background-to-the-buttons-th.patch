@@ -1,7 +1,7 @@
-From 4f26981dc7f61571c1572093f9357e2e1373166c Mon Sep 17 00:00:00 2001
+From 5f72f485256348d5d3175f71cfffd3aecedb7fca Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Wed, 7 Oct 2026 18:13:20 -0700
-Subject: [PATCH 21/73] Size the block toolbelt background to the buttons that
+Subject: [PATCH 21/79] Size the block toolbelt background to the buttons that
  are shown
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
@@ -10,7 +10,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 18 insertions(+), 4 deletions(-)
 
 diff --git a/app/src/terminal/block_list_element.rs b/app/src/terminal/block_list_element.rs
-index f1ab38e..3f351f8 100644
+index f1ab38e1..3f351f8a 100644
 --- a/app/src/terminal/block_list_element.rs
 +++ b/app/src/terminal/block_list_element.rs
 @@ -4114,10 +4114,24 @@ impl Element for BlockListElement {

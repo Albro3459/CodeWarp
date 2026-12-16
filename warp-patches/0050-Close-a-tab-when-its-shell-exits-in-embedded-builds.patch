@@ -1,7 +1,7 @@
-From 512ff773614c84b5f53037764b94b764bdaf8849 Mon Sep 17 00:00:00 2001
+From ef50672e58f65ffdaa976aa4df04fe0c40bb9980 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Sat, 10 Oct 2026 01:01:05 -0700
-Subject: [PATCH 50/73] Close a tab when its shell exits in embedded builds
+Subject: [PATCH 50/79] Close a tab when its shell exits in embedded builds
 
 The web event loop now ends the terminal model when the PTY host reports the shell exited, as
 desktop does for a local shell, so `exit` closes the pane. The embedded app has no window to
@@ -14,7 +14,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 23 insertions(+)
 
 diff --git a/app/src/terminal/remote_tty/event_loop.rs b/app/src/terminal/remote_tty/event_loop.rs
-index 80b493d..2ec4c61 100644
+index 80b493dd..2ec4c61d 100644
 --- a/app/src/terminal/remote_tty/event_loop.rs
 +++ b/app/src/terminal/remote_tty/event_loop.rs
 @@ -16,9 +16,11 @@ use warpui::{Entity, ModelContext, SingletonEntity};
@@ -41,7 +41,7 @@ index 80b493d..2ec4c61 100644
              Ok(HostControl::PasswordPrompt) => ctx.emit(EventLoopEvent::PossiblePasswordPrompt),
              Err(_) => report_error!("Received unknown text message from the PTY host"),
 diff --git a/app/src/workspace/view.rs b/app/src/workspace/view.rs
-index 8f33e26..bb3285e 100644
+index 8f33e268..bb3285ee 100644
 --- a/app/src/workspace/view.rs
 +++ b/app/src/workspace/view.rs
 @@ -16365,6 +16365,23 @@ impl Workspace {

@@ -1,7 +1,7 @@
-From f320da0c0f85c02dd4a7b606708f2e8b5cf29dff Mon Sep 17 00:00:00 2001
+From 4bc9f8a07939dc6f579c992d690fac0f89248e66 Mon Sep 17 00:00:00 2001
 From: Alex Brodsky <122503996+Albro3459@users.noreply.github.com>
 Date: Mon, 16 Nov 2026 17:58:15 -0800
-Subject: [PATCH 67/73] Keyboard shortcuts page opens the keybindings file
+Subject: [PATCH 67/79] Keyboard shortcuts page opens the keybindings file
  through the host
 
 The web build keeps keybindings in localStorage, and nothing in Warp opened keybindings.yaml. The keyboard shortcuts page now shows an "Open keybindings file" button on its own row under the page description when the host page defines window.warpPanelOpenKeybindingsFile, and calls it on click. Desktop and pages without the hook show nothing new. wasm.rs gets host_has_function for UI that needs a host hook
@@ -13,7 +13,7 @@ Verified with wasm checks with and without terminal_only, the settings view test
  2 files changed, 98 insertions(+), 1 deletion(-)
 
 diff --git a/app/src/platform/wasm.rs b/app/src/platform/wasm.rs
-index 7653e38..46c172b 100644
+index 7653e38c..46c172b1 100644
 --- a/app/src/platform/wasm.rs
 +++ b/app/src/platform/wasm.rs
 @@ -30,6 +30,9 @@ mod ffi {
@@ -48,7 +48,7 @@ index 7653e38..46c172b 100644
  pub enum AuthHandoffError {
      #[error("The host page doesn't support user handoff")]
 diff --git a/app/src/settings_view/keybindings.rs b/app/src/settings_view/keybindings.rs
-index b71e5d0..2310aa0 100644
+index b71e5d0e..2310aa0f 100644
 --- a/app/src/settings_view/keybindings.rs
 +++ b/app/src/settings_view/keybindings.rs
 @@ -1,6 +1,7 @@

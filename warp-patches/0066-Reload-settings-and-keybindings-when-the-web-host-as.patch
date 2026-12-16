@@ -1,7 +1,7 @@
-From 74cba3fbab068a73abd3bbd4e0c850acb6690e2d Mon Sep 17 00:00:00 2001
+From 7af0f09d1ed477a24f3110b6c88f7af35d0f59cc Mon Sep 17 00:00:00 2001
 From: Alex Brodsky <122503996+Albro3459@users.noreply.github.com>
 Date: Fri, 6 Nov 2026 12:30:32 -0600
-Subject: [PATCH 66/73] Reload settings and keybindings when the web host asks
+Subject: [PATCH 66/79] Reload settings and keybindings when the web host asks
 
 Desktop Warp applies settings.toml edits while it runs, but the web
 build only reads localStorage at startup, so an embedding host that
@@ -25,7 +25,7 @@ and font size applied after warpPanelReloadSettings() without a reload.
  3 files changed, 96 insertions(+)
 
 diff --git a/app/src/keyboard.rs b/app/src/keyboard.rs
-index b638e36..94c6d35 100644
+index b638e366..94c6d353 100644
 --- a/app/src/keyboard.rs
 +++ b/app/src/keyboard.rs
 @@ -62,6 +62,46 @@ pub fn load_custom_keybindings(app: &mut AppContext) {
@@ -76,7 +76,7 @@ index b638e36..94c6d35 100644
  /// using the name of the editable binding and the new keystrokes
  /// if keystrokes is UserDefinedKeybinding::Removed
 diff --git a/app/src/lib.rs b/app/src/lib.rs
-index 7c1c743..136a0e3 100644
+index 7c1c7438..136a0e31 100644
 --- a/app/src/lib.rs
 +++ b/app/src/lib.rs
 @@ -2206,6 +2206,8 @@ pub(crate) fn initialize_app(
@@ -89,7 +89,7 @@ index 7c1c743..136a0e3 100644
      ctx.add_singleton_model(CustomSecretRegexUpdater::new);
  
 diff --git a/app/src/platform/wasm.rs b/app/src/platform/wasm.rs
-index 682aa36..7653e38 100644
+index 682aa36f..7653e38c 100644
 --- a/app/src/platform/wasm.rs
 +++ b/app/src/platform/wasm.rs
 @@ -879,3 +879,57 @@ pub mod host_session {

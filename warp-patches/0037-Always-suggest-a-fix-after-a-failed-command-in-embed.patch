@@ -1,7 +1,7 @@
-From d7c0fbdeea3f12734f554b722011d4f539afa8a2 Mon Sep 17 00:00:00 2001
+From 37f4f2ee1a917a0c958bea5401240de611f64a91 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Thu, 8 Oct 2026 13:40:35 -0700
-Subject: [PATCH 37/73] Always suggest a fix after a failed command in embedded
+Subject: [PATCH 37/79] Always suggest a fix after a failed command in embedded
  builds
 
 Warp now always asks the host app for Next Command while private routing is
@@ -17,7 +17,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  3 files changed, 8 insertions(+), 8 deletions(-)
 
 diff --git a/app/src/settings/ai.rs b/app/src/settings/ai.rs
-index 15e4bf8..577e7ca 100644
+index 15e4bf8a..577e7cac 100644
 --- a/app/src/settings/ai.rs
 +++ b/app/src/settings/ai.rs
 @@ -2399,13 +2399,12 @@ impl AISettings {
@@ -38,7 +38,7 @@ index 15e4bf8..577e7ca 100644
  
      #[cfg(not(feature = "remote_tty"))]
 diff --git a/app/src/settings/host_ai.rs b/app/src/settings/host_ai.rs
-index 8489d3b..4130e2d 100644
+index 8489d3b8..4130e2db 100644
 --- a/app/src/settings/host_ai.rs
 +++ b/app/src/settings/host_ai.rs
 @@ -120,7 +120,7 @@ define_settings_group!(HostAiSettings, settings: [
@@ -51,7 +51,7 @@ index 8489d3b..4130e2d 100644
      prompt_suggestions: HostAiPromptSuggestions {
          type: bool,
 diff --git a/app/src/settings_view/warp_agent_page.rs b/app/src/settings_view/warp_agent_page.rs
-index a5b5966..3e5eae6 100644
+index a5b59665..3e5eae6d 100644
 --- a/app/src/settings_view/warp_agent_page.rs
 +++ b/app/src/settings_view/warp_agent_page.rs
 @@ -7545,7 +7545,7 @@ impl SettingsWidget for HostAiNextCommandWidget {

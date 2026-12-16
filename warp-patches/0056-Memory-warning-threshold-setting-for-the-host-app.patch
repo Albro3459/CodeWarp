@@ -1,7 +1,7 @@
-From 5fde1393b79bab66d0b670a0b521cde000e78372 Mon Sep 17 00:00:00 2001
+From ba150676c33af2f8365dd37441ff6b7c855d631c Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Sun, 11 Oct 2026 17:55:24 -0700
-Subject: [PATCH 56/73] Memory warning threshold setting for the host app
+Subject: [PATCH 56/79] Memory warning threshold setting for the host app
 
 host.memory_warning_gb (default 3.5, 0 = off): the VS Code extension warns when one of
 the window's processes passes it.
@@ -12,7 +12,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 10 insertions(+)
 
 diff --git a/app/src/settings/host_ai.rs b/app/src/settings/host_ai.rs
-index 4130e2d..c55e3ef 100644
+index 4130e2db..c55e3efe 100644
 --- a/app/src/settings/host_ai.rs
 +++ b/app/src/settings/host_ai.rs
 @@ -172,6 +172,16 @@ define_settings_group!(HostAiSettings, settings: [

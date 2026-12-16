@@ -1,7 +1,7 @@
-From 7711c259e94ec2f342021c8da6ca51810caadae4 Mon Sep 17 00:00:00 2001
+From 70fd58a78da8e015860b2eb1d380e4786113d22d Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Wed, 7 Oct 2026 15:05:22 -0700
-Subject: [PATCH 14/73] Panel settings in Warp's settings; keep the remote_tty
+Subject: [PATCH 14/79] Panel settings in Warp's settings; keep the remote_tty
  init line out of shell history
 
 Embedded (remote_tty) builds get a HostAiSettings group (host.ai.* and
@@ -27,7 +27,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  create mode 100644 app/src/settings/host_ai.rs
 
 diff --git a/app/src/platform/wasm.rs b/app/src/platform/wasm.rs
-index a2caa97..ef1c2bf 100644
+index a2caa97a..ef1c2bf3 100644
 --- a/app/src/platform/wasm.rs
 +++ b/app/src/platform/wasm.rs
 @@ -39,6 +39,10 @@ mod ffi {
@@ -64,7 +64,7 @@ index a2caa97..ef1c2bf 100644
  pub fn store_api_key_in_host(provider: &str, key: &str) -> bool {
 diff --git a/app/src/settings/host_ai.rs b/app/src/settings/host_ai.rs
 new file mode 100644
-index 0000000..1cd9229
+index 00000000..1cd92295
 --- /dev/null
 +++ b/app/src/settings/host_ai.rs
 @@ -0,0 +1,74 @@
@@ -143,7 +143,7 @@ index 0000000..1cd9229
 +    }
 +]);
 diff --git a/app/src/settings/init.rs b/app/src/settings/init.rs
-index a60fd48..3e5d61f 100644
+index a60fd48b..3e5d61f5 100644
 --- a/app/src/settings/init.rs
 +++ b/app/src/settings/init.rs
 @@ -12,6 +12,7 @@ use warpui_extras::user_preferences;
@@ -163,7 +163,7 @@ index a60fd48..3e5d61f 100644
      AltScreenReporting::register(ctx);
      UndoCloseSettings::register(ctx);
 diff --git a/app/src/settings/mod.rs b/app/src/settings/mod.rs
-index 88b5cf3..7247503 100644
+index 88b5cf3e..72475038 100644
 --- a/app/src/settings/mod.rs
 +++ b/app/src/settings/mod.rs
 @@ -12,6 +12,7 @@ mod debug;
@@ -183,7 +183,7 @@ index 88b5cf3..7247503 100644
  pub use iap::*;
  pub use init::*;
 diff --git a/app/src/settings_view/warp_agent_page.rs b/app/src/settings_view/warp_agent_page.rs
-index 20d98a2..b14a760 100644
+index 20d98a2e..b14a7603 100644
 --- a/app/src/settings_view/warp_agent_page.rs
 +++ b/app/src/settings_view/warp_agent_page.rs
 @@ -93,6 +93,8 @@ use crate::server::telemetry::{
@@ -588,7 +588,7 @@ index 20d98a2..b14a760 100644
  #[derive(Default)]
  struct AddCustomRouterWidget;
 diff --git a/app/src/terminal/remote_tty/event_loop.rs b/app/src/terminal/remote_tty/event_loop.rs
-index 09a0a11..b76648f 100644
+index 09a0a113..b76648f5 100644
 --- a/app/src/terminal/remote_tty/event_loop.rs
 +++ b/app/src/terminal/remote_tty/event_loop.rs
 @@ -217,7 +217,9 @@ impl EventLoop {

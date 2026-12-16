@@ -1,7 +1,7 @@
-From 3ee77940a9246e86f79784b3d8d32985fe62bc5b Mon Sep 17 00:00:00 2001
+From 90caceb1cc75398c0dcbf97f2df4fac8a222dc83 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Wed, 7 Oct 2026 17:56:25 -0700
-Subject: [PATCH 20/73] Queue a submitted command while an in-band command
+Subject: [PATCH 20/79] Queue a submitted command while an in-band command
  holds the shell
 
 Enter was silently dropped when a completions generator (an in-band
@@ -15,7 +15,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 61 insertions(+), 2 deletions(-)
 
 diff --git a/app/src/terminal/input.rs b/app/src/terminal/input.rs
-index a0c0b27..a1ae856 100644
+index a0c0b277..a1ae8565 100644
 --- a/app/src/terminal/input.rs
 +++ b/app/src/terminal/input.rs
 @@ -7827,6 +7827,65 @@ impl Input {

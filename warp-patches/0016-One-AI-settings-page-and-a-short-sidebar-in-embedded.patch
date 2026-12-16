@@ -1,7 +1,7 @@
-From 5e4d2ad5afc07a89d0b3503fa3123a06d98341c7 Mon Sep 17 00:00:00 2001
+From 863c2c2bda0aed83e77dad5b6aa7ff1e200345cd Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Wed, 7 Oct 2026 16:16:55 -0700
-Subject: [PATCH 16/73] One AI settings page and a short sidebar in embedded
+Subject: [PATCH 16/79] One AI settings page and a short sidebar in embedded
  builds
 
 The AI page holds the OpenRouter provider, # command search, suggestions
@@ -18,7 +18,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  4 files changed, 363 insertions(+), 87 deletions(-)
 
 diff --git a/app/src/settings_view/ai_shared.rs b/app/src/settings_view/ai_shared.rs
-index 17015de..afe8cbc 100644
+index 17015dee..afe8cbcc 100644
 --- a/app/src/settings_view/ai_shared.rs
 +++ b/app/src/settings_view/ai_shared.rs
 @@ -10,13 +10,17 @@
@@ -136,7 +136,7 @@ index 17015de..afe8cbc 100644
 +    }
 +}
 diff --git a/app/src/settings_view/cli_agents_page.rs b/app/src/settings_view/cli_agents_page.rs
-index 9f73ff3..82a3dba 100644
+index 9f73ff38..82a3dba5 100644
 --- a/app/src/settings_view/cli_agents_page.rs
 +++ b/app/src/settings_view/cli_agents_page.rs
 @@ -1,4 +1,5 @@
@@ -526,7 +526,7 @@ index 9f73ff3..82a3dba 100644
      }
  }
 diff --git a/app/src/settings_view/mod.rs b/app/src/settings_view/mod.rs
-index 97433f4..e5742d1 100644
+index 97433f40..e5742d11 100644
 --- a/app/src/settings_view/mod.rs
 +++ b/app/src/settings_view/mod.rs
 @@ -350,6 +350,8 @@ impl Display for SettingsSection {
@@ -627,7 +627,7 @@ index 97433f4..e5742d1 100644
              SettingsPageViewHandle::Main(v) => v.as_ref(app).should_render(app),
              SettingsPageViewHandle::Teams(v) => v.as_ref(app).should_render(app),
 diff --git a/app/src/settings_view/warp_agent_page.rs b/app/src/settings_view/warp_agent_page.rs
-index 1c0d53c..328b77e 100644
+index 1c0d53c6..328b77e8 100644
 --- a/app/src/settings_view/warp_agent_page.rs
 +++ b/app/src/settings_view/warp_agent_page.rs
 @@ -50,10 +50,13 @@ use warpui::{

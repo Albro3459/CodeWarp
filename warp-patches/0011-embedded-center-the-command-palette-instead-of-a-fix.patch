@@ -1,7 +1,7 @@
-From dcbd4d9390cf4bf06d17b45a5e7134eeb68a12d0 Mon Sep 17 00:00:00 2001
+From 8d0caa4928c9764918b20be7c61340ce61f459e7 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Wed, 7 Oct 2026 13:54:27 -0700
-Subject: [PATCH 11/73] embedded: center the command palette instead of a fixed
+Subject: [PATCH 11/79] embedded: center the command palette instead of a fixed
  top offset
 
 Short host panels (e.g. VS Code's bottom panel) pushed the palette out of view.
@@ -13,7 +13,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 16 insertions(+), 8 deletions(-)
 
 diff --git a/app/src/search/command_palette/view.rs b/app/src/search/command_palette/view.rs
-index 3d3da6f..78b29e4 100644
+index 3d3da6fc..78b29e4a 100644
 --- a/app/src/search/command_palette/view.rs
 +++ b/app/src/search/command_palette/view.rs
 @@ -185,8 +185,10 @@ impl warpui::View for View {
@@ -59,7 +59,7 @@ index 3d3da6f..78b29e4 100644
              if matches!(key_code, KeyCode::ControlLeft | KeyCode::ControlRight) {
                  ctx.dispatch_typed_action(Action::CtrlPressed(matches!(state, KeyState::Pressed)));
 diff --git a/app/src/voltron.rs b/app/src/voltron.rs
-index 44fdfa5..7e5fed1 100644
+index 44fdfa5d..7e5fed1d 100644
 --- a/app/src/voltron.rs
 +++ b/app/src/voltron.rs
 @@ -547,7 +547,8 @@ impl View for Voltron {

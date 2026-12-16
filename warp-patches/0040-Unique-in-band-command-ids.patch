@@ -1,7 +1,7 @@
-From 8ac3a5e17e97ef5b64f1d21561d35a1002ffe3d3 Mon Sep 17 00:00:00 2001
+From 32c895a90aa77f260485cef467f55511dd6b1c06 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Thu, 8 Oct 2026 15:13:44 -0700
-Subject: [PATCH 40/73] Unique in-band command ids
+Subject: [PATCH 40/79] Unique in-band command ids
 
 On the web the clock only has millisecond resolution, so in-band commands
 queued together got the same id. Cancelling one of them (by id) removed the
@@ -14,7 +14,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 10 insertions(+), 1 deletion(-)
 
 diff --git a/app/src/terminal/model/session/command_executor/in_band_command_executor.rs b/app/src/terminal/model/session/command_executor/in_band_command_executor.rs
-index 1c9163a..46aa5c5 100644
+index 1c9163af..46aa5c53 100644
 --- a/app/src/terminal/model/session/command_executor/in_band_command_executor.rs
 +++ b/app/src/terminal/model/session/command_executor/in_band_command_executor.rs
 @@ -3,6 +3,7 @@ use std::cmp::min;

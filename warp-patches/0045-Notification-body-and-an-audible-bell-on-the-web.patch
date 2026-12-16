@@ -1,7 +1,7 @@
-From a0af2a96ece306dbcc3da6658ebffd6311c5cff5 Mon Sep 17 00:00:00 2001
+From d183ea37280f5bc451d8a3ca183f5c0d57f00393 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Thu, 8 Oct 2026 15:43:15 -0700
-Subject: [PATCH 45/73] Notification body and an audible bell on the web
+Subject: [PATCH 45/79] Notification body and an audible bell on the web
 
 Web notifications now carry their body and respect play_sound, and the audible bell
 asks the host page to play it (window.warpPanelBell), so the setting is offered on
@@ -21,7 +21,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  create mode 100644 app/src/terminal/audible_bell/web.rs
 
 diff --git a/Cargo.toml b/Cargo.toml
-index 570735a..752b571 100644
+index 570735a1..752b5715 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -373,6 +373,7 @@ web-sys = { version = "0.3.69", features = [
@@ -33,7 +33,7 @@ index 570735a..752b571 100644
  ] }
  # Disable default features to disable support for WebGPU, which does not yet
 diff --git a/app/src/platform/wasm.rs b/app/src/platform/wasm.rs
-index d8371ac..3c6c1eb 100644
+index d8371acf..3c6c1ebd 100644
 --- a/app/src/platform/wasm.rs
 +++ b/app/src/platform/wasm.rs
 @@ -83,6 +83,9 @@ mod ffi {
@@ -60,7 +60,7 @@ index d8371ac..3c6c1eb 100644
  /// build keeps settings in localStorage rather than a file. Returns false if the host doesn't
  /// provide `window.warpPanelOpenSettingsFile`.
 diff --git a/app/src/terminal/audible_bell/mod.rs b/app/src/terminal/audible_bell/mod.rs
-index 04a9507..77bc0af 100644
+index 04a95078..77bc0af7 100644
 --- a/app/src/terminal/audible_bell/mod.rs
 +++ b/app/src/terminal/audible_bell/mod.rs
 @@ -6,8 +6,7 @@ use warpui::{Entity, SingletonEntity};
@@ -75,7 +75,7 @@ index 04a9507..77bc0af 100644
  /// A singleton model that provides a way convenient way to make a "beep" when rung (via a call to
 diff --git a/app/src/terminal/audible_bell/noop.rs b/app/src/terminal/audible_bell/noop.rs
 deleted file mode 100644
-index da86700..0000000
+index da867009..00000000
 --- a/app/src/terminal/audible_bell/noop.rs
 +++ /dev/null
 @@ -1,12 +0,0 @@
@@ -93,7 +93,7 @@ index da86700..0000000
 -}
 diff --git a/app/src/terminal/audible_bell/web.rs b/app/src/terminal/audible_bell/web.rs
 new file mode 100644
-index 0000000..5857147
+index 00000000..5857147a
 --- /dev/null
 +++ b/app/src/terminal/audible_bell/web.rs
 @@ -0,0 +1,16 @@
@@ -114,7 +114,7 @@ index 0000000..5857147
 +    }
 +}
 diff --git a/app/src/terminal/settings.rs b/app/src/terminal/settings.rs
-index aadf28e..f028c7d 100644
+index aadf28e5..f028c7d1 100644
 --- a/app/src/terminal/settings.rs
 +++ b/app/src/terminal/settings.rs
 @@ -133,7 +133,7 @@ define_settings_group!(TerminalSettings, settings: [
@@ -127,7 +127,7 @@ index aadf28e..f028c7d 100644
          surface: settings::SettingSurfaces::GUI,
          private: false,
 diff --git a/crates/warpui/src/windowing/winit/notifications/wasm.rs b/crates/warpui/src/windowing/winit/notifications/wasm.rs
-index 6e8e2cc..5663cfb 100644
+index 6e8e2cc8..5663cfb1 100644
 --- a/crates/warpui/src/windowing/winit/notifications/wasm.rs
 +++ b/crates/warpui/src/windowing/winit/notifications/wasm.rs
 @@ -24,7 +24,13 @@ pub async fn send_notification(

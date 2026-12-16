@@ -1,7 +1,7 @@
-From 9e82614daf886cc0c06486ce30a6e72d3803c437 Mon Sep 17 00:00:00 2001
+From 3ec053b41d8012fd06d1cdb23da20941f0809ecf Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Sun, 11 Oct 2026 11:04:07 -0700
-Subject: [PATCH 54/73] Agents panel: status icons and agents running in Warp's
+Subject: [PATCH 54/79] Agents panel: status icons and agents running in Warp's
  panes
 
 Rows show the agent's icon with the vertical tabs' status badge (in progress, done, needs
@@ -16,7 +16,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 163 insertions(+), 43 deletions(-)
 
 diff --git a/app/src/workspace/view/agent_conversations.rs b/app/src/workspace/view/agent_conversations.rs
-index 7e0ad10..77ee022 100644
+index 7e0ad108..77ee022e 100644
 --- a/app/src/workspace/view/agent_conversations.rs
 +++ b/app/src/workspace/view/agent_conversations.rs
 @@ -28,11 +28,13 @@ use warpui::elements::{

@@ -1,7 +1,7 @@
-From 083f1706f82fc9b06d181b107f9bf36f9e266065 Mon Sep 17 00:00:00 2001
+From bc53716b3cd656ffac60b22997da949eeb57bee8 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Wed, 7 Oct 2026 14:48:04 -0700
-Subject: [PATCH 13/73] Two-stage AI command search and OpenRouter key row for
+Subject: [PATCH 13/79] Two-stage AI command search and OpenRouter key row for
  embedded builds
 
 Embedded (remote_tty) builds register the Warp AI async source twice: a fast
@@ -22,7 +22,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  6 files changed, 63 insertions(+), 17 deletions(-)
 
 diff --git a/app/src/platform/wasm.rs b/app/src/platform/wasm.rs
-index 6587057..a2caa97 100644
+index 65870579..a2caa97a 100644
 --- a/app/src/platform/wasm.rs
 +++ b/app/src/platform/wasm.rs
 @@ -43,6 +43,7 @@ mod ffi {
@@ -60,7 +60,7 @@ index 6587057..a2caa97 100644
          .await
          .map_err(|err| match err.as_string().as_deref() {
 diff --git a/app/src/search/command_search/view.rs b/app/src/search/command_search/view.rs
-index ea8e14c..ae3bb67 100644
+index ea8e14c9..ae3bb675 100644
 --- a/app/src/search/command_search/view.rs
 +++ b/app/src/search/command_search/view.rs
 @@ -58,6 +58,10 @@ use crate::terminal::{History, HistoryEvent};
@@ -96,7 +96,7 @@ index ea8e14c..ae3bb67 100644
                      WarpAIDataSource::new(self.ai_client.clone(), ai_execution_context),
                      HashSet::from([QueryFilter::NaturalLanguage]),
 diff --git a/app/src/search/command_search/warp_ai.rs b/app/src/search/command_search/warp_ai.rs
-index d64bd01..9822015 100644
+index d64bd01b..9822015a 100644
 --- a/app/src/search/command_search/warp_ai.rs
 +++ b/app/src/search/command_search/warp_ai.rs
 @@ -147,6 +147,9 @@ impl SearchItem for WarpAISearchItem {
@@ -155,7 +155,7 @@ index d64bd01..9822015 100644
              match res {
                  Ok(ai_commands) => {
 diff --git a/app/src/server/server_api/ai.rs b/app/src/server/server_api/ai.rs
-index d74ee75..b2e5274 100644
+index d74ee755..b2e52744 100644
 --- a/app/src/server/server_api/ai.rs
 +++ b/app/src/server/server_api/ai.rs
 @@ -2372,7 +2372,7 @@ impl AIClient for ServerApi {
@@ -168,7 +168,7 @@ index d74ee75..b2e5274 100644
  
          #[allow(unreachable_code)]
 diff --git a/app/src/settings/input.rs b/app/src/settings/input.rs
-index fc51e22..4263a94 100644
+index fc51e22f..4263a946 100644
 --- a/app/src/settings/input.rs
 +++ b/app/src/settings/input.rs
 @@ -174,9 +174,9 @@ define_settings_group!(InputSettings,
@@ -185,7 +185,7 @@ index fc51e22..4263a94 100644
              sync_to_cloud: SyncToCloud::Globally(RespectUserSyncSetting::Yes),
              surface: settings::SettingSurfaces::GUI,
 diff --git a/app/src/settings_view/warp_agent_page.rs b/app/src/settings_view/warp_agent_page.rs
-index 1b9d3ff..20d98a2 100644
+index 1b9d3fff..20d98a2e 100644
 --- a/app/src/settings_view/warp_agent_page.rs
 +++ b/app/src/settings_view/warp_agent_page.rs
 @@ -3810,8 +3810,8 @@ impl SettingsWidget for AiCommandSearchDebounceWidget {

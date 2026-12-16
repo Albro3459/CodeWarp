@@ -1,7 +1,7 @@
-From 38a48f96228ec917b665eae876151c27ff05baec Mon Sep 17 00:00:00 2001
+From 7446677757a3e7cb20b17105ad95e0af0ba5433c Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Wed, 7 Oct 2026 22:00:16 -0700
-Subject: [PATCH 27/73] Show agent conversation summaries as lines with bullet
+Subject: [PATCH 27/79] Show agent conversation summaries as lines with bullet
  points
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
@@ -10,7 +10,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 31 insertions(+), 7 deletions(-)
 
 diff --git a/app/src/workspace/view/agent_conversations.rs b/app/src/workspace/view/agent_conversations.rs
-index cec0ed8..2868946 100644
+index cec0ed88..2868946f 100644
 --- a/app/src/workspace/view/agent_conversations.rs
 +++ b/app/src/workspace/view/agent_conversations.rs
 @@ -288,14 +288,38 @@ fn render_summary_popover(summary: &Summary, appearance: &Appearance) -> Box<dyn

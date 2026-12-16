@@ -1,7 +1,7 @@
-From 083a3ec34bb0db6eda03e0368b4a93f83e55bd89 Mon Sep 17 00:00:00 2001
+From eea2bcd1e5578dd3eeb6a993752c729bbaa68d04 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Thu, 8 Oct 2026 01:10:02 -0700
-Subject: [PATCH 28/73] Coalesce remote PTY resizes while a divider is dragged
+Subject: [PATCH 28/79] Coalesce remote PTY resizes while a divider is dragged
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
@@ -9,7 +9,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 74 insertions(+), 40 deletions(-)
 
 diff --git a/app/src/terminal/remote_tty/event_loop.rs b/app/src/terminal/remote_tty/event_loop.rs
-index 241f6fc..de1d4e8 100644
+index 241f6fc4..de1d4e8f 100644
 --- a/app/src/terminal/remote_tty/event_loop.rs
 +++ b/app/src/terminal/remote_tty/event_loop.rs
 @@ -61,6 +61,9 @@ struct WindowSizeChange {

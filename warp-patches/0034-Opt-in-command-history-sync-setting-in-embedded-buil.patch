@@ -1,7 +1,7 @@
-From 968c2cfa4693cbea32d4830f06b8fdcd2b73188a Mon Sep 17 00:00:00 2001
+From 81368c9b26b2fc4832de88e8bd5c4902f7a0a903 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Thu, 8 Oct 2026 02:32:20 -0700
-Subject: [PATCH 34/73] Opt-in command history sync setting in embedded builds
+Subject: [PATCH 34/79] Opt-in command history sync setting in embedded builds
 
 Adds `host.history_sync` (off by default) and a "Sync command history" toggle on the Privacy
 page. The host app does the syncing: it shares the newest commands through VS Code Settings Sync
@@ -14,7 +14,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 101 insertions(+), 3 deletions(-)
 
 diff --git a/app/src/settings/host_ai.rs b/app/src/settings/host_ai.rs
-index 36a3015..da8c1dd 100644
+index 36a30159..da8c1dd9 100644
 --- a/app/src/settings/host_ai.rs
 +++ b/app/src/settings/host_ai.rs
 @@ -142,6 +142,16 @@ define_settings_group!(HostAiSettings, settings: [
@@ -35,7 +35,7 @@ index 36a3015..da8c1dd 100644
          type: HashMap<String, String>,
          default: HashMap::default(),
 diff --git a/app/src/settings_view/privacy_page.rs b/app/src/settings_view/privacy_page.rs
-index f602fa6..d0cd73e 100644
+index f602fa6f..d0cd73e8 100644
 --- a/app/src/settings_view/privacy_page.rs
 +++ b/app/src/settings_view/privacy_page.rs
 @@ -43,7 +43,10 @@ use crate::channel::ChannelState;

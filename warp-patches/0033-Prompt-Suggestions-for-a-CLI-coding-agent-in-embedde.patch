@@ -1,7 +1,7 @@
-From 234c58128fb996a0a26d654651cd1219ba3467bb Mon Sep 17 00:00:00 2001
+From 91305770833eee48b57b55ba44e6317997c3a9de Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Thu, 8 Oct 2026 02:22:11 -0700
-Subject: [PATCH 33/73] Prompt Suggestions for a CLI coding agent in embedded
+Subject: [PATCH 33/79] Prompt Suggestions for a CLI coding agent in embedded
  builds
 
 Embedded (remote_tty) builds have no Warp agent, so Prompt Suggestions now
@@ -32,7 +32,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  8 files changed, 232 insertions(+), 95 deletions(-)
 
 diff --git a/app/src/ai/blocklist/passive_suggestions/legacy.rs b/app/src/ai/blocklist/passive_suggestions/legacy.rs
-index d1f03a0..03ab476 100644
+index d1f03a07..03ab476e 100644
 --- a/app/src/ai/blocklist/passive_suggestions/legacy.rs
 +++ b/app/src/ai/blocklist/passive_suggestions/legacy.rs
 @@ -159,7 +159,12 @@ impl PassiveSuggestionsModel {
@@ -62,7 +62,7 @@ index d1f03a0..03ab476 100644
              ctx.emit(PassiveSuggestionsEvent::PromptSuggestionsGenerated {
                  prompt_suggestion: suggestion.clone(),
 diff --git a/app/src/platform/wasm.rs b/app/src/platform/wasm.rs
-index 43561bd..b64bd29 100644
+index 43561bdd..b64bd298 100644
 --- a/app/src/platform/wasm.rs
 +++ b/app/src/platform/wasm.rs
 @@ -56,6 +56,9 @@ mod ffi {
@@ -97,7 +97,7 @@ index 43561bd..b64bd29 100644
  /// (`window.warpPanelConfirm(message, detail, confirmLabel)`, resolving to a boolean). Resolves
  /// to false if the host doesn't provide it or the user cancels.
 diff --git a/app/src/server/server_api.rs b/app/src/server/server_api.rs
-index d7762c1..e8dd3ca 100644
+index d7762c1b..e8dd3cad 100644
 --- a/app/src/server/server_api.rs
 +++ b/app/src/server/server_api.rs
 @@ -1235,6 +1235,29 @@ impl ServerApi {
@@ -131,7 +131,7 @@ index d7762c1..e8dd3ca 100644
  
          cfg_if::cfg_if! {
 diff --git a/app/src/settings/ai.rs b/app/src/settings/ai.rs
-index 64483ed..15e4bf8 100644
+index 64483ede..15e4bf8a 100644
 --- a/app/src/settings/ai.rs
 +++ b/app/src/settings/ai.rs
 @@ -2363,6 +2363,17 @@ impl AISettings {
@@ -153,7 +153,7 @@ index 64483ed..15e4bf8 100644
          self.is_active_ai_enabled(app) && *self.prompt_suggestions_enabled_internal
      }
 diff --git a/app/src/settings/host_ai.rs b/app/src/settings/host_ai.rs
-index 4630ee8..36a3015 100644
+index 4630ee87..36a30159 100644
 --- a/app/src/settings/host_ai.rs
 +++ b/app/src/settings/host_ai.rs
 @@ -122,6 +122,26 @@ define_settings_group!(HostAiSettings, settings: [
@@ -184,7 +184,7 @@ index 4630ee8..36a3015 100644
          type: HashMap<String, String>,
          default: HashMap::default(),
 diff --git a/app/src/settings_view/ai_shared.rs b/app/src/settings_view/ai_shared.rs
-index afe8cbc..17015de 100644
+index afe8cbcc..17015dee 100644
 --- a/app/src/settings_view/ai_shared.rs
 +++ b/app/src/settings_view/ai_shared.rs
 @@ -10,17 +10,13 @@
@@ -302,7 +302,7 @@ index afe8cbc..17015de 100644
 -    }
 -}
 diff --git a/app/src/settings_view/warp_agent_page.rs b/app/src/settings_view/warp_agent_page.rs
-index 1d31aa2..6ce0420 100644
+index 1d31aa24..6ce04200 100644
 --- a/app/src/settings_view/warp_agent_page.rs
 +++ b/app/src/settings_view/warp_agent_page.rs
 @@ -54,7 +54,7 @@ use warpui::{
@@ -483,7 +483,7 @@ index 1d31aa2..6ce0420 100644
  
  /// How many recent commands go along with `#` requests (only with private routing on).
 diff --git a/app/src/terminal/view.rs b/app/src/terminal/view.rs
-index bcfce7f..4a315d1 100644
+index bcfce7fd..4a315d18 100644
 --- a/app/src/terminal/view.rs
 +++ b/app/src/terminal/view.rs
 @@ -10766,7 +10766,35 @@ impl TerminalView {

@@ -1,7 +1,7 @@
-From 21b6094fe0f1fe896cd8406ff11c5d816ff50012 Mon Sep 17 00:00:00 2001
+From c3f2daa9adf9adb75fe7c7e63e5420a7c49e99b9 Mon Sep 17 00:00:00 2001
 From: Alex Brodsky <122503996+Albro3459@users.noreply.github.com>
 Date: Tue, 15 Dec 2026 13:27:53 -0600
-Subject: [PATCH 80/80] plist and quick-xml get their fixes for
+Subject: [PATCH 79/79] plist and quick-xml get their fixes for
  RUSTSEC-2026-0194 and RUSTSEC-2026-0195
 
 plist 1.10.0 and quick-xml 0.41.0, the versions Warp took in #17015, without moving Warp itself. The web bundle the panel loads parses Warp's bundled syntax theme with them. line-wrap and safemem go, since plist no longer uses them. quick-xml 0.37.4 stays for Wayland and Windows packages, which the web bundle doesn't have. plist 1.10.0 needs Rust 1.88, below the pinned 1.92.0
@@ -10,10 +10,10 @@ plist 1.10.0 and quick-xml 0.41.0, the versions Warp took in #17015, without mov
  1 file changed, 9 insertions(+), 25 deletions(-)
 
 diff --git a/Cargo.lock b/Cargo.lock
-index 08937b2..c39c3ce 100644
+index d39ee859..5becf95f 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
-@@ -7802,15 +7802,6 @@ version = "0.1.5"
+@@ -7853,15 +7853,6 @@ version = "0.1.5"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "29fc123b2f6600099ca18248f69e3ee02b09c4188c0d98e9a690d90dec3e408a"
  
@@ -29,7 +29,7 @@ index 08937b2..c39c3ce 100644
  [[package]]
  name = "linked-hash-map"
  version = "0.5.6"
-@@ -10287,14 +10278,13 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
+@@ -10347,14 +10338,13 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
  
  [[package]]
  name = "plist"
@@ -49,7 +49,7 @@ index 08937b2..c39c3ce 100644
   "serde",
   "time",
  ]
-@@ -10860,18 +10850,18 @@ checksum = "a993555f31e5a609f617c12db6250dedcac1b0a85076912c436e6fc9b2c8e6a3"
+@@ -10943,18 +10933,18 @@ checksum = "a993555f31e5a609f617c12db6250dedcac1b0a85076912c436e6fc9b2c8e6a3"
  
  [[package]]
  name = "quick-xml"
@@ -72,7 +72,7 @@ index 08937b2..c39c3ce 100644
  dependencies = [
   "memchr",
  ]
-@@ -12047,12 +12037,6 @@ dependencies = [
+@@ -12130,12 +12120,6 @@ dependencies = [
   "bytemuck",
  ]
  

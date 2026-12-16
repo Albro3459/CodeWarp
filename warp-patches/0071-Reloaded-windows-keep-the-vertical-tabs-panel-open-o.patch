@@ -1,7 +1,7 @@
-From ef45fc530770ac54f52a7435c6de98da8bb87839 Mon Sep 17 00:00:00 2001
+From 706c7e264d40d3b614360f018c8da6bec6fb6f4e Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Wed, 18 Nov 2026 11:57:20 +0100
-Subject: [PATCH 71/73] Reloaded windows keep the vertical tabs panel open or
+Subject: [PATCH 71/79] Reloaded windows keep the vertical tabs panel open or
  closed in embedded builds
 
 Embedded builds opened the panel in every restored window, so reloading a VS Code window reopened a panel the user had closed. New windows still open it (nothing to restore), and a reloaded window keeps the state it saved. The Appearance setting can still open it in restored windows.
@@ -12,7 +12,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 3 insertions(+), 2 deletions(-)
 
 diff --git a/app/src/workspace/tab_settings.rs b/app/src/workspace/tab_settings.rs
-index 3255c0b..971ab9a 100644
+index 3255c0bf..971ab9ae 100644
 --- a/app/src/workspace/tab_settings.rs
 +++ b/app/src/workspace/tab_settings.rs
 @@ -510,8 +510,9 @@ define_settings_group!(TabSettings, settings: [

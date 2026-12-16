@@ -1,7 +1,7 @@
-From 0f15a2d32c0fbb18d0aa70711ff017ed55dd1229 Mon Sep 17 00:00:00 2001
+From b196524ba0ba7e38ae1a1e9f4be036273e661fb8 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Thu, 8 Oct 2026 02:46:18 -0700
-Subject: [PATCH 36/73] Local model server option for the host app's AI in
+Subject: [PATCH 36/79] Local model server option for the host app's AI in
  embedded builds
 
 Adds `host.ai.local_model` (empty by default) and `host.ai.local_server` (LM Studio's
@@ -16,7 +16,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 117 insertions(+)
 
 diff --git a/app/src/settings/host_ai.rs b/app/src/settings/host_ai.rs
-index da8c1dd..8489d3b 100644
+index da8c1dd9..8489d3b8 100644
 --- a/app/src/settings/host_ai.rs
 +++ b/app/src/settings/host_ai.rs
 @@ -142,6 +142,26 @@ define_settings_group!(HostAiSettings, settings: [
@@ -47,7 +47,7 @@ index da8c1dd..8489d3b 100644
          type: bool,
          default: false,
 diff --git a/app/src/settings_view/warp_agent_page.rs b/app/src/settings_view/warp_agent_page.rs
-index 6ce0420..a5b5966 100644
+index 6ce04200..a5b59665 100644
 --- a/app/src/settings_view/warp_agent_page.rs
 +++ b/app/src/settings_view/warp_agent_page.rs
 @@ -2310,6 +2310,8 @@ impl WarpAgentPageView {

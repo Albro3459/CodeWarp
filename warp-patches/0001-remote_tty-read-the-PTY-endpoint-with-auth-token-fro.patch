@@ -1,7 +1,7 @@
-From 27e7b7a1129787bb3016608a280f2da3a124cae8 Mon Sep 17 00:00:00 2001
+From 3b0bd530a9d9da3272f4324780d1e117d376d3a3 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Wed, 7 Oct 2026 13:33:29 -0700
-Subject: [PATCH 01/73] remote_tty: read the PTY endpoint (with auth token)
+Subject: [PATCH 01/79] remote_tty: read the PTY endpoint (with auth token)
  from the page fragment
 
 Embedders pass #pty_url=ws://127.0.0.1:PORT/create?token=... so the PTY backend can use a random
@@ -14,7 +14,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 21 insertions(+), 1 deletion(-)
 
 diff --git a/Cargo.toml b/Cargo.toml
-index dd08002..2fd9118 100644
+index dd080025..2fd91186 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -368,6 +368,7 @@ web-sys = { version = "0.3.69", features = [
@@ -26,7 +26,7 @@ index dd08002..2fd9118 100644
    "MediaQueryList",
    "Window",
 diff --git a/app/src/terminal/remote_tty/event_loop.rs b/app/src/terminal/remote_tty/event_loop.rs
-index 00a9f2e..09a0a11 100644
+index 00a9f2e5..09a0a113 100644
 --- a/app/src/terminal/remote_tty/event_loop.rs
 +++ b/app/src/terminal/remote_tty/event_loop.rs
 @@ -19,6 +19,23 @@ use crate::terminal::{SizeInfo, TerminalModel};

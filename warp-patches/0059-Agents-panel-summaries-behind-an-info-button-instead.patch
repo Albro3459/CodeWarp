@@ -1,7 +1,7 @@
-From bca071f93be02f48a1de80ea9cacaf974e69c3f2 Mon Sep 17 00:00:00 2001
+From eef8d5c9556ce0af8951d2879f303d5c470deb93 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Mon, 12 Oct 2026 16:18:52 -0700
-Subject: [PATCH 59/73] Agents panel: summaries behind an info button instead
+Subject: [PATCH 59/79] Agents panel: summaries behind an info button instead
  of on hover
 
 The AI summary popover opened whenever the pointer rested on a row and
@@ -15,7 +15,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 82 insertions(+), 48 deletions(-)
 
 diff --git a/app/src/workspace/view/agent_conversations.rs b/app/src/workspace/view/agent_conversations.rs
-index 46d2a72..df233ed 100644
+index 46d2a724..df233ed1 100644
 --- a/app/src/workspace/view/agent_conversations.rs
 +++ b/app/src/workspace/view/agent_conversations.rs
 @@ -1,6 +1,6 @@

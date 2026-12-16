@@ -1,7 +1,7 @@
-From cbfd511c7a5008a688c4fee194c779fb7821d40a Mon Sep 17 00:00:00 2001
+From 592d025386785709f78430fc9fd59dd54d124bb3 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Wed, 7 Oct 2026 13:46:05 -0700
-Subject: [PATCH 08/73] deps: lockfile entry for wasm-bindgen-futures in the
+Subject: [PATCH 08/79] deps: lockfile entry for wasm-bindgen-futures in the
  app crate
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
@@ -10,7 +10,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 1 insertion(+)
 
 diff --git a/Cargo.lock b/Cargo.lock
-index 372102a..990fae3 100644
+index 372102a3..990fae36 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
 @@ -15615,6 +15615,7 @@ dependencies = [

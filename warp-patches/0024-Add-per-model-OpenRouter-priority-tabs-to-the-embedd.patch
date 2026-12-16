@@ -1,7 +1,7 @@
-From d74a7f97cc38992a204c8fe1b098a3d5958d31d8 Mon Sep 17 00:00:00 2001
+From b06ff40c64991870d7861778a8fded331117c45f Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Wed, 7 Oct 2026 18:28:54 -0700
-Subject: [PATCH 24/73] Add per-model OpenRouter priority tabs to the embedded
+Subject: [PATCH 24/79] Add per-model OpenRouter priority tabs to the embedded
  AI settings
 
 A Balanced / Latency / Cost / Throughput segmented control under the fast
@@ -16,7 +16,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 183 insertions(+), 2 deletions(-)
 
 diff --git a/app/src/settings/host_ai.rs b/app/src/settings/host_ai.rs
-index 1cd9229..8c976cc 100644
+index 1cd92295..8c976cc0 100644
 --- a/app/src/settings/host_ai.rs
 +++ b/app/src/settings/host_ai.rs
 @@ -10,6 +10,37 @@ use settings::{RespectUserSyncSetting, SupportedPlatforms, SyncToCloud};
@@ -85,7 +85,7 @@ index 1cd9229..8c976cc 100644
          type: bool,
          default: true,
 diff --git a/app/src/settings_view/warp_agent_page.rs b/app/src/settings_view/warp_agent_page.rs
-index 328b77e..c4ca396 100644
+index 328b77e8..c4ca3964 100644
 --- a/app/src/settings_view/warp_agent_page.rs
 +++ b/app/src/settings_view/warp_agent_page.rs
 @@ -35,7 +35,7 @@ use warp_errors::report_if_error;
