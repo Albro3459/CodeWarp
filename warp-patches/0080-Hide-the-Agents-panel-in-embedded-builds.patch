@@ -1,4 +1,4 @@
-From 03166fa807062f3b2f9637f80e219bcdee0a5969 Mon Sep 17 00:00:00 2001
+From 188db3f3c16b486509525804f2d7ea1ae3c5ff28 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Tue, 15 Dec 2026 20:39:41 -0800
 Subject: [PATCH 80/80] Hide the Agents panel in embedded builds
@@ -7,15 +7,49 @@ Felix runs his coding agents in their own app now and asked for the Agents
 panel to go (2026-12-15). Embedded builds get no tools panel at all: its only
 view was the Agents list, the others need a local file system or an account.
 The header button, its toolbar-layout chip and the left panel itself are gone;
-tabs saved with the panel open restore with it closed. The panel's code stays
-so later rebases on Warp keep their shape.
+tabs saved with the panel open restore with it closed. Nothing opens the left
+panel any more (Open Left Panel and the left panel shortcuts are hidden, and
+Ctrl+1 / Ctrl+3 reach the shell), so focus can't land in an invisible panel.
+The panel's code stays so later rebases on Warp keep their shape.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- app/src/workspace/header_toolbar_item.rs |  5 ++---
- app/src/workspace/view.rs                | 18 ++++++++++++++----
- 2 files changed, 16 insertions(+), 7 deletions(-)
+ app/src/util/bindings.rs                 |  6 +++--
+ app/src/workspace/header_toolbar_item.rs |  5 ++--
+ app/src/workspace/view.rs                | 30 +++++++++++++++++++-----
+ 3 files changed, 30 insertions(+), 11 deletions(-)
 
+diff --git a/app/src/util/bindings.rs b/app/src/util/bindings.rs
+index 15ef3d0c..1c9adc6e 100644
+--- a/app/src/util/bindings.rs
++++ b/app/src/util/bindings.rs
+@@ -628,8 +628,8 @@ fn convert_search_term_to_keystroke(search_term: &str) -> Option<Keystroke> {
+ }
+ 
+ /// Bindings of features that embedded (`remote_tty`) builds don't have: Warp's agent and Warp AI,
+-/// cloud agents, Warp Drive objects, sharing, teams, accounts and updates, and left panel views
+-/// other than the Agents panel. Hidden from the Keyboard shortcuts page and the command palette.
++/// cloud agents, Warp Drive objects, sharing, teams, accounts and updates, and the left panel and
++/// its views. Hidden from the Keyboard shortcuts page and the command palette.
+ const HIDDEN_IN_EMBEDDED_BINDINGS: &[&str] = &[
+     "ai_assistant_panel:focus_terminal_input",
+     "ai_assistant_panel:reset_context",
+@@ -669,6 +669,7 @@ const HIDDEN_IN_EMBEDDED_BINDINGS: &[&str] = &[
+     "workspace:import_to_team_drive",
+     "workspace:init_project_rules",
+     "workspace:jump_to_latest_toast",
++    "workspace:left_panel_agent_conversations",
+     "workspace:left_panel_global_search",
+     "workspace:left_panel_project_explorer",
+     "workspace:left_panel_warp_drive",
+@@ -687,6 +688,7 @@ const HIDDEN_IN_EMBEDDED_BINDINGS: &[&str] = &[
+     "workspace:toggle_agent_management_view",
+     "workspace:toggle_ai_assistant",
+     "workspace:toggle_conversation_list_view",
++    "workspace:toggle_left_panel",
+     "workspace:toggle_project_explorer",
+     "workspace:toggle_warp_drive",
+     "workspace:trigger_auto_handoff_to_cloud",
 diff --git a/app/src/workspace/header_toolbar_item.rs b/app/src/workspace/header_toolbar_item.rs
 index b247c8d9..e6da0391 100644
 --- a/app/src/workspace/header_toolbar_item.rs
@@ -47,7 +81,7 @@ index b247c8d9..e6da0391 100644
                  let is_web_anonymous_user = AuthStateProvider::as_ref(app)
                      .get()
 diff --git a/app/src/workspace/view.rs b/app/src/workspace/view.rs
-index a7e04535..76509f57 100644
+index a7e04535..824055f2 100644
 --- a/app/src/workspace/view.rs
 +++ b/app/src/workspace/view.rs
 @@ -4185,7 +4185,8 @@ impl Workspace {
@@ -72,7 +106,28 @@ index a7e04535..76509f57 100644
          pane_group.update(ctx, |pg, ctx| {
              pg.set_left_panel_open(true, ctx);
          });
-@@ -23298,7 +23304,10 @@ impl Workspace {
+@@ -9692,6 +9698,10 @@ impl Workspace {
+     }
+ 
+     fn open_left_panel(&mut self, ctx: &mut ViewContext<Self>) {
++        // Nothing to show (embedded builds): opening would leave an invisible panel holding focus.
++        if self.left_panel_views.is_empty() {
++            return;
++        }
+         self.left_panel_open = true;
+ 
+         let active_pane_group = self.active_tab_pane_group().clone();
+@@ -17526,6 +17536,9 @@ impl Workspace {
+                 target_view,
+                 force_open,
+             } => {
++                if self.left_panel_views.is_empty() {
++                    return;
++                }
+                 let is_target_active =
+                     self.left_panel_view
+                         .read(ctx, |left_panel, _| match target_view {
+@@ -23298,7 +23311,10 @@ impl Workspace {
                  )
              }
              HeaderToolbarItemKind::ToolsPanel => {
@@ -84,7 +139,7 @@ index a7e04535..76509f57 100644
                      return None;
                  }
                  Some(ChildView::new(&self.left_panel_view).finish())
-@@ -24237,9 +24246,10 @@ impl Workspace {
+@@ -24237,9 +24253,10 @@ impl Workspace {
  
      /// Computes the list of available left panel views based on current AI settings and feature flags.
      fn compute_left_panel_views(ctx: &AppContext) -> Vec<ToolPanelView> {
@@ -97,3 +152,17 @@ index a7e04535..76509f57 100644
          }
          let mut views = vec![];
          if cfg!(feature = "local_fs") && *CodeSettings::as_ref(ctx).show_project_explorer.value() {
+@@ -27009,10 +27026,11 @@ impl View for Workspace {
+             context.set.insert(flags::SHOW_CONVERSATION_HISTORY);
+         }
+ 
+-        if *CodeSettings::as_ref(app).show_project_explorer {
++        // Embedded builds have neither view, so their shortcuts (Ctrl+1, Ctrl+3) go to the shell.
++        if *CodeSettings::as_ref(app).show_project_explorer && !cfg!(feature = "remote_tty") {
+             context.set.insert(flags::SHOW_PROJECT_EXPLORER);
+         }
+-        if *CodeSettings::as_ref(app).show_global_search {
++        if *CodeSettings::as_ref(app).show_global_search && !cfg!(feature = "remote_tty") {
+             context.set.insert(flags::SHOW_GLOBAL_SEARCH);
+         }
+         if *CodeSettings::as_ref(app).show_hidden_files {
