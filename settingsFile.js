@@ -348,9 +348,10 @@ class SettingsFile {
       replace(this.keybindingsFile, JSON.parse(mirror[KEYBINDINGS_KEY]));
     }
     const meta = this.globalState.get(this.storageKey, {})[SYNC_META_KEY];
-    // Routing off in a mirror from before settings sync was confirmed here when it was turned off.
-    // A stamped mirror can hold another machine's "off", so that still asks here
-    this.setRoutingOffAllowed(!meta && !isPrivateRouting(mirror));
+    // Routing off in the mirror asks once on this machine: a stamped mirror can hold another
+    // machine's "off", and an unstamped one (0.1.18 or earlier) can come from another machine
+    // through Settings Sync too, so neither shows it was allowed here
+    this.setRoutingOffAllowed(false);
     // The files now hold the mirror's settings, including any that came from another machine
     this.writeAppliedSyncIds(typeof meta?.id === 'string' ? [meta.id] : []);
     fs.writeFileSync(this.migratedFile, '');
