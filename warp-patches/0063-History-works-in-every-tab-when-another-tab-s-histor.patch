@@ -1,7 +1,7 @@
 From e4e735bc702d464d6888d406f7e11567ffa7cdca Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Mon, 19 Oct 2026 00:38:18 -0700
-Subject: [PATCH 63/79] History works in every tab when another tab's history
+Subject: [PATCH 63/80] History works in every tab when another tab's history
  read hangs
 
 Up-arrow history read the shell's history file once per user/host/shell, through the first

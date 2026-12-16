@@ -1,7 +1,7 @@
 From 2170c7bf50c80967437b91150a6c7495a5cba65b Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Wed, 7 Oct 2026 13:45:57 -0700
-Subject: [PATCH 06/79] wasm: let the host page hand the app URLs via
+Subject: [PATCH 06/80] wasm: let the host page hand the app URLs via
  window.warpOpenUrl
 
 Embedders can open warp:// links (e.g. warp://settings?widget=...) the way the OS does on

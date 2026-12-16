@@ -1,7 +1,7 @@
 From 658b75d083a86d7c2a88405cdbec2feabdb9b99a Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Thu, 8 Oct 2026 15:13:44 -0700
-Subject: [PATCH 42/79] Syntax highlighting and error underlining settings on
+Subject: [PATCH 42/80] Syntax highlighting and error underlining settings on
  the web
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

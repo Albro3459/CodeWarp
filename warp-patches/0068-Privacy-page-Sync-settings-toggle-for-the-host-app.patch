@@ -1,7 +1,7 @@
 From 363c89ab91aa0d5d772c4c92a34617c9fc75ea29 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <acc@felkru.com>
 Date: Wed, 18 Nov 2026 10:16:01 +0100
-Subject: [PATCH 68/79] Privacy page: Sync settings toggle for the host app
+Subject: [PATCH 68/80] Privacy page: Sync settings toggle for the host app
 
 Embedded builds get a host.settings_sync setting (on by default, kept per machine) and a "Sync settings" switch above "Sync command history" on the Privacy page. The host app syncs Warp's settings and keybindings through VS Code Settings Sync while it is on.
 

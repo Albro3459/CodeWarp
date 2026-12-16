@@ -1,7 +1,7 @@
 From 1815db8c033e33c31b2e59c77a22da0d9611be10 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Wed, 7 Oct 2026 14:10:43 -0700
-Subject: [PATCH 12/79] embedded: persist command history through the host app
+Subject: [PATCH 12/80] embedded: persist command history through the host app
 
 The web build has no local database, so command metadata (exit code, times, cwd, git branch,
 shell/host) went nowhere and was lost on reload. Embedded builds now report started/finished

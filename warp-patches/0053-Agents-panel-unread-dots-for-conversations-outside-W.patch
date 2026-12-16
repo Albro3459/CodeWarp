@@ -1,7 +1,7 @@
 From 6d733db5a7d90cb13007c8f20d0659e33ad3148d Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Sun, 11 Oct 2026 10:29:01 -0700
-Subject: [PATCH 53/79] Agents panel: unread dots for conversations outside
+Subject: [PATCH 53/80] Agents panel: unread dots for conversations outside
  Warp
 
 The host now marks each conversation unread when its latest turn finished after it was

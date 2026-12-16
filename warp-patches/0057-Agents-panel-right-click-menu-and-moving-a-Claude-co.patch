@@ -1,7 +1,7 @@
 From 8c614dc3ea5ee61c1ad98e478d3e7b20deb8fa79 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Sun, 11 Oct 2026 18:04:27 -0700
-Subject: [PATCH 57/79] Agents panel right-click menu and moving a Claude
+Subject: [PATCH 57/80] Agents panel right-click menu and moving a Claude
  conversation to the host
 
 Right-clicking an Agents row offers: go to its Warp tab, open in the Claude Code

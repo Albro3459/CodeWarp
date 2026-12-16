@@ -1,7 +1,7 @@
 From eef8d5c9556ce0af8951d2879f303d5c470deb93 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Mon, 12 Oct 2026 16:18:52 -0700
-Subject: [PATCH 59/79] Agents panel: summaries behind an info button instead
+Subject: [PATCH 59/80] Agents panel: summaries behind an info button instead
  of on hover
 
 The AI summary popover opened whenever the pointer rested on a row and

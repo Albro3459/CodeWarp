@@ -1,7 +1,7 @@
 From 032e5de854ff4bd7700b21809bf9bbd0871aa920 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Thu, 8 Oct 2026 14:58:42 -0700
-Subject: [PATCH 39/79] Keep Warp's in-band commands out of fish history
+Subject: [PATCH 39/80] Keep Warp's in-band commands out of fish history
 
 Warp starts in-band commands in fish with a space, relying on fish leaving such commands out of
 history. Defining fish_should_add_to_history (which the bootstrap does) turns that rule off, so

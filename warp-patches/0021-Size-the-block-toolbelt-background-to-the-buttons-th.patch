@@ -1,7 +1,7 @@
 From 5f72f485256348d5d3175f71cfffd3aecedb7fca Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Wed, 7 Oct 2026 18:13:20 -0700
-Subject: [PATCH 21/79] Size the block toolbelt background to the buttons that
+Subject: [PATCH 21/80] Size the block toolbelt background to the buttons that
  are shown
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

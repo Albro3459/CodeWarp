@@ -1,7 +1,7 @@
 From 59e750e7871fbf654eaac7ac1e9d9f6618434915 Mon Sep 17 00:00:00 2001
 From: Alex Brodsky <122503996+Albro3459@users.noreply.github.com>
 Date: Fri, 6 Nov 2026 12:23:13 -0600
-Subject: [PATCH 65/79] Save custom keybindings in localStorage on the web
+Subject: [PATCH 65/80] Save custom keybindings in localStorage on the web
 
 The web build never saved keybindings: save_custom_keybindings only
 logged "TODO(wasm)", and the read side opened keybindings.yaml from a

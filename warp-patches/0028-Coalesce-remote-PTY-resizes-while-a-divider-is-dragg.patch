@@ -1,7 +1,7 @@
 From eea2bcd1e5578dd3eeb6a993752c729bbaa68d04 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Thu, 8 Oct 2026 01:10:02 -0700
-Subject: [PATCH 28/79] Coalesce remote PTY resizes while a divider is dragged
+Subject: [PATCH 28/80] Coalesce remote PTY resizes while a divider is dragged
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---

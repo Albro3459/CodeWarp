@@ -1,7 +1,7 @@
 From d183ea37280f5bc451d8a3ca183f5c0d57f00393 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Thu, 8 Oct 2026 15:43:15 -0700
-Subject: [PATCH 45/79] Notification body and an audible bell on the web
+Subject: [PATCH 45/80] Notification body and an audible bell on the web
 
 Web notifications now carry their body and respect play_sound, and the audible bell
 asks the host page to play it (window.warpPanelBell), so the setting is offered on

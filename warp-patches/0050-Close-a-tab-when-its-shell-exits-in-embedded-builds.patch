@@ -1,7 +1,7 @@
 From ef50672e58f65ffdaa976aa4df04fe0c40bb9980 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Sat, 10 Oct 2026 01:01:05 -0700
-Subject: [PATCH 50/79] Close a tab when its shell exits in embedded builds
+Subject: [PATCH 50/80] Close a tab when its shell exits in embedded builds
 
 The web event loop now ends the terminal model when the PTY host reports the shell exited, as
 desktop does for a local shell, so `exit` closes the pane. The embedded app has no window to

@@ -1,7 +1,7 @@
 From 273df7589ed44dd55343d0e980eb614823876685 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Thu, 8 Oct 2026 15:13:44 -0700
-Subject: [PATCH 41/79] Don't cancel every in-band command when a completion is
+Subject: [PATCH 41/80] Don't cancel every in-band command when a completion is
  aborted
 
 Aborting a stale completion, autosuggestion or decoration future already

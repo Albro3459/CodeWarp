@@ -1,7 +1,7 @@
 From 69ffcc42b18328c44b3a67703a5f558b89c5d075 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Wed, 7 Oct 2026 13:33:29 -0700
-Subject: [PATCH 02/79] embedded: skip Warp sign-in and the desktop-download
+Subject: [PATCH 02/80] embedded: skip Warp sign-in and the desktop-download
  dialog
 
 remote_tty builds run inside a host app without Warp accounts.

@@ -1,7 +1,7 @@
 From c422a3ec160533c95f96fc40b3ac80bb4ba7bad4 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Mon, 19 Oct 2026 00:16:28 -0700
-Subject: [PATCH 62/79] Build output directory overridable with WARP_TARGET_DIR
+Subject: [PATCH 62/80] Build output directory overridable with WARP_TARGET_DIR
 
 Lets the VS Code panel's build scripts keep the ~60 GB of build output out of the
 Google-Drive-synced source folder.

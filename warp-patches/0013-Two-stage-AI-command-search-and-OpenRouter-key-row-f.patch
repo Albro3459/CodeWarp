@@ -1,7 +1,7 @@
 From bc53716b3cd656ffac60b22997da949eeb57bee8 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Wed, 7 Oct 2026 14:48:04 -0700
-Subject: [PATCH 13/79] Two-stage AI command search and OpenRouter key row for
+Subject: [PATCH 13/80] Two-stage AI command search and OpenRouter key row for
  embedded builds
 
 Embedded (remote_tty) builds register the Warp AI async source twice: a fast

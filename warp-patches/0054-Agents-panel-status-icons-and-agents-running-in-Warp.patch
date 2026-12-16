@@ -1,7 +1,7 @@
 From 3ec053b41d8012fd06d1cdb23da20941f0809ecf Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Sun, 11 Oct 2026 11:04:07 -0700
-Subject: [PATCH 54/79] Agents panel: status icons and agents running in Warp's
+Subject: [PATCH 54/80] Agents panel: status icons and agents running in Warp's
  panes
 
 Rows show the agent's icon with the vertical tabs' status badge (in progress, done, needs

@@ -1,7 +1,7 @@
 From 0631c1790086597e83a58490c82d2720a1017d22 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Wed, 7 Oct 2026 13:54:27 -0700
-Subject: [PATCH 10/79] settings: AI Command Search delay
+Subject: [PATCH 10/80] settings: AI Command Search delay
  (terminal.input.ai_command_search_debounce_ms)
 
 Dropdown under the '#' toggle (50/200/400/800/1500 ms). Defaults to 400 ms in embedded builds,

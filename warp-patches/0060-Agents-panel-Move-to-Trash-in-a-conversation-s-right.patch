@@ -1,7 +1,7 @@
 From 6344c209a249bb773ad8766482ac2a29de725d6d Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Mon, 12 Oct 2026 21:22:20 -0700
-Subject: [PATCH 60/79] Agents panel: Move to Trash in a conversation's
+Subject: [PATCH 60/80] Agents panel: Move to Trash in a conversation's
  right-click menu
 
 The host moves the conversation's session file (and Claude Code's folder of

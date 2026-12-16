@@ -1,7 +1,7 @@
 From a09ce599d4cbad3f050df2e6cdb515b90a192b89 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Wed, 7 Oct 2026 16:16:55 -0700
-Subject: [PATCH 18/79] Remove Warp Agent entry points in embedded builds
+Subject: [PATCH 18/80] Remove Warp Agent entry points in embedded builds
 
 No agent view (cmd+enter, /agent), no agent hint message bar, no zero
 state block, and no slash command or @ menus in the terminal input.

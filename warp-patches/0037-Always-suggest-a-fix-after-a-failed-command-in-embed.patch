@@ -1,7 +1,7 @@
 From 37f4f2ee1a917a0c958bea5401240de611f64a91 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Thu, 8 Oct 2026 13:40:35 -0700
-Subject: [PATCH 37/79] Always suggest a fix after a failed command in embedded
+Subject: [PATCH 37/80] Always suggest a fix after a failed command in embedded
  builds
 
 Warp now always asks the host app for Next Command while private routing is

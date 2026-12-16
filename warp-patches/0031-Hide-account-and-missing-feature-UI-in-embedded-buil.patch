@@ -1,7 +1,7 @@
 From 4a9409fe3fd9e31e9f6f34d1e6cd5afb8b5f9d5b Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Thu, 8 Oct 2026 01:50:38 -0700
-Subject: [PATCH 31/79] Hide account and missing-feature UI in embedded builds
+Subject: [PATCH 31/80] Hide account and missing-feature UI in embedded builds
 
 The user menu ends after "Join our Slack community" (no Sign up, Upgrade, Invite a friend, Log
 out, What's new). "Keyboard shortcuts" and Cmd+/ open the settings page instead of the resource

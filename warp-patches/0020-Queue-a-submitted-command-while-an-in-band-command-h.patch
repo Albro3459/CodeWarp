@@ -1,7 +1,7 @@
 From 90caceb1cc75398c0dcbf97f2df4fac8a222dc83 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Wed, 7 Oct 2026 17:56:25 -0700
-Subject: [PATCH 20/79] Queue a submitted command while an in-band command
+Subject: [PATCH 20/80] Queue a submitted command while an in-band command
  holds the shell
 
 Enter was silently dropped when a completions generator (an in-band

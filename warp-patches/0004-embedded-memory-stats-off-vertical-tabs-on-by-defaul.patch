@@ -1,7 +1,7 @@
 From 36f746cc4589ba50953ac946395995a5ee6ecc2d Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Wed, 7 Oct 2026 13:33:29 -0700
-Subject: [PATCH 04/79] embedded: memory stats off, vertical tabs on by default
+Subject: [PATCH 04/80] embedded: memory stats off, vertical tabs on by default
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---

@@ -1,7 +1,7 @@
 From 98dd7ad6f89a036b4f6b018fa0a9b819896dc335 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <acc@felkru.com>
 Date: Wed, 18 Nov 2026 12:07:13 +0100
-Subject: [PATCH 72/79] Vertical tabs show a globe for SSH sessions
+Subject: [PATCH 72/80] Vertical tabs show a globe for SSH sessions
 
 A tab whose shell runs on another machine (a Warpified SSH subshell, a session whose host differs from the pane's first shell, or a running plain ssh, mosh, autossh or et command) shows a globe instead of the terminal glyph, in the tab row and the detail sidecar.
 

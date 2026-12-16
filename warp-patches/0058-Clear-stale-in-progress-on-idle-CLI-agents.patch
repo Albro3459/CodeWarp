@@ -1,7 +1,7 @@
 From a78add24c9bededacf8e4dee45da3098b63b01cf Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Sun, 11 Oct 2026 21:41:22 -0700
-Subject: [PATCH 58/79] Clear stale "in progress" on idle CLI agents
+Subject: [PATCH 58/80] Clear stale "in progress" on idle CLI agents
 
 A CLI agent session is registered as InProgress when its command is
 detected and only left that state on Stop/StopFailure or Ctrl-C. A freshly

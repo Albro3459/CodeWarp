@@ -1,7 +1,7 @@
 From 0881fec555179caa04f498528b04d145a2388c87 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Wed, 7 Oct 2026 13:33:29 -0700
-Subject: [PATCH 03/79] embedded: load fallback fonts from the host page's
+Subject: [PATCH 03/80] embedded: load fallback fonts from the host page's
  origin
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8

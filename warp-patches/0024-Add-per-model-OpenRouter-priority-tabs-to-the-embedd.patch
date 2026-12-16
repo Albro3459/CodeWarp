@@ -1,7 +1,7 @@
 From b06ff40c64991870d7861778a8fded331117c45f Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Wed, 7 Oct 2026 18:28:54 -0700
-Subject: [PATCH 24/79] Add per-model OpenRouter priority tabs to the embedded
+Subject: [PATCH 24/80] Add per-model OpenRouter priority tabs to the embedded
  AI settings
 
 A Balanced / Latency / Cost / Throughput segmented control under the fast

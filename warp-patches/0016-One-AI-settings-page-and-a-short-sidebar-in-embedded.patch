@@ -1,7 +1,7 @@
 From 863c2c2bda0aed83e77dad5b6aa7ff1e200345cd Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Wed, 7 Oct 2026 16:16:55 -0700
-Subject: [PATCH 16/79] One AI settings page and a short sidebar in embedded
+Subject: [PATCH 16/80] One AI settings page and a short sidebar in embedded
  builds
 
 The AI page holds the OpenRouter provider, # command search, suggestions

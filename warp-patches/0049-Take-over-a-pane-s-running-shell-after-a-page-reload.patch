@@ -1,7 +1,7 @@
 From a3cdec5dc1e434754a77638f5934f6eb19b96dfa Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Fri, 9 Oct 2026 16:11:56 -0700
-Subject: [PATCH 49/79] Take over a pane's running shell after a page reload
+Subject: [PATCH 49/80] Take over a pane's running shell after a page reload
 
 The page asks the PTY server for its pane's shell (`pane=` on the new-session URL). When the
 server still has that shell running, it replies with `adopt` (the shell's Warp session ids and

@@ -1,7 +1,7 @@
 From a203e0f7d76fb6608edf22e3d8e7dfe62d4472d7 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Thu, 8 Oct 2026 01:57:42 -0700
-Subject: [PATCH 32/79] Turn off session sharing and sign-in prompts in
+Subject: [PATCH 32/80] Turn off session sharing and sign-in prompts in
  embedded builds
 
 Embedded builds have no Warp account, so session sharing (creating, viewing, agent sessions) is

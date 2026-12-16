@@ -1,7 +1,7 @@
 From 592d025386785709f78430fc9fd59dd54d124bb3 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Wed, 7 Oct 2026 13:46:05 -0700
-Subject: [PATCH 08/79] deps: lockfile entry for wasm-bindgen-futures in the
+Subject: [PATCH 08/80] deps: lockfile entry for wasm-bindgen-futures in the
  app crate
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

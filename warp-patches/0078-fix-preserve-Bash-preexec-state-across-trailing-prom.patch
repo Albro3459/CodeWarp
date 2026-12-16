@@ -1,7 +1,7 @@
 From 58964e37c3005ed87458aede93828b9eab2c498f Mon Sep 17 00:00:00 2001
 From: Safia Abdalla <safia@safia.rocks>
 Date: Mon, 7 Dec 2026 18:10:14 -0800
-Subject: [PATCH 78/79] fix: preserve Bash preexec state across trailing prompt
+Subject: [PATCH 78/80] fix: preserve Bash preexec state across trailing prompt
  callbacks (#17098)
 
 Leaves out its changes to orchestration_event_streamer_tests.rs and server_api/ai_tests.rs, test refactors for code that isn't in this Warp base yet

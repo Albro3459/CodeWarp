@@ -1,7 +1,7 @@
 From a7f2b7118a1a842663f6eea817577cf5ff271823 Mon Sep 17 00:00:00 2001
 From: Alex Brodsky <122503996+Albro3459@users.noreply.github.com>
 Date: Mon, 23 Nov 2026 14:33:39 -0800
-Subject: [PATCH 75/79] About page shows the host app's version in embedded
+Subject: [PATCH 75/80] About page shows the host app's version in embedded
  builds
 
 Embedded builds have no Warp release tag, so the About page showed the placeholder v#.##.###. It now shows WARP_ABOUT_VERSION when the build sets it, and panelwarp's build script sets it to the extension's version. Warp's release tag stays unset, so updates, telemetry and crash reports behave as before. Desktop builds are unchanged.

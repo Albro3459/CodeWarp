@@ -1,7 +1,7 @@
 From 7af0f09d1ed477a24f3110b6c88f7af35d0f59cc Mon Sep 17 00:00:00 2001
 From: Alex Brodsky <122503996+Albro3459@users.noreply.github.com>
 Date: Fri, 6 Nov 2026 12:30:32 -0600
-Subject: [PATCH 66/79] Reload settings and keybindings when the web host asks
+Subject: [PATCH 66/80] Reload settings and keybindings when the web host asks
 
 Desktop Warp applies settings.toml edits while it runs, but the web
 build only reads localStorage at startup, so an embedding host that

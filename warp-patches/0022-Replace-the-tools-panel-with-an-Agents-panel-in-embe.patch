@@ -1,7 +1,7 @@
 From 834c816f15cec6008c111d3ee21212de1058a596 Mon Sep 17 00:00:00 2001
 From: Felix Krueckel <hi@felkru.com>
 Date: Wed, 7 Oct 2026 18:23:47 -0700
-Subject: [PATCH 22/79] Replace the tools panel with an Agents panel in
+Subject: [PATCH 22/80] Replace the tools panel with an Agents panel in
  embedded builds
 
 Lists the machine's recent Claude Code, Codex and Gemini CLI conversations
