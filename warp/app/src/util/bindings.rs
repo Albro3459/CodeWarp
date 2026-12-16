@@ -628,8 +628,8 @@ fn convert_search_term_to_keystroke(search_term: &str) -> Option<Keystroke> {
 }
 
 /// Bindings of features that embedded (`remote_tty`) builds don't have: Warp's agent and Warp AI,
-/// cloud agents, Warp Drive objects, sharing, teams, accounts and updates, and left panel views
-/// other than the Agents panel. Hidden from the Keyboard shortcuts page and the command palette.
+/// cloud agents, Warp Drive objects, sharing, teams, accounts and updates, and the left panel and
+/// its views. Hidden from the Keyboard shortcuts page and the command palette.
 const HIDDEN_IN_EMBEDDED_BINDINGS: &[&str] = &[
     "ai_assistant_panel:focus_terminal_input",
     "ai_assistant_panel:reset_context",
@@ -669,6 +669,7 @@ const HIDDEN_IN_EMBEDDED_BINDINGS: &[&str] = &[
     "workspace:import_to_team_drive",
     "workspace:init_project_rules",
     "workspace:jump_to_latest_toast",
+    "workspace:left_panel_agent_conversations",
     "workspace:left_panel_global_search",
     "workspace:left_panel_project_explorer",
     "workspace:left_panel_warp_drive",
@@ -687,6 +688,7 @@ const HIDDEN_IN_EMBEDDED_BINDINGS: &[&str] = &[
     "workspace:toggle_agent_management_view",
     "workspace:toggle_ai_assistant",
     "workspace:toggle_conversation_list_view",
+    "workspace:toggle_left_panel",
     "workspace:toggle_project_explorer",
     "workspace:toggle_warp_drive",
     "workspace:trigger_auto_handoff_to_cloud",
