@@ -1,6 +1,7 @@
-// Coding-agent conversations for Warp's Agents panel: recent Claude Code, Codex and Gemini CLI
-// sessions from anywhere on this Mac, an AI summary of each (fast model, streamed) and opening
-// one (Claude Code in its VS Code editor tab, the others resumed in a new Warp tab).
+// Coding-agent conversations on this Mac (Claude Code, Codex and Gemini CLI sessions from
+// anywhere): a notification when one of yours finishes a turn, opening one (Claude Code in its VS
+// Code editor tab, the others resumed in a new Warp tab) and saving or splitting a window's Claude
+// Code tabs. (Warp's Agents panel that listed them was removed in 0.1.20.)
 //
 // Everything is read from the agents' own session files; nothing is written to them.
 
@@ -10,17 +11,13 @@ const { execFile } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { providerPreferences } = require('./ai');
 
-const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
 const HOME = os.homedir();
 const CLAUDE_PROJECTS = path.join(HOME, '.claude', 'projects');
 const CODEX_SESSIONS = path.join(HOME, '.codex', 'sessions');
 const GEMINI_TMP = path.join(HOME, '.gemini', 'tmp');
 
 const MAX_CONVERSATIONS = 100;
-// How much of a conversation's end the summary is based on (~4k tokens).
-const SUMMARY_CHARS = 16000;
 // Session files can be tens of MB; only their ends are read.
 const HEAD_BYTES = 256 * 1024;
 // The head is read on to the end of its last line, so a first prompt with pasted images (several
@@ -36,9 +33,6 @@ const MAX_SAVED_WINDOWS = 50;
 // When each conversation was last seen (agent:id -> ms), shared by all windows, and when this
 // tracking started: turns that finished earlier count as seen.
 const SEEN_KEY = 'warp.agentsSeen';
-// A turn whose session file hasn't changed for this long isn't running anymore (the agent was
-// closed or crashed mid-turn). Long tool calls and permission prompts stay under it.
-const STALE_TURN_MS = 30 * 60 * 1000;
 const SEEN_SINCE_KEY = 'warp.agentsSeenSince';
 // Finished turns are checked this often and announced once they're this old, so Warp's own
 // notification for the same turn (WARP_NOTICE_MS either side) can come in first and cover it.
@@ -261,7 +255,6 @@ const claude = {
     // with an assistant message that stopped on its own (`end_turn`); Claude writes
     // `turn_duration` after only some turns.
     let doneAt = 0;
-    let state = 'idle';
     // Where the latest turn ran: "claude-vscode" (the Claude Code extension), "cli" or an app
     // running Claude Code (e.g. "sdk-ts").
     let entrypoint = '';
@@ -273,12 +266,8 @@ const claude = {
       const stopped = ['end_turn', 'stop_sequence'].includes(entry.message?.stop_reason);
       if ((entry.type === 'system' && entry.subtype === 'turn_duration') || (entry.type === 'assistant' && stopped)) {
         doneAt = Date.parse(entry.timestamp) || 0;
-        state = 'done';
       } else if ((entry.type === 'user' && !entry.isMeta) || entry.type === 'assistant') {
         doneAt = 0;
-        const interrupted =
-          entry.type === 'user' && /^\[Request interrupted by user/.test(contentText(entry.message?.content));
-        state = interrupted ? 'idle' : 'working';
       }
       if (entry.entrypoint && (entry.type === 'user' || entry.type === 'assistant')) entrypoint = entry.entrypoint;
     }
@@ -291,18 +280,7 @@ const claude = {
     }
     title = customTitle || title;
     if (!title && !firstPrompt) return null;
-    return { id: path.basename(file, '.jsonl'), title: oneLine(title || firstPrompt), cwd, doneAt, state, entrypoint };
-  },
-
-  /** [{role, text}] of the conversation's end. */
-  transcript({ file, size }) {
-    const turns = [];
-    for (const entry of jsonLines(file, size, 'tail')) {
-      if ((entry.type !== 'user' && entry.type !== 'assistant') || entry.isMeta || entry.isSidechain) continue;
-      const text = contentText(entry.message?.content);
-      if (text && !isInjected(text)) turns.push({ role: entry.type, text });
-    }
-    return turns;
+    return { id: path.basename(file, '.jsonl'), title: oneLine(title || firstPrompt), cwd, doneAt, entrypoint };
   },
 };
 
@@ -338,24 +316,13 @@ const codex = {
     id ||= path.basename(file, '.jsonl').match(/([0-9a-f]{8}-[0-9a-f-]{27})$/i)?.[1] || '';
     if (!id || !firstPrompt) return null;
     let doneAt = 0;
-    let state = 'idle';
     for (const entry of jsonLines(file, size, 'tail')) {
       const event = entry.type === 'event_msg' ? entry.payload?.type : null;
-      if (event === 'task_complete') {
-        doneAt = Date.parse(entry.timestamp) || 0;
-        state = 'done';
-      } else if (event === 'turn_aborted') {
-        doneAt = 0;
-        state = 'idle';
-      } else if (event === 'task_started' || event === 'user_message') {
-        doneAt = 0;
-        state = 'working';
-      }
+      if (event === 'task_complete') doneAt = Date.parse(entry.timestamp) || 0;
+      else if (event === 'turn_aborted' || event === 'task_started' || event === 'user_message') doneAt = 0;
     }
-    return { id, title: oneLine(firstPrompt), cwd, doneAt, state, originator };
+    return { id, title: oneLine(firstPrompt), cwd, doneAt, originator };
   },
-
-  transcript: ({ file, size }) => jsonLines(file, size, 'tail').map(codexMessage).filter(Boolean),
 };
 
 // --- Gemini CLI: ~/.gemini/tmp/<sha256 of project root>/chats/session-*.json -----------------
@@ -384,11 +351,8 @@ const gemini = {
     // Gemini writes the file once a reply is complete, so an answered last prompt is a done turn.
     const last = (chat.messages || []).filter((m) => m.type === 'user' || m.type === 'gemini').at(-1);
     const doneAt = last?.type === 'gemini' ? Date.parse(last.timestamp || chat.lastUpdated) || entry.mtimeMs : 0;
-    const state = doneAt ? 'done' : 'working';
-    return { id: chat.sessionId, title: oneLine(firstPrompt), cwd: projectRoots.get(hash) || '', doneAt, state };
+    return { id: chat.sessionId, title: oneLine(firstPrompt), cwd: projectRoots.get(hash) || '', doneAt };
   },
-
-  transcript: (entry) => gemini.read(entry).turns,
 };
 
 const AGENTS = { claude, codex, gemini };
@@ -407,44 +371,20 @@ function claudeTabsTitled(conversationTitle) {
 }
 
 class AgentConversations {
-  /**
-   * @param {import('./ai').WarpAi} ai for the OpenRouter key
-   * @param {() => object} settings panelSettings.ai()
-   * @param {() => object | undefined} notifications Warp's notification settings
-   */
-  constructor(globalState, log, ai, settings, notifications) {
+  /** @param {() => object | undefined} notifications Warp's notification settings */
+  constructor(globalState, log, notifications) {
     this.globalState = globalState;
     this.log = log;
-    this.ai = ai;
-    this.settings = settings;
     this.notifications = notifications;
-    // Parsed conversations by file + mtime, and summaries by agent:id:mtime.
+    // Parsed conversations by file + mtime.
     this.parsed = new Map();
-    this.summaries = new Map();
-    // Where each listed conversation's file is, so later requests can't name arbitrary files.
+    // Where each scanned conversation's file is, so later requests can't name arbitrary files.
     this.known = new Map();
-    this.summaryInFlight = null;
     // When Warp's own notification last came in (see noteWarpNotice).
     this.warpNoticeAt = 0;
   }
 
-  /** JSON array of {agent, id, title, cwd, updatedAt}, newest first. */
-  list() {
-    const listed = this.scan();
-    const seen = this.globalState.get(SEEN_KEY) || {};
-    const since = this.seenSince();
-    return JSON.stringify(
-      listed.map(({ doneAt, state, ...conversation }) => ({
-        ...conversation,
-        // `working` while a turn runs; one that stopped writing long ago crashed or was closed.
-        status: state === 'working' && Date.now() - conversation.updatedAt > STALE_TURN_MS ? 'idle' : state,
-        // Its latest turn finished after you last looked at it (here or in its Claude tab).
-        unread: doneAt > Math.max(since, seen[`${conversation.agent}:${conversation.id}`] || 0),
-      })),
-    );
-  }
-
-  /** The newest conversations with doneAt (when their latest turn finished, 0 if none) and state. */
+  /** The newest conversations with doneAt (when their latest turn finished, 0 if none). */
   scan() {
     const projectRoots = new Map();
     const addRoot = (dir) => dir && projectRoots.set(crypto.createHash('sha256').update(dir).digest('hex'), dir);
@@ -541,7 +481,7 @@ class AgentConversations {
     return since;
   }
 
-  /** Records that a conversation was seen now (clicked in the Agents panel, its tab in front). */
+  /** Records that a conversation was seen now (opened from here, its Claude Code tab in front). */
   markSeen(agent, id) {
     const seen = { ...(this.globalState.get(SEEN_KEY) || {}) };
     seen[`${agent}:${id}`] = Date.now();
@@ -579,7 +519,7 @@ class AgentConversations {
   }
 
   entry(agent, id) {
-    if (!this.known.has(`${agent}:${id}`)) this.list();
+    if (!this.known.has(`${agent}:${id}`)) this.scan();
     const entry = this.known.get(`${agent}:${id}`);
     if (!entry) throw new Error('unknown conversation');
     try {
@@ -587,100 +527,6 @@ class AgentConversations {
       return { ...entry, mtimeMs: stat.mtimeMs, size: stat.size };
     } catch {
       throw new Error('conversation no longer exists');
-    }
-  }
-
-  /**
-   * Streams a summary of the conversation's last ~4k tokens from the fast model, calling
-   * `onText` with the summary so far. Only one runs at a time: a new one cancels the last.
-   */
-  async summarize(agent, id, onText) {
-    const entry = this.entry(agent, id);
-    const cacheKey = `${agent}:${id}:${entry.mtimeMs}`;
-    const cached = this.summaries.get(cacheKey);
-    if (cached) return onText(cached);
-
-    const config = this.settings();
-    // Transcripts can contain secrets, like recent commands: never sent to hosts that keep them.
-    if (!config.privateRouting) throw new Error('Summaries need private routing (Settings › AI provider)');
-    let transcript = '';
-    for (const turn of AGENTS[agent].transcript(entry).reverse()) {
-      const line = `${turn.role === 'user' ? 'User' : 'Agent'}: ${turn.text.trim()}\n\n`;
-      if (transcript.length + line.length > SUMMARY_CHARS) {
-        if (!transcript) transcript = `…${line.slice(-SUMMARY_CHARS)}`;
-        break;
-      }
-      transcript = line + transcript;
-    }
-    if (!transcript) throw new Error('No messages to summarize');
-
-    const apiKey = await this.ai.apiKey().catch(() => {
-      throw new Error('Needs an OpenRouter API key');
-    });
-    this.summaryInFlight?.abort();
-    const controller = new AbortController();
-    this.summaryInFlight = controller;
-    const started = Date.now();
-    try {
-      const response = await fetch(OPENROUTER_URL, {
-        method: 'POST',
-        signal: controller.signal,
-        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: config.fastModel,
-          max_tokens: 300,
-          stream: true,
-          reasoning: { enabled: false },
-          provider: providerPreferences(config.privateRouting, config.fastPriority),
-          messages: [
-            {
-              role: 'system',
-              content:
-                'You summarize the end of a conversation between a developer and a coding agent ' +
-                '(the transcript may start mid-conversation). Write at most 2 short sentences on ' +
-                'what they are working on, then 2-4 bullet points, each on its own line starting ' +
-                'with "- ", on where it stands and what is left or blocked. Keep each bullet under ' +
-                '12 words. No preamble, no headings, no other markdown.',
-            },
-            { role: 'user', content: transcript },
-          ],
-        }),
-      });
-      if (!response.ok) {
-        const body = await response.json().catch(() => ({}));
-        throw new Error(body?.error?.message || `HTTP ${response.status}`);
-      }
-      let text = '';
-      let buffered = '';
-      const decoder = new TextDecoder();
-      for await (const chunk of response.body) {
-        buffered += decoder.decode(chunk, { stream: true });
-        const lines = buffered.split('\n');
-        buffered = lines.pop();
-        for (const line of lines) {
-          if (!line.startsWith('data: ') || line === 'data: [DONE]') continue;
-          let event;
-          try {
-            event = JSON.parse(line.slice(6));
-          } catch {
-            continue;
-          }
-          if (event.error) throw new Error(event.error.message || 'provider error');
-          const delta = event.choices?.[0]?.delta?.content;
-          if (delta) onText((text += delta));
-        }
-      }
-      text = text.trim();
-      if (!text) throw new Error('Empty summary');
-      this.summaries.set(cacheKey, text);
-      if (this.summaries.size > 200) this.summaries.delete(this.summaries.keys().next().value);
-      this.log.appendLine(`agents: summary via ${config.fastModel} in ${Date.now() - started} ms`);
-      onText(text);
-    } catch (error) {
-      if (controller.signal.aborted) throw new Error('cancelled');
-      throw error;
-    } finally {
-      if (this.summaryInFlight === controller) this.summaryInFlight = null;
     }
   }
 
@@ -725,28 +571,6 @@ class AgentConversations {
   }
 
   /**
-   * Moves a conversation's session file to the Trash (so it can be put back), with Claude Code's
-   * folder of its subagent transcripts and tool results next to it. Its Claude Code tab here
-   * closes first, or the extension would write the file again.
-   */
-  async trash(agent, id) {
-    const entry = this.entry(agent, id);
-    const parsed = this.parsed.get(`${entry.file}\0${entry.mtimeMs}`) || AGENTS[agent].parse(entry, new Map());
-    const paths = [entry.file];
-    if (agent === 'claude') {
-      const tabs = claudeTabsTitled(parsed?.title);
-      if (tabs.length) await vscode.window.tabGroups.close(tabs);
-      const sideFolder = path.join(path.dirname(entry.file), id);
-      if (fs.existsSync(sideFolder)) paths.push(sideFolder);
-    }
-    for (const file of paths) {
-      await vscode.workspace.fs.delete(vscode.Uri.file(file), { recursive: true, useTrash: true });
-    }
-    this.known.delete(`${agent}:${id}`);
-    this.log.appendLine(`agents: moved ${agent} conversation ${id} to the Trash`);
-  }
-
-  /**
    * This window's Claude Code editor tabs, each matched to a conversation of the window's
    * folders. Tabs only tell us their title; each is matched to the newest unclaimed conversation
    * with that title. `tabs` are all Claude Code tabs, `matched` the ones with a conversation.
@@ -758,7 +582,7 @@ class AgentConversations {
     const folders = (vscode.workspace.workspaceFolders || []).map((f) => f.uri.fsPath);
     if (!folders.length) throw new Error('Open a folder first: Claude Code resumes conversations per folder.');
 
-    const conversations = JSON.parse(this.list()).filter((c) => c.agent === 'claude' && folders.includes(c.cwd));
+    const conversations = this.scan().filter((c) => c.agent === 'claude' && folders.includes(c.cwd));
     const matched = [];
     const claimed = new Set();
     for (const tab of tabs) {

@@ -94,7 +94,7 @@ function fixture(t) {
   const logged = [];
   const log = { appendLine: (line) => logged.push(line) };
   const result = { home, cwd, shown, logged, notifications: undefined };
-  result.agents = new AgentConversations(globalState, log, null, () => ({}), () => result.notifications);
+  result.agents = new AgentConversations(globalState, log, () => result.notifications);
   return result;
 }
 
