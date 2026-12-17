@@ -7726,6 +7726,17 @@ impl Input {
             return;
         }
 
+        // An in-band block would refuse the start, and the queued command would be lost
+        if self
+            .model
+            .lock()
+            .block_list()
+            .active_block()
+            .is_in_band_command_block()
+        {
+            return;
+        }
+
         if self.can_execute_command(ctx).is_no() {
             return;
         }
@@ -7880,7 +7891,7 @@ impl Input {
                 if !input.has_pending_command() {
                     return;
                 }
-                // On the last attempt, try anyway rather than drop the command.
+                // The last attempt runs even if the in-band count is stuck
                 if !input.is_shell_held_by_in_band_command() || attempt + 1 >= MAX_ATTEMPTS {
                     input.execute_pending_command(ctx);
                 }
