@@ -2430,6 +2430,7 @@ impl TerminalModel {
 
     /// Takes accumulated typeahead that should be inserted into a front-end input editor.
     pub fn take_typeahead_for_input(&mut self) -> Option<(String, CharOffset)> {
+        self.block_list.early_output_mut().stop_waiting_for_report();
         let completed_block_index = self.block_list.prev_matching_block_from_index(
             BlockFilter {
                 include_hidden: true,

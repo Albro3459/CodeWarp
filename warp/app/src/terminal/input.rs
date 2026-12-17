@@ -7749,6 +7749,7 @@ impl Input {
                 });
                 command
             }
+            Some(PendingCommand::InputBuffer) if self.is_waiting_for_typeahead() => return,
             Some(PendingCommand::InputBuffer) => self.get_command(ctx),
             None => return,
         };
@@ -7841,14 +7842,15 @@ impl Input {
 
     /// Like [`Self::try_execute_command`] for the command the user submitted from the input
     /// buffer, except that while an in-band command (e.g. a completions generator) briefly holds
-    /// the shell, the command is queued instead of dropped. It then runs from the buffer, which
-    /// stays read-only until then, once that block completes (see `execute_pending_command`).
+    /// the shell, or typeahead hasn't reached the buffer, the command is queued instead of dropped.
+    /// It then runs from the buffer, which stays read-only until then (see
+    /// `execute_pending_command`).
     fn try_execute_or_queue_buffer_command(
         &mut self,
         command: &str,
         ctx: &mut ViewContext<Self>,
     ) -> bool {
-        if self.is_shell_held_by_in_band_command() {
+        if self.is_shell_held_by_in_band_command() || self.is_waiting_for_typeahead() {
             let can_execute = self.can_execute_command(ctx);
             let blocked_by_user_command = matches!(
                 &can_execute,
@@ -7879,16 +7881,23 @@ impl Input {
                 || (block_list.is_bootstrapped() && active_block.session_id().is_none()))
     }
 
+    /// Whether text typed during the last command hasn't reached the buffer yet.
+    fn is_waiting_for_typeahead(&self) -> bool {
+        let model = self.model.lock();
+        !model.shared_session_status().is_sharer_or_viewer()
+            && model.block_list().early_output().is_waiting_for_report()
+    }
+
     /// Retries a command queued by [`Self::try_execute_or_queue_buffer_command`] until the shell
-    /// is free. Gives up after a few seconds and makes the buffer editable again, so the input
-    /// never stays locked.
+    /// is free. Gives up after a few seconds, or once another command runs, and makes the buffer
+    /// editable again, so the input never stays locked.
     fn retry_queued_buffer_command(&mut self, attempt: u32, ctx: &mut ViewContext<Self>) {
         const RETRY_INTERVAL: Duration = Duration::from_millis(100);
         const MAX_ATTEMPTS: u32 = 50;
         let _ = ctx.spawn(
             async move { warpui::r#async::Timer::after(RETRY_INTERVAL).await },
             move |input, _, ctx| {
-                if !input.has_pending_command() {
+                if !matches!(input.pending_command, Some(PendingCommand::InputBuffer)) {
                     return;
                 }
                 // The last attempt runs even if the in-band count is stuck
@@ -7898,7 +7907,12 @@ impl Input {
                 if !input.has_pending_command() {
                     return;
                 }
-                if attempt + 1 < MAX_ATTEMPTS {
+                // Text typed during another command was never submitted, so it can't run from here
+                let is_other_command_running = matches!(
+                    input.can_execute_command(ctx),
+                    CanExecuteCommand::No(reason) if reason.is_existing_active_command()
+                );
+                if attempt + 1 < MAX_ATTEMPTS && !is_other_command_running {
                     input.retry_queued_buffer_command(attempt + 1, ctx);
                 } else {
                     log::warn!(
@@ -9596,8 +9610,17 @@ impl Input {
         typeahead: &str,
         ctx: &mut ViewContext<Self>,
     ) {
+        let is_queued = matches!(self.pending_command, Some(PendingCommand::InputBuffer));
         self.editor.update(ctx, |view, ctx| {
+            // A queued command keeps the buffer read-only, which would drop the text
+            let interaction_state = view.interaction_state(ctx);
+            if is_queued {
+                view.set_interaction_state(InteractionState::Editable, ctx);
+            }
             view.replace_first_n_characters(num_typeahead_chars_inserted, typeahead, ctx);
+            if is_queued {
+                view.set_interaction_state(interaction_state, ctx);
+            }
             view.move_to_buffer_end(ctx);
         });
     }

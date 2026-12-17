@@ -17549,6 +17549,8 @@ impl TerminalView {
                 .replace_all(copied.as_str(), "\r")
                 .to_string();
 
+            self.report_possible_typeahead(&copied);
+
             if needs_bracketed_paste {
                 // If bracketed paste is enabled in the current grid, then we should surround any
                 // paste operation with `\x1b[200~` and `\x1b[201~` so that the application knows
