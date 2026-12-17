@@ -1644,8 +1644,8 @@ async function waitRemoteReady(warp, { socket, typed }, timeout) {
 
 /** Waits until no command runs in the pane on `socket` (its last Preexec, in-band or not, has a
  * Precmd after it) and no hook came for `quietMs`. After a remote prompt Warp runs a few in-band
- * generator commands in the remote shell, and a line typed while they run is lost, so Enter runs
- * an empty command. An InputBuffer hook can come last at an idle prompt */
+ * generator commands in the remote shell. An Enter during them waits, and text typed in that wait
+ * is dropped. An InputBuffer hook can come last at an idle prompt */
 async function waitShellIdle(warp, socket, { quietMs = 800, timeout = 20000 } = {}) {
   const idle = await warp.frame.evaluate(
     async ([i, quietMs, timeout]) => {

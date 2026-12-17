@@ -1,6 +1,8 @@
 use std::collections::{HashMap, VecDeque};
 use std::mem;
+use std::time::Duration;
 
+use instant::Instant;
 use pathfinder_color::ColorU;
 use string_offset::CharOffset;
 use warp_errors::report_error;
@@ -22,6 +24,9 @@ use crate::terminal::view::CONTROL_MASTER_ERROR_REGEX;
 #[cfg(test)]
 #[path = "early_output_tests.rs"]
 mod tests;
+
+/// The report may never come, like when zsh is in vi command mode.
+const REPORT_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// The approach we're using to detect user typeahead.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -64,6 +69,10 @@ pub struct EarlyOutput {
     /// carriage return. We can't rely on the last character of `typeahead` for
     /// this, because it only stores _matched_ typeahead.
     just_matched_carriage_return: bool,
+    /// Whether the user typed during a command and the shell hasn't reported its input since.
+    has_unreported_input: bool,
+    /// When the shell last returned to its prompt after a user's command.
+    prompt_returned_at: Option<Instant>,
 
     /// The event proxy sends terminal events (in this case, typeahead), to the
     /// terminal view.
@@ -82,6 +91,8 @@ impl EarlyOutput {
             typeahead_chars_inserted: 0.into(),
             unmatched_input: VecDeque::new(),
             just_matched_carriage_return: false,
+            has_unreported_input: false,
+            prompt_returned_at: None,
             event_proxy,
             pending_background_block: None,
         }
@@ -96,6 +107,7 @@ impl EarlyOutput {
         } else {
             TypeaheadMode::InputMatching
         };
+        self.has_unreported_input = false;
         log::info!("Configured typeahead mode as {:?}", self.mode);
     }
 
@@ -111,7 +123,21 @@ impl EarlyOutput {
                 // Only keep control characters that we expect to match in the echoed typeahead.
                 !ch.is_ascii_control() || *ch == '\r'
             }));
+        } else if input.chars().any(|ch| !ch.is_ascii_control()) {
+            self.has_unreported_input = true;
         }
+    }
+
+    /// Whether typeahead may still be in the shell, where running a command would clear it.
+    pub fn is_waiting_for_report(&self) -> bool {
+        self.has_unreported_input
+            && self
+                .prompt_returned_at
+                .is_some_and(|returned_at| returned_at.elapsed() < REPORT_TIMEOUT)
+    }
+
+    pub fn stop_waiting_for_report(&mut self) {
+        self.has_unreported_input = false;
     }
 
     /// Reset the unmatched user input. This is called between blocks so that
@@ -119,6 +145,7 @@ impl EarlyOutput {
     /// matching for the rest of the session.
     pub fn reset_user_input(&mut self) {
         self.unmatched_input.clear();
+        self.has_unreported_input = false;
     }
 
     /// Returns whether the next user input character matches `ch`. If it does
@@ -187,8 +214,8 @@ impl EarlyOutput {
 
     /// Update typeahead state before the next command. This is called from the
     /// blocklist's precmd hook, but doesn't implement the [`ansi::Handler`]
-    /// interface because it doesn't need precmd data.
-    pub fn precmd(&mut self) {
+    /// interface because it doesn't need the rest of the precmd data.
+    pub fn precmd(&mut self, is_after_in_band_command: bool) {
         // On precmd, clear accumulated typeahead for the previous command.
         safe_debug!(
             safe: ("Clearing accumulated typeahead"),
@@ -196,6 +223,9 @@ impl EarlyOutput {
         );
         self.typeahead.clear();
         self.typeahead_chars_inserted = 0.into();
+        if !is_after_in_band_command {
+            self.prompt_returned_at = Some(Instant::now());
+        }
     }
 
     /// Update early output state once the next command has started running. After
@@ -340,6 +370,9 @@ impl ansi::Handler for EarlyOutputHandler<'_> {
             // already cleared it. If we overwrite our stored typeahead before
             // the terminal view has added it to the input buffer, it will be
             // lost.
+            if self.inner().typeahead.is_empty() {
+                self.inner().stop_waiting_for_report();
+            }
             return;
         }
 

@@ -338,32 +338,14 @@ class WarpViewProvider {
           this.post({ type: 'warp-ai-result', id: msg.id, error: error.code || 'other' });
         }
         break;
-      case 'warp-agents-seen':
-        this.agents.markSeen(String(msg.agent), String(msg.sessionId));
-        break;
-      case 'warp-agents-list':
-      case 'warp-agents-summary':
-      case 'warp-agents-trash':
+      // "Move to Claude Code extension" in a vertical tab's menu (the Agents panel that also used
+      // this was removed in 0.1.20).
       case 'warp-agents-open': {
         const reply = (fields) => this.post({ type: 'warp-agents-result', id: msg.id, ...fields });
         try {
-          const agent = String(msg.agent);
-          const sessionId = String(msg.sessionId);
-          if (msg.type === 'warp-agents-list') {
-            reply({ value: this.agents.list() });
-          } else if (msg.type === 'warp-agents-summary') {
-            await this.agents.summarize(agent, sessionId, (text) =>
-              this.post({ type: 'warp-agents-text', id: msg.id, text }),
-            );
-            reply({});
-          } else if (msg.type === 'warp-agents-trash') {
-            await this.agents.trash(agent, sessionId);
-            reply({});
-          } else {
-            reply({ value: await this.agents.open(agent, sessionId, String(msg.mode || 'default')) });
-          }
+          reply({ value: await this.agents.open(String(msg.agent), String(msg.sessionId), String(msg.mode || 'default')) });
         } catch (error) {
-          if (error.message !== 'cancelled') this.log.appendLine(`agents: ${msg.type}: ${error.message}`);
+          this.log.appendLine(`agents: ${msg.type}: ${error.message}`);
           reply({ error: error.message || 'failed' });
         }
         break;
@@ -609,11 +591,7 @@ function webviewHtml(server, keys) {
       'warp-ai-generate-commands',
       'warp-ai-next-command',
       'warp-ai-prompt-suggestion',
-      'warp-agents-list',
-      'warp-agents-seen',
-      'warp-agents-summary',
       'warp-agents-open',
-      'warp-agents-trash',
       'warp-routed-key',
       'warp-open-url',
       'warp-clipboard-write',
@@ -660,12 +638,8 @@ function activate(context) {
     (limit) => provider.history?.recent(limit) ?? [],
     (command, pwd, exitCode) => provider.history?.nextCommandContext(command, pwd, exitCode) ?? null,
   );
-  provider.agents = new AgentConversations(
-    context.globalState,
-    log,
-    provider.ai,
-    () => provider.panelSettings.ai(),
-    () => provider.panelSettings.get('Notifications'),
+  provider.agents = new AgentConversations(context.globalState, log, () =>
+    provider.panelSettings.get('Notifications'),
   );
   freeTerminalShortcut(context, log);
   context.subscriptions.push(provider.agents.watchFinished());

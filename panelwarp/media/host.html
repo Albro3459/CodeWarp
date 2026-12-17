@@ -374,47 +374,33 @@
         else pending.resolve(e.data.json);
       });
 
-      // Warp's Agents panel (app/src/platform/wasm.rs): coding-agent conversations from anywhere on
-      // this Mac. Requests go to the extension (agents.js) and its replies come back by id.
+      // "Move to Claude Code extension" in a vertical tab's menu (app/src/platform/wasm.rs
+      // `open_agent_conversation_in_host`): the extension (agents.js) opens the conversation and
+      // its reply comes back by id. The Agents panel that used the rest of this bridge is gone.
       const pendingAgents = new Map();
       let nextAgentsId = 0;
-      const agentsRequest = (message, timeout, onText) =>
-        new Promise((resolve, reject) => {
-          const id = ++nextAgentsId;
-          const timer = setTimeout(() => {
-            pendingAgents.delete(id);
-            reject('timed out');
-          }, timeout);
-          pendingAgents.set(id, { resolve, reject, timer, onText });
-          toExtension({ ...message, id });
-        });
-      // Resolves to a JSON array of {agent, id, title, cwd, updatedAt}.
-      window.warpPanelAgentConversations = () => agentsRequest({ type: 'warp-agents-list' }, 30000);
-      // Calls onText with the summary so far; rejects with an error message.
-      window.warpPanelAgentConversationSummary = (agent, id, onText) =>
-        agentsRequest({ type: 'warp-agents-summary', agent: String(agent), sessionId: String(id) }, 60000, onText);
-      // A conversation running in a Warp pane was seen there (its unread dot is Warp's own).
-      window.warpPanelAgentConversationSeen = (agent, id) =>
-        toExtension({ type: 'warp-agents-seen', agent: String(agent), sessionId: String(id) });
       // Resolves to undefined if VS Code opened it, or a command for Warp to run in a new tab.
       // mode: "default", "editor" (the Claude Code extension) or "terminal" (resume the CLI).
       window.warpPanelOpenAgentConversation = (agent, id, mode) =>
-        agentsRequest(
-          { type: 'warp-agents-open', agent: String(agent), sessionId: String(id), mode: String(mode || 'default') },
-          30000,
-        );
-      // Moves a conversation's session file to the Trash; rejects with an error message.
-      window.warpPanelTrashAgentConversation = (agent, id) =>
-        agentsRequest({ type: 'warp-agents-trash', agent: String(agent), sessionId: String(id) }, 30000);
+        new Promise((resolve, reject) => {
+          const requestId = ++nextAgentsId;
+          const timer = setTimeout(() => {
+            pendingAgents.delete(requestId);
+            reject('timed out');
+          }, 30000);
+          pendingAgents.set(requestId, { resolve, reject, timer });
+          toExtension({
+            type: 'warp-agents-open',
+            agent: String(agent),
+            sessionId: String(id),
+            mode: String(mode || 'default'),
+            id: requestId,
+          });
+        });
       window.addEventListener('message', (e) => {
-        if (e.source !== window.parent) return;
-        const pending = pendingAgents.get(e.data?.id);
+        if (e.source !== window.parent || e.data?.type !== 'warp-agents-result') return;
+        const pending = pendingAgents.get(e.data.id);
         if (!pending) return;
-        if (e.data.type === 'warp-agents-text') {
-          if (typeof e.data.text === 'string') pending.onText?.(e.data.text);
-          return;
-        }
-        if (e.data.type !== 'warp-agents-result') return;
         pendingAgents.delete(e.data.id);
         clearTimeout(pending.timer);
         if (e.data.error) pending.reject(String(e.data.error));

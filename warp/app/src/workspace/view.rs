@@ -4131,7 +4131,8 @@ impl Workspace {
                         ctx,
                     );
                 } else if self.left_panel_visibility_across_tabs_enabled(ctx) {
-                    self.left_panel_open = restored_left_panel_open;
+                    self.left_panel_open =
+                        restored_left_panel_open && !self.left_panel_views.is_empty();
                 }
 
                 self.activate_tab_internal(active_tab_index, ctx);
@@ -4388,6 +4389,11 @@ impl Workspace {
         left_panel_snapshot: &LeftPanelSnapshot,
         ctx: &mut ViewContext<Self>,
     ) {
+        // A tab saved while it showed a panel that no longer exists (the embedded Agents panel)
+        // stays closed instead of opening an empty one.
+        if self.left_panel_views.is_empty() {
+            return;
+        }
         pane_group.update(ctx, |pg, ctx| {
             pg.set_left_panel_open(true, ctx);
         });
@@ -9701,6 +9707,10 @@ impl Workspace {
     }
 
     fn open_left_panel(&mut self, ctx: &mut ViewContext<Self>) {
+        // Nothing to show (embedded builds): opening would leave an invisible panel holding focus.
+        if self.left_panel_views.is_empty() {
+            return;
+        }
         self.left_panel_open = true;
 
         let active_pane_group = self.active_tab_pane_group().clone();
@@ -17546,6 +17556,9 @@ impl Workspace {
                 target_view,
                 force_open,
             } => {
+                if self.left_panel_views.is_empty() {
+                    return;
+                }
                 let is_target_active =
                     self.left_panel_view
                         .read(ctx, |left_panel, _| match target_view {
@@ -23323,7 +23336,10 @@ impl Workspace {
                 )
             }
             HeaderToolbarItemKind::ToolsPanel => {
-                if !pane_group.left_panel_open || warpui::platform::is_mobile_device() {
+                if !pane_group.left_panel_open
+                    || warpui::platform::is_mobile_device()
+                    || self.left_panel_views.is_empty()
+                {
                     return None;
                 }
                 Some(ChildView::new(&self.left_panel_view).finish())
@@ -24262,9 +24278,10 @@ impl Workspace {
 
     /// Computes the list of available left panel views based on current AI settings and feature flags.
     fn compute_left_panel_views(ctx: &AppContext) -> Vec<ToolPanelView> {
-        // Embedded in a host app, the panel lists the machine's coding-agent conversations.
+        // Embedded in a host app there is no tools panel: its Agents list was retired (agents run
+        // in their own apps now) and the other views need a local file system or an account.
         if cfg!(feature = "remote_tty") {
-            return vec![ToolPanelView::AgentConversations];
+            return vec![];
         }
         let mut views = vec![];
         if cfg!(feature = "local_fs") && *CodeSettings::as_ref(ctx).show_project_explorer.value() {
@@ -27038,10 +27055,11 @@ impl View for Workspace {
             context.set.insert(flags::SHOW_CONVERSATION_HISTORY);
         }
 
-        if *CodeSettings::as_ref(app).show_project_explorer {
+        // Embedded builds have neither view, so their shortcuts (Ctrl+1, Ctrl+3) go to the shell.
+        if *CodeSettings::as_ref(app).show_project_explorer && !cfg!(feature = "remote_tty") {
             context.set.insert(flags::SHOW_PROJECT_EXPLORER);
         }
-        if *CodeSettings::as_ref(app).show_global_search {
+        if *CodeSettings::as_ref(app).show_global_search && !cfg!(feature = "remote_tty") {
             context.set.insert(flags::SHOW_GLOBAL_SEARCH);
         }
         if *CodeSettings::as_ref(app).show_hidden_files {

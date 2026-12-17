@@ -525,12 +525,19 @@ test('a new remote host whose mirror has private routing off from another machin
   await assertOffOnA(a, host);
 });
 
-test('a mirror from before settings sync with private routing off keeps it off without asking', async (t) => {
+test('a mirror from before settings sync with private routing off asks once on this machine', async (t) => {
   const f = await fixture(t, { mirror: { HostAiPrivateRouting: '"false"' } });
-  assert.equal(fs.existsSync(f.settings.routingAllowedFile), true);
-  assert.equal(f.settings.state.HostAiPrivateRouting, '"false"');
+  assert.equal(fs.existsSync(f.settings.routingAllowedFile), false);
+  // Kept on until asked
+  assert.equal(f.settings.state.HostAiPrivateRouting, '"true"');
   await f.settings.apply(true);
-  assert.equal(f.confirmations.length, 0);
+  assert.equal(f.confirmations.length, 1);
+  // Declined: the file keeps routing on, and the mirror keeps the "off" it came with
+  assert.equal(TOML.parse(fs.readFileSync(f.settings.file, 'utf8')).host.ai.private_routing, true);
+  assert.equal(f.settings.state.HostAiPrivateRouting, '"true"');
+  f.allowRouting();
+  fs.writeFileSync(f.settings.file, '[host.ai]\nprivate_routing = false\n');
+  await f.settings.apply(true);
   assert.equal(f.page.HostAiPrivateRouting, '"false"');
 });
 
@@ -559,6 +566,19 @@ test("turning private routing back on in one window isn't undone by another wind
   assert.equal(w2.page.HostAiPrivateRouting, '"true"');
   assert.equal(w2.mirror.HostAiPrivateRouting, '"true"');
   assert.equal(w2.mirror.FontSize, '"16"');
+});
+
+test("turning private routing off in Warp's settings, then back on in another window, isn't undone by the first window's late mirror", async (t) => {
+  const w1 = await fixture(t);
+  // Turned off on Warp's settings page, which asked first
+  await w1.settings.save({ HostAiPrivateRouting: '"false"' });
+  const w2 = await fixture(t, { dir: path.dirname(w1.settings.file), mirror: w1.mirror });
+  await w2.settings.save({ HostAiPrivateRouting: '"true"', FontSize: '"16"' });
+  // Window 1's watcher runs before window 2's mirror write reaches it
+  await w1.settings.apply(false);
+  assert.equal(w1.page.HostAiPrivateRouting, '"true"');
+  assert.equal(w1.mirror.HostAiPrivateRouting, '"true"');
+  assert.equal(w1.mirror.FontSize, '"16"');
 });
 
 test("a new machine's files start from the synced mirror without its sync choice", async (t) => {

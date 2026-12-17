@@ -273,9 +273,10 @@ class SettingsFile {
       replace(this.keybindingsFile, JSON.parse(mirror[KEYBINDINGS_KEY]));
     }
     const meta = this.globalState.get(this.storageKey, {})[SYNC_META_KEY];
-    // Routing off in a mirror from before settings sync was confirmed here when it was turned off.
-    // A stamped mirror can hold another machine's "off", so that still asks here
-    this.setRoutingOffAllowed(!meta && !isPrivateRouting(mirror));
+    // Routing off in the mirror asks once on this machine: a stamped mirror can hold another
+    // machine's "off", and an unstamped one (0.1.18 or earlier) can come from another machine
+    // through Settings Sync too, so neither shows it was allowed here
+    this.setRoutingOffAllowed(false);
     // The files now hold the mirror's settings, including any that came from another machine
     this.writeAppliedSyncIds(typeof meta?.id === 'string' ? [meta.id] : []);
     fs.writeFileSync(this.migratedFile, MIGRATED_WITH_LATER_MAPPED);
@@ -545,7 +546,10 @@ class SettingsFile {
         // picks it up). Turning routing on is recorded first, so a failed write can't leave off
         // allowed.
         const routingOn = 'HostAiPrivateRouting' in changes ? isPrivateRouting(next) : null;
-        if (routingOn === true) this.setRoutingOffAllowed(false);
+        if (routingOn === true) {
+          this.setRoutingOffAllowed(false);
+          this.routingOffHere = false;
+        }
         // Keybindings first, so a syntax error in settings.toml can't hold them back
         if (changes[KEYBINDINGS_KEY] === null) {
           fs.writeFileSync(this.keybindingsFile, '');
@@ -555,7 +559,11 @@ class SettingsFile {
         if (Object.keys(changes).some((key) => key in SETTINGS_MAP)) {
           fs.writeFileSync(this.file, updateToml(read(this.file), changes));
         }
-        if (routingOn === false) this.setRoutingOffAllowed(true);
+        if (routingOn === false) {
+          this.setRoutingOffAllowed(true);
+          // Off because this window turned it off, as if it had read the file (see sync)
+          this.routingOffHere = true;
+        }
       } catch (error) {
         // E.g. a syntax error from an edit in progress. The file still wins the next time it's read.
         vscode.window.showErrorMessage(
