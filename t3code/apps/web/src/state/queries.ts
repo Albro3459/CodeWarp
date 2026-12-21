@@ -1,6 +1,6 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
-import { msg } from "gt-react";
+import { useMessages, msg } from "gt-react";
 import {
   type CheckpointDiffTarget,
   type ComposerPathSearchTarget,
@@ -30,10 +30,11 @@ import type {
   VcsRef,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as Effect from "effect/Effect";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { useEffect, useState } from "react";
 
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useFilesystemReadAccess } from "./filesystem";
 import { orchestrationEnvironment } from "./orchestration";
@@ -229,6 +230,18 @@ function vcsRefPageAtom(targetKey: string, cursor: number | undefined) {
   });
 }
 
+/** Share the picker's first unfiltered page, including a request already in flight. */
+export function readInitialBranchRefs(environmentId: EnvironmentId, cwd: string) {
+  const page = vcsRefPageAtom(JSON.stringify([environmentId, cwd, ""]), undefined);
+  return Effect.runPromise(
+    AtomRegistry.getResult(appAtomRegistry, page).pipe(
+      Effect.map((result) => result.refs),
+      Effect.timeout("5 seconds"),
+      Effect.orElseSucceed(() => []),
+    ),
+  );
+}
+
 const EMPTY_VCS_REF_PAGES_ATOM = Atom.make<
   ReadonlyArray<Atom.Type<ReturnType<typeof vcsRefPageAtom>>>
 >([]).pipe(Atom.withLabel("web:vcs-ref-pages:empty"));
@@ -241,7 +254,9 @@ const vcsRefPagesAtom = Atom.family((pagesKey: string) => {
   );
 });
 
-export function usePaginatedBranches(target: VcsRefTarget, resolve: MessageResolver = m) {
+export function usePaginatedBranches(target: VcsRefTarget, providedResolve?: MessageResolver) {
+  const currentMessages = useMessages();
+  const resolve = providedResolve ?? currentMessages;
   // Leave unkeyed; mismatches already reset cursors, and a seeded key would break caching across the hook.
   const [pagination, setPagination] = useState<{
     readonly targetKey: string | null;
@@ -354,8 +369,10 @@ export function useProjectPathSearch(
   target: ProjectPathSearchTarget,
   limit: number,
   options?: { readonly allowEmptyQuery?: boolean },
-  resolve: MessageResolver = m,
+  providedResolve?: MessageResolver,
 ) {
+  const currentMessages = useMessages();
+  const resolve = providedResolve ?? currentMessages;
   const allowEmptyQuery = options?.allowEmptyQuery === true;
   const normalizedTarget = {
     environmentId: target.environmentId,
@@ -434,8 +451,10 @@ export function useProjectPathSearch(
 
 export function useComposerPathSearch(
   target: ComposerPathSearchTarget,
-  resolve: MessageResolver = m,
+  providedResolve?: MessageResolver,
 ) {
+  const currentMessages = useMessages();
+  const resolve = providedResolve ?? currentMessages;
   return useProjectPathSearch(
     target,
     COMPOSER_PATH_SEARCH_LIMIT,

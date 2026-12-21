@@ -1,7 +1,8 @@
 import type { EnvironmentId } from "@t3tools/contracts";
+import { useMessages } from "gt-react";
 
+import type { MessageResolver } from "~/i18n/messages";
 import { useProjectPathSearch } from "~/state/queries";
-import { m, type MessageResolver } from "~/i18n/messages";
 
 /** Empty queries return frecency-ranked files without transferring the full workspace listing. */
 export function useProjectFilePickerQuery(
@@ -10,8 +11,10 @@ export function useProjectFilePickerQuery(
   query: string,
   limit: number,
   options?: { readonly imageOnly?: boolean },
-  resolve: MessageResolver = m,
+  providedResolve?: MessageResolver,
 ) {
+  const currentMessages = useMessages();
+  const resolve = providedResolve ?? currentMessages;
   const search = useProjectPathSearch(
     {
       environmentId,

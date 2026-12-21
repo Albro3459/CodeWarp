@@ -13,10 +13,10 @@ import {
   US_SHIFTED_TO_UNSHIFTED_KEYS,
 } from "@t3tools/shared/keybindings";
 import { isAbsolutePath, workspaceRelativeFilePath } from "@t3tools/shared/path";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 import * as Schema from "effect/Schema";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { effectiveShortcutsForCommand } from "../../keybindings";
 import { normalizeFilePath } from "../files/filePath";
 
@@ -28,7 +28,7 @@ export function warpDisabledReason(
     readonly primaryEnvironmentId: EnvironmentId | null;
     readonly canOperateTerminal: boolean;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   if (
     input.threadEnvironmentId === null ||

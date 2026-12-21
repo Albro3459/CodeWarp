@@ -153,7 +153,7 @@ describe("FileBrowserPanel", () => {
     row.focus();
     await userEvent.keyboard("{Shift>}{F10}{/Shift}");
     await expect
-      .element(page.getByRole("menuitem", { name: "Download", exact: true }))
+      .element(page.getByRole("menuitem", { name: "Open in new tab", exact: true }))
       .toHaveFocus();
     await userEvent.keyboard("{Escape}");
     await vi.waitFor(() => expect((row.getRootNode() as ShadowRoot).activeElement).toBe(row));

@@ -1,4 +1,5 @@
-import { msg, T, useGT } from "gt-react";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { msg, T, useGT, useMessages } from "gt-react";
 
 import { APP_VERSION } from "../../branding";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
@@ -13,6 +14,7 @@ const SOURCE_URL = APP_VERSION.includes("-warp.")
 
 export function AboutVersionTitle() {
   const gt = useGT();
+  const messages = useMessages();
   const { copyToClipboard } = useCopyToClipboard<void>({
     target: {
       target: "version",
@@ -24,7 +26,7 @@ export function AboutVersionTitle() {
         stackedThreadToast({
           type: "error",
           title: gt`Could not copy version`,
-          description: error.message,
+          description: thrownErrorMessage(error, messages),
         }),
       );
     },

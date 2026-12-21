@@ -22,7 +22,7 @@ vi.mock("gt-react", async (importOriginal) => {
     useMessages: () => (message: string | Msg) =>
       language.locale === "de" && message === "This environment is not connected."
         ? "Diese Umgebung ist nicht verbunden."
-        : actual.mFallback(message),
+        : actual.mSource(message),
   };
 });
 
@@ -38,9 +38,9 @@ vi.mock("~/state/session", () => ({
 }));
 
 vi.mock("~/state/presentation", () => ({
-  useEnvironmentPresentation: () => ({
+  useEnvironmentConnection: () => ({
     isReady: true,
-    presentation: { connection: { phase: authorizationMocks.phase, error: null } },
+    connection: { phase: authorizationMocks.phase, error: null },
   }),
 }));
 
@@ -292,6 +292,8 @@ describe("file query refresh", () => {
       ["pending refresh", AsyncResult.waiting(success), true, false, contents],
       ["transient refresh failure", failure("failed", true), true, false, contents],
       ["became a folder", failure("not-file", true), false, true, contents],
+      // Its live editor would autosave the old contents back
+      ["deleted or renamed", failure("missing", true), false, false, null],
     ] as const;
     const readAtom = Atom.make<AsyncResult.AsyncResult<FilesReadResult, FilesError>>(
       AsyncResult.initial(true),

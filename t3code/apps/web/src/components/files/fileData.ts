@@ -205,9 +205,10 @@ export function useFileQuery(
   );
   const cause = failureCause(result);
   const readError = isFilesError(cause) ? cause : null;
-  const data = canReadFiles
-    ? (optimistic?.data ?? AsyncResult.getOrElse(result, () => null))
-    : null;
+  // A file gone since the last read keeps no contents, or its live editor would autosave it back
+  const readData =
+    readError?.reason === "missing" ? null : AsyncResult.getOrElse(result, () => null);
+  const data = canReadFiles ? (optimistic?.data ?? readData) : null;
   const isNotFile = readError?.reason === "not-file";
   return {
     data,
