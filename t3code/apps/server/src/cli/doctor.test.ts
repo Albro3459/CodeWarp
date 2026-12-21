@@ -71,11 +71,14 @@ const makeBootServiceLayer = (stateDir: string, calls: Array<string>) =>
           return Effect.die(`unexpected boot service command: ${input.command}`);
         },
       });
-      return BootService.layer({
-        baseDir: stateDir,
-        logsDir: stateDir,
-        cliVersion: "0.0.0",
-      }).pipe(
+      return Layer.effect(
+        BootService.BootService,
+        BootService.make({
+          baseDir: stateDir,
+          logsDir: stateDir,
+          cliVersion: "0.0.0",
+        }),
+      ).pipe(
         Layer.provide(
           Layer.mergeAll(
             Layer.succeed(ProcessRunner.ProcessRunner, runner),

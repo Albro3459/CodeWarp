@@ -64,11 +64,14 @@ it.layer(layerTest)("t3 uninstall command", (it) => {
           unitPath,
         }),
       );
-      const bootServiceLayer = BootService.layer({
-        baseDir,
-        logsDir: path.join(baseDir, "userdata", "logs"),
-        cliVersion: packageJson.version,
-      }).pipe(
+      const bootServiceLayer = Layer.effect(
+        BootService.BootService,
+        BootService.make({
+          baseDir,
+          logsDir: path.join(baseDir, "userdata", "logs"),
+          cliVersion: packageJson.version,
+        }),
+      ).pipe(
         Layer.provide(
           Layer.mergeAll(
             Layer.succeed(ProcessRunner.ProcessRunner, makeSystemdProcessRunner()),
@@ -118,11 +121,14 @@ it.layer(layerTest)("t3 uninstall command", (it) => {
         const launcher = path.join(binDir, "t3");
         yield* fs.makeDirectory(binDir, { recursive: true });
         yield* fs.symlink(installed, launcher);
-        const bootServiceLayer = BootService.layer({
-          baseDir,
-          logsDir: path.join(baseDir, "userdata", "logs"),
-          cliVersion: packageJson.version,
-        }).pipe(
+        const bootServiceLayer = Layer.effect(
+          BootService.BootService,
+          BootService.make({
+            baseDir,
+            logsDir: path.join(baseDir, "userdata", "logs"),
+            cliVersion: packageJson.version,
+          }),
+        ).pipe(
           Layer.provide(
             Layer.mergeAll(
               Layer.succeed(ProcessRunner.ProcessRunner, makeSystemdProcessRunner()),
