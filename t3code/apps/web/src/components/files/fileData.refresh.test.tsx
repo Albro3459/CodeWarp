@@ -294,6 +294,9 @@ describe("file query refresh", () => {
       ["became a folder", failure("not-file", true), false, true, contents],
       // Its live editor would autosave the old contents back
       ["deleted or renamed", failure("missing", true), false, false, null],
+      ["replaced by a binary file", failure("binary", true), true, false, null],
+      ["grew too large", failure("too-large", true), false, false, null],
+      ["no longer readable", failure("denied", true), false, false, null],
     ] as const;
     const readAtom = Atom.make<AsyncResult.AsyncResult<FilesReadResult, FilesError>>(
       AsyncResult.initial(true),
