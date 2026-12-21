@@ -2,7 +2,7 @@ import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { msg } from "gt-react";
 
 import { getClientSettings } from "../../hooks/useSettings";
-import { m } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { isWindowsPlatform } from "../../lib/utils";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { readThreadShell } from "../../state/entities";
@@ -26,7 +26,7 @@ import { planWarpNotification } from "./warpNotifications.logic";
 import { resolveWarpKey } from "./warpOpenThread";
 
 /** Presents Warp's command and shell events with T3's notification settings, sound and badge. */
-export function startWarpNotifications(): () => void {
+export function startWarpNotifications(m: MessageResolver): () => void {
   let notificationSequence = 0;
   // The pane's latest system notification, so the next one replaces it even when it went untracked
   const shown = new Map<string, Notification>();

@@ -13,12 +13,12 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 import { useEffect } from "react";
 
 import { toastManager } from "~/components/ui/toast";
 import { isElectron } from "~/env";
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentSession, readEnvironmentScope, sessionHasScope } from "~/state/session";
 
@@ -256,13 +256,16 @@ const updateEdit = (key: string, event: FileEditEvent) => {
 const succeeded = (version: string): AtomCommandResult<FilesWriteResult, never> =>
   AsyncResult.success({ version });
 
-const saveError = (result: AtomCommandResult<unknown, unknown>): FileSaveError | null => {
+const saveError = (
+  result: AtomCommandResult<unknown, unknown>,
+  resolve: MessageResolver,
+): FileSaveError | null => {
   if (result._tag === "Success") return null;
   // An interrupted write may still have landed, and Effect's message for it means nothing to a user
   if (isAtomCommandInterrupted(result)) {
-    return { reason: "unanswered", message: m(msg("Please try again.")) };
+    return { reason: "unanswered", message: resolve(msg("Please try again.")) };
   }
-  return fileSaveError(Cause.squash(result.cause));
+  return fileSaveError(Cause.squash(result.cause), resolve);
 };
 
 const putEdit = async (
@@ -276,7 +279,7 @@ const putEdit = async (
   const { unanswered: next, landed } = fileSaveFollowUp(
     unansweredContents,
     contents,
-    saveError(result),
+    result._tag === "Success" ? null : saveError(result, await getMessages()),
   );
   if (landed === null) {
     if (next.length === 0) unanswered.delete(key);
@@ -316,7 +319,8 @@ const persist = async (target: FileSaveTarget, contents: string) => {
     appAtomRegistry.set(errorAtom, null);
     return result;
   }
-  if (resolutions.get(key) === resolution) appAtomRegistry.set(errorAtom, saveError(result));
+  const m = await getMessages();
+  if (resolutions.get(key) === resolution) appAtomRegistry.set(errorAtom, saveError(result, m));
   return result;
 };
 
@@ -333,40 +337,54 @@ const fileSaveSessions = createFileSaveSessions({
   },
   canPersist: ({ environmentId }) => readEnvironmentScope(environmentId, AuthFilesystemWriteScope),
   subscribeWritable: ({ environmentId }, onWritable) => {
-    let writable = readEnvironmentScope(environmentId, AuthFilesystemWriteScope);
-    return appAtomRegistry.subscribe(
-      environmentSession.sessionStateAtom(environmentId),
-      (state) => {
-        const next = sessionHasScope(state, AuthFilesystemWriteScope);
-        if (next && !writable) onWritable();
-        writable = next;
-      },
-    );
+    const sessionStateAtom = environmentSession.sessionStateAtom(environmentId);
+    // A dropped connection keeps the stale grant while waiting, and reconnecting
+    // resolves the same grant, so only a settled grant counts as regained access.
+    const settledWritable = (state: Parameters<typeof sessionHasScope>[0]) =>
+      !state.waiting && sessionHasScope(state, AuthFilesystemWriteScope);
+    let writable = settledWritable(appAtomRegistry.get(sessionStateAtom));
+    return appAtomRegistry.subscribe(sessionStateAtom, (state) => {
+      const next = settledWritable(state);
+      if (next && !writable) onWritable();
+      writable = next;
+    });
   },
   persist,
   confirm: ({ environmentId, ref }, contents) => confirmFileQueryData(environmentId, ref, contents),
   // A shown save status says why a save failed, so only a file whose status isn't shown gets a toast
   reportFailure: (target, result, onDismissed) => {
-    const error = saveError(result);
-    if (error === null || fileSaveSessions.statusShown(target)) {
+    if (result._tag === "Success" || fileSaveSessions.statusShown(target)) {
       // Nothing shows, so a failure after its status goes still gets a toast
       queueMicrotask(onDismissed);
       return () => {};
     }
-    const file = fileRefLabel(target.ref, target.hostLabel);
-    const reason =
-      error.reason === "conflict"
-        ? m(msg("Not saved: this file changed since you started editing."))
-        : error.message;
-    const { path } = target.ref;
-    const toastId = toastManager.add({
-      type: "error",
-      title: m(msg("Could not save file")),
-      // Most server errors name the file by its path alone, so the host's label goes there
-      description: reason.includes(path) ? reason.replace(path, () => file) : `${file}: ${reason}`,
-      onRemove: onDismissed,
+    let closed = false;
+    let dismiss: (() => void) | undefined;
+    void getMessages().then((m) => {
+      if (closed) return;
+      const error = saveError(result, m);
+      if (error === null) return onDismissed();
+      const file = fileRefLabel(target.ref, target.hostLabel);
+      const reason =
+        error.reason === "conflict"
+          ? m(msg("Not saved: this file changed since you started editing."))
+          : error.message;
+      const { path } = target.ref;
+      const toastId = toastManager.add({
+        type: "error",
+        title: m(msg("Could not save file")),
+        // Most server errors name the file by its path alone, so the host's label goes there
+        description: reason.includes(path)
+          ? reason.replace(path, () => file)
+          : `${file}: ${reason}`,
+        onRemove: onDismissed,
+      });
+      dismiss = () => toastManager.close(toastId);
     });
-    return () => toastManager.close(toastId);
+    return () => {
+      closed = true;
+      dismiss?.();
+    };
   },
   readUnsaved: ({ environmentId, ref }) => getUnsavedFileContents(environmentId, ref),
 });

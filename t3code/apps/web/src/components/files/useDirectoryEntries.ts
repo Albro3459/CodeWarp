@@ -1,5 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { msg } from "gt-react";
+import { useMessages, msg } from "gt-react";
 import {
   type EnvironmentId,
   type FileRef,
@@ -15,7 +15,6 @@ import * as Schema from "effect/Schema";
 import { useEffect, useRef, useState } from "react";
 
 import { environmentCatalog } from "~/connection/catalog";
-import { m } from "~/i18n/messages";
 
 import { listFolders } from "./fileData";
 import { joinFilePath } from "./filePath";
@@ -38,6 +37,7 @@ type FolderAnswer = { readonly folder: FilesListFolder } | { readonly error: Fol
  * task share one request, so expanding every folder lists one depth per call
  */
 export function useDirectoryEntries(environmentId: EnvironmentId, root: FileRef) {
+  const m = useMessages();
   const [directories, setDirectories] = useState(new Map<string, readonly DirectoryEntry[]>());
   // Folders whose listing stopped at its cap
   const [truncated, setTruncated] = useState<ReadonlySet<string>>(() => new Set());

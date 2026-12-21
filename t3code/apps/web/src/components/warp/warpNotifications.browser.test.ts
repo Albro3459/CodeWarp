@@ -1,4 +1,5 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { mSource } from "gt-react";
 import { expect, it, vi } from "vite-plus/test";
 
 import { stubGlobal } from "../../../test/render";
@@ -68,7 +69,7 @@ function startFixture(platform: "Win32" | "MacIntel") {
   );
   fixture.use(vi.spyOn(navigator, "platform", "get").mockReturnValue(platform));
   fixture.use(vi.spyOn(window, "focus").mockImplementation(() => undefined));
-  fixture.defer(startWarpNotifications());
+  fixture.defer(startWarpNotifications(mSource));
   fixture.defer(clearPendingNotifications);
   return fixture;
 }

@@ -2,7 +2,7 @@ import { type FileHost, FileHostId, type FileRef, isSshFileHost } from "@t3tools
 import { resolveT3McpToolDefinition } from "@t3tools/shared/t3McpToolPresentation";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import { parseSshFileLink } from "./sshFileLink";
 
@@ -34,7 +34,7 @@ export function fileRefreshRevision(
   };
 }
 
-export const sshSessionEndedMessage = (label: string | undefined, resolve: MessageResolver = m) =>
+export const sshSessionEndedMessage = (label: string | undefined, resolve: MessageResolver) =>
   label === undefined
     ? resolve(msg("The SSH session to this host ended."))
     : resolve(msg`The SSH session to ${{ label }} ended.`);
