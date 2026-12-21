@@ -76,13 +76,13 @@ npm run version:update
 
 A single `vX.Y.Z` tag at this repo's HEAD overrides the manifest version in T3 builds when the release manifests are clean. Rebuild T3's Warp bundle (step 2 of [Running Warp in T3](#running-warp-in-t3)), so Warp's About page shows the new version. Update `vp` too when the import moves `vite-plus` in `t3code/pnpm-workspace.yaml` (`vp upgrade`).
 
-The `ws` pin in `t3code/pnpm-workspace.yaml`'s catalog is ahead of T3 v0.1.16's 8.22.0, for GHSA-37g9-w4hg-h9qr, GHSA-w7p6-25gg-jppr and GHSA-rx28-c24h-x234. When an import conflicts on that line, keep the newer version.
+The `ws` pin in `t3code/pnpm-workspace.yaml`'s catalog is ahead of T3 v0.1.17's 8.22.0, for GHSA-37g9-w4hg-h9qr, GHSA-w7p6-25gg-jppr and GHSA-rx28-c24h-x234. When an import conflicts on that line, keep the newer version.
 
 Node is 26.15.1, ahead of T3 v0.1.17's 26.14.0, for Node's December 2026 security releases: the HTTP parser in 26.15.0 and `JSON.parse` (CVE-2026-143945) in 26.15.1. `.nvmrc` and `engines.node` in `t3code/package.json` must match: `build:release` checks the running Node against `.nvmrc`, and T3's single-executable build checks it against `engines.node`. When an import conflicts on `engines.node`, keep the newer version in both.
 
 CodeWarp saves the right panel's tabs under its own key, `codewarp:right-panel-state`, in `t3code/apps/web/src/rightPanelStore.ts`. T3 and CodeWarp share browser storage when they're served from the same address, and their saved tabs differ, so keep that key when an import changes the store.
 
-T3's `t3code/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json` lists the test files still allowed to use `vi.mock` or `Layer.mock`. CodeWarp's suites that mock its file, SSH host and Warp services are in it, so keep those entries when an import changes the list.
+T3's `t3code/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json` lists the test files still allowed to use `vi.mock`, `Layer.mock` or stub services that die. CodeWarp's suites that mock its file, SSH host and Warp services, including the Warp HTTP tests, are in it, so keep those entries when an import changes the list.
 
 CodeWarp's UI strings have keys in T3's translation catalogs (`t3code/apps/{web,mobile}/src/i18n/translations/*.json`). When those files conflict, or `i18n:check` says they don't match the source, take upstream's copies and regenerate them, which adds CodeWarp's keys back in English. Then copy CodeWarp's translations back from the commit before the merge, which is `HEAD` until the merge is committed:
 
