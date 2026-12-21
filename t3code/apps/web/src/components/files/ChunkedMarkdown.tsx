@@ -25,7 +25,7 @@ import {
 import { FileMarkdownPreview, fileMarkdownBaseDir } from "./FileMarkdownPreview";
 import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
 import { selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
-import { cachedFileHost } from "./fileHosts";
+import { useFileHosts } from "./fileHosts";
 import { createPositionMemory, previewPositionKey } from "./previewPosition";
 import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@t3tools/shared/fileLinks";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
@@ -478,10 +478,13 @@ export function ChunkedMarkdown(props: {
   const math = useClientSettings((settings) => settings.mathRenderingEnabled);
   const configAtom = serverEnvironment.configValueAtom(props.threadRef.environmentId);
   const serverHomeDirectory = useAtomValue(configAtom, (config) => config?.homeDirectory);
-  // Links resolve as ChatMarkdown's do, against an SSH host's own home
-  const homeDirectory = props.fileHost
-    ? cachedFileHost(props.threadRef.environmentId, props.fileHost.host)?.home
-    : serverHomeDirectory;
+  const { hosts } = useFileHosts(props.threadRef.environmentId, props.fileHost !== undefined);
+  // `~/` in an SSH file's links is that host's home, known once its host list loads
+  const fileHost = props.fileHost && {
+    ...props.fileHost,
+    home: hosts.find((entry) => entry.id === props.fileHost?.host)?.home,
+  };
+  const homeDirectory = fileHost ? fileHost.home : serverHomeDirectory;
   const windowsDrivePaths = useAtomValue(
     configAtom,
     (config) => config?.environment.capabilities.windowsDrivePaths,
@@ -697,7 +700,7 @@ export function ChunkedMarkdown(props: {
                   text={item.section.text}
                   cwd={props.cwd}
                   relativePath={props.relativePath}
-                  fileHost={props.fileHost}
+                  fileHost={fileHost}
                   threadRef={props.threadRef}
                   workspaceMutationId={props.workspaceMutationId}
                   className="mx-auto max-w-4xl px-6"
@@ -737,7 +740,7 @@ export function ChunkedMarkdown(props: {
                 text={prepared.text}
                 cwd={props.cwd}
                 relativePath={props.relativePath}
-                fileHost={props.fileHost}
+                fileHost={fileHost}
                 threadRef={props.threadRef}
                 workspaceMutationId={props.workspaceMutationId}
                 className="mx-auto max-w-4xl px-6"

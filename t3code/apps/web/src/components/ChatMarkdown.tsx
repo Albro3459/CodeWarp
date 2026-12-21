@@ -261,7 +261,7 @@ import {
 import { reportMarkdownActionFailure } from "./chat/markdownActionFailure";
 import { normalizeFilePath } from "~/components/files/filePath";
 import { isSshFileLink } from "@t3tools/shared/sshFileLink";
-import { cachedFileHost, sshFileLinkHover } from "~/components/files/fileHosts";
+import { sshFileLinkHover } from "~/components/files/fileHosts";
 import { parseSshFileLink } from "~/components/files/sshFileLink";
 import { openFile } from "~/components/files/openFile";
 import { resolveFileTarget } from "~/components/files/openFile.logic";
@@ -298,7 +298,13 @@ interface ChatMarkdownProps {
    * The SSH host a file's markdown is on, so its links and images open there. Paths resolve
    * against `cwd` on that host, and nothing on this machine runs for them
    */
-  fileHost?: { readonly host: FileHostId; readonly label: string | undefined } | undefined;
+  fileHost?:
+    | {
+        readonly host: FileHostId;
+        readonly label: string | undefined;
+        readonly home: string | undefined;
+      }
+    | undefined;
   /** Sizes the server read for this message's local images; placeholders take them before loading. */
   mediaSizes?: OrchestrationV2MessageMediaSizes | undefined;
   workspaceMutationId?: string | null | undefined;
@@ -924,12 +930,7 @@ function useChatMarkdownState(
     windowsDrivePaths,
     homeDirectory: serverHomeDirectory,
   } = useAtomValue(markdownServerConfigFieldsAtom(environmentId));
-  // `~/` in an SSH file's links is that host's home, known once its host list was read
-  const homeDirectory = fileHost
-    ? environmentId === null
-      ? undefined
-      : cachedFileHost(environmentId, fileHost.host)?.home
-    : serverHomeDirectory;
+  const homeDirectory = fileHost ? fileHost.home : serverHomeDirectory;
   const canPreviewFiles =
     threadRef !== undefined &&
     canOperatePreview &&
@@ -1192,15 +1193,9 @@ function useChatMarkdownState(
       caseInsensitiveMatch()
     );
   };
-  // `~/` is the SSH host's home, which only its cached host entry knows
+  // `~/` is the SSH host's home
   const sshFilePath = (path: string) =>
-    resolveFileTarget(
-      path,
-      cwd ?? null,
-      fileHost && environmentId !== null
-        ? cachedFileHost(environmentId, fileHost.host)?.home
-        : undefined,
-    )?.path ?? null;
+    resolveFileTarget(path, cwd ?? null, fileHost?.home)?.path ?? null;
   const threadPanelRoot = (ref: ScopedThreadRef) => {
     const shell = readThreadShell(ref);
     return (

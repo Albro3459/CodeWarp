@@ -22,7 +22,13 @@ export function FileMarkdownPreview(props: {
   readonly relativePath: string;
   readonly text: string;
   readonly threadRef: ScopedThreadRef;
-  readonly fileHost?: { readonly host: FileHostId; readonly label: string | undefined } | undefined;
+  readonly fileHost?:
+    | {
+        readonly host: FileHostId;
+        readonly label: string | undefined;
+        readonly home: string | undefined;
+      }
+    | undefined;
   readonly workspaceMutationId: string | null;
   readonly className?: string;
   readonly extensions?: MarkdownExtensions | undefined;
