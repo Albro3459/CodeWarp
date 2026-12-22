@@ -272,6 +272,8 @@ import { __resetClientSettingsPersistenceForTests } from "~/hooks/useSettings";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { shouldTypeToFocusComposer } from "~/components/chat/composerFocusRedirect";
 import FilePreviewPanel from "./FilePreviewPanel";
+import { fileQueryAtom } from "./fileData";
+import { bumpFileHostRevision } from "./fileHosts";
 import { fileSaveErrorAtom, fileSaveKey } from "./fileSaveSessions";
 import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
 
@@ -342,6 +344,7 @@ function filePreview(
     readonly onOpenFile?: (file: FileRef, tabMode?: "preview" | "kept") => void;
     readonly onFolderIsFile?: () => void;
     readonly reveal?: { readonly line: number; readonly requestId: number };
+    readonly pending?: boolean;
   },
   thread = threadRef,
 ) {
@@ -373,7 +376,7 @@ function filePreview(
       onReopenOnHost={ssh?.onReopenOnHost ?? vi.fn()}
       onFolderIsFile={tab?.onFolderIsFile ?? vi.fn()}
       folderTrail={undefined}
-      selectedFilePending={false}
+      selectedFilePending={tab?.pending ?? false}
       workspaceMutationId={workspaceMutationId}
       settledRunId={null}
     />
@@ -1117,7 +1120,7 @@ describe("files the host stops serving", () => {
     </AppAtomRegistryProvider>
   );
 
-  const draftOver = (reason: "binary" | "too-large" | "denied") => {
+  const draftOver = (reason?: "binary" | "too-large" | "denied") => {
     state.file = {
       contents: "theirs",
       version: "v1",
@@ -1126,7 +1129,7 @@ describe("files the host stops serving", () => {
       writable: true,
     };
     state.optimistic = { ...state.file, contents: "my unsaved notes", byteLength: 16 };
-    state.readError = new FilesError({ reason, path: file.path });
+    state.readError = reason === undefined ? null : new FilesError({ reason, path: file.path });
   };
 
   it.each([
@@ -1166,6 +1169,29 @@ describe("files the host stops serving", () => {
       await (offersSave ? saveOver.toBeVisible() : saveOver.not.toBeInTheDocument());
     },
   );
+
+  it("reads a file holding a draft again when its host's files are refreshed", async () => {
+    using _settings = setup();
+    draftOver();
+    const query = fileQueryAtom(environmentId, file);
+    // Held open as the panel's own query would hold it
+    using _read = { [Symbol.dispose]: appAtomRegistry.mount(query) };
+    using refresh = vi.spyOn(appAtomRegistry, "refresh");
+    await using _screen = await render(
+      <AppAtomRegistryProvider>
+        {filePreview(
+          "notes.md",
+          null,
+          { file, label: "ubuntu@test-host", onReopenOnHost: vi.fn() },
+          { pending: true },
+        )}
+      </AppAtomRegistryProvider>,
+    );
+
+    refresh.mockClear();
+    await act(() => bumpFileHostRevision(environmentId, file.host));
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledWith(query));
+  });
 
   it("shows the refusal once over a failed save, and discards the draft for the host's answer", async () => {
     using _settings = setup();
