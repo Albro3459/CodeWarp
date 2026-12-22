@@ -209,8 +209,7 @@ vi.mock(import("./fileHosts"), async (original) => ({
     error: null,
     refresh: vi.fn(),
   }),
-  useLiveFileHostLabel: (_environmentId, host) =>
-    state.hosts.find((entry) => entry.id === host)?.label,
+  useLiveFileHost: (_environmentId, host) => state.hosts.find((entry) => entry.id === host),
 }));
 vi.mock(import("./fileSaveSessions"), async (original) => ({
   ...(await original()),
@@ -324,8 +323,9 @@ function filePreview(
   ssh?: {
     readonly file: FileRef;
     readonly label: string;
+    readonly machineId?: string;
     readonly onReopenOnHost: (file: FileRef, label: string) => void;
-    readonly onHostLabel?: (label: string) => void;
+    readonly onLiveHost?: (host: FileHost) => void;
   },
   tab?: {
     readonly isFolder?: boolean;
@@ -346,6 +346,7 @@ function filePreview(
         }
       }
       hostLabel={ssh?.label}
+      hostMachineId={ssh?.machineId}
       isFolder={tab?.isFolder ?? false}
       threadRef={thread}
       composerDraftTarget={thread}
@@ -358,7 +359,7 @@ function filePreview(
       onNavigate={vi.fn()}
       onSearchInFolder={vi.fn()}
       onOpenHostFolder={vi.fn()}
-      onHostLabel={ssh?.onHostLabel ?? vi.fn()}
+      onLiveHost={ssh?.onLiveHost ?? vi.fn()}
       onReopenOnHost={ssh?.onReopenOnHost ?? vi.fn()}
       onFolderIsFile={tab?.onFolderIsFile ?? vi.fn()}
       folderTrail={undefined}
@@ -998,7 +999,14 @@ describe("ended SSH sessions", () => {
     id: "ssh-0000000000000002",
     label: "ubuntu@test-host",
     home: "/home/ubuntu",
+    machineId: "1117 64",
   };
+  const tab = (onReopenOnHost = vi.fn()) => ({
+    file: ended,
+    label: "ubuntu@test-host",
+    machineId: "1117 64",
+    onReopenOnHost,
+  });
 
   it("keeps unsaved edits in view and moves them only when asked", async () => {
     using _settings = setup();
@@ -1010,11 +1018,10 @@ describe("ended SSH sessions", () => {
       writable: true,
     };
     state.readError = new FilesError({ reason: "host-ended" });
-    state.hosts = [{ ...live, id: "ssh-0000000000000003", label: "pi@raspberrypi" }, live];
+    // Machines made from one image can share a label
+    state.hosts = [{ ...live, id: "ssh-0000000000000003", machineId: "2229 64" }, live];
     const onReopenOnHost = vi.fn();
-    await using screen = await render(
-      filePreview("nginx.conf", null, { file: ended, label: "ubuntu@test-host", onReopenOnHost }),
-    );
+    await using screen = await render(filePreview("nginx.conf", null, tab(onReopenOnHost)));
 
     await expect
       .element(screen.getByText("The SSH session to ubuntu@test-host ended."))
@@ -1040,9 +1047,7 @@ describe("ended SSH sessions", () => {
     state.hosts = [live];
     state.moveEdits.mockReturnValue(false);
     const onReopenOnHost = vi.fn();
-    await using screen = await render(
-      filePreview("nginx.conf", null, { file: ended, label: "ubuntu@test-host", onReopenOnHost }),
-    );
+    await using screen = await render(filePreview("nginx.conf", null, tab(onReopenOnHost)));
 
     await userEvent.click(screen.getByRole("button", { name: "Open in the current session" }));
 
@@ -1050,34 +1055,34 @@ describe("ended SSH sessions", () => {
     expect(onReopenOnHost).not.toHaveBeenCalled();
   });
 
-  it("keeps the live session's label on the tab over the one its link claimed", async () => {
+  it("keeps the live session's label and machine on the tab over what its link claimed", async () => {
     using _settings = setup();
     state.file = { contents: "x", version: "v1", byteLength: 1, truncated: false, writable: true };
-    state.hosts = [{ id: ended.host, label: "ubuntu@staging", home: "/home/ubuntu" }];
-    const onHostLabel = vi.fn();
+    const host = {
+      id: ended.host,
+      label: "ubuntu@staging",
+      home: "/home/ubuntu",
+      machineId: "1117 64",
+    };
+    state.hosts = [host];
+    const onLiveHost = vi.fn();
     await using _screen = await render(
       filePreview("nginx.conf", null, {
         file: ended,
         label: "root@prod",
         onReopenOnHost: vi.fn(),
-        onHostLabel,
+        onLiveHost,
       }),
     );
 
-    await vi.waitFor(() => expect(onHostLabel).toHaveBeenCalledWith("ubuntu@staging"));
+    await vi.waitFor(() => expect(onLiveHost).toHaveBeenCalledWith(host));
   });
 
   it("offers nothing when no live session reaches the same machine", async () => {
     using _settings = setup();
     state.readError = new FilesError({ reason: "host-ended" });
-    state.hosts = [{ ...live, label: "pi@raspberrypi" }];
-    await using screen = await render(
-      filePreview("nginx.conf", null, {
-        file: ended,
-        label: "ubuntu@test-host",
-        onReopenOnHost: vi.fn(),
-      }),
-    );
+    state.hosts = [{ ...live, machineId: "2229 64" }];
+    await using screen = await render(filePreview("nginx.conf", null, tab()));
 
     await expect
       .element(screen.getByText("The SSH session to ubuntu@test-host ended."))

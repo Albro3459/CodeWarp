@@ -356,6 +356,7 @@ it.layer(NodeServices.layer, { excludeTestServices: true })(
               id: expect.stringMatching(/^ssh-[0-9a-f]{16}$/),
               label: LABEL,
               home: NodeOS.homedir(),
+              machineId: expect.stringMatching(/^\d+ \d+$/),
             },
           ]);
           expect(yield* files.hosts).toEqual(first);

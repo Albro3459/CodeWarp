@@ -5,6 +5,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   EnvironmentId,
+  type FileHost,
   type FileRef,
   RunId,
   ThreadId,
@@ -81,6 +82,7 @@ export type RightPanelSurface =
       attachment: ChatFileAttachment;
       ref?: undefined;
       label?: undefined;
+      machineId?: undefined;
       folderTrail?: undefined;
       tabMode?: undefined;
       revealLine: null;
@@ -143,6 +145,8 @@ export type FileRefSurface = {
   isFolder?: true;
   /** The SSH host's `user@hostname`, so a tab whose session ended keeps its title */
   label?: string;
+  /** The SSH host's machine ID, which an ended session is matched by along with `label` */
+  machineId?: string;
   attachment?: undefined;
   revealLine: number | null;
   revealRequestId: number;
@@ -269,6 +273,7 @@ interface RightPanelStoreState {
       readonly line?: number;
       readonly isFolder?: boolean;
       readonly label?: string;
+      readonly machineId?: string;
       /** "preview" reuses the thread's preview tab, which the next preview replaces */
       readonly tabMode?: FileTabMode;
     },
@@ -290,8 +295,8 @@ interface RightPanelStoreState {
       readonly label?: string;
     },
   ) => void;
-  /** Keeps the live session's label on an SSH tab, which a later ended session is matched by */
-  setFileSurfaceLabel: (ref: ScopedThreadRef, surfaceId: string, label: string) => void;
+  /** Keeps a live session's label and machine ID on its tabs in every thread, for after it ends */
+  setFileHost: (environmentId: string, host: FileHost) => void;
   /** Drops a folder tab's claim once its path is a file, where it is, without showing it */
   dropFileSurfaceFolder: (ref: ScopedThreadRef, surfaceId: string) => void;
   openAttachment: (ref: ScopedThreadRef, attachment: ChatFileAttachment) => void;
@@ -445,6 +450,7 @@ const fileSurface = (
   revealRequestId: number,
   isFolder: boolean,
   label?: string,
+  machineId?: string,
   tabMode?: FileTabMode,
 ): FileRefSurface => ({
   id: fileSurfaceId(ref),
@@ -452,6 +458,7 @@ const fileSurface = (
   ref,
   ...(isFolder ? { isFolder: true as const } : {}),
   ...(label === undefined ? {} : { label }),
+  ...(machineId === undefined ? {} : { machineId }),
   revealLine,
   revealRequestId,
   ...(tabMode === "preview" ? { tabMode: "preview" } : {}),
@@ -1442,6 +1449,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               isFolder || existing?.isFolder === true,
               // A host id's label never changes, so a link's own label can't replace one the tab has
               existing?.label ?? options?.label,
+              existing?.machineId ?? options?.machineId,
               preview ? "preview" : "kept",
             );
             // An open tab keeps the way back down it was walked up from
@@ -1522,11 +1530,17 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                 ? {}
                 : { folderTrail: options.folderTrail };
             const source = current.surfaces[index]!;
-            const label =
-              options.label ??
-              (source.kind === "file" && source.ref?.host === file.host ? source.label : undefined);
+            const sameHost =
+              source.kind === "file" && source.ref?.host === file.host ? source : undefined;
             const target: RightPanelSurface = {
-              ...fileSurface(file, null, 1, options.isFolder, label),
+              ...fileSurface(
+                file,
+                null,
+                1,
+                options.isFolder,
+                options.label ?? sameHost?.label,
+                sameHost?.machineId,
+              ),
               ...trail,
             };
             const existing = current.surfaces.some(
@@ -1540,17 +1554,38 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             return { ...current, isOpen: true, activeSurfaceId: target.id, surfaces };
           }),
         ),
-      setFileSurfaceLabel: (ref, surfaceId, label) =>
+      setFileHost: (environmentId, host) => {
+        const isStale = (surface: RightPanelSurface) =>
+          surface.kind === "file" &&
+          surface.ref?.host === host.id &&
+          (surface.label !== host.label || surface.machineId !== host.machineId);
         set((state) =>
-          automaticUpdate(state, scopedThreadKey(ref), (current) => ({
-            ...current,
-            surfaces: current.surfaces.map((surface) =>
-              surface.id === surfaceId && surface.kind === "file" && surface.ref !== undefined
-                ? { ...surface, label }
-                : surface,
+          Object.keys(state.byThreadKey)
+            .filter(
+              (key) =>
+                parseScopedThreadKey(key)?.environmentId === environmentId &&
+                state.byThreadKey[key]?.surfaces.some(isStale),
+            )
+            .reduce<RightPanelStoreData>(
+              (next, key) =>
+                updateThread(next, key, (current) => ({
+                  ...current,
+                  surfaces: current.surfaces.map((surface) => {
+                    if (surface.kind !== "file" || surface.ref === undefined || !isStale(surface)) {
+                      return surface;
+                    }
+                    const { machineId: _previous, ...rest } = surface;
+                    return {
+                      ...rest,
+                      label: host.label,
+                      ...(host.machineId === undefined ? {} : { machineId: host.machineId }),
+                    };
+                  }),
+                })),
+              state,
             ),
-          })),
-        ),
+        );
+      },
       dropFileSurfaceFolder: (ref, surfaceId) =>
         set((state) => {
           const threadKey = scopedThreadKey(ref);

@@ -339,11 +339,13 @@ describe.each(
         Effect.sync(() => NodeFS.chmodSync(NodePath.join(root, "locked"), 0o755)),
       );
 
-      expect(yield* FilesScript.parseHello(run(FilesScript.helloRequest()))).toEqual({
+      const hello = yield* FilesScript.parseHello(run(FilesScript.helloRequest()));
+      expect(hello).toEqual({
         user: NodeOS.userInfo().username,
         hostname: NodeOS.hostname(),
         home,
         os: NodeOS.type(),
+        machineId: expect.stringMatching(/^\d+ \d+$/),
         rg: hasRg,
         timeout: hasTimeout,
         mtime: hasStatC ? "stat-c" : "stat-f",
@@ -545,9 +547,9 @@ describe.each(
 });
 
 describe("parseHello", () => {
-  const hello = (hostname: string) =>
+  const hello = (hostname: string, machineId = "3954312876 33") =>
     new TextEncoder().encode(
-      `motd\nt3-files-script-1f0c9e2a\nubuntu\n${hostname}\n/home/ubuntu\nLinux\n1\n1\nstat-c\nend\n`,
+      `motd\nt3-files-script-1f0c9e2a\nubuntu\n${hostname}\n/home/ubuntu\nLinux\n${machineId}\n1\n1\nstat-c\nend\n`,
     );
 
   it.effect("reads a hostname of letters, digits, dots, dashes and underscores", () =>
@@ -555,7 +557,15 @@ describe("parseHello", () => {
       expect(yield* FilesScript.parseHello(hello("Web-1.prod_eu"))).toMatchObject({
         user: "ubuntu",
         hostname: "Web-1.prod_eu",
+        machineId: "3954312876 33",
       });
+    }),
+  );
+
+  // A host with no machine-id, host keys or hardware UUID prints an empty line
+  it.effect.each(["", "not cksum"])("has no machine ID when hello says %j", (line) =>
+    Effect.gen(function* () {
+      expect((yield* FilesScript.parseHello(hello("web-1", line))).machineId).toBeNull();
     }),
   );
 

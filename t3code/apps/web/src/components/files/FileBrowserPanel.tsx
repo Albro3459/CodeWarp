@@ -85,6 +85,7 @@ interface FileBrowserPanelProps {
   workspaceMutationId: string | null;
   /** The SSH host's `user@hostname` */
   hostLabel?: string | undefined;
+  hostMachineId?: string | undefined;
   /** Offered once the SSH session ends, when the tree is the tab's contents */
   onReopenOnHost?: ((host: FileHost) => void) | undefined;
   /** Retry after the root's listing found nothing, as when a folder tab's path is a file */
@@ -209,6 +210,7 @@ export default function FileBrowserPanel({
   onRefreshSelectedFile,
   workspaceMutationId,
   hostLabel,
+  hostMachineId,
   onReopenOnHost,
   onRetryMissingRoot,
   answersPanelFind = false,
@@ -815,6 +817,7 @@ export default function FileBrowserPanel({
           environmentId={environmentId}
           file={root}
           label={hostLabel}
+          machineId={hostMachineId}
           layout="pane"
           onReopen={onReopenOnHost}
         />

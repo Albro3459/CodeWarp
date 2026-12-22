@@ -59,6 +59,11 @@ case $op in
 hello)
   u=$(id -un 2>/dev/null) || u=$(whoami 2>/dev/null)
   printf '%s\\n' "$u" "$(uname -n 2>/dev/null)" "$HOME" "$(uname -s 2>/dev/null)"
+  # Host keys too, since a VM cloned from another can keep its machine-id
+  m=$({ cat /etc/machine-id /var/lib/dbus/machine-id /etc/ssh/ssh_host_*_key.pub
+    /usr/sbin/ioreg -rd1 -c IOPlatformExpertDevice | grep IOPlatformUUID; } 2>/dev/null | cksum)
+  case $m in *" 0") m= ;; esac
+  printf '%s\\n' "$m"
   if command -v rg >/dev/null 2>&1; then echo 1; else echo 0; fi
   if timeout 1 true >/dev/null 2>&1; then echo 1; else echo 0; fi
   if stat -c %Y / >/dev/null 2>&1; then echo stat-c
@@ -516,12 +521,15 @@ const endOf = (lines: ReadonlyArray<Uint8Array>) => {
 
 const NUMBER = /^\d+$/;
 const HOSTNAME = /^[A-Za-z0-9._-]+$/;
+const CKSUM = /^\d+ \d+$/;
 
 export type HostHello = {
   readonly user: string;
   readonly hostname: string;
   readonly home: string;
   readonly os: string;
+  /** `cksum` of the host's machine-id, SSH host keys or hardware UUID, null when it has none */
+  readonly machineId: string | null;
   readonly rg: boolean;
   readonly timeout: boolean;
   readonly mtime: MtimeTool;
@@ -529,8 +537,9 @@ export type HostHello = {
 
 export const parseHello = Effect.fn("FilesScript.parseHello")(function* (output: Uint8Array) {
   const lines = answerLines(output)?.map((line) => lenientDecoder.decode(line));
-  if (lines?.length !== 8 || lines[7] !== "end") return yield* failedAnswer();
-  const [user = "", hostname = "", home = "", os = "", rg, timeout, mtime = ""] = lines;
+  if (lines?.length !== 9 || lines[8] !== "end") return yield* failedAnswer();
+  const [user = "", hostname = "", home = "", os = "", machineId = "", rg, timeout, mtime = ""] =
+    lines;
   // The hostname labels the host in `t3-ssh://` links and matches an ended session to a live one
   if (!HOSTNAME.test(hostname)) return yield* failedAnswer();
   return {
@@ -538,6 +547,7 @@ export const parseHello = Effect.fn("FilesScript.parseHello")(function* (output:
     hostname,
     home,
     os,
+    machineId: CKSUM.test(machineId) ? machineId : null,
     rg: rg === "1",
     timeout: timeout === "1",
     mtime: mtime === "stat-c" || mtime === "stat-f" || mtime === "date-r" ? mtime : "none",

@@ -306,6 +306,7 @@ const make = Effect.gen(function* () {
                   id: entry.id,
                   label: `${tools.user.trim()}@${tools.hostname.trim()}`,
                   home: normalizedHome(tools.home),
+                  ...(tools.machineId === null ? {} : { machineId: tools.machineId }),
                   tools,
                 };
                 entry.host = host;
