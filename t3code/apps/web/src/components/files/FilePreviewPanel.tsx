@@ -1873,7 +1873,7 @@ function FilePreviewPanelContent({
       // A link that read as a folder still re-reads, to see it become a file.
       !knownFolder &&
       (isFolder || (!isMedia && !isPdf && !isDocument)) &&
-      // A file's own saves never move an SSH read's revision, so a draft there still re-reads
+      // Refresh re-reads an SSH file only through this revision, which its own saves never move
       (isSsh || !selectedFilePending)
       ? revisionedQuery(fileQuery, readRevision)
       : NO_FILE_REVISION_ATOM,
