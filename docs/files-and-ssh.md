@@ -18,8 +18,9 @@ There are several ways in:
 ## How it behaves
 
 - **Saves check for changes first.** When a file changed since T3 read it, nothing is written. A banner offers "Discard my edits" or "Save mine over it". Files in projects get this check too.
+- **A file T3 can't edit anymore** shows why, once a refresh finds it deleted, binary, over 1 MiB or unreadable. Unsaved edits stay on screen, under a strip that says why and offers to discard them.
 - **SSH tabs** are named `user@hostname`. They re-read when the window gets focus, from the refresh button, when a turn ends, and after an agent saves on that host.
-- **When an SSH session ends,** its tabs say so and keep unsaved edits. If a live session has the same `user@hostname`, "Open in the current session" moves the edits there, and the first save runs the same check. Nothing moves without that click.
+- **When an SSH session ends,** its tabs say so and keep unsaved edits. If a live session reaches the same machine, "Open in the current session" moves the edits there, and the first save runs the same check. Nothing moves without that click. Machines made from one image can share a `user@hostname`, so a session also has to match the machine ID T3 reads from the host's `/etc/machine-id`, SSH host keys or hardware UUID.
 - **Agents:** mentions and line comments on SSH files carry a `t3-ssh://user@hostname/path?host=ssh-…` link. Agents follow it with the `t3_files_hosts`, `t3_files_list`, `t3_files_read`, `t3_files_search` and `t3_files_write` tools, which reach SSH hosts only. Agents use their own tools on T3's machine. Saving through `t3_files_write` needs a full-access thread.
 - **Only Warp's own `ssh` sessions:** T3 reaches the sessions Warp's `ssh` wrapper starts, through the socket it keeps in `~/.ssh`. A plain `ssh` without the wrapper, `docker exec` and nested SSH aren't reached.
 
@@ -33,6 +34,7 @@ What each request needs, and how T3 keeps SSH requests on the right host, are in
 - The web app asks before a reload or close while edits are unsaved. The desktop app doesn't yet, since its window doesn't handle Electron's `will-prevent-unload`.
 - Remote shells are tested under bash, zsh, dash, ksh, csh and tcsh. BusyBox and fish aren't tested.
 - A host whose `uname -n` has characters outside `[A-Za-z0-9._-]` can't be opened.
+- T3 records a host's machine ID on all its tabs once one of them shows while the session is live. Tabs whose session ended before then, or on a host with no `/etc/machine-id`, readable SSH host keys or hardware UUID, aren't offered another session. Clones that kept both the machine-id and the host keys share an ID, and new host keys change it.
 - Search inside the thread's folder uses the project's index, like the file picker. Elsewhere, and on SSH hosts, it walks the folder: name search matches part of a name and ignores case only for ASCII letters, and both searches include files Git ignores. The Files tree shows only paths that contain the search text. The file picker also finds fuzzy matches.
 - A folder lists its first 5,000 entries and says when there are more. Show more lists 5,000 more each time, up to 50,000.
 - Expand all folders leaves links to folders closed, since links can loop. They open by hand.
