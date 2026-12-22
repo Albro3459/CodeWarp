@@ -179,6 +179,8 @@ export interface FileQueryState {
   readonly data: FilesReadResult | null;
   readonly error: string | null;
   readonly readError: FilesError | null;
+  /** Why the host won't take the unsaved draft in `data`, after a refused or truncated read */
+  readonly draftRefusal: FilesError | null;
   readonly isPending: boolean;
   /** A folder or special file */
   readonly isNotFile: boolean;
@@ -205,11 +207,18 @@ export function useFileQuery(
   );
   const cause = failureCause(result);
   const readError = isFilesError(cause) ? cause : null;
-  // A file the host now rejects keeps no contents, or its live editor would autosave them back
+  // A file the host now rejects keeps only a draft, or its live editor would autosave old text back
   const isRejected =
     readError !== null && ["missing", "binary", "too-large", "denied"].includes(readError.reason);
   const readData = isRejected ? null : AsyncResult.getOrElse(result, () => null);
-  const data = canReadFiles ? (optimistic?.data ?? readData) : null;
+  // Saved text waits out the read its save asked for, which still holds the old refusal
+  const overlay = isRejected && !result.waiting && optimistic?.saved !== false ? null : optimistic;
+  const data = canReadFiles ? (overlay?.data ?? readData) : null;
+  const refusal = isRejected
+    ? readError
+    : result._tag === "Success" && result.value.truncated && ref !== null
+      ? new FilesError({ reason: "too-large", path: ref.path })
+      : null;
   const isNotFile = readError?.reason === "not-file";
   return {
     data,
@@ -220,6 +229,7 @@ export function useFileQuery(
           ? errorMessage(cause, m)
           : (fileAccess.error ?? m(msg("This connection cannot read host files."))),
     readError,
+    draftRefusal: optimistic?.saved === false ? refusal : null,
     isPending: enabled && (fileAccess.isPending || result.waiting),
     isNotFile,
     // A folder error overrides cached contents retained across failed refreshes.

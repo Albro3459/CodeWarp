@@ -12720,6 +12720,13 @@
   "fa1583b41113bf2e": "Dateizugriff wird geprüft...",
   "94e68b57b9d38925": "Schreibgeschützte Verbindung. Nicht gespeicherte Änderungen bleiben erhalten, bis Schreibzugriff zurückkehrt.",
   "fb466baa387b23b0": "Versuchter Pfad",
+  "2ff2f439864d35e1": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " Deine nicht gespeicherten Änderungen bleiben erhalten."
+  ],
   "a184f13a49a40c35": "Nicht gespeichert: Diese Datei wurde geändert, seit du mit dem Bearbeiten begonnen hast.",
   "77342699aab938a2": "Meine Änderungen verwerfen",
   "2dd9b890b1ebbec5": "Mit meiner Version überschreiben",

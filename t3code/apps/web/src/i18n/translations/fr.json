@@ -12669,6 +12669,13 @@
   "fa1583b41113bf2e": "Vérification de l’accès aux fichiers...",
   "94e68b57b9d38925": "Connexion en lecture seule. Les modifications non enregistrées sont conservées jusqu’au retour de l’accès en écriture.",
   "fb466baa387b23b0": "Chemin essayé",
+  "2ff2f439864d35e1": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " Vos modifications non enregistrées sont conservées."
+  ],
   "a184f13a49a40c35": "Non enregistré : ce fichier a changé depuis que vous avez commencé à le modifier.",
   "77342699aab938a2": "Abandonner mes modifications",
   "2dd9b890b1ebbec5": "Écraser avec ma version",

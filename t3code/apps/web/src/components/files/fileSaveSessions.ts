@@ -435,16 +435,25 @@ const settleConflict = (key: string) => {
   appAtomRegistry.set(fileSaveErrorAtom(key), null);
 };
 
-/** Drops the edits a conflict refused and shows the file's current text */
+/**
+ * Drops a conflict over text the host no longer serves, so the next save asks the host again. The
+ * file is read again, since the conflict may be newer than the read that refused it
+ */
+export function dropStaleFileConflict(target: FileSaveTarget): void {
+  settleConflict(fileSaveKey(target));
+  refreshFile(target.environmentId, target.ref);
+}
+
+/** Drops the unsaved edits and shows the file's current text, from the conflict when it has it */
 export function discardFileEdits(
   target: FileSaveTarget,
-  conflict: Extract<FileSaveError, { reason: "conflict" }>,
+  conflict?: Extract<FileSaveError, { reason: "conflict" }>,
 ): void {
   const key = fileSaveKey(target);
   settleConflict(key);
   edits.delete(key);
   fileSaveSessions.reset(target);
-  if (conflict.current === null) {
+  if (conflict === undefined || conflict.current === null) {
     clearFileQueryData(target.environmentId, target.ref);
     refreshFile(target.environmentId, target.ref);
     return;

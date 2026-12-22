@@ -12394,6 +12394,13 @@
   "fa1583b41113bf2e": "Checking file access...",
   "94e68b57b9d38925": "Read-only connection. Unsaved edits are kept until write access returns.",
   "fb466baa387b23b0": "Attempted path",
+  "2ff2f439864d35e1": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " Your unsaved edits are kept."
+  ],
   "a184f13a49a40c35": "Not saved: this file changed since you started editing.",
   "77342699aab938a2": "Discard my edits",
   "2dd9b890b1ebbec5": "Save mine over it",

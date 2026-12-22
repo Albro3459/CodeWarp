@@ -232,12 +232,16 @@ vi.mock(import("./fileData"), async (original) => ({
       },
       () => state.optimistic,
     );
-    const data = optimistic ?? state.file;
+    const isRejected = ["missing", "binary", "too-large", "denied"].includes(
+      state.readError?.reason ?? "",
+    );
+    const data = optimistic ?? (isRejected ? null : state.file);
     return {
       data,
       error: state.readError?.message ?? null,
       isPending: false,
       readError: state.readError,
+      draftRefusal: optimistic !== null && isRejected ? state.readError : null,
       isNotFile: false,
       isFile: data !== null,
       refresh: state.fileRefresh,
@@ -255,6 +259,10 @@ vi.mock(import("./fileData"), async (original) => ({
     };
     for (const listener of state.optimisticListeners) listener();
   },
+  clearFileQueryData: () => {
+    state.optimistic = null;
+    for (const listener of state.optimisticListeners) listener();
+  },
   confirmFileQueryData: () => true,
   refreshFile: () => {},
   statPaths: state.statPaths as never,
@@ -264,6 +272,8 @@ import { __resetClientSettingsPersistenceForTests } from "~/hooks/useSettings";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { shouldTypeToFocusComposer } from "~/components/chat/composerFocusRedirect";
 import FilePreviewPanel from "./FilePreviewPanel";
+import { fileSaveErrorAtom, fileSaveKey } from "./fileSaveSessions";
+import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
 
 const environmentId = EnvironmentId.make("markdown-preview-test");
 const threadRef = { environmentId, threadId: ThreadId.make("thread") };
@@ -1090,6 +1100,93 @@ describe("ended SSH sessions", () => {
     await expect
       .element(screen.getByRole("button", { name: "Open in the current session" }))
       .not.toBeInTheDocument();
+  });
+});
+
+describe("files the host stops serving", () => {
+  const file: FileRef = { host: "ssh-0000000000000001", path: "/srv/docs/notes.md" };
+  const conflictOn = (current: string | null) => {
+    const atom = fileSaveErrorAtom(fileSaveKey({ environmentId, ref: file }));
+    appAtomRegistry.set(atom, { reason: "conflict", current, version: "v2" });
+    return { atom, [Symbol.dispose]: () => appAtomRegistry.set(atom, null) };
+  };
+  // The save status reads the app's registry, where save sessions keep conflicts
+  const notes = () => (
+    <AppAtomRegistryProvider>
+      {filePreview("notes.md", null, { file, label: "ubuntu@test-host", onReopenOnHost: vi.fn() })}
+    </AppAtomRegistryProvider>
+  );
+
+  const draftOver = (reason: "binary" | "too-large" | "denied") => {
+    state.file = {
+      contents: "theirs",
+      version: "v1",
+      byteLength: 6,
+      truncated: false,
+      writable: true,
+    };
+    state.optimistic = { ...state.file, contents: "my unsaved notes", byteLength: 16 };
+    state.readError = new FilesError({ reason, path: file.path });
+  };
+
+  it.each([
+    ["binary", /^\/srv\/docs\/notes\.md isn't text\. Your unsaved edits are kept\.$/],
+    ["denied", /^Permission denied: \/srv\/docs\/notes\.md Your unsaved edits are kept\.$/],
+  ] as const)(
+    "says why above the draft once the file is %s, and drops the conflict over its old text",
+    async (reason, strip) => {
+      using _settings = setup();
+      draftOver(reason);
+      using conflict = conflictOn("their notes");
+      await using screen = await render(notes());
+
+      await expect.element(screen.getByText(strip)).toBeVisible();
+      await expect.element(screen.getByText("my unsaved notes")).toBeVisible();
+      await expect
+        .element(screen.getByText("Not saved: this file changed since you started editing."))
+        .not.toBeInTheDocument();
+      await vi.waitFor(() => expect(appAtomRegistry.get(conflict.atom)).toBeNull());
+    },
+  );
+
+  it.each([
+    ["binary", /isn't text\. Your unsaved edits are kept\.$/, true],
+    ["too-large", /is too large to edit\. Your unsaved edits are kept\.$/, false],
+  ] as const)(
+    "offers to save over a conflict with no text only over a binary file, here %s",
+    async (reason, strip, offersSave) => {
+      using _settings = setup();
+      draftOver(reason);
+      using _conflict = conflictOn(null);
+      await using screen = await render(notes());
+
+      await expect.element(screen.getByText(strip)).toBeVisible();
+      await expect.element(screen.getByRole("button", { name: "Discard my edits" })).toBeVisible();
+      const saveOver = expect.element(screen.getByRole("button", { name: "Save mine over it" }));
+      await (offersSave ? saveOver.toBeVisible() : saveOver.not.toBeInTheDocument());
+    },
+  );
+
+  it("shows the refusal once over a failed save, and discards the draft for the host's answer", async () => {
+    using _settings = setup();
+    draftOver("denied");
+    const atom = fileSaveErrorAtom(fileSaveKey({ environmentId, ref: file }));
+    appAtomRegistry.set(atom, {
+      reason: "failed",
+      message: "Permission denied: /srv/docs/notes.md",
+    });
+    await using screen = await render(notes());
+
+    await expect
+      .element(screen.getByText(/^Permission denied: .* Your unsaved edits are kept\.$/))
+      .toBeVisible();
+    await expect.element(screen.getByText(/Not saved:/)).not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "Discard my edits" }).click();
+
+    await expect.element(screen.getByText("my unsaved notes")).not.toBeInTheDocument();
+    await expect.element(screen.getByText(/Your unsaved edits are kept/)).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Permission denied: /srv/docs/notes.md")).toBeVisible();
+    expect(appAtomRegistry.get(atom)).toBeNull();
   });
 });
 

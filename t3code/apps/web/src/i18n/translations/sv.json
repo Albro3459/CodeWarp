@@ -12540,6 +12540,13 @@
   "fa1583b41113bf2e": "Kontrollerar filåtkomst...",
   "94e68b57b9d38925": "Skrivskyddad anslutning. Osparade ändringar behålls tills skrivåtkomsten är tillbaka.",
   "fb466baa387b23b0": "Försökt sökväg",
+  "2ff2f439864d35e1": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " Dina osparade ändringar behålls."
+  ],
   "a184f13a49a40c35": "Inte sparad: filen har ändrats sedan du började redigera.",
   "77342699aab938a2": "Kasta mina ändringar",
   "2dd9b890b1ebbec5": "Skriv över med min version",

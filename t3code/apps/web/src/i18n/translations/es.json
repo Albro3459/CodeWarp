@@ -12589,6 +12589,13 @@
   "fa1583b41113bf2e": "Comprobando el acceso a los archivos...",
   "94e68b57b9d38925": "Conexión de solo lectura. Las ediciones sin guardar se conservan hasta que vuelva el acceso de escritura.",
   "fb466baa387b23b0": "Ruta intentada",
+  "2ff2f439864d35e1": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " Tus ediciones sin guardar se conservan."
+  ],
   "a184f13a49a40c35": "No se guardó: este archivo cambió desde que empezaste a editarlo.",
   "77342699aab938a2": "Descartar mis cambios",
   "2dd9b890b1ebbec5": "Sobrescribir con mi versión",

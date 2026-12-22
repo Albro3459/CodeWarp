@@ -1698,7 +1698,9 @@ function FilePreviewPanelContent({
           : null;
   // Document and binary file previews render their own actions, including the rendered toggle.
   const rendersDocumentPreview =
-    !isMedia && !renderBrowserFile && (isDocument || file.readError?.reason === "binary");
+    !isMedia &&
+    !renderBrowserFile &&
+    (isDocument || (file.readError?.reason === "binary" && file.data === null));
   const canToggleRendered =
     previewPath !== null &&
     attachment === undefined &&
@@ -1722,7 +1724,7 @@ function FilePreviewPanelContent({
     previewPath !== null &&
     canWriteFiles &&
     file.data?.writable !== false &&
-    file.error === null &&
+    (file.error === null || file.draftRefusal !== null) &&
     !file.data?.truncated &&
     !isMedia &&
     !isDocument &&
@@ -2135,7 +2137,10 @@ function FilePreviewPanelContent({
         />
       ) : null}
       {fileRef !== null && !isFolder ? (
-        <FileSaveStatus target={{ environmentId, ref: fileRef, hostLabel }} />
+        <FileSaveStatus
+          target={{ environmentId, ref: fileRef, hostLabel }}
+          draftRefusal={file.draftRefusal}
+        />
       ) : null}
       {previewPath &&
       attachment === undefined &&
@@ -2250,7 +2255,7 @@ function FilePreviewPanelContent({
                 )
               }
             />
-          ) : isDocument || file.readError?.reason === "binary" ? (
+          ) : rendersDocumentPreview ? (
             <WorkspaceDocumentPreview
               key={`${environmentId}:${threadRef.threadId}:${fileRef.host}:${fileRef.path}`}
               environmentId={environmentId}

@@ -12631,6 +12631,13 @@
   "fa1583b41113bf2e": "Verificando acesso aos arquivos...",
   "94e68b57b9d38925": "Conexão somente leitura. As edições não salvas são mantidas até o acesso de gravação voltar.",
   "fb466baa387b23b0": "Caminho tentado",
+  "2ff2f439864d35e1": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " Suas edições não salvas são mantidas."
+  ],
   "a184f13a49a40c35": "Não salvo: este arquivo mudou desde que você começou a editar.",
   "77342699aab938a2": "Descartar minhas alterações",
   "2dd9b890b1ebbec5": "Sobrescrever com a minha versão",

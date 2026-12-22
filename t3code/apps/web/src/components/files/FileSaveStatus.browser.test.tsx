@@ -76,7 +76,7 @@ function SavingEditor({ target }: { readonly target: FileSaveTarget }) {
   useFileSaveSession(target);
   return (
     <>
-      <FileSaveStatus target={target} />
+      <FileSaveStatus target={target} draftRefusal={null} />
       <FileText target={target} />
     </>
   );
@@ -122,7 +122,7 @@ const FilePanel = (props: {
   <AppAtomRegistryProvider>
     {props.view === "hidden" ? null : (
       <>
-        <FileSaveStatus target={props.target} />
+        <FileSaveStatus target={props.target} draftRefusal={null} />
         {props.view === "editor" ? <EditingSurface target={props.target} /> : null}
         <FileText target={props.target} />
       </>
