@@ -5,6 +5,10 @@ description: Test T3 Code's web and desktop UI through its built-in Browser pane
 
 # Test T3 web and desktop
 
+In CodeWarp, start the app and drive the page as
+[docs/testing.md](../../../../docs/testing.md) describes, with br0wser in place
+of the Browser panel. The fixture, Replay and verify steps below still apply.
+
 Use T3's built-in Browser panel for verification. Follow the recovery steps
 below before declaring it unavailable. Do not install or switch to another
 automation system. For native mobile testing, use
