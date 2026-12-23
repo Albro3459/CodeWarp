@@ -209,8 +209,7 @@ vi.mock(import("./fileHosts"), async (original) => ({
     error: null,
     refresh: vi.fn(),
   }),
-  useLiveFileHostLabel: (_environmentId, host) =>
-    state.hosts.find((entry) => entry.id === host)?.label,
+  useLiveFileHost: (_environmentId, host) => state.hosts.find((entry) => entry.id === host),
 }));
 vi.mock(import("./fileSaveSessions"), async (original) => ({
   ...(await original()),
@@ -233,12 +232,16 @@ vi.mock(import("./fileData"), async (original) => ({
       },
       () => state.optimistic,
     );
-    const data = optimistic ?? state.file;
+    const isRejected = ["missing", "binary", "too-large", "denied"].includes(
+      state.readError?.reason ?? "",
+    );
+    const data = optimistic ?? (isRejected ? null : state.file);
     return {
       data,
       error: state.readError?.message ?? null,
       isPending: false,
       readError: state.readError,
+      draftRefusal: optimistic !== null && isRejected ? state.readError : null,
       isNotFile: false,
       isFile: data !== null,
       refresh: state.fileRefresh,
@@ -256,6 +259,10 @@ vi.mock(import("./fileData"), async (original) => ({
     };
     for (const listener of state.optimisticListeners) listener();
   },
+  clearFileQueryData: () => {
+    state.optimistic = null;
+    for (const listener of state.optimisticListeners) listener();
+  },
   confirmFileQueryData: () => true,
   refreshFile: () => {},
   statPaths: state.statPaths as never,
@@ -265,6 +272,10 @@ import { __resetClientSettingsPersistenceForTests } from "~/hooks/useSettings";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { shouldTypeToFocusComposer } from "~/components/chat/composerFocusRedirect";
 import FilePreviewPanel from "./FilePreviewPanel";
+import { fileQueryAtom } from "./fileData";
+import { bumpFileHostRevision } from "./fileHosts";
+import { fileSaveErrorAtom, fileSaveKey } from "./fileSaveSessions";
+import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
 
 const environmentId = EnvironmentId.make("markdown-preview-test");
 const threadRef = { environmentId, threadId: ThreadId.make("thread") };
@@ -324,14 +335,16 @@ function filePreview(
   ssh?: {
     readonly file: FileRef;
     readonly label: string;
+    readonly machineId?: string;
     readonly onReopenOnHost: (file: FileRef, label: string) => void;
-    readonly onHostLabel?: (label: string) => void;
+    readonly onLiveHost?: (host: FileHost) => void;
   },
   tab?: {
     readonly isFolder?: boolean;
     readonly onOpenFile?: (file: FileRef, tabMode?: "preview" | "kept") => void;
     readonly onFolderIsFile?: () => void;
     readonly reveal?: { readonly line: number; readonly requestId: number };
+    readonly pending?: boolean;
   },
   thread = threadRef,
 ) {
@@ -346,6 +359,7 @@ function filePreview(
         }
       }
       hostLabel={ssh?.label}
+      hostMachineId={ssh?.machineId}
       isFolder={tab?.isFolder ?? false}
       threadRef={thread}
       composerDraftTarget={thread}
@@ -358,11 +372,11 @@ function filePreview(
       onNavigate={vi.fn()}
       onSearchInFolder={vi.fn()}
       onOpenHostFolder={vi.fn()}
-      onHostLabel={ssh?.onHostLabel ?? vi.fn()}
+      onLiveHost={ssh?.onLiveHost ?? vi.fn()}
       onReopenOnHost={ssh?.onReopenOnHost ?? vi.fn()}
       onFolderIsFile={tab?.onFolderIsFile ?? vi.fn()}
       folderTrail={undefined}
-      selectedFilePending={false}
+      selectedFilePending={tab?.pending ?? false}
       workspaceMutationId={workspaceMutationId}
       settledRunId={null}
     />
@@ -998,7 +1012,14 @@ describe("ended SSH sessions", () => {
     id: "ssh-0000000000000002",
     label: "ubuntu@test-host",
     home: "/home/ubuntu",
+    machineId: "1117 64",
   };
+  const tab = (onReopenOnHost = vi.fn()) => ({
+    file: ended,
+    label: "ubuntu@test-host",
+    machineId: "1117 64",
+    onReopenOnHost,
+  });
 
   it("keeps unsaved edits in view and moves them only when asked", async () => {
     using _settings = setup();
@@ -1010,11 +1031,10 @@ describe("ended SSH sessions", () => {
       writable: true,
     };
     state.readError = new FilesError({ reason: "host-ended" });
-    state.hosts = [{ ...live, id: "ssh-0000000000000003", label: "pi@raspberrypi" }, live];
+    // Machines made from one image can share a label
+    state.hosts = [{ ...live, id: "ssh-0000000000000003", machineId: "2229 64" }, live];
     const onReopenOnHost = vi.fn();
-    await using screen = await render(
-      filePreview("nginx.conf", null, { file: ended, label: "ubuntu@test-host", onReopenOnHost }),
-    );
+    await using screen = await render(filePreview("nginx.conf", null, tab(onReopenOnHost)));
 
     await expect
       .element(screen.getByText("The SSH session to ubuntu@test-host ended."))
@@ -1040,9 +1060,7 @@ describe("ended SSH sessions", () => {
     state.hosts = [live];
     state.moveEdits.mockReturnValue(false);
     const onReopenOnHost = vi.fn();
-    await using screen = await render(
-      filePreview("nginx.conf", null, { file: ended, label: "ubuntu@test-host", onReopenOnHost }),
-    );
+    await using screen = await render(filePreview("nginx.conf", null, tab(onReopenOnHost)));
 
     await userEvent.click(screen.getByRole("button", { name: "Open in the current session" }));
 
@@ -1050,34 +1068,34 @@ describe("ended SSH sessions", () => {
     expect(onReopenOnHost).not.toHaveBeenCalled();
   });
 
-  it("keeps the live session's label on the tab over the one its link claimed", async () => {
+  it("keeps the live session's label and machine on the tab over what its link claimed", async () => {
     using _settings = setup();
     state.file = { contents: "x", version: "v1", byteLength: 1, truncated: false, writable: true };
-    state.hosts = [{ id: ended.host, label: "ubuntu@staging", home: "/home/ubuntu" }];
-    const onHostLabel = vi.fn();
+    const host = {
+      id: ended.host,
+      label: "ubuntu@staging",
+      home: "/home/ubuntu",
+      machineId: "1117 64",
+    };
+    state.hosts = [host];
+    const onLiveHost = vi.fn();
     await using _screen = await render(
       filePreview("nginx.conf", null, {
         file: ended,
         label: "root@prod",
         onReopenOnHost: vi.fn(),
-        onHostLabel,
+        onLiveHost,
       }),
     );
 
-    await vi.waitFor(() => expect(onHostLabel).toHaveBeenCalledWith("ubuntu@staging"));
+    await vi.waitFor(() => expect(onLiveHost).toHaveBeenCalledWith(host));
   });
 
   it("offers nothing when no live session reaches the same machine", async () => {
     using _settings = setup();
     state.readError = new FilesError({ reason: "host-ended" });
-    state.hosts = [{ ...live, label: "pi@raspberrypi" }];
-    await using screen = await render(
-      filePreview("nginx.conf", null, {
-        file: ended,
-        label: "ubuntu@test-host",
-        onReopenOnHost: vi.fn(),
-      }),
-    );
+    state.hosts = [{ ...live, machineId: "2229 64" }];
+    await using screen = await render(filePreview("nginx.conf", null, tab()));
 
     await expect
       .element(screen.getByText("The SSH session to ubuntu@test-host ended."))
@@ -1085,6 +1103,116 @@ describe("ended SSH sessions", () => {
     await expect
       .element(screen.getByRole("button", { name: "Open in the current session" }))
       .not.toBeInTheDocument();
+  });
+});
+
+describe("files the host stops serving", () => {
+  const file: FileRef = { host: "ssh-0000000000000001", path: "/srv/docs/notes.md" };
+  const conflictOn = (current: string | null) => {
+    const atom = fileSaveErrorAtom(fileSaveKey({ environmentId, ref: file }));
+    appAtomRegistry.set(atom, { reason: "conflict", current, version: "v2" });
+    return { atom, [Symbol.dispose]: () => appAtomRegistry.set(atom, null) };
+  };
+  // The save status reads the app's registry, where save sessions keep conflicts
+  const notes = () => (
+    <AppAtomRegistryProvider>
+      {filePreview("notes.md", null, { file, label: "ubuntu@test-host", onReopenOnHost: vi.fn() })}
+    </AppAtomRegistryProvider>
+  );
+
+  const draftOver = (reason?: "binary" | "too-large" | "denied") => {
+    state.file = {
+      contents: "theirs",
+      version: "v1",
+      byteLength: 6,
+      truncated: false,
+      writable: true,
+    };
+    state.optimistic = { ...state.file, contents: "my unsaved notes", byteLength: 16 };
+    state.readError = reason === undefined ? null : new FilesError({ reason, path: file.path });
+  };
+
+  it.each([
+    ["binary", /^\/srv\/docs\/notes\.md isn't text\. Your unsaved edits are kept\.$/],
+    ["denied", /^Permission denied: \/srv\/docs\/notes\.md Your unsaved edits are kept\.$/],
+  ] as const)(
+    "says why above the draft once the file is %s, and drops the conflict over its old text",
+    async (reason, strip) => {
+      using _settings = setup();
+      draftOver(reason);
+      using conflict = conflictOn("their notes");
+      await using screen = await render(notes());
+
+      await expect.element(screen.getByText(strip)).toBeVisible();
+      await expect.element(screen.getByText("my unsaved notes")).toBeVisible();
+      await expect
+        .element(screen.getByText("Not saved: this file changed since you started editing."))
+        .not.toBeInTheDocument();
+      await vi.waitFor(() => expect(appAtomRegistry.get(conflict.atom)).toBeNull());
+    },
+  );
+
+  it.each([
+    ["binary", /isn't text\. Your unsaved edits are kept\.$/, true],
+    ["too-large", /is too large to edit\. Your unsaved edits are kept\.$/, false],
+  ] as const)(
+    "offers to save over a conflict with no text only over a binary file, here %s",
+    async (reason, strip, offersSave) => {
+      using _settings = setup();
+      draftOver(reason);
+      using _conflict = conflictOn(null);
+      await using screen = await render(notes());
+
+      await expect.element(screen.getByText(strip)).toBeVisible();
+      await expect.element(screen.getByRole("button", { name: "Discard my edits" })).toBeVisible();
+      const saveOver = expect.element(screen.getByRole("button", { name: "Save mine over it" }));
+      await (offersSave ? saveOver.toBeVisible() : saveOver.not.toBeInTheDocument());
+    },
+  );
+
+  it("reads a file holding a draft again when its host's files are refreshed", async () => {
+    using _settings = setup();
+    draftOver();
+    const query = fileQueryAtom(environmentId, file);
+    // Held open as the panel's own query would hold it
+    using _read = { [Symbol.dispose]: appAtomRegistry.mount(query) };
+    using refresh = vi.spyOn(appAtomRegistry, "refresh");
+    await using _screen = await render(
+      <AppAtomRegistryProvider>
+        {filePreview(
+          "notes.md",
+          null,
+          { file, label: "ubuntu@test-host", onReopenOnHost: vi.fn() },
+          { pending: true },
+        )}
+      </AppAtomRegistryProvider>,
+    );
+
+    refresh.mockClear();
+    await act(() => bumpFileHostRevision(environmentId, file.host));
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledWith(query));
+  });
+
+  it("shows the refusal once over a failed save, and discards the draft for the host's answer", async () => {
+    using _settings = setup();
+    draftOver("denied");
+    const atom = fileSaveErrorAtom(fileSaveKey({ environmentId, ref: file }));
+    appAtomRegistry.set(atom, {
+      reason: "failed",
+      message: "Permission denied: /srv/docs/notes.md",
+    });
+    await using screen = await render(notes());
+
+    await expect
+      .element(screen.getByText(/^Permission denied: .* Your unsaved edits are kept\.$/))
+      .toBeVisible();
+    await expect.element(screen.getByText(/Not saved:/)).not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "Discard my edits" }).click();
+
+    await expect.element(screen.getByText("my unsaved notes")).not.toBeInTheDocument();
+    await expect.element(screen.getByText(/Your unsaved edits are kept/)).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Permission denied: /srv/docs/notes.md")).toBeVisible();
+    expect(appAtomRegistry.get(atom)).toBeNull();
   });
 });
 

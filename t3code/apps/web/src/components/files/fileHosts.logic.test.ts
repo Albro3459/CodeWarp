@@ -1,7 +1,7 @@
 import type { FileHost } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { fileRefreshRevision, liveHostWithLabel, sshHostWrittenBy } from "./fileHosts.logic";
+import { fileRefreshRevision, liveHostOnSameMachine, sshHostWrittenBy } from "./fileHosts.logic";
 
 describe("fileRefreshRevision", () => {
   const triggers = { focusCount: 0, hostRevision: 0, settledRunId: "run-1" };
@@ -34,31 +34,61 @@ describe("fileRefreshRevision", () => {
   });
 });
 
-describe("liveHostWithLabel", () => {
+describe("liveHostOnSameMachine", () => {
   const ended = { host: "ssh-0000000000000001", path: "/etc/hosts" } as const;
-  const host = (id: string, label: string): FileHost => ({
+  const host = (id: string, label: string, machineId?: string): FileHost => ({
     id: id as FileHost["id"],
     label,
     home: "/home/ubuntu",
+    ...(machineId === undefined ? {} : { machineId }),
   });
 
-  it("finds another live session with the ended one's label", () => {
-    const live = host("ssh-0000000000000003", "ubuntu@test-host");
+  it("finds the ended session's machine among live ones with its label", () => {
+    const live = host("ssh-0000000000000003", "ubuntu@gateway", "1117 64");
     expect(
-      liveHostWithLabel(
-        [host("ssh-0000000000000002", "pi@raspberrypi"), live],
+      liveHostOnSameMachine(
+        [host("ssh-0000000000000002", "ubuntu@gateway", "2229 64"), live],
         ended,
-        "ubuntu@test-host",
+        "ubuntu@gateway",
+        "1117 64",
       ),
     ).toBe(live);
   });
 
   it.each([
-    ["no label", [host("ssh-0000000000000003", "ubuntu@test-host")], undefined],
-    ["only another label", [host("ssh-0000000000000003", "pi@raspberrypi")], "ubuntu@test-host"],
-    ["only the ended host", [host("ssh-0000000000000001", "ubuntu@test-host")], "ubuntu@test-host"],
-  ])("offers nothing with %s", (_case, hosts, label) => {
-    expect(liveHostWithLabel(hosts, ended, label)).toBeNull();
+    ["no label", [host("ssh-0000000000000003", "ubuntu@gateway", "1117 64")], undefined, "1117 64"],
+    [
+      "no machine ID on either side",
+      [host("ssh-0000000000000003", "ubuntu@gateway")],
+      "ubuntu@gateway",
+      undefined,
+    ],
+    [
+      "only another machine with the label",
+      [host("ssh-0000000000000003", "ubuntu@gateway", "2229 64")],
+      "ubuntu@gateway",
+      "1117 64",
+    ],
+    [
+      "only a session with no machine ID",
+      [host("ssh-0000000000000003", "ubuntu@gateway")],
+      "ubuntu@gateway",
+      "1117 64",
+    ],
+    [
+      "only another user on the machine",
+      [host("ssh-0000000000000003", "root@gateway", "1117 64")],
+      "ubuntu@gateway",
+      "1117 64",
+    ],
+    [
+      "only the ended session",
+      [host("ssh-0000000000000001", "ubuntu@gateway", "1117 64")],
+      "ubuntu@gateway",
+      "1117 64",
+    ],
+  ])("offers nothing with %s", (_case, hosts, label, machineId) => {
+    expect(liveHostOnSameMachine(hosts, ended, label, machineId)).toBeNull();
   });
 });
 

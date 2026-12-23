@@ -128,6 +128,32 @@ describe("reopenClosedView", () => {
     ]);
   });
 
+  it("reopens an SSH tab with the label and machine ID its ended session is matched by", async () => {
+    const view = {
+      kind: "panel-tab",
+      threadRef,
+      surface: {
+        kind: "file",
+        id: "file:ssh-0000000000000001:/etc/hosts",
+        ref: { host: "ssh-0000000000000001", path: "/etc/hosts" },
+        revealLine: null,
+        revealRequestId: 0,
+        label: "ubuntu@gateway",
+        machineId: "1117 64",
+      },
+    } as const;
+    expect(await reopenClosedView(view, { openPreview: vi.fn() })).toBe(true);
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef).surfaces,
+    ).toEqual([
+      expect.objectContaining({
+        id: view.surface.id,
+        label: "ubuntu@gateway",
+        machineId: "1117 64",
+      }),
+    ]);
+  });
+
   it("recreates a server browser tab with its saved URL, viewport, profile, zoom and appearance, then selects its new ID", async () => {
     using _runtime = vi.spyOn(previewRuntime, "previewRuntimeFor").mockReturnValue("server");
     const openPreview = vi.fn(async () => AsyncResult.success({ ...snapshot, tabId: "new-tab" }));

@@ -84,6 +84,8 @@ CodeWarp saves the right panel's tabs under its own key, `codewarp:right-panel-s
 
 T3's `t3code/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json` lists the test files still allowed to use `vi.mock`, `Layer.mock` or stub services that die. CodeWarp's suites that mock its file, SSH host and Warp services, including the Warp HTTP tests, are in it, so keep those entries when an import changes the list.
 
+CodeWarp's lines in `t3code/AGENTS.md` and the `test-t3-app` skill send agents to [testing.md](testing.md) to test in a browser, so keep them when an import changes those files.
+
 CodeWarp's UI strings have keys in T3's translation catalogs (`t3code/apps/{web,mobile}/src/i18n/translations/*.json`). When those files conflict, or `i18n:check` says they don't match the source, take upstream's copies and regenerate them, which adds CodeWarp's keys back in English. Then copy CodeWarp's translations back from the commit before the merge, which is `HEAD` until the merge is committed:
 
 ```sh
@@ -246,6 +248,7 @@ WARP_BUNDLE=<bundle dir> node ../bench/run.mjs check
 - Warp's own CI runs each test in its own process. Under plain `cargo test` the `warp_terminal` secrets tests fail unless run on one thread, and 7 tests in `terminal::view` fail when the whole module runs together. Both are the same without the changes in this repo
 - The native test build needs Xcode's Metal toolchain: `xcodebuild -downloadComponent MetalToolchain`
 - `bench/run.mjs check` drives the real page in Chrome. See [bench/README.md](../bench/README.md)
+- Agents check changes in a real page with br0wser. See [testing.md](testing.md)
 - Before committing T3 changes, run its checks from `t3code/` with `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=diff.relative GIT_CONFIG_VALUE_0=true vp run check:changed`. Without `diff.relative`, git prints paths from this repo's root, and the script checks none of T3's files. Confirm the file count it prints
 
 ## Notes

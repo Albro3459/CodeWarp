@@ -135,6 +135,7 @@ const remoteHost = {
     hostname: "box",
     home: "/home/me",
     os: "Linux",
+    machineId: null,
     rg: false,
     timeout: true,
     mtime: "stat-c" as const,

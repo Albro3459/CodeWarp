@@ -348,6 +348,7 @@ export function RightPanelSurfaceContent(props: {
             openInShortcutEnabled={visible}
             file={surface.ref ?? null}
             hostLabel={surface.label}
+            hostMachineId={surface.machineId}
             isFolder={surface.ref !== undefined && surface.isFolder === true}
             {...(attachment ? { attachment } : {})}
             revealLine={surface.revealLine}
@@ -361,8 +362,8 @@ export function RightPanelSurfaceContent(props: {
                 ...(tabMode === undefined ? {} : { tabMode }),
               })
             }
-            onHostLabel={(label) =>
-              useRightPanelStore.getState().setFileSurfaceLabel(threadRef, surface.id, label)
+            onLiveHost={(host) =>
+              useRightPanelStore.getState().setFileHost(props.environmentId, host)
             }
             onOpenHostFolder={(folder, label) =>
               useRightPanelStore.getState().openFileRef(threadRef, folder, {

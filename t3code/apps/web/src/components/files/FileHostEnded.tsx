@@ -6,16 +6,17 @@ import { cn } from "~/lib/utils";
 
 import { useWindowFocusRefresh } from "./fileData";
 import { useFileHosts } from "./fileHosts";
-import { liveHostWithLabel, sshSessionEndedMessage } from "./fileHosts.logic";
+import { liveHostOnSameMachine, sshSessionEndedMessage } from "./fileHosts.logic";
 
 /**
- * Says a file's SSH session ended, and offers a live session to the same `user@hostname`. Nothing
- * moves to another host without that click
+ * Says a file's SSH session ended, and offers a live session to the same machine. Nothing moves to
+ * another host without that click
  */
 export function FileHostEnded(props: {
   readonly environmentId: EnvironmentId;
   readonly file: FileRef;
   readonly label: string | undefined;
+  readonly machineId: string | undefined;
   /** Shown in the middle of an empty pane, or as a strip above contents still shown */
   readonly layout: "pane" | "strip";
   readonly onReopen?: ((host: FileHost) => void) | undefined;
@@ -24,7 +25,9 @@ export function FileHostEnded(props: {
   const { hosts, refresh } = useFileHosts(props.environmentId, props.onReopen !== undefined);
   // A new session in Warp shows up once T3 has focus again
   useWindowFocusRefresh(props.onReopen !== undefined, refresh);
-  const live = props.onReopen ? liveHostWithLabel(hosts, props.file, props.label) : null;
+  const live = props.onReopen
+    ? liveHostOnSameMachine(hosts, props.file, props.label, props.machineId)
+    : null;
   return (
     <div
       role="alert"

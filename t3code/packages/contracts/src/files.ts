@@ -95,6 +95,8 @@ export const FileHost = Schema.Struct({
   /** `user@hostname` */
   label: TrimmedNonEmptyString,
   home: FilePath,
+  /** Tells apart machines that share a label. Absent when the host has nothing to tell it by */
+  machineId: Schema.optional(TrimmedNonEmptyString),
 });
 export type FileHost = typeof FileHost.Type;
 

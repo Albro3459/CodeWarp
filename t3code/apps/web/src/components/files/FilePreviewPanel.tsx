@@ -171,7 +171,7 @@ import { changeFile, moveUnsavedFileEdits, useFileSaveSession } from "./fileSave
 import { FileHostEnded } from "./FileHostEnded";
 import { fileReferencePath } from "./sshFileLink";
 import { FileHostPicker } from "./FileHostPicker";
-import { useFileRefreshRevision, useLiveFileHostLabel } from "./fileHosts";
+import { useFileRefreshRevision, useLiveFileHost } from "./fileHosts";
 import FileSaveStatus from "./FileSaveStatus";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 import {
@@ -195,6 +195,8 @@ interface FilePreviewPanelProps {
   file: FileRef | null;
   /** The SSH host's `user@hostname` the tab kept */
   hostLabel: string | undefined;
+  /** The SSH host's machine ID the tab kept */
+  hostMachineId: string | undefined;
   /** Known to be a folder before its read settles */
   isFolder: boolean;
   attachment?: ChatFileAttachment;
@@ -218,8 +220,8 @@ interface FilePreviewPanelProps {
     },
   ) => void;
   onSearchInFolder: (folder: FileRef) => void;
-  /** Keeps the live session's label on the tab */
-  onHostLabel: (label: string) => void;
+  /** Keeps the live session's label and machine ID on the tab */
+  onLiveHost: (host: FileHost) => void;
   /** Opens a folder from the host picker */
   onOpenHostFolder: (folder: FileRef, label?: string) => void;
   /** Moves the tab to the same path on a live session, after its own ended */
@@ -1506,12 +1508,13 @@ function FilePreviewPanelContent({
   onOpenHostFolder,
   onReopenOnHost,
   onFolderIsFile,
-  onHostLabel,
+  onLiveHost,
   folderTrail,
   selectedFilePending,
   workspaceMutationId: threadWorkspaceMutationId,
   settledRunId,
   hostLabel: tabHostLabel,
+  hostMachineId: tabMachineId,
 }: FilePreviewPanelProps) {
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
   const quoteReadOnlySelection = (filePath: string, selection: ReadOnlySourceQuoteSelection) => {
@@ -1533,12 +1536,17 @@ function FilePreviewPanelContent({
   const fileRef = attachment === undefined ? requestedFile : null;
   const isLocal = fileRef?.host === "local";
   const isSsh = fileRef !== null && !isLocal;
-  const liveHostLabel = useLiveFileHostLabel(environmentId, fileRef?.host ?? null);
-  const hostLabel = liveHostLabel ?? tabHostLabel;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes the live session's label to the persisted tab, so an ended session is matched by what T3 saw rather than what a link claimed
+  const liveHost = useLiveFileHost(environmentId, fileRef?.host ?? null);
+  const hostLabel = liveHost?.label ?? tabHostLabel;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes the live session's label and machine ID to the persisted tab, so an ended session is matched by what T3 saw rather than what a link claimed
   useEffect(() => {
-    if (liveHostLabel !== undefined && liveHostLabel !== tabHostLabel) onHostLabel(liveHostLabel);
-  }, [liveHostLabel, tabHostLabel, onHostLabel]);
+    if (
+      liveHost !== undefined &&
+      (liveHost.label !== tabHostLabel || liveHost.machineId !== tabMachineId)
+    ) {
+      onLiveHost(liveHost);
+    }
+  }, [liveHost, tabHostLabel, tabMachineId, onLiveHost]);
   const refreshRevision = useFileRefreshRevision(
     environmentId,
     fileRef?.host ?? null,
@@ -1690,7 +1698,9 @@ function FilePreviewPanelContent({
           : null;
   // Document and binary file previews render their own actions, including the rendered toggle.
   const rendersDocumentPreview =
-    !isMedia && !renderBrowserFile && (isDocument || file.readError?.reason === "binary");
+    !isMedia &&
+    !renderBrowserFile &&
+    (isDocument || (file.readError?.reason === "binary" && file.data === null));
   const canToggleRendered =
     previewPath !== null &&
     attachment === undefined &&
@@ -1714,7 +1724,7 @@ function FilePreviewPanelContent({
     previewPath !== null &&
     canWriteFiles &&
     file.data?.writable !== false &&
-    file.error === null &&
+    (file.error === null || file.draftRefusal !== null) &&
     !file.data?.truncated &&
     !isMedia &&
     !isDocument &&
@@ -1863,7 +1873,8 @@ function FilePreviewPanelContent({
       // A link that read as a folder still re-reads, to see it become a file.
       !knownFolder &&
       (isFolder || (!isMedia && !isPdf && !isDocument)) &&
-      !selectedFilePending
+      // Refresh re-reads an SSH file only through this revision, which its own saves never move
+      (isSsh || !selectedFilePending)
       ? revisionedQuery(fileQuery, readRevision)
       : NO_FILE_REVISION_ATOM,
   );
@@ -2121,12 +2132,16 @@ function FilePreviewPanelContent({
           environmentId={environmentId}
           file={fileRef}
           label={hostLabel}
+          machineId={tabMachineId}
           layout="strip"
           onReopen={reopenOnHost}
         />
       ) : null}
       {fileRef !== null && !isFolder ? (
-        <FileSaveStatus target={{ environmentId, ref: fileRef, hostLabel }} />
+        <FileSaveStatus
+          target={{ environmentId, ref: fileRef, hostLabel }}
+          draftRefusal={file.draftRefusal}
+        />
       ) : null}
       {previewPath &&
       attachment === undefined &&
@@ -2241,7 +2256,7 @@ function FilePreviewPanelContent({
                 )
               }
             />
-          ) : isDocument || file.readError?.reason === "binary" ? (
+          ) : rendersDocumentPreview ? (
             <WorkspaceDocumentPreview
               key={`${environmentId}:${threadRef.threadId}:${fileRef.host}:${fileRef.path}`}
               environmentId={environmentId}
@@ -2259,6 +2274,7 @@ function FilePreviewPanelContent({
               environmentId={environmentId}
               file={fileRef}
               label={hostLabel}
+              machineId={tabMachineId}
               layout="pane"
               onReopen={reopenOnHost}
             />
@@ -2376,6 +2392,7 @@ function FilePreviewPanelContent({
                 answersPanelFind={!previewPath}
                 workspaceMutationId={insideWorkspace || isFolder || isSsh ? readRevision : null}
                 hostLabel={hostLabel}
+                hostMachineId={tabMachineId}
                 {...(isFolder ? { onReopenOnHost: reopenOnHost } : {})}
                 {...(knownFolder ? { onRetryMissingRoot: retryMissingFolder } : {})}
                 {...(previewPath

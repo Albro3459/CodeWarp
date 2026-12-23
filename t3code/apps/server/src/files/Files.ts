@@ -344,7 +344,14 @@ const make = Effect.gen(function* () {
   });
 
   const hosts: Files["Service"]["hosts"] = sshHosts.list.pipe(
-    Effect.map((live) => ({ hosts: live.map(({ id, label, home }) => ({ id, label, home })) })),
+    Effect.map((live) => ({
+      hosts: live.map(({ id, label, home, machineId }) => ({
+        id,
+        label,
+        home,
+        ...(machineId === undefined ? {} : { machineId }),
+      })),
+    })),
     Effect.withSpan("Files.hosts"),
   );
 

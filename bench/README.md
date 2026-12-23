@@ -9,7 +9,7 @@ It drives the standalone page host (`panelwarp/server.js` plus `panelwarp/media/
 - macOS. `footprint.py` reads process memory through `libproc`
 - Node 22, Python 3, Google Chrome
 - `npm install` in `panelwarp/`
-- `playwright-core`, either installed where Node can find it or the copy that ships with `br0wser`
+- `vp i` in `t3code/`, for the T3 server's copy of `playwright-core`
 - A Warp wasm bundle built with `remote_tty`, the folder that holds `wasm/warp.js`
 
 ## Running

@@ -40,16 +40,21 @@ export const sshSessionEndedMessage = (label: string | undefined, resolve: Messa
     : resolve(msg`The SSH session to ${{ label }} ended.`);
 
 /**
- * A live session to the machine an ended one reached, matched by `user@hostname`. Two machines
- * can share a label, so the first save still runs the conflict check there
+ * A live session to the machine an ended one reached, by its `user@hostname` and machine ID. Two
+ * machines can share a label, so one without an ID matches nothing
  */
-export function liveHostWithLabel(
+export function liveHostOnSameMachine(
   hosts: ReadonlyArray<FileHost>,
   ref: FileRef,
   label: string | undefined,
+  machineId: string | undefined,
 ): FileHost | null {
-  if (label === undefined || ref.host === "local") return null;
-  return hosts.find((host) => host.id !== ref.host && host.label === label) ?? null;
+  if (label === undefined || machineId === undefined || ref.host === "local") return null;
+  return (
+    hosts.find(
+      (host) => host.id !== ref.host && host.label === label && host.machineId === machineId,
+    ) ?? null
+  );
 }
 
 const asRecord = (value: unknown) =>

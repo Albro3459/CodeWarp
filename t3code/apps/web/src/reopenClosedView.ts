@@ -141,6 +141,7 @@ export async function reopenClosedView(
         ...(surface.revealLine === null ? {} : { line: surface.revealLine }),
         ...(surface.isFolder ? { isFolder: true } : {}),
         ...(surface.label === undefined ? {} : { label: surface.label }),
+        ...(surface.machineId === undefined ? {} : { machineId: surface.machineId }),
       });
       const folderTrail =
         surface.folderTrail === undefined

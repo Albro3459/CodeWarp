@@ -113,6 +113,7 @@ vi.mock("~/state/queries", () => ({
 }));
 
 import { useWorkspaceMutationRefresh } from "~/hooks/useWorkspaceMutationRefresh";
+import type { OptimisticFile } from "@t3tools/client-runtime/state/files";
 import { useFileQuery, useFolderListing } from "./fileData";
 
 const environmentId = EnvironmentId.make("environment-1");
@@ -316,6 +317,68 @@ describe("file query refresh", () => {
         expect(query.isNotFile, label).toBe(isNotFile);
         expect(query.data, label).toBe(data);
         expect(query.isPending, label).toBe(result.waiting);
+      }
+    } finally {
+      unmount();
+      registry.dispose();
+      atomHooks.registry = null;
+    }
+  });
+
+  it("shows only a draft over a read the host refused or cut short, and says why", () => {
+    const draft = file("my draft");
+    const saved = file("saved");
+    const large = { ...file("first MiB"), truncated: true };
+    const failed = (reason: "denied" | "host-ended", previous: FilesReadResult, waiting = false) =>
+      AsyncResult.failure<FilesReadResult, FilesError>(
+        Cause.fail(new FilesError({ reason, path: ref.path })),
+        { previousSuccess: Option.some(AsyncResult.success(previous)), waiting },
+      );
+    const denied = (waiting: boolean) => failed("denied", file("old text"), waiting);
+    const readAtom = Atom.make<AsyncResult.AsyncResult<FilesReadResult, FilesError>>(denied(false));
+    const overlayAtom = Atom.make<OptimisticFile | null>(null);
+    const savedOverlay = { saved: true, data: saved, confirmingQuery: readAtom } as const;
+    const cases = [
+      [
+        "a draft",
+        denied(false),
+        { saved: false, data: draft },
+        draft,
+        `Permission denied: ${ref.path}`,
+      ],
+      ["just-saved text", denied(false), savedOverlay, null, null],
+      ["saved text while its read is asked again", denied(true), savedOverlay, saved, null],
+      ["no overlay", denied(false), null, null, null],
+      [
+        "a draft over a large file",
+        AsyncResult.success(large),
+        { saved: false, data: draft },
+        draft,
+        `${ref.path} is too large to edit.`,
+      ],
+      ["a large file", AsyncResult.success(large), null, large, null],
+      [
+        "a draft over an ended session that last read a large file",
+        failed("host-ended", large),
+        { saved: false, data: draft },
+        draft,
+        null,
+      ],
+    ] as const;
+    const registry = AtomRegistry.make();
+    const unmount = registry.mount(readAtom);
+    filesMocks.read.mockReturnValue(readAtom);
+    filesMocks.optimisticFile.mockReturnValue(overlayAtom);
+    atomHooks.registry = registry;
+
+    try {
+      for (const [label, read, overlay, data, draftRefusal] of cases) {
+        registry.set(readAtom, read);
+        registry.set(overlayAtom, overlay);
+        reactHooks.beginRender();
+        const query = useFileQuery(environmentId, ref);
+        expect(query.data, label).toEqual(data);
+        expect(query.draftRefusal?.message ?? null, label).toBe(draftRefusal);
       }
     } finally {
       unmount();

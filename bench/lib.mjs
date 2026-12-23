@@ -22,22 +22,6 @@ const PROFILE_DIR = process.env.BENCH_PROFILE_DIR || path.join(os.homedir(), '.b
 /** Where runs write their raw results and scratch files, kept out of the repo */
 export const OUT_DIR = process.env.BENCH_OUT_DIR || path.join(os.tmpdir(), 'warp-bench');
 
-/** Playwright from this repo if installed, else the copy br0wser ships with */
-function loadPlaywright() {
-  const require = createRequire(import.meta.url);
-  const globalModules = path.resolve(path.dirname(process.execPath), '../lib/node_modules');
-  for (const id of [
-    'playwright-core',
-    path.join(globalModules, '@albro3459/br0wser/node_modules/playwright-core'),
-    path.join(globalModules, 'playwright-core'),
-  ]) {
-    try {
-      return require(id);
-    } catch {}
-  }
-  throw new Error('playwright-core not found. Install it or set NODE_PATH');
-}
-
 /** Starts panelwarp's PTY host on fixed ports, so the page origin and its cached wasm stay the
  * same between runs. Shells start from an empty zsh config unless `userShell` is set, which
  * keeps prompt times comparable and bench commands out of the real shell history */
@@ -101,7 +85,8 @@ export async function connectChrome() {
     spawn(command, args, { detached: true, stdio: 'ignore' }).unref();
     for (let i = 0; i < 100 && !(await reachable(endpoint)); i++) await sleep(200);
   }
-  const { chromium } = loadPlaywright();
+  // T3 server's copy of Playwright, so the bench needs no install of its own
+  const { chromium } = createRequire(path.join(REPO, 't3code/apps/server/package.json'))('playwright-core');
   const browser = await chromium.connectOverCDP(endpoint);
   return { browser, system: await browser.newBrowserCDPSession(), version: browser.version() };
 }

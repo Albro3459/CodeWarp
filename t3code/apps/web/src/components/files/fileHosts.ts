@@ -82,15 +82,13 @@ export function useFileHosts(environmentId: EnvironmentId, enabled = true) {
   };
 }
 
-/** The live session's `user@hostname`, undefined on this machine or once the session ends */
-export function useLiveFileHostLabel(
+/** The live session, undefined on this machine or once the session ends */
+export function useLiveFileHost(
   environmentId: EnvironmentId,
   host: FileHostId | null,
-): string | undefined {
+): FileHost | undefined {
   const { hosts } = useFileHosts(environmentId, host !== null && host !== "local");
-  return host === null || host === "local"
-    ? undefined
-    : hosts.find((entry) => entry.id === host)?.label;
+  return host === null || host === "local" ? undefined : hosts.find((entry) => entry.id === host);
 }
 
 /** The live session from the last host list read, without asking the server */

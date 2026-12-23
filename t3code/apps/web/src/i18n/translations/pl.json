@@ -13709,6 +13709,13 @@
   "fa1583b41113bf2e": "Sprawdzanie dostępu do pliku...",
   "94e68b57b9d38925": "Połączenie tylko do odczytu. Niezapisane edycje są przechowywane do czasu powrotu dostępu do zapisu.",
   "fb466baa387b23b0": "Próbowana ścieżka",
+  "2ff2f439864d35e1": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " Twoje niezapisane edycje są przechowywane."
+  ],
   "a184f13a49a40c35": "Nie zapisano: plik zmienił się od rozpoczęcia edycji.",
   "77342699aab938a2": "Odrzuć moje zmiany",
   "2dd9b890b1ebbec5": "Nadpisz moją wersją",

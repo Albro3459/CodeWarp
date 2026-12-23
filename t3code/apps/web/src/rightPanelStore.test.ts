@@ -811,12 +811,46 @@ describe("rightPanelStore", () => {
     ).toMatchObject({ ref, label: "ubuntu@staging" });
   });
 
-  it("keeps an SSH tab's label up its host and takes the new one on another host", () => {
+  it("keeps a live session's label and machine ID on its tabs in every thread, replacing old ones", () => {
+    const store = useRightPanelStore.getState();
+    const ref = { host: "ssh-0000000000000001", path: "/etc/hosts" } as const;
+    const other = { host: "ssh-0000000000000002", path: "/etc/hosts" } as const;
+    const refC = scopeThreadRef("env-2" as EnvironmentId, ThreadId.make("thread-C"));
+    const host = { id: ref.host, label: "ubuntu@test-host", home: "/home/ubuntu" };
+    store.openFileRef(refA, ref);
+    store.openFileRef(refA, other);
+    store.openFileRef(refB, ref);
+    store.openFileRef(refC, ref);
+    const tabs = () =>
+      [refA, refB, refC].flatMap((thread) =>
+        selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, thread).surfaces.map(
+          (tab) => (tab.kind === "file" ? [tab.ref?.host, tab.label, tab.machineId] : null),
+        ),
+      );
+
+    store.setFileHost("env-1", { ...host, machineId: "1117 64" });
+    expect(tabs()).toEqual([
+      [ref.host, "ubuntu@test-host", "1117 64"],
+      [other.host, undefined, undefined],
+      [ref.host, "ubuntu@test-host", "1117 64"],
+      [ref.host, undefined, undefined],
+    ]);
+    store.setFileHost("env-1", host);
+    expect(tabs().map((tab) => tab?.[2])).toEqual([undefined, undefined, undefined, undefined]);
+  });
+
+  it("keeps an SSH tab's label and machine up its host and takes the new label on another host", () => {
     const store = useRightPanelStore.getState();
     const state = () =>
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
     const ended = { host: "ssh-0000000000000001", path: "/etc/nginx" } as const;
     store.openFileRef(refA, ended, { isFolder: true, label: "ubuntu@test-host" });
+    store.setFileHost("env-1", {
+      id: ended.host,
+      label: "ubuntu@test-host",
+      home: "/home/ubuntu",
+      machineId: "1117 64",
+    });
 
     store.navigateFile(
       refA,
@@ -829,6 +863,7 @@ describe("rightPanelStore", () => {
     expect(state().surfaces.at(-1)).toMatchObject({
       id: "file:ssh-0000000000000001:/etc",
       label: "ubuntu@test-host",
+      machineId: "1117 64",
     });
 
     const live = { host: "ssh-0000000000000002", path: "/etc" } as const;
@@ -837,6 +872,8 @@ describe("rightPanelStore", () => {
       label: "ubuntu@test-host",
     });
     expect(state().surfaces.at(-1)).toMatchObject({ ref: live, label: "ubuntu@test-host" });
+    // The live session's own machine ID arrives once its tab shows it
+    expect(state().surfaces.at(-1)).not.toHaveProperty("machineId");
     store.navigateFile(
       refA,
       "file:ssh-0000000000000002:/etc",
