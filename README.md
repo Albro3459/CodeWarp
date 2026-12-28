@@ -47,6 +47,8 @@ T3 Connect is T3 Tools' service. Release builds carry the same public T3 Connect
 
 Remote access through T3 Connect isn't supported, since its hosted app at app.t3.codes serves T3's own client, which has no Warp terminal. `codewarp connect` and `codewarp connect link` set up publishing only, and `codewarp connect --for` stops with an error.
 
+If you set up remote access on this computer with T3 Code, CodeWarp still starts that tunnel. While it runs, the server also accepts connections from your private network without `--lan`. `codewarp connect unlink` turns both off, along with publishing.
+
 ## What's in this repo
 
 Three codebases, each imported as a git subtree, so one commit can span all of them.
