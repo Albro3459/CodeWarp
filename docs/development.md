@@ -76,13 +76,15 @@ npm run version:update
 
 A single `vX.Y.Z` tag at this repo's HEAD overrides the manifest version in T3 builds when the release manifests are clean. Rebuild T3's Warp bundle (step 2 of [Running Warp in T3](#running-warp-in-t3)), so Warp's About page shows the new version. Update `vp` too when the import moves `vite-plus` in `t3code/pnpm-workspace.yaml` (`vp upgrade`).
 
-The `ws` pin in `t3code/pnpm-workspace.yaml`'s catalog is ahead of T3 v0.1.17's 8.22.0, for GHSA-37g9-w4hg-h9qr, GHSA-w7p6-25gg-jppr and GHSA-rx28-c24h-x234. When an import conflicts on that line, keep the newer version.
+The `ws` pin in `t3code/pnpm-workspace.yaml`'s catalog is ahead of T3 v0.1.18's 8.22.0, for GHSA-37g9-w4hg-h9qr, GHSA-w7p6-25gg-jppr and GHSA-rx28-c24h-x234. When an import conflicts on that line, keep the newer version.
 
-Node is 26.15.1, ahead of T3 v0.1.17's 26.14.0, for Node's December 2026 security releases: the HTTP parser in 26.15.0 and `JSON.parse` (CVE-2026-143945) in 26.15.1. `.nvmrc` and `engines.node` in `t3code/package.json` must match: `build:release` checks the running Node against `.nvmrc`, and T3's single-executable build checks it against `engines.node`. When an import conflicts on `engines.node`, keep the newer version in both.
+Node is 26.15.1, the same as T3 v0.1.18's, with Node's December 2026 security fixes: the HTTP parser in 26.15.0 and `JSON.parse` (CVE-2026-143945) in 26.15.1. `.nvmrc` and `engines.node` in `t3code/package.json` must match: `build:release` checks the running Node against `.nvmrc`, and T3's single-executable build checks it against `engines.node`. When an import conflicts on `engines.node`, keep the newer version in both.
 
 CodeWarp saves the right panel's tabs under its own key, `codewarp:right-panel-state`, in `t3code/apps/web/src/rightPanelStore.ts`. T3 and CodeWarp share browser storage when they're served from the same address, and their saved tabs differ, so keep that key when an import changes the store.
 
 T3's `t3code/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json` lists the test files still allowed to use `vi.mock`, `Layer.mock` or stub services that die. CodeWarp's suites that mock its file, SSH host and Warp services, including the Warp HTTP tests, are in it, so keep those entries when an import changes the list.
+
+T3 v0.1.18 dropped the `@t3tools/contracts` root export and the `effect` barrels. CodeWarp's file types are at `@t3tools/contracts/files`, listed in `t3code/packages/contracts/package.json`, and Effect modules import as `import * as X from "effect/<path>"`.
 
 CodeWarp's lines in `t3code/AGENTS.md` and the `test-t3-app` skill send agents to [testing.md](testing.md) to test in a browser, so keep them when an import changes those files.
 
@@ -96,6 +98,8 @@ node scripts/restore-translations.mjs HEAD
 (cd t3code && vp fmt apps/web/src/i18n/translations apps/mobile/src/i18n/translations)
 (cd t3code && vp run i18n:check)
 ```
+
+T3's web tests share one Vite cache, so run one Vitest process at a time in `t3code/apps/web`. On a fresh checkout the first browser run can fail with "Failed to fetch dynamically imported module" while that cache builds. Run it again.
 
 Warp, to a newer upstream commit. Fetching a commit takes its full hash, and each import gets a ref of its own, so a worktree still on an older import keeps the commit it needs:
 
