@@ -23,6 +23,8 @@ npx @albro3459/codewarp@latest
 
 The first run downloads the release, about 300 MB, into `~/.t3/runtime/versions/`. Then it starts CodeWarp and opens it in your browser. Add `serve` to start it without a browser.
 
+CodeWarp supports the web app only. It doesn't ship a desktop app, and the one you can build from this repo's source isn't supported. Skip the desktop parts of T3's guides.
+
 Before starting a thread, install and sign in to a provider such as Codex or Claude Code, as [T3's install guide](t3code/docs/user/install.md#requirements) says.
 
 It keeps its data in `~/.t3`, the same folder as T3 Code, so you see the same threads and settings. Run one of them at a time. A newer T3 Code can upgrade the database past what this release knows, and this release may not open it after that.
