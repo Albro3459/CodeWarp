@@ -1,14 +1,14 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useMessages, msg } from "gt-react";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  type EnvironmentId,
   type FileRef,
   FILES_LIST_MAX_LIMIT,
   FilesError,
   type FilesErrorReason,
   type FilesListFolder,
-  type ProjectEntry,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/files";
+import type { ProjectEntry } from "@t3tools/contracts/project";
 import { useAtomMount, useAtomSubscribe } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
@@ -30,7 +30,10 @@ const FOLDER_ENTRIES_STEP = 5000;
 export type DirectoryEntry = ProjectEntry & { readonly symlink?: true };
 
 type FolderError = { readonly message: string; readonly reason: FilesErrorReason | null };
-type FolderAnswer = { readonly folder: FilesListFolder } | { readonly error: FolderError };
+type FolderAnswer = { readonly joined: boolean } & (
+  | { readonly folder: FilesListFolder }
+  | { readonly error: FolderError }
+);
 
 /**
  * Folders under `root` by path relative to it, "" for the root. Folders asked for in the same
@@ -70,15 +73,16 @@ export function useDirectoryEntries(environmentId: EnvironmentId, root: FileRef)
         root.host,
         chunk.map(([directoryPath]) => joinFilePath(root.path, directoryPath)),
         limit,
-      ).then((result) => {
+      ).then(({ result, joined }) => {
         chunk.forEach(([, answer], index) => {
           const folder = result._tag === "Success" ? result.value.folders[index] : undefined;
           if (folder) {
-            answer({ folder });
+            answer({ joined, folder });
             return;
           }
           const cause = result._tag === "Success" ? null : Cause.squash(result.cause);
           answer({
+            joined,
             error: {
               message: thrownErrorMessage(cause, m) ?? m(msg("Unable to load folder.")),
               reason: isFilesError(cause) ? cause.reason : null,
@@ -201,6 +205,8 @@ export function useDirectoryEntries(environmentId: EnvironmentId, root: FileRef)
       .then((answer) => {
         // A request is dropped from `requests` when its folder disappears, so its read is stale.
         if (active.current && requests.current.get(directoryPath) === request) {
+          // One fresh read follows, queued now so it shares a refresh already waiting on this one
+          if (!refresh && answer.joined) void load(directoryPath, true);
           apply(directoryPath, answer);
         }
       })

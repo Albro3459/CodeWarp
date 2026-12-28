@@ -1,20 +1,18 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  EnvironmentId,
-  type FileRef,
-  RunId,
-  ThreadId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { FileRef } from "@t3tools/contracts/files";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { useClosedViewStore } from "./closedViewStore";
+import { createMemoryStorage } from "./lib/storage";
 import { reopenClosedView } from "./reopenClosedView";
 import {
   type FileTabMode,
   hostRightPanel,
   isPreviewFileSurface,
   migratePersistedRightPanelState,
+  openPanelInPlace,
   pullRequestSurface,
   pullRequestSurfaceId,
   withPullRequestUrlHost,
@@ -22,6 +20,8 @@ import {
   selectActiveRightPanelSurface,
   selectThreadPanelOpen,
   selectThreadRightPanelState,
+  showPanelOnPage,
+  startPanelOpen,
   useRightPanelStore,
 } from "./rightPanelStore";
 
@@ -193,6 +193,88 @@ describe("rightPanelStore", () => {
     expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refB)?.id).toBe(
       fileId("src/app.ts"),
     );
+  });
+
+  it("shows a thread's page for what the user opens in its unseen panel, and only for that", () => {
+    const store = useRightPanelStore.getState();
+    const activeId = () =>
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)?.id;
+    const startedOnThreadPage = startPanelOpen();
+    let shown = 0;
+    const stop = showPanelOnPage(refA, () => {
+      // The page reads the panel as it navigates, so the open is stored by now.
+      expect(activeId()).toBeDefined();
+      shown += 1;
+    });
+
+    store.openThread(refA, ThreadId.make("subagent"));
+    expect(shown).toBe(1);
+    // Asking for the tab that is already active still has to show it.
+    store.openThread(refA, ThreadId.make("subagent"));
+    expect(shown).toBe(2);
+    startPanelOpen()(() => openFile(refA, "src/late.ts"));
+    expect(shown).toBe(3);
+
+    openFile(refB, "src/other-thread.ts");
+    store.closeSurface(refA, fileId("src/late.ts"));
+    openPanelInPlace(() => openFile(refA, "src/reopened.ts"));
+    startedOnThreadPage(() => openFile(refA, "src/slow.ts"));
+    expect(activeId()).toBe(fileId("src/slow.ts"));
+    expect(shown).toBe(3);
+
+    stop();
+    openFile(refA, "src/after.ts");
+    expect(shown).toBe(3);
+  });
+
+  it("keeps the panels another browser tab saved, closed or removed after this tab loaded", async () => {
+    const localStorage = createMemoryStorage();
+    vi.stubGlobal("window", { localStorage });
+    const openTab = async () => {
+      vi.resetModules();
+      return (await import("./rightPanelStore")).useRightPanelStore;
+    };
+    const refC = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-C"));
+    const saved = async () =>
+      Object.fromEntries(
+        Object.entries((await openTab()).getState().byThreadKey).map(([key, thread]) => [
+          key.slice("env-1:".length),
+          thread.surfaces.map((surface) => surface.id),
+        ]),
+      );
+    try {
+      (await openTab()).getState().openFileRef(refC, local("src/shared.ts"));
+      const first = await openTab();
+      const second = await openTab();
+
+      first.getState().openFileRef(refA, local("src/a.ts"));
+      first.getState().closeSurface(refC, fileId("src/shared.ts"));
+      second.getState().open(refB, "subagents");
+      expect(await saved()).toEqual({
+        "thread-A": [fileId("src/a.ts")],
+        "thread-B": ["subagents"],
+      });
+
+      // Both tabs on one thread: the last change wins.
+      second.getState().open(refC, "diff");
+      expect((await saved())["thread-C"]).toEqual([fileId("src/shared.ts"), "diff"]);
+
+      using _failedRead = vi.spyOn(localStorage, "getItem").mockImplementationOnce(() => {
+        throw new Error("Storage temporarily unavailable");
+      });
+      second.getState().open(refB, "diff");
+      expect((await saved())["thread-B"]).toEqual(["subagents"]);
+
+      // Only the first tab ever held thread A's panel.
+      second.getState().removeThread(refA);
+      first.getState().open(refC, "subagents");
+      const after = await saved();
+      expect(after).not.toHaveProperty("thread-A");
+      expect(after["thread-B"]).toEqual(["subagents", "diff"]);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
   });
 
   it("records single and bulk tab closes, newest first", () => {

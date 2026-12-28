@@ -5,10 +5,10 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import {
   AuthOrchestrationOperateScope,
-  AuthSessionId,
   AuthTerminalOperateScope,
   type AuthEnvironmentScope,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { AuthSessionId } from "@t3tools/contracts/baseSchemas";
 import * as NodeEvents from "node:events";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- NodeHttpServer.layer takes a Node server factory
 import * as NodeHttp from "node:http";
@@ -21,7 +21,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
-import { HttpRouter, HttpServer } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServer from "effect/http/HttpServer";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";

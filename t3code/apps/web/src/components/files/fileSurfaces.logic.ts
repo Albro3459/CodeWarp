@@ -1,4 +1,4 @@
-import type { FileRef } from "@t3tools/contracts";
+import type { FileRef } from "@t3tools/contracts/files";
 
 import type { FileRefSurface, RightPanelSurface } from "~/rightPanelStore";
 

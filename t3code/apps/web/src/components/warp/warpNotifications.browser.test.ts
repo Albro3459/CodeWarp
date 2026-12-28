@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { mSource } from "gt-react";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -7,6 +7,7 @@ import type { WarpNotifyEvent } from "./warpNotifications.logic";
 
 const state = vi.hoisted(() => ({
   notify: null as ((event: WarpNotifyEvent) => void) | null,
+  windowFocus: null as (() => void) | null,
   openPane: vi.fn(),
   badge: vi.fn(),
 }));
@@ -15,7 +16,9 @@ vi.mock(import("./warpFrameHost"), async (original) => ({
   setWarpNotifyHandler: (notify) => {
     state.notify = notify;
   },
-  setWarpWindowFocusHandler: () => {},
+  setWarpWindowFocusHandler: (focus) => {
+    state.windowFocus = focus;
+  },
   isWarpShowingThread: () => false,
   openWarpPane: state.openPane,
 }));
@@ -84,7 +87,7 @@ const event = (paneId: string): WarpNotifyEvent => ({
 });
 
 it.each(["Win32", "MacIntel"] as const)(
-  "gives each %s notification for a pane the right tag and closes the previous one",
+  "gives each %s notification for a pane its own tag and closes the previous one",
   (platform) => {
     using _fixture = startFixture(platform);
     using _focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
@@ -92,8 +95,7 @@ it.each(["Win32", "MacIntel"] as const)(
     state.notify!(event("pane-1"));
     state.notify!(event("pane-1"));
     const [first, second] = TestNotification.sent;
-    if (platform === "Win32") expect(second!.tag).not.toBe(first!.tag);
-    else expect(second!.tag).toBe(first!.tag);
+    expect(second!.tag).not.toBe(first!.tag);
     expect(first!.close).toHaveBeenCalled();
     expect(state.badge).toHaveBeenLastCalledWith(1);
 
@@ -106,6 +108,17 @@ it.each(["Win32", "MacIntel"] as const)(
     expect(state.openPane).toHaveBeenCalledWith("warp-key", "pane-1");
   },
 );
+
+it("clears the badge when Warp's window gets focus, and leaves macOS notifications up", () => {
+  using _fixture = startFixture("MacIntel");
+  using _focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+
+  state.notify!(event("pane-1"));
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+  state.windowFocus!();
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+  expect(TestNotification.sent[0]!.close).not.toHaveBeenCalled();
+});
 
 it("closes a pane's Windows notifications shown while T3 is focused", () => {
   using _fixture = startFixture("Win32");

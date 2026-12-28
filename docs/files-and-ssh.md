@@ -11,7 +11,7 @@ T3's file panel opens any folder or file on T3's machine, and on any host with a
 There are several ways in:
 
 - Cmd+click a path in Warp, locally or in a Warpified `ssh` session.
-- Click a mention or a link in an agent's reply.
+- Click a mention or a link in an agent's reply. Files open in a dialog over the chat, which can move them to the panel. Folders open in the panel.
 - Pick a search result.
 - Use the host picker in the panel header. It lists this machine and every live Warp SSH session, and opens the host's home folder.
 
@@ -30,7 +30,7 @@ What each request needs, and how T3 keeps SSH requests on the right host, are in
 
 - A file over 1 MiB opens read-only, in full, on T3's machine and over SSH. An open one on an SSH host downloads again after each turn and each refresh.
 - Copy path, in the tree or on a tab, gives `user@hostname:/path` for an SSH file. For a local file, the tree gives the full path and a tab gives the path inside the thread's folder.
-- A save compares versions just before it writes, not atomically.
+- A save compares versions just before it writes, not atomically. On T3's machine, saves through T3 wait for each other, so only another program can write in between.
 - The web app asks before a reload or close while edits are unsaved. The desktop app doesn't yet, since its window doesn't handle Electron's `will-prevent-unload`.
 - Remote shells are tested under bash, zsh, dash, ksh, csh and tcsh. BusyBox and fish aren't tested.
 - A host whose `uname -n` has characters outside `[A-Za-z0-9._-]` can't be opened.

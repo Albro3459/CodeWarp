@@ -1,4 +1,5 @@
-import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { use, useEffect, useRef, useState } from "react";
 
 import { useAssetUrlState } from "~/assets/assetUrls";
@@ -35,6 +36,7 @@ export function InlineAudioPreview(props: {
     workspaceMutationId !== undefined &&
       (resource?._tag === "media-file" ||
         resource?._tag === "workspace-file" ||
+        resource?._tag === "host-file" ||
         resource?._tag === "draft-workspace-file")
       ? JSON.stringify(["inline-audio", workspaceMutationId])
       : undefined,

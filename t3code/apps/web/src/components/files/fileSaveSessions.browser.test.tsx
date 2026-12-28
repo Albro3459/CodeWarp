@@ -1,7 +1,8 @@
 import { render, fakeTimers } from "../../../test/render";
-import { AuthFilesystemWriteScope, type AuthSessionState, EnvironmentId } from "@t3tools/contracts";
-import { Cause } from "effect";
-import { AsyncResult } from "effect/reactivity";
+import { AuthFilesystemWriteScope, type AuthSessionState } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Cause from "effect/Cause";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -132,6 +133,23 @@ describe("file save sessions in React", () => {
       "- jam",
       "- jam",
     ]);
+    expect(appAtomRegistry.get(pendingFileSavesAtom).has(fileSaveKey(target))).toBe(false);
+  });
+
+  it("saves typed text at once and asks when the page closes before the debounce", async () => {
+    const save = Promise.withResolvers<unknown>();
+    runAtomCommand.mockReset().mockReturnValue(save.promise);
+    getUnsavedFile.mockReset().mockReturnValue(null);
+    await using _screen = await render(<EditorSurface />, { router: false });
+    using _timers = fakeTimers();
+    getUnsavedFile.mockReturnValue("typed");
+    changeFile(target, "typed", "");
+    expect(runAtomCommand).not.toHaveBeenCalled();
+
+    expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(false);
+    expect(runAtomCommand).toHaveBeenCalledOnce();
+    save.resolve(AsyncResult.success({ version: "v2" }));
+    await vi.runAllTimersAsync();
     expect(appAtomRegistry.get(pendingFileSavesAtom).has(fileSaveKey(target))).toBe(false);
   });
 });

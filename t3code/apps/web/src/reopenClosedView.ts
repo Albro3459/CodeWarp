@@ -1,4 +1,4 @@
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 
 import type { OpenPreviewMutation } from "./browser/openFileInPreview";
 import type { ClosedView, ClosedViewEntry } from "./closedViewStore";
@@ -6,10 +6,11 @@ import { fileSurfaceId } from "./components/files/fileSurfaces.logic";
 import { resolveFileTarget } from "./components/files/openFile.logic";
 import { openPreviewSession } from "./components/preview/openPreviewSession";
 import {
-  threadFileRoot,
+  openPanelInPlace,
   rightPanelHostRef,
   type RightPanelSurface,
   selectThreadRightPanelState,
+  threadFileRoot,
   type ThreadRightPanelState,
   useRightPanelStore,
 } from "./rightPanelStore";
@@ -90,6 +91,7 @@ export function issuesSearchForRestore<S extends object>(
   };
 }
 
+/** Opens the view where it was and leaves the user in place: going there is the caller's. */
 export async function reopenClosedView(
   view: ClosedView,
   options: {
@@ -113,9 +115,15 @@ export async function reopenClosedView(
         : { colorScheme: view.snapshot.colorScheme }),
     });
     if (result._tag === "Failure") return false;
-    panels.openBrowser(ref, result.value.tabId);
+    openPanelInPlace(() => panels.openBrowser(ref, result.value.tabId));
     return true;
   }
+  return openPanelInPlace(() => reopenPanelTab(view));
+}
+
+function reopenPanelTab(view: Extract<ClosedView, { kind: "panel-tab" }>): boolean {
+  const panels = useRightPanelStore.getState();
+  const ref = view.threadRef;
   const surface = view.surface;
   switch (surface.kind) {
     case "preview":

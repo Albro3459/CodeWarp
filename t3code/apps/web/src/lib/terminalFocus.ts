@@ -1,8 +1,9 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
+import { isThreadPoppedOut } from "../threadPopoutStore";
 
 export type TerminalFocusOwner = "drawer" | "right-panel";
 
@@ -38,7 +39,10 @@ interface TerminalFocusTarget {
 }
 
 const focusTargets = new Set<TerminalFocusTarget>();
-const lastThreadFocus = new Map<string, "composer" | "warp" | { terminalId: string }>();
+const lastThreadFocus = new Map<
+  string,
+  "warp" | { sideChatId: string | undefined } | { terminalId: string }
+>();
 // One request at a time: the newest terminal the user asked for wins, so an
 // older request never fires later and steals focus.
 let pendingFocus: { readonly threadKey: string; readonly terminalId: string } | null = null;
@@ -148,7 +152,7 @@ export function restoreFocusOnThreadEnter(
   threadRef: ScopedThreadRef,
   content: {
     readonly root: HTMLElement;
-    readonly focusComposer: () => void;
+    readonly focusComposer: (sideChatId?: string) => void;
     readonly focusWarp?: (() => boolean) | null;
   },
 ): () => void {
@@ -164,6 +168,20 @@ export function restoreFocusOnThreadEnter(
   const isTerminalElement = (element: Element) =>
     element.closest("[data-terminal-owner]") !== null ||
     Array.from(focusTargets).some((target) => target.element?.contains(element));
+  const activePanelSurface = () => {
+    const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef);
+    return panel.isOpen
+      ? panel.surfaces.find((surface) => surface.id === panel.activeSurfaceId)
+      : undefined;
+  };
+  const isActiveSideChat = (sideChatId: string | undefined) => {
+    const surface = activePanelSurface();
+    return (
+      surface?.kind === "thread" &&
+      surface.threadId === sideChatId &&
+      !isThreadPoppedOut(scopeThreadRef(threadRef.environmentId, surface.threadId))
+    );
+  };
   const remember = () => {
     const element = content.root.ownerDocument.activeElement;
     if (!element) return;
@@ -174,11 +192,12 @@ export function restoreFocusOnThreadEnter(
     } else if (element.matches("[data-warp-frame]")) {
       // Warp's one iframe sits on document.body and shows the entered thread's tabs
       lastThreadFocus.set(threadKey, "warp");
-    } else if (
-      content.root.contains(element) &&
-      element.closest('[data-workspace-area="composer"]')
-    ) {
-      lastThreadFocus.set(threadKey, "composer");
+    } else if (element.closest('[data-workspace-area="composer"]')) {
+      const sideChatId =
+        element.closest<HTMLElement>("[data-side-chat-pane]")?.dataset.sideChatPane;
+      // Narrow windows draw the panel in a sheet outside the root.
+      if (content.root.contains(element) || isActiveSideChat(sideChatId))
+        lastThreadFocus.set(threadKey, { sideChatId });
     }
   };
   const onFocusIn = () => {
@@ -237,22 +256,21 @@ export function restoreFocusOnThreadEnter(
       useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
       threadRef,
     );
-    const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef);
-    const panelSurface = panel.isOpen
-      ? panel.surfaces.find((surface) => surface.id === panel.activeSurfaceId)
-      : null;
-    if (previous === "composer") {
-      content.focusComposer();
-    } else if (previous === "warp" && panelSurface?.kind === "warp" && content.focusWarp?.()) {
+    const activeSurface = activePanelSurface();
+    if (previous === "warp" && activeSurface?.kind === "warp" && content.focusWarp?.()) {
       // Warp takes it once it shows this thread's tabs
+    } else if (typeof previous === "object" && "sideChatId" in previous) {
+      content.focusComposer(
+        isActiveSideChat(previous.sideChatId) ? previous.sideChatId : undefined,
+      );
     } else if (
       typeof previous === "object" &&
       ((drawer.terminalOpen &&
         drawer.terminalGroups
           .find((group) => group.id === drawer.activeTerminalGroupId)
           ?.terminalIds.includes(previous.terminalId)) ||
-        (panelSurface?.kind === "terminal" &&
-          panelSurface.terminalIds.includes(previous.terminalId)))
+        (activeSurface?.kind === "terminal" &&
+          activeSurface.terminalIds.includes(previous.terminalId)))
     ) {
       focusTerminal(threadRef, previous.terminalId);
     } else if (drawer.terminalOpen && drawer.activeTerminalId) {

@@ -8,8 +8,10 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { readThreadShell } from "../../state/entities";
 import { environmentThreadShells } from "../../state/threads";
 import {
-  clearPendingNotifications,
+  clearNotificationsOnFocus,
+  forgetNotification,
   hasNotificationSound,
+  isMacDesktop,
   playNotificationSound,
   trackNotification,
   warpNotificationTag,
@@ -79,9 +81,8 @@ export function startWarpNotifications(m: MessageResolver): () => void {
       shown.get(tag)?.close();
       const notification = new Notification(event.title, {
         body,
-        // Windows closes a toast that reuses a tag as soon as it shows, so its click never fires;
-        // the pane's previous one closes above instead
-        tag: windows ? `${tag}-${(notificationSequence += 1)}` : tag,
+        // Closing the previous banner must not withdraw its replacement with the same native ID
+        tag: windows || isMacDesktop() ? `${tag}-${(notificationSequence += 1)}` : tag,
         silent: true,
         // Windows drops clicks after a toast moves into Notification Center
         requireInteraction: event.kind !== "needs-attention" && windows,
@@ -104,6 +105,7 @@ export function startWarpNotifications(m: MessageResolver): () => void {
       notification.addEventListener("click", () => {
         notification.close();
         forget();
+        forgetNotification(tag, notification);
         window.focus();
         open();
       });
@@ -112,7 +114,7 @@ export function startWarpNotifications(m: MessageResolver): () => void {
     }
   });
   // Like a focus on T3's own window, it means the user is back
-  setWarpWindowFocusHandler(clearPendingNotifications);
+  setWarpWindowFocusHandler(clearNotificationsOnFocus);
   return () => {
     setWarpNotifyHandler(null);
     setWarpWindowFocusHandler(null);

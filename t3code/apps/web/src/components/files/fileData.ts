@@ -2,22 +2,23 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, useMessages } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  type AssetResource,
-  type EnvironmentId,
   type FileHostId,
   type FileRef,
   FilesError,
   type FilesListResult,
   type FilesReadResult,
   type FilesSearchContentsInput,
-  T3_PROJECT_FILE_NAME,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/files";
+import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { useEffect, useEffectEvent, useState } from "react";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -239,20 +240,28 @@ export function useFileQuery(
 }
 
 /** Lists folders in one request; one answer per path, in order */
-export function listFolders(
+export async function listFolders(
   environmentId: EnvironmentId,
   host: FileHostId,
   paths: ReadonlyArray<string>,
   limit?: number,
 ) {
-  return executeAtomQuery(
-    appAtomRegistry,
-    filesEnvironment.list({
-      environmentId,
-      input: { host, paths, ...(limit === undefined ? {} : { limit }) },
-    }),
-    { refresh: true, reportFailure: false, reportDefect: false },
-  );
+  const atom = filesEnvironment.list({
+    environmentId,
+    input: { host, paths, ...(limit === undefined ? {} : { limit }) },
+  });
+  const listing = appAtomRegistry
+    .getNodes()
+    .get(atom.initialValueTarget ?? atom)
+    ?.valueOption();
+  // A listing already on its way, as one a closed explorer asked for, may predate the latest write
+  const joined = listing?._tag === "Some" && listing.value.waiting;
+  const result = await executeAtomQuery(appAtomRegistry, atom, {
+    refresh: true,
+    reportFailure: false,
+    reportDefect: false,
+  });
+  return { result, joined };
 }
 
 /** Whether each path is a file, a folder or missing, in order */

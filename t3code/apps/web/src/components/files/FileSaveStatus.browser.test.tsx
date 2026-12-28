@@ -1,9 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 
 import { fakeTimers, render } from "../../../test/render";
-import { type AuthSessionState, EnvironmentId, FilesError } from "@t3tools/contracts";
+import type { AuthSessionState } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { FilesError } from "@t3tools/contracts/files";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 

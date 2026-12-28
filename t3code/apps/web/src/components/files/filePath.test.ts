@@ -113,6 +113,7 @@ describe("fileMentionPath", () => {
     ["/etc/hosts", "/repo", "/etc/hosts"],
     ["/repo", "/repo", "/repo"],
     ["/repo/a.ts", null, "/repo/a.ts"],
+    ["/repo/~/notes.txt", "/repo", "./~/notes.txt"],
   ])("%j in %j is %j", (path, workspaceRoot, mention) => {
     expect(fileMentionPath(path, workspaceRoot)).toBe(mention);
   });

@@ -2,7 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 
-import { type FileHost, FilesError } from "@t3tools/contracts";
+import { type FileHost, FilesError } from "@t3tools/contracts/files";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { baseSshArgs, resolveSshCommand } from "@t3tools/ssh/command";
 import * as Context from "effect/Context";
@@ -16,7 +16,8 @@ import * as Pull from "effect/Pull";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as FilesScript from "./FilesScript.ts";
 

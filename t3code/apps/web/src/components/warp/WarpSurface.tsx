@@ -1,4 +1,5 @@
-import type { ResolvedKeybindingsConfig, ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { msg, T, useMessages } from "gt-react";
 import { TerminalSquare } from "lucide-react";
 import { use, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";

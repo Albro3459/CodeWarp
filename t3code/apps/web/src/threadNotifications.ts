@@ -1,4 +1,4 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import { msg, type Msg } from "gt-react";
 
@@ -62,27 +62,54 @@ export type PendingNotification = {
 
 // Unread system notifications by key, from agents and Warp, behind the favicon and dock badge
 const pending = new Map<string, PendingNotification>();
+// Keys the badge still counts. On macOS a notification outlives its badge
+const badged = new Set<string>();
 
-export function trackNotification(entry: PendingNotification) {
-  const key = entry.key ?? entry.notification.tag;
-  pending.get(key)?.notification.close();
-  pending.set(key, entry);
-  setNotificationBadge(pending.size);
+export const isMacDesktop = () => window.desktopBridge?.getClientPlatform() === "darwin";
+
+export function forgetNotification(key: string, notification: Notification) {
+  if (pending.get(key)?.notification !== notification) return;
+  pending.delete(key);
+  if (badged.delete(key)) setNotificationBadge(badged.size);
 }
 
-export function closePendingNotifications(shouldClose: (entry: PendingNotification) => boolean) {
-  const count = pending.size;
-  for (const [tag, entry] of pending) {
-    if (!shouldClose(entry)) continue;
-    entry.notification.close();
-    pending.delete(tag);
+export function trackNotification(entry: PendingNotification) {
+  const { notification } = entry;
+  const key = entry.key ?? notification.tag;
+  pending.get(key)?.notification.close();
+  pending.set(key, entry);
+  badged.add(key);
+  setNotificationBadge(badged.size);
+  if (isMacDesktop()) {
+    notification.addEventListener("close", () => forgetNotification(key, notification));
   }
-  if (count !== pending.size) setNotificationBadge(pending.size);
+}
+
+export function closePendingNotifications(
+  shouldClose: (entry: PendingNotification, isBadged: boolean) => boolean,
+) {
+  const count = badged.size;
+  for (const [key, entry] of pending) {
+    if (!shouldClose(entry, badged.has(key))) continue;
+    entry.notification.close();
+    pending.delete(key);
+    badged.delete(key);
+  }
+  if (count !== badged.size) setNotificationBadge(badged.size);
 }
 
 export function clearPendingNotifications() {
   for (const { notification } of pending.values()) notification.close();
   pending.clear();
+  badged.clear();
+  setNotificationBadge(0);
+}
+
+// macOS can focus T3 before Notification Center finishes delivery. Withdrawing then
+// leaves an empty banner with no click target. Let the user open or dismiss it.
+export function clearNotificationsOnFocus() {
+  if (!isMacDesktop()) return clearPendingNotifications();
+  badged.clear();
   setNotificationBadge(0);
 }
 

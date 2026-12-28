@@ -1,45 +1,66 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { AuthFilesystemReadScope, type EnvironmentId, type FileRef } from "@t3tools/contracts";
-import { useMessages, useGT } from "gt-react";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { FileRef } from "@t3tools/contracts/files";
+import { msg, part, plural, useGT, useMessages } from "gt-react";
 
-import { resolveAssetUrl } from "~/assets/assetUrls";
-import { assetEnvironment } from "~/state/assets";
-import { readPreparedConnection, useEnvironmentScope } from "~/state/session";
-import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
+import { readHostEnvironmentId } from "~/state/primaryEnvironment";
 
 import { downloadMedia } from "../media/mediaContent";
 import { toastManager } from "../ui/toast";
-import { hostFileResource } from "./fileData";
+import { fileBasename } from "./filePath";
+import { useFileUrl } from "./useFileUrl";
 
 export function useFileDownload(environmentId: EnvironmentId | null) {
   const m = useMessages();
   const gt = useGT();
-  const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
-  const createUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
-    reportFailure: false,
-    refresh: true,
-  });
-  if (!canReadFiles || environmentId === null) return null;
-  // A file on an SSH host also needs terminal access, which the server checks
-  return (file: FileRef | Promise<FileRef>) =>
-    void (async () => {
-      const ref = await file;
-      const httpBaseUrl = readPreparedConnection(environmentId)?.httpBaseUrl;
-      if (!httpBaseUrl) throw new Error(gt`Reconnect to the environment and try again.`);
-      const result = await createUrl({
-        environmentId,
-        input: { resource: hostFileResource(ref, true) },
+  const fileUrl = useFileUrl(environmentId);
+  if (fileUrl === null) return null;
+  return (source: FileRef | Promise<FileRef> | readonly FileRef[]) => {
+    const files = [source].flat();
+    const count = files.length;
+    const failed: string[] = [];
+    let progressToast: string | undefined;
+    const showProgress = () => {
+      progressToast = toastManager.add({
+        type: "loading",
+        title:
+          count > 1
+            ? gt`${plural({ count }, { one: part`Downloading ${{ count }} file…`, other: part`Downloading ${{ count }} files…` })}`
+            : m(msg("Downloading file…")),
       });
-      if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-      const url = resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
-      if (!url) throw new Error(gt`The file could not be loaded. Try again.`);
-      await downloadMedia(url, ref.path.split(/[\\/]/).at(-1) || ref.path);
-    })().catch((cause: unknown) =>
-      toastManager.add({
-        type: "error",
-        title: gt`Could not download file`,
-        description: thrownErrorMessage(cause, m) ?? gt`Please try again.`,
-      }),
-    );
+    };
+    // A file on this computer is usually done before a toast could be read.
+    const isLocal = environmentId !== null && environmentId === readHostEnvironmentId();
+    const timer = isLocal ? setTimeout(showProgress, 300) : undefined;
+    if (!isLocal) showProgress();
+    return (async () => {
+      let error: unknown;
+      for (const [index, file] of files.entries()) {
+        // Browsers drop downloads that start back to back.
+        if (index > 0) await new Promise((resolve) => setTimeout(resolve, 100));
+        const ref = await file;
+        const name = fileBasename(ref.path);
+        try {
+          await downloadMedia(await fileUrl(ref), name);
+        } catch (cause) {
+          if (failed.length === 0) error = cause;
+          failed.push(name);
+        }
+      }
+      if (failed.length > 0) throw error;
+      if (progressToast !== undefined) toastManager.close(progressToast);
+    })()
+      .finally(() => clearTimeout(timer))
+      .catch((cause: unknown) =>
+        toastManager.add({
+          id: progressToast,
+          type: "error",
+          title:
+            count > 1
+              ? gt`Could not download ${{ name: failed.slice(0, 3).join(", ") + (failed.length > 3 ? "…" : "") }}`
+              : gt`Could not download file`,
+          description: thrownErrorMessage(cause, m) ?? gt`Please try again.`,
+        }),
+      );
+  };
 }

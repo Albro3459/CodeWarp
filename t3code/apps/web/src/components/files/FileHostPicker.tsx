@@ -1,5 +1,6 @@
 import { T, useGT } from "gt-react";
-import type { EnvironmentId, FileHostId, FileRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { FileHostId, FileRef } from "@t3tools/contracts/files";
 import { inferHomeFromCwd } from "@t3tools/shared/fileLinks";
 import { ServerIcon } from "lucide-react";
 import { useState } from "react";

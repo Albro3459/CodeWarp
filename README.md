@@ -47,13 +47,15 @@ T3 Connect is T3 Tools' service. Release builds carry the same public T3 Connect
 
 Remote access through T3 Connect isn't supported, since its hosted app at app.t3.codes serves T3's own client, which has no Warp terminal. `codewarp connect` and `codewarp connect link` set up publishing only, and `codewarp connect --for` stops with an error.
 
+If you set up remote access on this computer with T3 Code, CodeWarp still starts that tunnel. While it runs, the server also accepts connections from your private network without `--lan`. `codewarp connect unlink` turns both off, along with publishing.
+
 ## What's in this repo
 
 Three codebases, each imported as a git subtree, so one commit can span all of them.
 
 | Folder | What | Imported from | License |
 | --- | --- | --- | --- |
-| `t3code/` | T3 Code | `pingdotgg/t3code`, tag `v0.1.17` (`7d83e0c`) | MIT |
+| `t3code/` | T3 Code | `pingdotgg/t3code`, tag `v0.1.18` (`54edf6a`) | MIT |
 | `warp/` | Warp, the terminal app that builds to wasm | `warpdotdev/warp` at `f2ca97a`, with the 78 panelwarp patches and CodeWarp's changes on top | AGPL-3.0, some crates MIT |
 | `panelwarp/` | PTY host, page host and VS Code extension | `Albro3459/panelwarp`, branch `dev` (`08b9d42`) | AGPL-3.0 |
 | `bench/` | Harness that measures Warp in a browser page | | |

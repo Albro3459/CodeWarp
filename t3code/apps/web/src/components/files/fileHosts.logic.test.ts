@@ -1,4 +1,4 @@
-import type { FileHost } from "@t3tools/contracts";
+import type { FileHost } from "@t3tools/contracts/files";
 import { describe, expect, it } from "vite-plus/test";
 
 import { fileRefreshRevision, liveHostOnSameMachine, sshHostWrittenBy } from "./fileHosts.logic";
