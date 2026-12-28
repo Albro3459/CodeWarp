@@ -31,7 +31,7 @@ What each request needs, and how T3 keeps SSH requests on the right host, are in
 - A file over 1 MiB opens read-only, in full, on T3's machine and over SSH. An open one on an SSH host downloads again after each turn and each refresh.
 - Copy path, in the tree or on a tab, gives `user@hostname:/path` for an SSH file. For a local file, the tree gives the full path and a tab gives the path inside the thread's folder.
 - A save compares versions just before it writes, not atomically. On T3's machine, saves through T3 wait for each other, so only another program can write in between.
-- The web app asks before a reload or close while edits are unsaved. The desktop app doesn't yet, since its window doesn't handle Electron's `will-prevent-unload`.
+- Unsaved edits live only in the page. The browser asks before a reload or close while there are any, and going ahead can lose them.
 - Remote shells are tested under bash, zsh, dash, ksh, csh and tcsh. BusyBox and fish aren't tested.
 - A host whose `uname -n` has characters outside `[A-Za-z0-9._-]` can't be opened.
 - T3 records a host's machine ID on all its tabs once one of them shows while the session is live. Tabs whose session ended before then, or on a host with no `/etc/machine-id`, readable SSH host keys or hardware UUID, aren't offered another session. Clones that kept both the machine-id and the host keys share an ID, and new host keys change it.
