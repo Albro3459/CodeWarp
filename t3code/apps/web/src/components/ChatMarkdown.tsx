@@ -1263,11 +1263,12 @@ function useChatMarkdownState(
       openPanel(() => openAt(match === null ? panelPath : projectPanelPath(match)));
     })();
   };
-  // The diff panel shows the route thread, so a guest thread (side chat) or another folder's link
-  // offers no diff.
+  // The diff panel shows the route thread, so a guest thread (side chat), another folder's link or
+  // an SSH file's offers no diff.
   const resolveOpenInDiff = (fileLinkMeta: MarkdownFileLinkMeta) => {
     const linkPath = fileLinkMeta.workspaceRelativePath;
-    if (!threadRef || linkPath === null || !cwd || cwd !== threadPanelRoot(threadRef)) return null;
+    if (!threadRef || linkPath === null || fileHost) return null;
+    if (!cwd || cwd !== threadPanelRoot(threadRef)) return null;
     if (scopedThreadKey(rightPanelHostRef(threadRef)) !== scopedThreadKey(threadRef)) return null;
     const found = findLatestTurnChangingFile(readThreadCheckpointSummaries(threadRef), linkPath);
     if (found === null) return null;

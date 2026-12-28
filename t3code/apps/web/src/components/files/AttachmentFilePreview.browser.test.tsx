@@ -33,6 +33,17 @@ vi.mock(import("~/assets/assetUrls"), async (original) => ({
   },
   useAssetUrlState: assetUrlState,
 }));
+// The file manager's label comes from a server's config, which these tests don't have.
+vi.mock(import("~/fileContextMenu"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    useFileContextMenu: (environmentId) => {
+      const menu = actual.useFileContextMenu(environmentId);
+      return { ...menu, capabilities: { ...menu.capabilities, revealLabel: "Reveal in Finder" } };
+    },
+  };
+});
 // Hands each document pdf.js opens to the PDF test, which awaits its load instead of a poll window.
 vi.mock(import("./pdfDocument"), async (original) => {
   const actual = await original();
@@ -494,6 +505,31 @@ describe("bounded binary previews", () => {
       ),
     );
     expect(arrayBuffer).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("reveal in the file manager", () => {
+  it.each([
+    ["local", true],
+    ["ssh-3f9a2c41d0e87b55", false],
+  ] as const)("offers to reveal a %s file: %s", async (host, isRevealable) => {
+    assetUrlState.mockReturnValue({ _tag: "Loading" });
+    refresh.mockResolvedValue("/assets/app.bin");
+    await using screen = await render(
+      <AttachmentFilePreview
+        name="app.bin"
+        mimeType="application/octet-stream"
+        sizeBytes={4}
+        asset={{
+          environmentId: EnvironmentId.make("reveal"),
+          resource: { _tag: "host-file", host, path: "/srv/app.bin" },
+        }}
+      />,
+    );
+    await expect.element(screen.getByRole("button", { name: "Save file" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Reveal in Finder" }).elements()).toHaveLength(
+      isRevealable ? 1 : 0,
+    );
   });
 });
 

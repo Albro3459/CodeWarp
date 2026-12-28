@@ -1948,6 +1948,13 @@ function FilePreviewPanelContent({
       },
     );
   };
+  // An SSH link can't say its path is a folder, so the dialog learns it from the read
+  const dialogFolder = dialog && file.isNotFile ? path : null;
+  const openFolderFromDialog = useEffectEvent((folder: string) => navigateTo(folder, true));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- folders open in the panel, and only the settled read tells this path is one
+  useEffect(() => {
+    if (dialogFolder !== null) openFolderFromDialog(dialogFolder);
+  }, [dialogFolder]);
   // Opening the file this tab shows again would only reset its line reveal, so a double click
   // only keeps its preview tab
   const openFromExplorer = (file: FileRef, tabMode?: FileTabMode) => {

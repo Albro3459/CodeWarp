@@ -36,6 +36,7 @@ export function InlineAudioPreview(props: {
     workspaceMutationId !== undefined &&
       (resource?._tag === "media-file" ||
         resource?._tag === "workspace-file" ||
+        resource?._tag === "host-file" ||
         resource?._tag === "draft-workspace-file")
       ? JSON.stringify(["inline-audio", workspaceMutationId])
       : undefined,

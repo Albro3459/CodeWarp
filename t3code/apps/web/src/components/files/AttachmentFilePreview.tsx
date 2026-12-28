@@ -181,7 +181,12 @@ export function AttachmentFilePreview(props: {
   const readMessages = useEffectEvent(() => messages);
   const fileContextMenu = useFileContextMenu(props.asset?.environmentId ?? null);
   // Files read from the host can be shown in its file manager when that host is this machine.
-  const hostPath = props.asset && "resource" in props.asset ? props.asset.resource.path : undefined;
+  const hostPath =
+    props.asset &&
+    "resource" in props.asset &&
+    (props.asset.resource._tag !== "host-file" || props.asset.resource.host === "local")
+      ? props.asset.resource.path
+      : undefined;
   const revealLabel = hostPath ? fileContextMenu.capabilities.revealLabel : undefined;
   const reveal = () => {
     if (!hostPath || !props.asset) return;

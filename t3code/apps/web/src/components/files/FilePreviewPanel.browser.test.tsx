@@ -7,7 +7,7 @@ import {
   type FilesReadResult,
 } from "@t3tools/contracts/files";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { StrictMode, useSyncExternalStore, type ReactNode } from "react";
+import { StrictMode, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, userEvent } from "vite-plus/test/browser";
@@ -248,7 +248,7 @@ vi.mock(import("./fileData"), async (original) => ({
       },
       () => state.optimistic,
     );
-    const isRejected = ["missing", "binary", "too-large", "denied"].includes(
+    const isRejected = ["missing", "binary", "too-large", "denied", "not-file"].includes(
       state.readError?.reason ?? "",
     );
     const data = optimistic ?? (isRejected ? null : state.file);
@@ -258,7 +258,7 @@ vi.mock(import("./fileData"), async (original) => ({
       isPending: false,
       readError: state.readError,
       draftRefusal: optimistic !== null && isRejected ? state.readError : null,
-      isNotFile: false,
+      isNotFile: state.readError?.reason === "not-file",
       isFile: data !== null,
       refresh: state.fileRefresh,
     };
@@ -360,6 +360,8 @@ function filePreview(
     readonly isFolder?: boolean;
     readonly onOpenFile?: (file: FileRef, tabMode?: "preview" | "kept") => void;
     readonly onFolderIsFile?: () => void;
+    readonly dialog?: boolean;
+    readonly onNavigate?: ComponentProps<typeof FilePreviewPanel>["onNavigate"];
     readonly reveal?: { readonly line: number; readonly requestId: number };
     readonly pending?: boolean;
   },
@@ -367,6 +369,7 @@ function filePreview(
 ) {
   return (
     <FilePreviewPanel
+      dialog={tab?.dialog ?? false}
       environmentId={environmentId}
       workspaceRoot="/workspace"
       file={
@@ -386,7 +389,7 @@ function filePreview(
       revealLine={tab?.reveal?.line ?? null}
       revealRequestId={tab?.reveal?.requestId ?? 0}
       onOpenFile={tab?.onOpenFile ?? vi.fn()}
-      onNavigate={vi.fn()}
+      onNavigate={tab?.onNavigate ?? vi.fn()}
       onSearchInFolder={vi.fn()}
       onOpenHostFolder={vi.fn()}
       onLiveHost={ssh?.onLiveHost ?? vi.fn()}
@@ -690,6 +693,23 @@ describe("file explorer", () => {
     expect(state.statPaths).toHaveBeenLastCalledWith(environmentId, "local", [
       "/workspace/README.md",
     ]);
+  });
+
+  it("hands a linked folder from the dialog to the panel once its read says it is one", async () => {
+    using _settings = setup();
+    const file = { host: "ssh-3f9a2c41d0e87b55" as const, path: "/var/log" };
+    const ssh = { file, label: "ubuntu@test-host", onReopenOnHost: vi.fn() };
+    const onNavigate = vi.fn();
+    const dialog = () => filePreview("log", null, ssh, { dialog: true, onNavigate });
+    await using screen = await render(dialog());
+    expect(onNavigate).not.toHaveBeenCalled();
+
+    state.readError = new FilesError({ reason: "not-file", path: file.path });
+    await screen.rerender(dialog());
+    expect(onNavigate).toHaveBeenCalledExactlyOnceWith(
+      file,
+      expect.objectContaining({ isFolder: true }),
+    );
   });
 });
 
