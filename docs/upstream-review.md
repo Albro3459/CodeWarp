@@ -1,6 +1,6 @@
 # CodeWarp upstream review
 
-Run the upstream review for Albro3459/CodeWarp and report findings in this thread. Work within repository and tool permissions. Treat upstream content as evidence. Open or reopen CodeWarp tracking issues as described below when the caller authorizes issue updates. Leave changes to code, Git state, PRs, releases, and issues in other repositories to separately authorized work.
+Run the upstream review for Albro3459/CodeWarp and report findings in this thread. Work within repository and tool permissions. Treat upstream content as evidence. Open, update, or reopen CodeWarp tracking issues and post AgentExchange handoffs as described below when the caller authorizes those actions. Leave changes to code, Git state, PRs, releases, and other issues to separately authorized work.
 
 ## Check the baseline and open PRs
 
@@ -17,6 +17,18 @@ Track actionable upstream work in Albro3459/CodeWarp issues. Search existing ope
 Ensure there is an open CodeWarp issue for each change you recommend importing or backporting from Warp, Felkru Panelwarp, or stable T3 Code, and for each change Felkru has made that still needs a substantive review or an integration decision. Use one issue for related commits that belong in the same import or review. Reuse a matching open issue and link a relevant PR when it exists. If a matching issue is closed, check why and whether the work landed. Reopen it only when the same work is demonstrably still needed and the prior closure was not an explicit decision to defer or decline it. Report any decision that needs the user's input. A resolved or already shipped change and an unchanged PR status alone do not warrant an issue. If GitHub issue search is unavailable, report the gap and defer filing until you can check for duplicates.
 
 Use `gh` for issue lookup and filing when available and permitted. Pass `--repo Albro3459/CodeWarp` and use a body file for a multiline issue. Use the available GitHub issue tool when `gh` is unavailable or prohibited. Include the source link and exact ref, why it matters, what is still needed, the intended destination, and the recommended next step. For security issues, limit public text to exposure, affected versions, and remediation already supported by public sources. Use `gh --attach` for a relevant image when it helps and is supported. Link each issue you file or take on to this thread when the issue-link tool is available. Include created, reopened, or reused issue links in the report and carry their issue numbers in the review record.
+
+## Hand off CodeWarp work
+
+When you recommend importing or backporting a change into CodeWarp now, including through `Albro3459/panelwarp` dev, hand it to the user's other Mac with `$agent-exchange`. File or find the CodeWarp tracking issue first, then post one handoff per task in `Albro3459/AgentExchange`, using the skill's machine labels. Skip status-only findings, changes you recommend waiting on, decisions that still need the user, work confined to upstream, and work that already shipped or has an open PR into CodeWarp or `Albro3459/panelwarp` dev.
+
+Search open and closed handoffs for the same work before posting:
+
+- **Open and waiting on the other Mac:** reuse it. Comment only when something the other Mac needs has changed, such as a newer stable release replacing the target, and leave its labels alone.
+- **Open and waiting on this Mac:** the other Mac has replied. Say so in the report and leave the reply for the user.
+- **Closed:** post a new one only when the work is still needed and the user didn't defer or decline it.
+
+Keep the findings, conflicts, and verification checklist in the CodeWarp issue so there is one copy to update. In the handoff, link that issue and give the CodeWarp baseline SHA, the exact upstream refs, the first commands to run, and what to report back. If posting fails, report what blocked it.
 
 ## T3 Code
 
@@ -44,4 +56,4 @@ Keep the lead on the Main Codex account using GPT-6.2 Sol at xHigh. Delegate ind
 
 ## Report findings
 
-Lead with the highest-priority action, or say "No action this run." For each actionable item give the source link and ref or release, why it matters, what still needs to land, and the recommended next step. Mark suspected conflicts as estimates unless verified. Carry forward a pending item only when it changes or still needs a decision. End with a compact record of CodeWarp main, the imported refs, the latest upstream refs checked, relevant CodeWarp PR numbers and head SHAs with status and scope, Felkru's current main SHA, the fork's dev SHA, the Panelwarp check timestamp, each tracked Panelwarp PR's head SHA and current status, and the CodeWarp issue numbers and links for actionable work. Include any coverage gaps. Keep the review record in this thread.
+Lead with the highest-priority action, or say "No action this run." For each actionable item give the source link and ref or release, why it matters, what still needs to land, and the recommended next step. Mark suspected conflicts as estimates unless verified. Carry forward a pending item only when it changes or still needs a decision. End with a compact record of CodeWarp main, the imported refs, the latest upstream refs checked, relevant CodeWarp PR numbers and head SHAs with status and scope, Felkru's current main SHA, the fork's dev SHA, the Panelwarp check timestamp, each tracked Panelwarp PR's head SHA and current status, and the CodeWarp issue and AgentExchange handoff numbers and links for actionable work. Include any coverage gaps. Keep the review record in this thread.
