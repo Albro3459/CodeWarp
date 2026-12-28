@@ -1,11 +1,7 @@
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { Spinner } from "~/components/ui/spinner";
-import {
-  type EnvironmentId,
-  type FileHostId,
-  type FileRef,
-  fileRefLabel,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type FileHostId, type FileRef, fileRefLabel } from "@t3tools/contracts/files";
 import { ArrowLeftIcon, ChevronRightIcon } from "lucide-react";
 import { T, useGT, Var } from "gt-react";
 import { useState } from "react";
@@ -61,6 +57,7 @@ function BreadcrumbLabel(props: {
     <SharedTooltipTrigger
       render={
         <span
+          dir="ltr"
           className={cn(
             "block max-w-40 truncate rounded-sm px-0.5",
             props.current ? "font-medium text-foreground" : "text-muted-foreground",
@@ -163,6 +160,7 @@ function BreadcrumbMenuContent(props: {
                   <SharedTooltipTrigger
                     render={
                       <span
+                        dir="ltr"
                         className={cn(
                           "min-w-0 flex-1 truncate",
                           entry.ignored && "text-muted-foreground",
@@ -287,7 +285,9 @@ function PathBreadcrumb(props: {
       }
       label={<TooltipPath>{props.pathLabel}</TooltipPath>}
     >
-      <span className="block truncate">{props.crumb.label}</span>
+      <span dir="ltr" className="block truncate">
+        {props.crumb.label}
+      </span>
     </SharedTooltipTrigger>
   );
 }

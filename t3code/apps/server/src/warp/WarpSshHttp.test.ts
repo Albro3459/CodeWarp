@@ -1,15 +1,12 @@
 import { expect, it } from "@effect/vitest";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  AuthFilesystemReadScope,
-  AuthSessionId,
-  AuthTerminalOperateScope,
-  FilesError,
-} from "@t3tools/contracts";
+import { AuthFilesystemReadScope, AuthTerminalOperateScope } from "@t3tools/contracts/auth";
+import { AuthSessionId } from "@t3tools/contracts/baseSchemas";
+import { FilesError } from "@t3tools/contracts/files";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { HttpRouter } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as Files from "../files/Files.ts";

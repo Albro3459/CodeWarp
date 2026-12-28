@@ -1,4 +1,4 @@
-import { FilesError } from "@t3tools/contracts";
+import { FilesError } from "@t3tools/contracts/files";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

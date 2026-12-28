@@ -1,9 +1,11 @@
-import { type EnvironmentId, FilesError, type T3ProjectFile } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { FilesError } from "@t3tools/contracts/files";
+import type { T3ProjectFile } from "@t3tools/contracts/t3ProjectFile";
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import {
   fileQueryAtom,
@@ -41,20 +43,20 @@ export async function readT3ProjectFile(
   signal?: AbortSignal,
 ): Promise<T3ProjectFile | null> {
   // A refresh that fails, or stalls on a reconnecting host, keeps the last file read.
+  const query = fileQueryAtom(environmentId, t3ProjectFileRef(workspaceRoot));
+  const current = appAtomRegistry.get(query);
   const lastRead = toT3ProjectFile(environmentId, workspaceRoot);
   const refreshWait = AbortSignal.timeout(REFRESH_WAIT_MS);
-  await executeAtomQuery(
-    appAtomRegistry,
-    fileQueryAtom(environmentId, t3ProjectFileRef(workspaceRoot)),
-    {
-      reportDefect: false,
-      reportFailure: false,
-      signal:
-        lastRead === undefined
-          ? signal
-          : AbortSignal.any(signal ? [signal, refreshWait] : [refreshWait]),
-    },
-  );
+  await executeAtomQuery(appAtomRegistry, query, {
+    // This read settles on a cached failure and unmounts before revalidate-on-mount can retry it.
+    refresh: AsyncResult.isFailure(current) && !current.waiting,
+    reportDefect: false,
+    reportFailure: false,
+    signal:
+      lastRead === undefined
+        ? signal
+        : AbortSignal.any(signal ? [signal, refreshWait] : [refreshWait]),
+  });
   const read = toT3ProjectFile(environmentId, workspaceRoot);
   return (read === undefined ? lastRead : read) ?? null;
 }

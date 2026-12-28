@@ -1,8 +1,11 @@
 import { RegistryContext } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { EnvironmentId, type FilesListResult, type ProjectEntry } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { FilesListResult } from "@t3tools/contracts/files";
+import type { ProjectEntry } from "@t3tools/contracts/project";
 import { useEffect } from "react";
 import { act, render } from "../../../test/render";
 import { expect, it, vi } from "vite-plus/test";
@@ -52,6 +55,7 @@ function setup() {
       truncated?: readonly string[],
     ) => void;
   }> = [];
+  const inFlight = new Map<string, Promise<unknown>>();
   function HookProbe() {
     const result = useDirectoryEntries(EnvironmentId.make("files-test"), {
       host: "local",
@@ -73,15 +77,19 @@ function setup() {
   listFolders.mockReset().mockImplementation((_environmentId, _host, paths: string[], limit) => {
     const relative = paths.map((path) => (path === ROOT ? "" : path.slice(ROOT.length + 1)));
     if (mocks.reconnect) {
-      return Promise.resolve(
-        appAtomRegistry.get(mocks.reachable)
+      return Promise.resolve({
+        joined: false,
+        result: appAtomRegistry.get(mocks.reachable)
           ? AsyncResult.success({
               folders: [listed(paths[0]!, [{ path: "README.md", kind: "file" }])],
             } satisfies FilesListResult)
           : AsyncResult.failure(Cause.fail(new Error("Environment is reconnecting."))),
-      );
+      });
     }
-    return new Promise((resolve) => {
+    const key = paths.join("\n");
+    const pending = inFlight.get(key);
+    if (pending) return pending.then((result) => ({ result, joined: true }));
+    const request = new Promise((resolve) => {
       calls.push({
         paths: relative,
         limit,
@@ -94,7 +102,9 @@ function setup() {
             } satisfies FilesListResult),
           ),
       });
-    });
+    }).finally(() => inFlight.delete(key));
+    inFlight.set(key, request);
+    return request.then((result) => ({ result, joined: false }));
   });
   return {
     Probe: () => (
@@ -332,5 +342,31 @@ it("drops a removed folder's answer and lists it again when it reappears", async
   });
   await state.settle(4, [{ path: "src/new.ts", kind: "file" }]);
   expect(state.view.entries).toEqual([folder, { path: "src/new.ts", kind: "file" }]);
+  expect(state.view.isPending).toBe(false);
+});
+
+it("reads again the listings a new explorer joins that a closed one left pending", async () => {
+  const state = setup();
+  // The hook probe does not navigate.
+  await using screen = await render(<state.Probe key="closed" />, { router: false });
+  await act(async () => {
+    void state.view.load("src");
+  });
+  await screen.rerender(<state.Probe key="reopened" />);
+  await act(async () => {
+    void state.view.load("src");
+  });
+  expect(state.calls.map((call) => call.paths)).toEqual([[""], ["src"]]);
+
+  const folder = { path: "src", kind: "directory" } as const;
+  const known = { path: "src/a.ts", kind: "file" } as const;
+  const added = { path: "src/b.ts", kind: "file" } as const;
+  await state.settle(0, [folder]);
+  await state.settle(1, [known]);
+  expect(state.calls.map((call) => call.paths)).toEqual([[""], ["src"], [""], ["src"]]);
+  await state.settle(2, [folder]);
+  await state.settle(3, [known, added]);
+  expect(state.calls).toHaveLength(4);
+  expect(state.view.entries).toEqual([folder, known, added]);
   expect(state.view.isPending).toBe(false);
 });

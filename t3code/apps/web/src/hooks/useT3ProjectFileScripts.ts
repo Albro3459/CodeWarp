@@ -1,8 +1,5 @@
-import {
-  type EnvironmentId,
-  type T3ProjectFile,
-  type T3ProjectFileScript,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { T3ProjectFile, T3ProjectFileScript } from "@t3tools/contracts/t3ProjectFile";
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 
 import {

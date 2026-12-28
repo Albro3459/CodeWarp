@@ -1,4 +1,4 @@
-import { type FileHost, FileHostId, type FileRef, isSshFileHost } from "@t3tools/contracts";
+import { type FileHost, FileHostId, type FileRef, isSshFileHost } from "@t3tools/contracts/files";
 import { resolveT3McpToolDefinition } from "@t3tools/shared/t3McpToolPresentation";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
@@ -83,3 +83,14 @@ export function sshHostWrittenBy(item: {
         : undefined;
   return host !== undefined && isFileHostId(host) && isSshFileHost(host) ? host : null;
 }
+
+/** The finished SSH writes among a thread's rows, with the host each saved to */
+export const selectSshFileWrites = (
+  rows: ReadonlyArray<{
+    readonly item: Parameters<typeof sshHostWrittenBy>[0] & { readonly id: string };
+  }>,
+) =>
+  rows.flatMap(({ item }) => {
+    const host = sshHostWrittenBy(item);
+    return host === null ? [] : [{ id: item.id, host }];
+  });

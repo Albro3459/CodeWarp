@@ -1,5 +1,6 @@
 import { getMessages, msg } from "gt-react";
-import type { FileRef, ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { FileRef } from "@t3tools/contracts/files";
 
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { selectThreadRightPanelState, threadFileRoot, useRightPanelStore } from "~/rightPanelStore";
@@ -18,20 +19,19 @@ export interface ResolvedFileTarget {
 }
 
 /**
- * Opens a path in the thread's panel: relative to the thread's folder, absolute, `~/`, or a
- * `t3-ssh://` URL. The only place a path becomes a `FileRef`. False when it names no file
+ * The file a path names: relative to the thread's folder, absolute, `~/`, or a `t3-ssh://` URL. The
+ * only place a path becomes a `FileRef`. Null when it names no file
  */
-export function openFile(
+export function resolveOpenTarget(
   threadRef: ScopedThreadRef,
   target: string | ResolvedFileTarget,
-  line?: number,
-): boolean {
+): (ResolvedFileTarget & { readonly isFolder: boolean }) | null {
   const root = threadFileRoot(threadRef);
   const ref =
     typeof target === "string"
       ? resolveFileTarget(target, root, readEnvironmentHome(threadRef.environmentId))
       : target.ref;
-  if (ref === null) return false;
+  if (ref === null) return null;
   // A link's label may predate the session; a live one names the machine as it is now
   const label =
     ref.host === "local"
@@ -42,10 +42,21 @@ export function openFile(
     typeof target === "string"
       ? target === "." || target.endsWith("/") || (ref.host === "local" && ref.path === root)
       : false;
-  useRightPanelStore.getState().openFileRef(threadRef, ref, {
+  return { ref, isFolder, ...(label === undefined ? {} : { label }) };
+}
+
+/** Opens a path in the thread's panel. False when it names no file */
+export function openFile(
+  threadRef: ScopedThreadRef,
+  target: string | ResolvedFileTarget,
+  line?: number,
+): boolean {
+  const file = resolveOpenTarget(threadRef, target);
+  if (file === null) return false;
+  useRightPanelStore.getState().openFileRef(threadRef, file.ref, {
     ...(line === undefined ? {} : { line }),
-    ...(isFolder ? { isFolder } : {}),
-    ...(label === undefined ? {} : { label }),
+    ...(file.isFolder ? { isFolder: true } : {}),
+    ...(file.label === undefined ? {} : { label: file.label }),
   });
   return true;
 }

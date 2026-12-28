@@ -1,12 +1,9 @@
-import {
-  type EnvironmentId,
-  type FileRef,
-  type FilesReadResult,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { FileRef, FilesReadResult } from "@t3tools/contracts/files";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {

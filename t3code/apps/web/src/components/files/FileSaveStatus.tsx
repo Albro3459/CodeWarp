@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { FilesError } from "@t3tools/contracts";
+import type { FilesError } from "@t3tools/contracts/files";
 import { T, Var } from "gt-react";
 import { useEffect } from "react";
 

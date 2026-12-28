@@ -1,12 +1,10 @@
-import {
-  type EnvironmentId,
-  FileHostId,
-  type FileRef,
-  isSshFileHost,
-  type KeybindingCommand,
-  type KeybindingShortcut,
-  type ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { FileHostId, type FileRef, isSshFileHost } from "@t3tools/contracts/files";
+import type {
+  KeybindingCommand,
+  KeybindingShortcut,
+  ResolvedKeybindingsConfig,
+} from "@t3tools/contracts/keybindings";
 import {
   EVENT_CODE_SHORTCUT_KEYS,
   isMacPlatform,

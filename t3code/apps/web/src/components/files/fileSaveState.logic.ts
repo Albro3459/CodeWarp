@@ -1,6 +1,7 @@
 import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
-import { EnvironmentAuthorizationError, FilesError } from "@t3tools/contracts";
+import { EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
+import { FilesError } from "@t3tools/contracts/files";
 import * as Schema from "effect/Schema";
 
 /** Edits the file doesn't have yet. Without one, the editor shows what the file held */

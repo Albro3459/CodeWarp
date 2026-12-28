@@ -1,13 +1,8 @@
 import { expect, it } from "@effect/vitest";
-import {
-  type AuthEnvironmentScope,
-  EnvironmentId,
-  FilesError,
-  type FilesReadInput,
-  type FilesWriteInput,
-  ProviderInstanceId,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { AuthEnvironmentScope } from "@t3tools/contracts/auth";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { FilesError, type FilesReadInput, type FilesWriteInput } from "@t3tools/contracts/files";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";

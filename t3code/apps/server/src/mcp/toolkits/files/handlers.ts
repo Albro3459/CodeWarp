@@ -6,12 +6,9 @@ import {
   AuthFilesystemWriteScope,
   AuthTerminalOperateScope,
   type EnvironmentAuthorizationError,
-  type FileHost,
-  FileHostId,
-  FilePath,
-  FilesError,
-  OrchestratorMcpFailure,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { type FileHost, FileHostId, FilePath, FilesError } from "@t3tools/contracts/files";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { formatSshFileLink, isSshFileLink, readSshFileLink } from "@t3tools/shared/sshFileLink";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

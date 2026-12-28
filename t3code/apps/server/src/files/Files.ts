@@ -10,6 +10,8 @@ import {
   AuthTerminalOperateScope,
   type AuthEnvironmentScope,
   type EnvironmentAuthorizationError,
+} from "@t3tools/contracts/auth";
+import {
   type FileHostId,
   FilesError,
   type FilesErrorReason,
@@ -26,7 +28,7 @@ import {
   type FilesStatResult,
   type FilesWriteInput,
   type FilesWriteResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/files";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -35,7 +37,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { isCommandAvailable } from "@t3tools/shared/shell";
 
 import { rpcAuthorizationError } from "../auth/RpcAuthorization.ts";
@@ -561,8 +563,12 @@ const make = Effect.gen(function* () {
     const settingsName = yield* warpSettingsFileName(current.realPath);
     if (settingsName === null) {
       const version = yield* workspaceFileSystem
-        .replaceHostFile(current.realPath, input.contents)
-        .pipe(Effect.mapError(readFailure(filePath)));
+        .replaceHostFile(current.realPath, input.contents, input.expectedVersion)
+        .pipe(
+          Effect.catchTags({ WorkspaceFileChangedError: () => Effect.succeed(null) }),
+          Effect.mapError(readFailure(filePath)),
+        );
+      if (version === null) return yield* conflict(yield* readCurrent);
       return { version };
     }
     // Warp checks the TOML and updates running Warps; it writes only over the text checked above

@@ -1,11 +1,8 @@
 import { Spinner } from "~/components/ui/spinner";
-import {
-  AuthFilesystemReadScope,
-  type EnvironmentId,
-  type FileRef,
-  type FilesContentMatch,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { FileRef, FilesContentMatch } from "@t3tools/contracts/files";
 
 import { plural, T, useGT } from "gt-react";
 import { useState, type ReactNode } from "react";
@@ -295,7 +292,9 @@ function OpenContentSearchDialog(props: {
                     />
                     <span className="font-medium text-foreground">{group.name}</span>
                     {directory ? (
-                      <span className="min-w-0 truncate text-muted-foreground">{directory}</span>
+                      <span dir="ltr" className="min-w-0 truncate text-muted-foreground">
+                        {directory}
+                      </span>
                     ) : null}
                     <span className="ml-auto rounded-full bg-muted px-1.5 py-0.5 tabular-nums text-3xs text-muted-foreground">
                       {matchCounts.get(group.path)}
@@ -328,7 +327,7 @@ function OpenContentSearchDialog(props: {
                       >
                         {match.lineNumber}
                       </span>
-                      <span className="min-w-0 flex-1 truncate whitespace-pre">
+                      <span dir="ltr" className="min-w-0 flex-1 truncate whitespace-pre">
                         <HighlightedSearchLine
                           match={match}
                           path={group.path}

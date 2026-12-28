@@ -1,4 +1,4 @@
-import { FileHostId, type FileRef, fileRefLabel, isSshFileHost } from "@t3tools/contracts";
+import { FileHostId, type FileRef, fileRefLabel, isSshFileHost } from "@t3tools/contracts/files";
 import { formatSshFileLink, readSshFileLink } from "@t3tools/shared/sshFileLink";
 import * as Schema from "effect/Schema";
 

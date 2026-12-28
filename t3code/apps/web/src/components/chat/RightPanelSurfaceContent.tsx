@@ -1,24 +1,25 @@
 import { useGT } from "gt-react";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { EditorId } from "@t3tools/contracts/editor";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
+import type { FileRef } from "@t3tools/contracts/files";
+import type { IssueTrackerKind } from "@t3tools/contracts/issue";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import type { ProjectScript } from "@t3tools/contracts/project";
 import type {
-  EditorId,
-  EnvironmentId,
-  IssueTrackerKind,
-  PreviewAnnotationPayload,
-  ProjectId,
-  ProjectScript,
-  ResolvedKeybindingsConfig,
-  ScopedThreadRef,
   ThreadLinkedPullRequest,
   ThreadPullRequestLink,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPullRequest";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useState } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
 import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
 import { trackRequiredChunkLoad } from "../../lib/chunkReloadGuard";
+import { lazyPanel } from "../../lib/lazyPanel";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
 import { dispatchCommandPalette } from "../../commandPaletteStore";
 import { type RightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
@@ -26,28 +27,29 @@ import {
   PersistentThreadTerminalPanel,
   type PersistentThreadTerminalPanelProps,
 } from "../PersistentThreadTerminals";
+import { isRelativeFileSurface } from "../files/fileSurfaces.logic";
+import { IssueGlyph } from "../issue/issuePresentation";
 import { getConfiguredPreviewUrls } from "../preview/previewEmptyStateLogic";
 import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
+import { isOfficeDocumentSurface, keptDocumentSurfaceIds } from "./rightPanelKeptDocuments.logic";
 import {
-  loadIssueDetailPanel,
+  IssueDetailPanel,
   loadPullRequestDetailPanel,
-  loadThreadPullRequestsPanel,
+  ThreadPullRequestsPanel,
 } from "./rightPanelSurfacePreload";
 
-const PreviewPanel = lazy(() =>
-  import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
-);
-const DiffPanel = lazy(() => import("../DiffPanel"));
-const DevicePanel = lazy(() =>
-  import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
-);
-const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
-const WarpSurface = lazy(() => import("../warp/WarpSurface"));
+const PreviewPanel = lazyPanel(async () => ({
+  default: (await import("../preview/PreviewPanel")).PreviewPanel,
+}));
+const DiffPanel = lazyPanel(() => import("../DiffPanel"));
+const DevicePanel = lazyPanel(async () => ({
+  default: (await import("../device/DevicePanel")).DevicePanel,
+}));
+const FilePreviewPanel = lazyPanel(() => import("../files/FilePreviewPanel"));
+const WarpSurface = lazyPanel(() => import("../warp/WarpSurface"));
 const PullRequestDetailPanel = lazy(() => trackRequiredChunkLoad(loadPullRequestDetailPanel));
-const IssueDetailPanel = lazy(() => trackRequiredChunkLoad(loadIssueDetailPanel));
-const ThreadPullRequestsPanel = lazy(() => trackRequiredChunkLoad(loadThreadPullRequestsPanel));
 
 type RightPanelTerminalProps = Omit<
   PersistentThreadTerminalPanelProps,
@@ -72,8 +74,10 @@ interface RightPanelFileProps {
   readonly pendingSurfaceIds: ReadonlySet<string>;
 }
 
-export function RightPanelSurfaceContent(props: {
+interface RightPanelSurfaceContentProps {
   readonly surface: RightPanelSurface | null;
+  /** Every open tab of this panel; a kept document leaves when its tab closes. */
+  readonly surfaces: ReadonlyArray<RightPanelSurface>;
   readonly activeSurfaceId: string | null;
   readonly threadRef: ScopedThreadRef;
   /** Null for a new thread that has no server thread yet. */
@@ -106,7 +110,183 @@ export function RightPanelSurfaceContent(props: {
   readonly onOpenInMainView?:
     | ((surface: Extract<RightPanelSurface, { kind: "thread" | "linked-thread" }>) => void)
     | undefined;
-}) {
+}
+
+type FilePanelSurface = Extract<RightPanelSurface, { kind: "file" }>;
+
+const isAttachmentSurface = (surface: FilePanelSurface): boolean =>
+  surface.attachment !== undefined;
+
+/**
+ * The selected tab's content, and behind it the file panels of recently selected Office
+ * documents. Their viewer parses and lays out the whole file, so a document that unmounted on
+ * every tab switch would start over each time the reader came back to it.
+ */
+export function RightPanelSurfaceContent(props: RightPanelSurfaceContentProps) {
+  const { surface, files } = props;
+  const scope = scopedThreadKey(props.threadRef);
+  const [kept, setKept] = useState<{ scope: string; ids: ReadonlyArray<string> }>({
+    scope,
+    ids: [],
+  });
+  const keptIds = keptDocumentSurfaceIds(
+    kept.scope === scope ? kept.ids : [],
+    props.surfaces,
+    surface?.id ?? null,
+  );
+  if (kept.scope !== scope || kept.ids !== keptIds) setKept({ scope, ids: keptIds });
+  const keptSurfaces = keptIds.flatMap((id) => {
+    const open = props.surfaces.find((candidate) => candidate.id === id);
+    return open && isOfficeDocumentSurface(open) && !isRelativeFileSurface(open) ? [open] : [];
+  });
+  // Paths saved relative to the thread's folder wait for it
+  const activeFile = surface?.kind === "file" && !isRelativeFileSurface(surface) ? surface : null;
+  const keptWorkspace = keptSurfaces.filter((candidate) => !isAttachmentSurface(candidate));
+  // Workspace file tabs share one panel, which shows the selected one or else the last document.
+  const workspaceSurface =
+    activeFile && !isAttachmentSurface(activeFile) ? activeFile : (keptWorkspace[0] ?? null);
+  const keptAttachments = keptSurfaces.filter(isAttachmentSurface);
+  const attachmentSurfaces =
+    activeFile && isAttachmentSurface(activeFile) && !keptIds.includes(activeFile.id)
+      ? [...keptAttachments, activeFile]
+      : keptAttachments;
+  // Ordered by key: React moves the nodes of keyed children that change order, and a moved
+  // scroller starts over.
+  const panels = [...(workspaceSurface ? [workspaceSurface] : []), ...attachmentSurfaces]
+    .map((panel) => {
+      const { attachment } = panel;
+      return {
+        panel,
+        attachment,
+        key: `${props.environmentId}:${
+          attachment ? `attachment:${attachment.id}` : (files.workspaceRoot ?? "")
+        }`,
+      };
+    })
+    .toSorted((left, right) => (left.key < right.key ? -1 : left.key > right.key ? 1 : 0));
+  return (
+    <>
+      <SelectedSurface key="selected" {...props} />
+      {panels.map(({ panel, attachment, key }) => {
+        const shown = panel.id === surface?.id;
+        return (
+          // The wrapper is there for every file panel, shown or not, so keeping a document
+          // never moves the selected tab's subtree.
+          <div
+            key={key}
+            data-right-panel-kept-surface
+            inert={!shown}
+            className={
+              shown
+                ? "contents"
+                : // Same box as when shown: a viewer that measured zero would lay out again.
+                  "pointer-events-none invisible absolute inset-0 flex flex-col overflow-hidden"
+            }
+          >
+            <Suspense fallback={null}>
+              <FilePanel
+                {...props}
+                surface={panel}
+                shown={shown}
+                keptDocuments={
+                  attachment
+                    ? undefined
+                    : keptWorkspace
+                        .toSorted((left, right) => (left.id < right.id ? -1 : 1))
+                        .flatMap((candidate) => candidate.ref ?? [])
+                }
+              />
+            </Suspense>
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+function FilePanel(
+  props: RightPanelSurfaceContentProps & {
+    readonly surface: FilePanelSurface;
+    readonly shown: boolean;
+    readonly keptDocuments: ReadonlyArray<FileRef> | undefined;
+  },
+) {
+  const { surface, files, threadRef, shown } = props;
+  // A panel nobody sees does not refetch on every workspace change; it catches up when shown.
+  const live = { workspaceMutationId: props.workspaceMutationId, settledRunId: props.settledRunId };
+  const [held, setHeld] = useState(live);
+  if (
+    shown &&
+    (held.workspaceMutationId !== live.workspaceMutationId ||
+      held.settledRunId !== live.settledRunId)
+  ) {
+    setHeld(live);
+  }
+  const revision = shown ? live : held;
+  const isFolder = surface.ref !== undefined && surface.isFolder === true;
+  return (
+    <FilePreviewPanel
+      environmentId={props.environmentId}
+      workspaceRoot={files.workspaceRoot ?? null}
+      projectId={files.projectId}
+      threadRef={threadRef}
+      composerDraftTarget={props.composerDraftTarget}
+      keybindings={props.keybindings}
+      availableEditors={files.availableEditors}
+      openInShortcutEnabled={props.visible && shown}
+      file={surface.ref ?? null}
+      hostLabel={surface.label}
+      hostMachineId={surface.machineId}
+      isFolder={isFolder}
+      {...(surface.attachment ? { attachment: surface.attachment } : {})}
+      keptDocuments={props.keptDocuments}
+      revealLine={surface.revealLine}
+      revealRequestId={surface.revealRequestId}
+      onAttachFile={files.onAttachFile}
+      onOpenFile={(file, tabMode) =>
+        useRightPanelStore.getState().openFileRef(threadRef, file, {
+          ...(surface.label !== undefined && file.host === surface.ref?.host
+            ? { label: surface.label }
+            : {}),
+          ...(tabMode === undefined ? {} : { tabMode }),
+        })
+      }
+      onLiveHost={(host) => useRightPanelStore.getState().setFileHost(props.environmentId, host)}
+      onOpenHostFolder={(folder, label) =>
+        useRightPanelStore.getState().openFileRef(threadRef, folder, {
+          isFolder: true,
+          ...(label === undefined ? {} : { label }),
+        })
+      }
+      onReopenOnHost={(file, label) =>
+        useRightPanelStore.getState().navigateFile(threadRef, surface.id, file, { isFolder, label })
+      }
+      onFolderIsFile={() =>
+        useRightPanelStore.getState().dropFileSurfaceFolder(threadRef, surface.id)
+      }
+      onNavigate={(target, options) =>
+        useRightPanelStore.getState().navigateFile(threadRef, surface.id, target, options)
+      }
+      onSearchInFolder={(folder) =>
+        dispatchCommandPalette({
+          _tag: "OpenContentSearchIn",
+          folder: {
+            environmentId: props.environmentId,
+            threadRef,
+            folder,
+            workspaceRoot: files.workspaceRoot ?? null,
+          },
+        })
+      }
+      folderTrail={surface.folderTrail}
+      selectedFilePending={files.pendingSurfaceIds.has(surface.id)}
+      workspaceMutationId={revision.workspaceMutationId}
+      settledRunId={revision.settledRunId}
+    />
+  );
+}
+
+function SelectedSurface(props: RightPanelSurfaceContentProps) {
   const { surface, threadRef, visible, onCloseSurface } = props;
   const gt = useGT();
   if (surface === null) return null;
@@ -214,6 +394,7 @@ export function RightPanelSurfaceContent(props: {
       if (!props.issuesSupported) {
         return (
           <PullRequestsUnavailableState
+            icon={<IssueGlyph.issue />}
             title={gt`Issues unavailable`}
             error={gt`Update this environment's T3 Code server to browse issues.`}
           />
@@ -327,80 +508,7 @@ export function RightPanelSurfaceContent(props: {
           />
         </Suspense>
       );
-    case "file": {
-      const files = props.files;
-      const attachment = surface.attachment;
-      // Paths saved relative to the thread's folder wait for it
-      if (surface.ref !== undefined && !surface.ref.path.startsWith("/")) return null;
-      return (
-        <Suspense fallback={null}>
-          <FilePreviewPanel
-            key={`${props.environmentId}:${
-              attachment ? `attachment:${attachment.id}` : (files.workspaceRoot ?? "")
-            }`}
-            environmentId={props.environmentId}
-            workspaceRoot={files.workspaceRoot ?? null}
-            projectId={files.projectId}
-            threadRef={threadRef}
-            composerDraftTarget={props.composerDraftTarget}
-            keybindings={props.keybindings}
-            availableEditors={files.availableEditors}
-            openInShortcutEnabled={visible}
-            file={surface.ref ?? null}
-            hostLabel={surface.label}
-            hostMachineId={surface.machineId}
-            isFolder={surface.ref !== undefined && surface.isFolder === true}
-            {...(attachment ? { attachment } : {})}
-            revealLine={surface.revealLine}
-            revealRequestId={surface.revealRequestId}
-            onAttachFile={files.onAttachFile}
-            onOpenFile={(file, tabMode) =>
-              useRightPanelStore.getState().openFileRef(threadRef, file, {
-                ...(surface.label !== undefined && file.host === surface.ref?.host
-                  ? { label: surface.label }
-                  : {}),
-                ...(tabMode === undefined ? {} : { tabMode }),
-              })
-            }
-            onLiveHost={(host) =>
-              useRightPanelStore.getState().setFileHost(props.environmentId, host)
-            }
-            onOpenHostFolder={(folder, label) =>
-              useRightPanelStore.getState().openFileRef(threadRef, folder, {
-                isFolder: true,
-                ...(label === undefined ? {} : { label }),
-              })
-            }
-            onReopenOnHost={(file, label) =>
-              useRightPanelStore.getState().navigateFile(threadRef, surface.id, file, {
-                isFolder: surface.ref !== undefined && surface.isFolder === true,
-                label,
-              })
-            }
-            onFolderIsFile={() =>
-              useRightPanelStore.getState().dropFileSurfaceFolder(threadRef, surface.id)
-            }
-            onNavigate={(target, options) =>
-              useRightPanelStore.getState().navigateFile(threadRef, surface.id, target, options)
-            }
-            onSearchInFolder={(folder) =>
-              dispatchCommandPalette({
-                _tag: "OpenContentSearchIn",
-                folder: {
-                  environmentId: props.environmentId,
-                  threadRef,
-                  folder,
-                  workspaceRoot: files.workspaceRoot ?? null,
-                },
-              })
-            }
-            folderTrail={surface.folderTrail}
-            selectedFilePending={files.pendingSurfaceIds.has(surface.id)}
-            workspaceMutationId={props.workspaceMutationId}
-            settledRunId={props.settledRunId}
-          />
-        </Suspense>
-      );
-    }
+    case "file":
+      return null;
   }
 }

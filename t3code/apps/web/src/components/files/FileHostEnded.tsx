@@ -1,5 +1,6 @@
 import { T, useMessages } from "gt-react";
-import type { EnvironmentId, FileHost, FileRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { FileHost, FileRef } from "@t3tools/contracts/files";
 
 import { Button } from "~/components/ui/button";
 import { cn } from "~/lib/utils";

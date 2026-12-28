@@ -1,4 +1,5 @@
-import { type FileEntry, type FileRef, fileRefLabel } from "@t3tools/contracts";
+import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
+import { type FileEntry, type FileRef, fileRefLabel } from "@t3tools/contracts/files";
 
 /** POSIX paths of `FileRef`s: absolute, normalized, no trailing slash except on `/` */
 
@@ -92,7 +93,7 @@ export function sortFileEntries<T extends Pick<FileEntry, "name" | "kind">>(
 /** How chat mentions and comments name a local file: relative inside the workspace, else absolute */
 export function fileMentionPath(path: string, workspaceRoot: string | null): string {
   const relative = workspaceRoot === null ? null : relativeFilePath(path, workspaceRoot);
-  return relative || path;
+  return relative ? projectPanelPath(relative) : path;
 }
 
 /** What "Copy path" copies: a mention path on this machine, `user@hostname:/path` over SSH */

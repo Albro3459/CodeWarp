@@ -1,18 +1,19 @@
+import { AuthFilesystemWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthFilesystemWriteScope,
-  type EnvironmentId,
   type FileRef,
   fileRefLabel,
   FilesError,
   type FilesWriteResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/files";
 import { fileRefKey } from "@t3tools/client-runtime/state/files";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
 } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { getMessages, msg } from "gt-react";
 import { useEffect } from "react";
 
@@ -189,12 +190,18 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
       sessions.get(fileSaveKey(target))?.coordinator.change(contents);
       release();
     },
-    /** Forgets unsaved edits, which the caller has dropped */
-    reset(target: FileSaveTarget): void {
-      const session = sessions.get(fileSaveKey(target));
+    /** Saves every open file's edits now instead of after the debounce */
+    flushAll(): void {
+      for (const session of sessions.values()) session.coordinator.flush();
+    },
+    /** Forgets unsaved edits, which the caller has dropped, and their visible failure */
+    discard(target: FileSaveTarget): void {
+      const key = fileSaveKey(target);
+      const session = sessions.get(key);
       // A session that closed on a failed save left the file pending
-      if (session) session.coordinator.reset();
+      if (session) session.coordinator.discard();
       else deps.onPendingChange(target, false);
+      dismissFailure(key);
     },
     /** Files a surface holds open */
     openTargets(): FileSaveTarget[] {
@@ -389,9 +396,11 @@ const fileSaveSessions = createFileSaveSessions({
   readUnsaved: ({ environmentId, ref }) => getUnsavedFileContents(environmentId, ref),
 });
 
-// Electron's window has no unload prompt, so a refused unload there would only block quitting
-if (typeof window !== "undefined" && typeof window.addEventListener === "function" && !isElectron) {
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
   window.addEventListener("beforeunload", (event) => {
+    fileSaveSessions.flushAll();
+    // Electron's window has no unload prompt, so a refused unload there would only block quitting
+    if (isElectron) return;
     if (!fileEditsWouldBeLost(appAtomRegistry.get(pendingFileSavesAtom), unsavedFileOverlays())) {
       return;
     }
@@ -452,7 +461,7 @@ export function discardFileEdits(
   const key = fileSaveKey(target);
   settleConflict(key);
   edits.delete(key);
-  fileSaveSessions.reset(target);
+  fileSaveSessions.discard(target);
   if (conflict === undefined || conflict.current === null) {
     clearFileQueryData(target.environmentId, target.ref);
     refreshFile(target.environmentId, target.ref);
@@ -512,7 +521,7 @@ export function moveUnsavedFileEdits(
   }
   const edit = edits.get(sourceKey);
   const version = edit?.version ?? getFileData(environmentId, from)?.version ?? "";
-  fileSaveSessions.reset(source);
+  fileSaveSessions.discard(source);
   edits.delete(sourceKey);
   unanswered.delete(sourceKey);
   settleConflict(sourceKey);
